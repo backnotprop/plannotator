@@ -1177,15 +1177,20 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-rw { background: var(--card); }
 /* Rows off screen skip style, layout and paint (every row stays in the DOM: find in page, focus, the
    accessibility tree and the scrollbar are unchanged). `auto` keeps the size a row last rendered at, so
-   only a row never on screen uses the estimate: a wide row is 50px, a three-line row about 84px, a phone's about
+   only a row never on screen uses the estimate: a wide row is 50px (44 with a mouse), a three-line row about 84px, a phone's about
    90px (the estimate is the content box: the phone row's 24px of padding and border are added to its 66px).
    The containment is on the row's wrapper: everything a row draws (its pill, focus ring, hover action) is
    inside its box, and its tooltips are portaled. Containment clips painting to the row's box, so the clip
    reaches 48px past it: the hover Mark read's floating shadow (Soft's 0 16px 40px -10px, 46px below the button)
    still paints whole on the last row of a section. */
-.ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
+.ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto var(--ib-row-h, 50px); overflow-clip-margin: 48px; }
 .ib-listcol[data-three-lines="yes"] .ib-lbody > .ib-group > .ib-rw,
-.ib-listcol:not([data-three-lines]) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
+.ib-listcol:not([data-three-lines]) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(64px + 2 * var(--ib-nrow-py, 10px)); }
+/* A mouse (the owner, 2026-12-18): only the air above and below a row's words gives way, wide rows 50 to
+   44 px, rows beside a thread 4 px. Touch, the phone and Roomy keep theirs. Every estimate here follows these two. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .ib-listcol:not(.ib-lk-roomy) .ib-lbody { --ib-row-h: 44px; --ib-nrow-py: 8px; }
+}
 .ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto 66px; overflow-clip-margin: 48px; }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
@@ -1194,7 +1199,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Across projects, titles start together and run to the first visible mark or the time. The words have
    a cap, the remaining tracks fit their content. An empty track costs nothing, including its gap.
    Keep the one-project grid below, which also has to fit beside a wide sidebar at 496px. */
-.ib-row { display: grid; align-items: center; gap: 0 10px; height: 50px; padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
+.ib-row { display: grid; align-items: center; gap: 0 10px; height: var(--ib-row-h, 50px); padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
 .ib-listcol:not(.ib-noproj) .ib-row {
   grid-template-columns: 220px minmax(0, 1fr) fit-content(124px);
   grid-auto-flow: column;
@@ -1321,7 +1326,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-badge.ib-bicon { padding: 0 6px; gap: 4px; font-variant-numeric: tabular-nums; }
 /* The three-line row beside a thread (approval "list-rows-mail-icons", 2026-10-30). Line 1 sits 2px further from
    the title than the lines below part, so the hover action (no taller than line 1, below) never reaches the title. */
-.ib-nrow { padding: 10px 12px; border-bottom: 1px solid var(--ib-hair); display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; }
+.ib-nrow { padding: var(--ib-nrow-py, 10px) 12px; border-bottom: 1px solid var(--ib-hair); display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; }
 .ib-nrow .ib-l1 { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; font-size: var(--ib-fs-14, 14px); }
 /* Line 1 (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles, the project hugging them (`.ib-lead`), the
    time at the right. One 17px line (13px x 1.3) that never wraps: the project ends in "…". Unread, it is dark. */
@@ -3956,7 +3961,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 }
 /* Beside a thread the action sits on line 1, no taller than that line (14 px text at its normal leading, plus
    the 6 px between the action's top and the title's), so at any text size it never reaches the title. */
-.pn-inbox .ib-rw .ib-nrow ~ .ib-ract { top: 8px; transform: none; height: min(26px, calc(var(--ib-fs-14, 14px) * 1.2 + 6px)); }
+.pn-inbox .ib-rw .ib-nrow ~ .ib-ract { top: calc(var(--ib-nrow-py, 10px) - 2px); transform: none; height: min(26px, calc(var(--ib-fs-14, 14px) * 1.2 + 6px)); }
 /* The row's actions (RowHoverActs.tsx, the owner's look A "Plain icons"): plain icon buttons at the row's right end,
    with no surface of their own: their ground is the row's own fill (`--ib-racts-fill` over the card, as the row draws
    it), so the buttons sit on the row. */
@@ -6299,7 +6304,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox [data-question-layout="ledger"] [data-question-row="stopped"] [data-question-badge] { color: var(--ib-badge-stop-fg-soft); }
 .pn-inbox [data-question-layout="ledger"] :is([data-question-row="holds-up"] [data-question-badge], [data-question-row] [data-question-irreversible]) { color: var(--ib-badge-hold-fg-soft); }
 .pn-inbox [data-question-recommendation] { font-size: var(--ib-fs-12, 12px); }
-.pn-inbox [data-question-divider] { border-top: 1px solid color-mix(in oklab, var(--foreground) 15%, transparent); }
+/* Clear (the owner, 2026-12-18): the space and the choices' own boxes part them from the words above; the 1 px stays so nothing moves. */
+.pn-inbox [data-question-divider] { border-top: 1px solid transparent; }
 /* Align the control with the fact icons, preserving the row's 9px hit area on both sides.
    Choice changes and reasons share an indent, including the larger phone controls. */
 .pn-inbox [data-question-rows] { margin-inline: -9px; --ib-qc-choice-w-s: 600; }
@@ -9921,7 +9927,7 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .ib-lk-compact .ib-nrow .ib-l1 { margin-bottom: 1px; }
 /* The height of a row not drawn yet, as its content box (as the three-line rows' estimates are): a compact row is
    62px in all, 43px inside its padding and rule. */
-.ib-lk-compact .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 43px; }
+.ib-lk-compact .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(23px + 2 * var(--ib-nrow-py, 10px)); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* A phone's title in its pill hugs the pill, as beside a thread. */
   .ib-lk-pill .ib-mrow > .ib-rowkey { align-self: flex-start; }
@@ -10281,10 +10287,10 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* The same for "Grey line under the name" 2 lines (a second preview line: 18 px beside a thread, 19 px on a phone, each at
    line-height 1.35) and First line "Thread name" (2 px more beside a thread; a phone's row keeps its height; compact
    rows keep theirs). Each density with each. */
-.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 102px; }
-.ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 86px; }
-.ib-lk-pv2.ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 104px; }
-.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 61px; }
+.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(82px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(66px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-pv2.ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(84px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(41px + 2 * var(--ib-nrow-py, 10px)); }
 .ib-lk-roomy.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 106px; }
 .ib-lk-roomy.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 90px; }
 .ib-lk-roomy.ib-lk-pv2.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 108px; }
@@ -10295,7 +10301,7 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
    three-line or wide row's ::before is its hover and selection pill and its focus ring, which the dot keeps. */
 .ib-lk-dot .ib-mrow { position: relative; }
 .ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
-.ib-lk-dot .ib-nrow.ib-u::after { top: 17px; }
+.ib-lk-dot .ib-nrow.ib-u::after { top: calc(var(--ib-nrow-py, 10px) + 7px); }
 .ib-lk-roomy.ib-lk-dot .ib-nrow.ib-u::after { top: 21px; }
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
@@ -10333,10 +10339,10 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-m4 .ib-c { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 /* Unrendered rows' estimates with the time's line (17 px and its 4 px gap; a phone's 22 px and 2 px): each density's
    own estimate plus the line, so a compact row (one line fewer) is not read as a three-line one. */
-.ib-lk-tbelow:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 105px; }
-.ib-lk-tbelow.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 123px; }
-.ib-lk-tbelow.ib-lk-compact .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 64px; }
-.ib-lk-tbelow.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 82px; }
+.ib-lk-tbelow:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(85px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tbelow.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(103px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tbelow.ib-lk-compact .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(44px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tbelow.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(62px + 2 * var(--ib-nrow-py, 10px)); }
 .ib-lk-tbelow:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 90px; }
 .ib-lk-tbelow.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 109px; }
 .ib-lk-tbelow.ib-lk-compact .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 71px; }
@@ -10374,12 +10380,12 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 :is(.ib-nrow > .ib-l2-lead, .ib-mrow > .ib-m1-lead)[data-lead-empty] { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Its unrendered rows' estimates: a name-first row's, less the folded line (19 px beside a thread; a phone's row
    keeps its height). */
-.ib-lk-tfirst.ib-lk-noagents.ib-noproj:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 67px; }
-.ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 85px; }
+.ib-lk-tfirst.ib-lk-noagents.ib-noproj:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(47px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(65px + 2 * var(--ib-nrow-py, 10px)); }
 .ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 69px; }
 .ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-roomy.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 87px; }
-.ib-lk-tbelow.ib-lk-tfirst.ib-lk-noagents.ib-noproj:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 86px; }
-.ib-lk-tbelow.ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 104px; }
+.ib-lk-tbelow.ib-lk-tfirst.ib-lk-noagents.ib-noproj:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(66px + 2 * var(--ib-nrow-py, 10px)); }
+.ib-lk-tbelow.ib-lk-tfirst.ib-lk-noagents.ib-noproj.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto calc(84px + 2 * var(--ib-nrow-py, 10px)); }
 /* Show → Bold thread names (.ib-lk-bold): every row's name in bold, read or not; Sent and Quiet keep their colour. */
 .ib-lk-bold :is(.ib-row, .ib-nrow) .ib-title, .ib-lk-bold .ib-mrow .ib-m2 { font-weight: 600; }
 /* With the grey line None too, the row is two lines (InboxList's `twoLines`): line 3's guided review mark, pin,
@@ -13124,7 +13130,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-lm-av > .ib-lm-badge, .ib-lm-head > .ib-lm-badge { position: absolute; right: -4px; bottom: -4px; box-shadow: 0 0 0 2px var(--background); }
 .ib-row .ib-from > .ib-lm-av { order: -2; margin-right: 4px; }
 .ib-nrow[data-lm-av], .ib-mrow[data-lm-av] { padding-left: 56px; }
-.ib-nrow[data-lm-av] > .ib-lm-av, .ib-mrow[data-lm-av] > .ib-lm-av { position: absolute; left: 14px; top: 12px; }
+.ib-nrow[data-lm-av] > .ib-lm-av, .ib-mrow[data-lm-av] > .ib-lm-av { position: absolute; left: 14px; top: calc(var(--ib-nrow-py, 10px) + 2px); }
 .ib-mrow[data-lm-av] { position: relative; }
 .ib-sel .ib-lm-badge, .ib-row:hover .ib-lm-badge { box-shadow: 0 0 0 2px var(--ib-row-fill, var(--background)); }
 
