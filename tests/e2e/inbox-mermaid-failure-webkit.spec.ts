@@ -65,12 +65,6 @@ test.afterAll(async () => {
   }
 });
 
-let dbg: string[] = [];
-test.afterEach(async ({}, info) => {
-  if (dbg.length && (info.status !== info.expectedStatus || dbg.some((l) => l.includes("HUNG")) || process.env.DBG_ALL)) console.log(`DBG ---- ${info.status} ${info.title.slice(0, 40)} repeat ${info.repeatEachIndex}\n${dbg.join('\n')}`);
-  dbg = [];
-});
-
 /** What sits on the body besides the app's own root, and whether the window scrolls past the app. */
 const outside = (page: Page) =>
   page.evaluate(() => ({
@@ -87,20 +81,13 @@ const outside = (page: Page) =>
  * Mermaid, as a fence Pele cannot draw does. Pele's core is the one chunk
  * that names its error class.
  */
-const pending = new Map<string, string>();
 const withoutPele = (page: Page) =>
   page.route(/\/assets\/[^/]+\.js$/, async (route) => {
-    const name = route.request().url().replace(/^.*\/assets\//, '');
-    const key = `${name}#${Math.random().toString(36).slice(2, 6)}`;
-    pending.set(key, 'fetch');
     const response = await route.fetch();
-    pending.set(key, 'text');
     const body = await response.text();
     const answer = body.includes('PeleError') ? { status: 404, contentType: 'text/plain', body: 'Not found' } : { response, body };
-    pending.set(key, 'fulfill');
     // The window fetches its parts ahead while idle: one asked for as the page closes has nobody left to answer.
-    await route.fulfill(answer).catch((e) => dbg.push(`DBG fulfill threw ${name}: ${String(e).slice(0, 120)}`));
-    pending.delete(key);
+    await route.fulfill(answer).catch(() => {});
   });
 
 const openOnIpad = async (browser: import('@playwright/test').Browser) => {
@@ -109,14 +96,17 @@ const openOnIpad = async (browser: import('@playwright/test').Browser) => {
 };
 
 /**
- * The page can still be asking for chunks after the last check passes.
- * `withoutPele` reads each one with
+ * The page can still be asking for chunks after the last check passes (the
+ * window fetches its parts ahead while idle). `withoutPele` reads each one with
  * `route.fetch()`; closing the context while one is read disposes the response
- * under it and fails a test whose checks all passed. Let those reads finish
- * first: they are local assets, so the wait is short.
+ * under it and fails a test whose checks all passed. So the routes go first,
+ * and what their handlers throw after that is dropped. Not `behavior: 'wait'`:
+ * in WebKit the idle fetch asks for one chunk several times at once, one of
+ * those routes comes back "already handled", and the wait then never returns
+ * (the test hung until its timeout with every check passed).
  */
 const closeIpad = async ({ context, page }: { context: import('@playwright/test').BrowserContext; page: Page }) => {
-  await page.unrouteAll({ behavior: 'wait' });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   await context.close();
 };
 
@@ -155,46 +145,23 @@ test('a diagram that does not parse shows its source in the message, and nothing
  * drew the diagram. What regresses: the Inbox build preloads its lazy chunks
  * again (`modulePreload` in apps/inbox/vite.config.ts).
  */
-test('a diagram chunk whose download breaks off once draws on the automatic re-attempt, with no reload', async ({ browser }, info) => {
-  test.setTimeout(60_000);
-  const t0 = Date.now();
-  const log: string[] = (dbg = []);
-  const note = (m: string) => log.push(`DBG +${Date.now() - t0}ms ${m}`);
-  const step = <T,>(name: string, body: () => Promise<T>) => test.step(name, async () => { note(`> ${name}`); const v = await body(); note(`< ${name}`); return v; });
-  const sent = await step('send', () => claude.send({ project_path: project, subject: 'Flaky', thread: 'flaky', body: SEQUENCE_ONLY }));
-  const { context, page } = await step('open', () => openOnIpad(browser));
-  page.on('console', (m) => note(`console.${m.type()} ${m.text().slice(0, 300)}`));
-  page.on('pageerror', (e) => note(`pageerror ${String(e).slice(0, 300)}`));
-  page.on('requestfailed', (r) => note(`requestfailed ${r.url().replace(url, '')} ${r.failure()?.errorText}`));
-  page.on('request', (r) => note(`request ${r.method()} ${r.url().replace(url, '')}`));
-  page.on('requestfinished', (r) => note(`finished ${r.url().replace(url, '')}`));
-  page.on('framenavigated', (f) => { if (f === page.mainFrame()) note(`navigated ${f.url().replace(url, '')}`); });
-  page.on('load', () => note('load'));
+test('a diagram chunk whose download breaks off once draws on the automatic re-attempt, with no reload', async ({ browser }) => {
+  const sent = await claude.send({ project_path: project, subject: 'Flaky', thread: 'flaky', body: SEQUENCE_ONLY });
+  const { context, page } = await openOnIpad(browser);
   try {
     let tries = 0;
-    await step('route withoutPele', () => withoutPele(page));
-    await page.route(/\/assets\/sequenceDiagram-[^/]+\.js$/, async (route) => {
-      const n = ++tries;
-      note(`route sequenceDiagram try ${n}`);
-      if (n === 1) await route.abort('connectionreset');
-      else await route.continue();
-      note(`route sequenceDiagram try ${n} answered`);
-    });
-    await step('goto', () => page.goto(`${url}#thread=${sent.thread_id}`));
+    let loads = 0;
+    page.on('load', () => loads++);
+    await withoutPele(page);
+    await page.route(/\/assets\/sequenceDiagram-[^/]+\.js$/, (route) => (++tries === 1 ? route.abort('connectionreset') : route.continue()));
+    await page.goto(`${url}#thread=${sent.thread_id}`);
     const block = page.locator(`[data-message-id="${sent.message_id}"] [data-diagram-block="mermaid"]`);
-    await step('diagram drawn', () => expect(block.locator('[data-diagram-svg] svg')).toBeVisible());
-    await step('two asks', async () => expect(tries).toBe(2));
-    await step('nothing outside', async () => expect(await outside(page)).toEqual({ stray: [], overflows: false }));
-  } catch (error) {
-    note(`FAILED ${String(error).slice(0, 400)}`);
-    const shown = await page.locator('[data-diagram-block]').first().innerText({ timeout: 2_000 }).catch((e) => `(no block: ${String(e).slice(0, 80)})`);
-    note(`block text: ${shown.slice(0, 200).replace(/\n/g, ' | ')}`);
-    throw error;
+    await expect(block.locator('[data-diagram-svg] svg')).toBeVisible();
+    expect(tries).toBe(2);
+    expect(loads).toBe(1);
+    expect(await outside(page)).toEqual({ stray: [], overflows: false });
   } finally {
-    const close = closeIpad({ context, page });
-    const done = await Promise.race([close.then(() => 'closed'), new Promise((r) => setTimeout(() => r('close HUNG 20s'), 20_000))]);
-    note(`closeIpad: ${done}; handlers still running: ${[...pending].map(([k, v]) => `${k}@${v}`).join(', ') || 'none'}`);
-    pending.clear();
+    await closeIpad({ context, page });
   }
 });
 
