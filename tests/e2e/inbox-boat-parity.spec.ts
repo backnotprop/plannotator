@@ -448,7 +448,7 @@ test('an agent on boat reads as one here, step by step, in every region of the w
   expect(machines, 'the agent on boat runs on a machine of its own, and the one here on none').toHaveLength(1);
 
   // Allow once, pressed in each thread's window.
-  for (const agent of [A, B]) await pane(agent.pane).getByRole('button', { name: 'Allow once' }).click();
+  for (const agent of [A, B]) await pane(agent.pane).getByRole('button', { name: 'Approve', exact: true }).click();
   await both('its turn over', (row) => !!row && !row.run && row.questions?.open === 0);
   await compare('02 allowed, turn over');
 

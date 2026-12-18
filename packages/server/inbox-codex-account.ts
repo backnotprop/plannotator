@@ -17,6 +17,7 @@
  *    failure's too. Nothing polls here.
  *  - A limits read that is slow is not killed while Codex may be renewing its login inside it: the asker waits 5 s,
  *    Codex goes on until it answers (`LIMITS_HARD_MS` at most), and no other run starts meanwhile.
+ *  - Usage does not need Codex connected to the Inbox: launch's `tool_off` (no Inbox MCP entry) reads all the same.
  *  - Launch's own check (inbox-launch-codex.ts `available()`) also reads it, with a reader of its own, when
  *    `codex login status` says signed out: a provider that needs no OpenAI account still starts.
  */
@@ -26,6 +27,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inboxResetWorthIt, type InboxCodexAccount, type InboxCodexAccountRow, type InboxCodexLimit, type InboxLimitReset, type InboxLimitResets, type InboxMachineCodexAccountsRead } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
+import { FOLDER_ID } from "./inbox-account-folders";
 import { codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexCliCandidates } from "./inbox-codex-wake";
 
@@ -128,7 +130,7 @@ export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccount
   for (const row of value.accounts.slice(0, 50)) {
     const account = record(row) ? peerCodexAccount(row.account) : null;
     if (!record(row) || !account || typeof row.name !== "string" || !Number.isInteger(row.number)) return { state: "needs_update" };
-    accounts.push({ number: row.number as number, name: row.name.replace(/\p{Cc}/gu, " ").slice(0, 80), account });
+    accounts.push({ number: row.number as number, name: row.name.replace(/\p{Cc}/gu, " ").slice(0, 80), ...(typeof row.id === "string" && FOLDER_ID.test(row.id) ? { id: row.id } : {}), account });
   }
   return { state: "accounts", accounts };
 }
@@ -169,9 +171,8 @@ export interface InboxCodexAccountReader {
 
 /**
  * `environment`: the env a launch finds `codex` and its home on (read again for each run). `ready`: launch's own check
- * for Codex (New message's), asked first: Codex is only run for its account where New message could start it, so a
- * Codex not found, too old, or without the Inbox MCP entry is never run for this line; a check that says signed out
- * is the answer without running Codex.
+ * for Codex (New message's), asked first: a Codex not found or too old is never run here, and a check that says signed
+ * out is the answer without running Codex. A Codex the Inbox is only not connected to (`tool_off`) is read.
  */
 export function createInboxCodexAccount(options: {
   environment: () => AgentEnvironment;
@@ -205,11 +206,16 @@ export function createInboxCodexAccount(options: {
     return { ...account, plan: plan ? codexPlanName(plan) : account.plan, limits, ...(banked ? { resets: banked.resets } : {}) };
   };
 
+  /** Launch's answer, as far as an account read cares: the Inbox's own MCP entry is no part of reading usage. */
+  const readable = async (): Promise<{ ok: boolean; code?: string }> => {
+    if (!options.ready) return { ok: true };
+    const ready: { ok: boolean; code?: string } = (await options.ready()) ?? { ok: false };
+    return ready.code === "tool_off" ? { ok: true } : ready;
+  };
+
   const readOnce = async (): Promise<InboxCodexAccount> => {
-    if (options.ready) {
-      const ready: { ok: boolean; code?: string } = (await options.ready()) ?? { ok: false };
-      if (!ready.ok) return ready.code === "signed_out" ? { state: "signed_out" } : ready.code === "missing" ? { state: "missing" } : { state: "unknown" };
-    }
+    const ready = await readable();
+    if (!ready.ok) return ready.code === "signed_out" ? { state: "signed_out" } : ready.code === "missing" ? { state: "missing" } : { state: "unknown" };
     const environment = options.environment();
     /** Codex's config and login are read from the home it runs with, never one the Inbox was not given. */
     const codexEnv = { ...environment.env, CODEX_HOME: codexHome(environment) };
@@ -262,7 +268,7 @@ export function createInboxCodexAccount(options: {
     // Never two Codexes on one login that may be renewed: a read going ends first.
     await reading?.catch(() => {});
     await finishing?.catch(() => {});
-    if (options.ready && !((await options.ready()) ?? { ok: false }).ok) return { outcome: "failed", account: null };
+    if (!(await readable()).ok) return { outcome: "failed", account: null };
     const environment = options.environment();
     const home = codexHome(environment);
     const path = codexCliCandidates(environment, options.extraClis)[0];

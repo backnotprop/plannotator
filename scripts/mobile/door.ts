@@ -44,6 +44,7 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   // A question card of a message (`messages/:id/questions/:id/dont-ask`).
   questions: { word: 'question', param: 'question' },
   scheduled: { word: 'routine', param: 'routine' },
+  later: { word: 'laterMessage', param: 'later' },
   spaces: { word: 'space', param: 'space' },
   // A canvas's pictures' files (`threads/:id/canvas/files/:id`).
   files: { word: 'file', param: 'file' },

@@ -15,10 +15,8 @@ import { Icon } from '../icons';
 import { Modal } from '../components/Updates';
 import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
-import { useSuperOn } from './superOn';
-import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
-import { errorToast } from '../toastError';
-import { deleteSuperThread, onSuperHeld, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
+import { closeSuperDialog, type SuperDialogAsk } from './dialogState';
+import { deleteSuperThread, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
@@ -35,16 +33,8 @@ import type { InboxToastModel } from '../components/Toast';
 /** The window's one toast (App's): a delete's Undo. */
 type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
 
-/** App mounts this once: nothing while the switch is off or no dialog is asked for. */
-export function SuperDialogHost({ onToast }: { onToast?: Toast }) {
-  const on = useSuperOn();
-  const ask = useSuperDialogAsk();
-  // A change held for an away computer says it waits, as a routine's does.
-  useEffect(() => {
-    onSuperHeld(onToast ? (cause) => onToast(errorToast(cause, '')) : null);
-    return () => onSuperHeld(null);
-  }, [onToast]);
-  if (!on || !ask) return null;
+/** The dialog asked for (SuperDialogHost.tsx mounts it, from this chunk, once one is). */
+export function SuperDialogFor({ ask, onToast }: { ask: SuperDialogAsk; onToast?: Toast }) {
   // Another computer picked for a new one starts it over: its sources are that computer's.
   return ask.kind === 'new' ? <NewSuperThread key={`new-${ask.machine ?? ''}`} /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} onToast={onToast} />;
 }

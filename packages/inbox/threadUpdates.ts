@@ -1,4 +1,5 @@
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
+import { THREAD_KEEP } from './data/client';
 import { threadReadUrl, threadUrl } from './inboxUrl';
 
 type Read = ThreadModel & {
@@ -24,7 +25,8 @@ function applyPatch(base: Snapshot | undefined, read: Read) {
 }
 
 /** Keep the server's messages before splitting actions or applying optimistic changes.
- * Only the last two reads (split view) need to stay warm. A miss is a normal GET. */
+ * As many threads as the window keeps copies of (the server remembers 8 too), so going back
+ * to a long thread after a few others asks for its changes. A miss is a normal GET. */
 export function createThreadReader() {
   const recent = new Map<string, Snapshot>();
 
@@ -46,7 +48,7 @@ export function createThreadReader() {
       const key = resolvedPath();
       recent.delete(key);
       recent.set(key, { stamp: message_stamp, session: model.serverSession, messages: model.thread.messages });
-      if (recent.size > 2) recent.delete(recent.keys().next().value!);
+      if (recent.size > THREAD_KEEP) recent.delete(recent.keys().next().value!);
     }
     return model;
   };

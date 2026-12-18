@@ -460,6 +460,9 @@ button.ib-mut { border-radius: 6px; }
 .ib-side { --muted-foreground: var(--ib-side-mfg); --foreground: var(--ib-side-fg); color: var(--foreground); background: var(--ib-ground); border-right: 1px solid var(--ib-pane-line); display: flex; flex-direction: column; padding: max(14px, var(--pn-window-controls-height, 0px)) 10px 12px; }
 /* Floating (the peek, a phone's sheet), the sidebar keeps room on its right; docked, the panes' gutter is that room. */
 .ib-brand { display: flex; align-items: center; gap: 9px; padding: 0 6px 10px; }
+/* Every part, including each ray, reserves a layer so the next gesture can start
+   immediately. Release those hints while the face is paused out of sight. */
+.pn-inbox .am[data-off] :is(.am-x, .am-look, .am-e) { will-change: auto; }
 /* Workspaces' TaterSpriteSidebar: 24 frames of 77x88 at 2x shown 44 px high
    (a 924 px strip), mirrored, 3.5 s per loop; the first frame under reduced motion.
    The strip slides inside a one-frame window by `transform`, so the compositor runs the loop:
@@ -906,7 +909,6 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-seg-o:hover { color: var(--foreground); }
 .ib-seg-o[data-on] { background: var(--card); color: var(--foreground); font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 /* Settings → General → Favicon: each choice shows its icon. */
-.ib-seg-o .ib-favicon-o { width: 16px; height: 16px; border-radius: 3px; flex: none; }
 .ib-seg-o input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .ib-seg-o:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-seg-o input:focus-visible { outline: none; }
@@ -1275,6 +1277,13 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long title can normally crowd the preview out. Leave the command and its count some room. */
+.ib-row .ib-pv-command { min-width: min(55%, 21ch); }
+.ib-pv-command { display: flex; align-items: baseline; }
+.ib-pv-command > * { white-space: pre; flex: none; }
+.ib-pv-command > code, .ib-pv-command > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pv-command > code { flex-shrink: 1; min-width: min(4ch, 100%); font-size: 0.94em; }
+.ib-pv-command > :last-child { flex: 1 1 0; }
 .ib-row .ib-subj > .ib-att { flex: none; }
 .ib-row .ib-c { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; }
 .ib-row .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1415,9 +1424,12 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 :is(.ib-row, .ib-nrow):hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent) !important; }
 :is(.ib-row, .ib-nrow).ib-sel::before { background: var(--ib-sel) !important; }
 :is(.ib-row, .ib-nrow).ib-sel:hover::before { background: var(--ib-sel-hover) !important; }
-/* The ring is the pill's inset shadow; a transparent outline stays for forced colours (Windows High Contrast
-   draws it, and drops the shadow). */
-.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+/* The inset shadow draws focus. Even a transparent outline makes Chromium repaint the
+   row on every turn of a working mark. Forced colors drops shadows and needs the outline. */
+.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+}
 .pn-inbox :is(.ib-row, .ib-nrow):focus-visible::before { box-shadow: inset 0 0 0 2px var(--ring); }
 /* After Show (the held list's "N new … Show"): each row it brought in lights up where it landed, on the
    same pill, then fades (App.tsx sets data-lit once the rows have slid into place, for the animation's
@@ -2301,10 +2313,7 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-quiet > p { margin: 0; color: var(--foreground); }
 p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* Usage by availability. */
-.ib-u-shell, .ib-u-fig, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
-.ib-u-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 0; font-weight: 450; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-usage-ink); white-space: nowrap; }
-.ib-u-fig .ib-mk, .ib-u-fig .ib-mk>* { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
-.ib-u-fig strong { color: var(--ib-usage-heat); font-weight: 600; margin: 0 3px 0 6px; }
+.ib-u-shell, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
 .pn-inbox .ib-u-shell { container-type: inline-size; padding: 26px 36px 48px; font-size: var(--ib-fs-14, 14px); color: var(--ib-usage-ink); line-height: 1.42; }
 .ib-u-wrap { max-width: 680px; margin-inline: auto; }
 .ib-u-header.ib-dh { gap: 10px; margin: 0 0 32px; padding: 0; min-height: 38px; }
@@ -2441,6 +2450,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-hint { color: var(--muted-foreground); }
 .ib-ov-wait { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 8px; }
 .ib-ov-wait-l { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted-foreground); }
+/* Codex's sign-in code, typed on its page (AccountAdd.tsx). */
+.ib-ov-wait code { color: var(--foreground); font-weight: 500; font-size: 0.95em; user-select: all; }
 .ib-ov-code { display: flex; gap: 8px; }
 .ib-ov-end { color: var(--warning); font-weight: 500; }
 .ib-ov-rmfail { color: var(--destructive); font-size: var(--ib-fs-12, 12px); }
@@ -3380,6 +3391,7 @@ pre code.pn-code[data-keep-layout] {
    words mark up there. The pencil icon works best."): a square the paperclip's size. */
 .pn-inbox .ib-ccard .ib-cbtn { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--muted-foreground); }
 .pn-inbox .ib-ccard .ib-cbtn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-ccard .ib-cbtn[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
 .pn-inbox .ib-ccard .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-ccard .ib-csave { padding: 0 12px; }
 .ib-ccard .ib-markup { position: relative; align-self: center; width: 48px; height: 34px; flex: none; margin-left: 1px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
@@ -3656,8 +3668,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fline > .ib-fl-hit ~ :not(.ib-fl-hit) { position: relative; pointer-events: none; }
 /* The row's own buttons, and the time (its tooltip is the whole moment) take the pointer. */
 .ib-fline > .ib-fl-hit ~ * :is(.ib-hcount, .ib-fl-tm > button, .ib-fl-tm > [data-full-when]), .ib-fline > .ib-fl-hit ~ .ib-hcount { pointer-events: auto; }
-/* An agent's icon with a status mark: its tooltip (icons.tsx .ib-mk-hit); a press on it folds (MessageHead.tsx). */
-.ib-fline > .ib-fl-hit ~ * .ib-mk-hit { pointer-events: auto; cursor: pointer; }
 .ib-fline.ib-is-open .ib-fl-nm { font-weight: 600; }
 /* The open row's third column: the project gives way first ("in plann…"); "to you", the session-ended mark
    and the attachments count never shrink, and the column wraps rather than cut them (the row grows). */
@@ -3802,9 +3812,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: var(--ib-mark-30-g); height: var(--ib-mark-30-g); }
 .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
 .ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
-/* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
-   line and a face drawn later beside a newcomer's message moves nothing. */
-.ib-fline .ib-mk[data-face-off] { visibility: hidden; }
+/* The person's own message beside a title face (parts/MessageHead.tsx `bare`): an empty box, so the names and the
+   words stay on one line with the agents'. */
+.ib-fline .ib-mk[data-mark-bare] { visibility: hidden; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-ptool:hover { background: var(--muted); color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) {
@@ -3839,9 +3849,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @container ib-thread (max-width: 560px) {
   .pn-inbox .ib-fline { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "mk nm tm" ". sn sn" ". ch ch"; height: auto; min-height: 44px; padding: 8px; row-gap: 2px; }
   .ib-fline > .ib-mk, .ib-fline > .ib-a11y-skip > .ib-mk { grid-area: mk; }
-  /* No face (thread/soleFace.ts): the name on the words' left edge. */
-  .pn-inbox .ib-fline:has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nm tm" "sn sn" "ch ch"; }
-  .ib-fline .ib-mk[data-face-off] { display: none; }
   .ib-fl-nm { grid-area: nm; }
   .ib-fl-tm { grid-area: tm; }
   .ib-fl-sn { grid-area: sn; }
@@ -6738,7 +6745,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* Several agents on one thread: overlapping marks (the row, the thread head). */
 .ib-tg-stack { display: inline-flex; align-items: center; flex: none; }
 /* The scale's 20, square like every agent mark (was an 18 px circle). */
-.ib-tg-stack .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); box-shadow: 0 0 0 1.5px var(--card); }
+.ib-tg-stack .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
 .ib-tg-stack .ib-mk > svg, .ib-tg-stack .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
 .ib-tg-stack .ib-mk + .ib-mk { margin-left: -5px; }
 .ib-tg-plus { display: inline-flex; align-items: center; height: 16px; margin-left: 3px; padding: 0 5px; border-radius: 999px; font-size: var(--ib-fs-10-5, 10.5px); font-weight: 600; color: var(--muted-foreground); background: var(--muted); }
@@ -6754,9 +6761,17 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ss-pile { display: inline-flex; align-items: center; flex: none; }
 .ib-ss .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); }
 .ib-ss .ib-mk > svg, .ib-ss .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-/* Positioned, all of them: one with a badge would else be drawn over the mark after it. */
-.ib-ss-pile .ib-mk { position: relative; box-shadow: 0 0 0 2px var(--card); }
-.ib-ss-pile .ib-mk + .ib-mk { margin-left: -6px; }
+.ib-ss-pile .ib-mk + .ib-mk { margin-left: -5px; }
+/* A pile (the stack above, a thread's sessions, the swarm line) draws as a row's tiles (.ib-atiles): every mark, face and
+   status mark whole (the owner, 2026-10-31: every logo whole). No ring; each tile's fill is its ::before, under every
+   drawing of the pile (z -1 in the isolated pile), so the fills run together and no tile covers the one before. The
+   tiles overlap by their empty edge only, 2 px clear between drawings: 5 px between marks, 1.5 px beside a face (it
+   fills its tile), none between two faces. */
+:is(.ib-tg-stack, .ib-ss-pile) { isolation: isolate; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk { position: relative; background: none; box-shadow: none; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:not(.ib-own, .ib-set)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--ib-pile-fill, var(--muted)); }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:is(.ib-own, .ib-set) + .ib-mk, :is(.ib-tg-stack, .ib-ss-pile) > .ib-mk + .ib-mk:is(.ib-own, .ib-set) { margin-left: -1.5px; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:is(.ib-own, .ib-set) + .ib-mk:is(.ib-own, .ib-set) { margin-left: 2px; }
 .ib-ss-n { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--muted-foreground); }
 .ib-ss-band { position: absolute; z-index: 3; left: 0; top: 0; max-width: 100%; box-sizing: border-box; padding: 5px 14px 5px 4px; border-radius: 15px; background: var(--muted); cursor: pointer; }
 .ib-ss-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
@@ -7332,27 +7347,63 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
-/* The session working on this very step (`data-steps-live`): a text shimmer, after Motion Primitives' TextShimmer
-   (MIT). Two layers painted into the name's glyphs (background-clip: text): on top a band, transparent, then the
-   foreground, then transparent, its half-width `--ib-st-spread` (2 px per character of the name, set by StepsButton);
-   under it the muted ink (at least 4.5:1). The band's layer is 250% wide and slides from 100% to 0%, 2 s, linear,
-   without end: it crosses left to right with no rest. One change from theirs: the half-width is capped at 10% of the
-   layer (a quarter of the name's box), so the band starts and ends wholly off the name, a cut long name too, and the
-   loop never jumps. None with reduced motion; a hidden tab paints nothing. None in forced colors either: there the
-   paint is dropped and a transparent fill would leave no text. */
+/* Live step (after Motion Primitives' TextShimmer, MIT). Each of the original backgrounds clips to
+   the glyphs separately. Keep the muted ink under the highlight, including at antialiased edges.
+   The band is 250% of the name. Moving it by 60% of its own width travels the original 150% of
+   the name in 2s. The 10% cap keeps the seam outside even an ellipsized name. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .ib-st-name[data-steps-live] {
     --ib-st-band: min(var(--ib-st-spread, 40px), 10%);
-    background-image: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band))), linear-gradient(var(--muted-foreground), var(--muted-foreground));
-    background-size: 250% 100%, auto;
-    background-repeat: no-repeat;
-    background-position: 100% 50%;
-    -webkit-background-clip: text;
-    background-clip: text;
+    --ib-st-light: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band)));
+    --ib-st-ink: linear-gradient(var(--muted-foreground), var(--muted-foreground));
     -webkit-text-fill-color: transparent;
-    animation: ib-st-shimmer 2s linear infinite;
+  }
+  /* Full-screen phone dialogs hide the foot. Let the sheet finish fading in before
+     pausing, and resume as it closes. The moving strip inherits the name's state. */
+  .pn-inbox[data-steps-covered] .ib-st-name[data-steps-live],
+  .ib-st-line[data-phone][data-popup-open][data-steps-settled] .ib-st-name[data-steps-live] {
+    animation-play-state: paused;
+  }
+  @supports (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] { position: relative; }
+    .ib-st-name[data-steps-live]::before {
+      content: attr(data-steps-live);
+      /* A copy for the light only: screen readers already read the name itself (an engine without alt text keeps the line above). */
+      content: attr(data-steps-live) / "";
+      position: absolute; inset: 0;
+      overflow: hidden; text-overflow: ellipsis;
+      background-image: var(--ib-st-ink);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+    .ib-st-light {
+      display: block; position: relative;
+      overflow: hidden; text-overflow: ellipsis;
+      -webkit-mask-image: linear-gradient(black, black);
+      -webkit-mask-clip: text;
+      animation-play-state: inherit;
+    }
+    .ib-st-light::before {
+      content: "";
+      position: absolute; inset: 0 auto 0 0; width: 250%;
+      background-image: var(--ib-st-light);
+      animation: ib-st-sweep 2s linear infinite;
+      animation-play-state: inherit;
+    }
+  }
+  @supports not (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] {
+      background-image: var(--ib-st-light), var(--ib-st-ink);
+      background-size: 250% 100%, auto;
+      background-repeat: no-repeat;
+      background-position: 100% 50%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      animation: ib-st-shimmer 2s linear infinite;
+    }
   }
 }
+@keyframes ib-st-sweep { from { transform: translateX(-60%); } to { transform: translateX(0); } }
 @keyframes ib-st-shimmer { from { background-position: 100% 50%; } to { background-position: 0% 50%; } }
 @media (prefers-reduced-motion: reduce) {
   .ib-st-words[data-moved] { animation: none; }
@@ -7801,6 +7852,36 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+/* What the agent wrote about the question, above its card (decisions/FoldedProse.tsx). */
+.ib-dm-prose { flex: none; }
+/* What sizes itself late gets its height before it arrives, so the choices under the explanation never move: a
+   diagram or page in a box of its own, a picture with no recorded size and a film in theirs. */
+/* Isolated: nothing the drawing stacks can lie over the "Show all" beside its box. */
+.ib-dm-drawwrap { position: relative; }
+.ib-dm-draw { isolation: isolate; height: 300px; overflow: auto; }
+.pn-inbox .ib-dm-draw [data-diagram-inline] { height: 260px !important; }
+/* A tall diagram: its own size, the top showing, "Show all" over the box's foot; open, the box takes it whole. */
+.ib-dm-draw[data-tall] { overflow: hidden; }
+.pn-inbox .ib-dm-draw[data-tall] [data-diagram-inline] { height: var(--ib-draw-h) !important; }
+.pn-inbox .ib-dm-draw-more { position: absolute; inset-inline: 0; bottom: 0; z-index: 11; padding-top: 28px; background: linear-gradient(transparent, var(--card) 60%); }
+.ib-dm-prose[data-open] .ib-dm-draw[data-tall] { height: auto; }
+/* One "Show all": a folded explanation has its own, which opens the diagram too. */
+.pn-inbox .ib-dm-prose:is([data-open], [data-folded]) .ib-dm-draw-more { display: none; }
+/* A film, or a picture of no recorded size, that cannot play or load keeps its box. */
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ video) { display: flex; align-items: center; justify-content: center; width: 100%; height: 280px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ img:not([data-ib-fit]):not([data-question-picture])) { display: flex; align-items: center; justify-content: center; width: 100%; height: 200px; }
+.pn-inbox .ib-dm-prose img:not([data-ib-fit]):not([data-question-picture]) { display: block; width: 100%; height: 200px; object-fit: contain; object-position: left; }
+/* The "Open" under a film or sound arrives late (mediaOpen.ts): its strip is kept from the first frame. */
+.pn-inbox .ib-dm-prose video { display: block; width: 100%; height: 280px; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose audio { display: block; box-sizing: content-box; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose :is(video, audio) + .ib-mediaopen { height: 40px; margin: -40px 0 0; padding-top: 6px; }
+@media (max-width: 720px) {
+  .ib-dm-draw { height: 220px; }
+  .pn-inbox .ib-dm-draw [data-diagram-inline] { height: 180px !important; }
+}
+.ib-dm-prose[data-folded] .ib-dm-prose-clip { max-height: var(--ib-prose-fold); overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.pn-inbox .ib-dm-prose-more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; border-bottom: 1px solid var(--ib-hair); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-dm-prose-more[aria-expanded=true] svg { transform: rotate(180deg); }
 /* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
 .ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
 /* One first line for the bar: the kind, the name, "2 of 4" and the arrows sit on the arrows' row (--look-row), however far the reason wraps. */
@@ -8914,45 +8995,6 @@ dialog.ib-rwel.ib-cro-phone .ib-sw::before { content: ""; position: absolute; in
 .ib-rwel-failed { margin: -8px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
 .ib-rwel-acts { justify-content: flex-end; }
 
-/* The tab icon dialog ("Which favicon do you prefer?", components/TabIconChoice.tsx; the owner approved the mock,
-   2026-11-09): Code review's .ib-cro shell. Its picture is the browser's own tab strip at real
-   size, so the body reads as the page under the active tab. Tokens only. */
-.ib-tic { --tic-strip: color-mix(in oklch, var(--foreground) 7%, var(--popover)); --tic-sep: color-mix(in oklch, var(--foreground) 16%, var(--popover)); }
-html:not(.light) .ib-tic { --tic-strip: color-mix(in oklch, black 34%, var(--popover)); --tic-sep: color-mix(in oklch, var(--foreground) 14%, var(--popover)); }
-.ib-tic-strip { display: flex; align-items: flex-end; height: 52px; padding: 0 12px; background: var(--tic-strip); overflow: hidden; }
-.ib-tic-tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 8px 0 12px; font: 400 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--muted-foreground); }
-.ib-tic-tab + .ib-tic-tab::before { content: ""; position: absolute; left: 0; top: 10px; width: 1px; height: 16px; background: var(--tic-sep); }
-.ib-tic-tab[data-on]::before, .ib-tic-tab[data-on] + .ib-tic-tab::before { display: none; }
-.ib-tic-tab[data-on] { flex: 0 0 200px; background: var(--popover); color: var(--foreground); border-radius: 8px 8px 0 0; }
-/* The active tab's feet curve out into the page, as a browser draws them. */
-.ib-tic-tab[data-on]::after, .ib-tic-foot { content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; }
-.ib-tic-tab[data-on]::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--popover) 8px); }
-.ib-tic-foot { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--popover) 8px); }
-.ib-tic-tab img { flex: none; width: 16px; height: 16px; }
-.ib-tic-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
-.ib-tic-x { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; opacity: 0.7; }
-.ib-tic h2:focus { outline: none; }
-.ib-tic-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-width: 0; }
-.ib-tic-opt { position: relative; display: grid; justify-items: center; gap: 12px; padding: 20px 8px 16px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
-.ib-tic-opt:hover { background: var(--ib-hover, var(--muted)); }
-.ib-tic-opt[data-on] { box-shadow: inset 0 0 0 2px var(--primary); }
-.ib-tic-opt:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-tic-opt input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.ib-tic-big { display: block; width: 64px; height: 64px; }
-.ib-tic-name { display: inline-flex; align-items: center; gap: 6px; height: 20px; font-size: var(--ib-fs-14, 14px); font-weight: 500; color: var(--foreground); }
-.ib-tic-name img { width: 16px; height: 16px; flex: none; }
-.ib-tic-opt .ib-lvc-tag { margin-left: 2px; white-space: nowrap; }
-/* A phone: the shell's own (.ib-cro-phone: the button on top, 44 px), and the choices closer. */
-.ib-cro-phone .ib-tic-tab[data-on] { flex: 0 1 200px; }
-.ib-cro-phone .ib-tic-tab:not([data-on]) { flex-basis: 120px; }
-/* A narrow card: the "In use" tag goes under the name, never broken over two lines. */
-.ib-cro-phone .ib-tic-name { flex-wrap: wrap; justify-content: center; height: auto; row-gap: 6px; }
-.ib-cro-phone .ib-tic-opt .ib-lvc-tag { margin-left: 0; }
-.ib-cro-phone .ib-tic-opts { gap: 8px; }
-.ib-cro-phone .ib-tic-opt { padding: 16px 4px 12px; align-content: start; }
-.ib-cro-phone .ib-tic-big { width: 52px; height: 52px; }
-@media (prefers-reduced-motion: reduce) { .ib-tic-opt { transition: none; } }
-
 /* ---------- The one-time "themes" dialog (approval "inbox-theme-chooser", 2026-11-10; components/ThemeChooser.tsx) ----------
    A fan of three cards in one 3D context. Each card is one layer moved by one transform; its size comes from its depth, so
    the depth order is the order on screen and no z-index changes between cards. Only transform and opacity animate. The
@@ -9589,8 +9631,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .ib-fcomp .ib-ccard > :is(.ib-kept, .ib-tipwrap:has(> :is(.ib-markup, .ib-vframe))) { grid-area: thumbs; justify-self: start; margin: 10px 0 0 4px; }
 .ib-fcomp .ib-ccard > :is(.ib-vtime, .ib-tipwrap:has(> .ib-vtime)) { grid-area: mid; justify-self: start; margin-left: 6px; }
 .pn-inbox .ib-fcomp .ib-ccard > .ib-ta { grid-area: field; width: 100%; min-width: 0; box-sizing: border-box; min-height: 52px; max-height: 30vh; padding: 12px 6px 6px; border: 0; background: transparent; box-shadow: none; resize: none; font-size: var(--ib-fs-14, 14px); line-height: 1.5; outline: none; field-sizing: content; }
-.ib-fcomp .ib-ccard > .ib-tipwrap:has(> .ib-cbtn) { grid-area: tools; }
+.ib-fcomp .ib-ccard > :is(.ib-cbtn, .ib-tipwrap:has(> .ib-cbtn)) { grid-area: tools; }
 .pn-inbox .ib-fcomp .ib-ccard .ib-cbtn { height: 30px; width: 30px; margin: 0; padding: 0; justify-content: center; border: 0; background: none; color: var(--muted-foreground); }
+.pn-inbox .ib-fcomp .ib-ccard .ib-cbtn[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
 .ib-fcomp-cend { grid-area: end; display: inline-flex; align-items: center; }
 /* The comment button (the same as the comment card's, comment-card.css): the solid primary, squarer than Send's pill
    (8 px, 12 px on a phone), "Comment" and no icon. Empty, only its fill lightens (65% of the primary on the card). */
@@ -10236,7 +10279,7 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
-.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
 /* With the preview on two lines, the open counts, pin, badge and book sit on its first line, as on a one-line
    preview, not halfway between its lines (the line centres its parts): each is a line of the preview's height,
    centred on it. The badge, taller than that line, starts at its top. A one-line preview looks as before. */
@@ -10342,12 +10385,11 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-cp-foot:has(.ib-vline) > :is(.ib-sp, .ib-cp-status, .ib-cp-del) { display: none; }
 /* Full screen's card has one short row: the status takes it from the chips until the words land. */
 .ib-fcomp-foot:has(.ib-vline) > .ib-fcomp-chips { display: none; }
-/* A field's mic (FieldVoice.tsx): inside the field at its right edge, in room the field keeps for it at rest too, so
-   the words never run under it and nothing moves when it comes. Also in the review toolbar's portal, outside .pn-inbox. */
-textarea[data-field-voice-room] { padding-inline-end: 34px; }
-.ib-field-mic { position: absolute; top: 0; inset-inline-end: 3px; z-index: 1; display: flex; align-items: center; animation: ib-field-mic-in 100ms ease-out; }
-@keyframes ib-field-mic-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ib-field-mic { animation: none; } }
+/* A field's mic (FieldVoice.tsx): inside the field at its right edge, in room the field keeps for it, so the words never
+   run under it. Also in the review toolbar's portal, outside .pn-inbox. */
+textarea[data-field-voice-room], .pn-inbox :is(.ib-dm-ta, .ib-chk-note, .ib-chk-dnote)[data-field-voice-room] { padding-inline-end: 34px; }
+.ib-field-box { position: relative; }
+.ib-field-mic { position: absolute; top: 0; inset-inline-end: 3px; z-index: 1; display: flex; align-items: center; }
 /* Below the field: the take's status and its notes, only while there is one. */
 .ib-field-vfoot { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 4px; }
 .ib-field-vfoot:empty { display: none; }
@@ -10398,7 +10440,7 @@ mark.ib-vmark.ib-vfade { background: transparent; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-vmic { width: 36px; height: 36px; border-radius: 8px; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-vmic::after { content: ''; position: absolute; inset: -4px; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-dtlink { padding: 8px 2px; }
-  textarea[data-field-voice-room] { padding-inline-end: 40px; }
+  textarea[data-field-voice-room], .pn-inbox :is(.ib-dm-ta, .ib-chk-note, .ib-chk-dnote)[data-field-voice-room] { padding-inline-end: 40px; }
   .ib-field-mic { inset-inline-end: 2px; }
   /* A phone's row holds the status or the chips, not both: they step aside until the words land. Nothing wraps, so the button stays under the finger. */
   /* Each child before the voice foot (the row's last but compose's Send), as a `:has()` of its own: no `:has(…) > :not(…)`, see .ib-pfoot's route form. */
@@ -10581,10 +10623,10 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-zp { display: flex; flex-direction: column; gap: 8px; width: 256px; padding: 2px 4px 4px; }
 .ib-zlists { display: grid; grid-template-columns: 1.15fr 1fr; }
 /* Real lists: the wheel, a touch and a drag scroll them; the scrollbar is the platform's thin one. */
-.ib-zcol { position: relative; display: flex; flex-direction: column; height: 182px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
+.ib-zcol { position: relative; display: flex; flex-direction: column; height: 180px; overflow-y: auto; scroll-snap-type: y proximity; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
 .ib-zcol:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .ib-zcol + .ib-zcol { border-left: 1px solid var(--border); border-radius: 0; }
-.ib-zli { flex: none; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
+.ib-zli { flex: none; scroll-snap-align: start; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
 .ib-zli:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
 .ib-zli[data-on], .ib-zli[data-on]:hover { background: color-mix(in oklch, var(--primary) 26%, transparent); font-weight: 550; }
 .ib-zfoot { display: flex; justify-content: flex-end; }
@@ -10692,7 +10734,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-rto-c, .ib-rto-q { flex: none; color: var(--muted-foreground); }
 .pn-inbox .ib-rto[data-ended] .ib-atile { opacity: 0.55; }
 .pn-inbox .ib-rto[data-ended] .ib-rto-n { color: var(--muted-foreground); }
-.ib-rto .ib-tg-stack .ib-mk { box-shadow: 0 0 0 1.5px var(--card); }
 .ib-rto-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 /* A wide window: the slot keeps the widest name's width (the names stacked, hidden), so nothing moves when the
    recipient changes. */
@@ -10716,7 +10757,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* The one recipient there is, with nothing else to pick (a host's box; the Inbox never draws it): words, not a control. */
 .pn-inbox .ib-rto-chip[data-recipient-plain], .pn-inbox .ib-rto-chip[data-recipient-plain]:hover { background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); cursor: default; }
 .ib-rto-chip .ib-atile { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); background: transparent; }
-.ib-rto-chip .ib-tg-stack .ib-mk { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); box-shadow: 0 0 0 1.5px var(--card); }
+.ib-rto-chip .ib-tg-stack .ib-mk { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); }
 .ib-rto-chip .ib-tg-stack .ib-mk > svg, .ib-rto-chip .ib-tg-stack .ib-mk > img { width: var(--ib-mark-16-g); height: var(--ib-mark-16-g); }
 .pn-inbox .ib-rto-chip[data-ended] .ib-atile { opacity: 0.55; }
 .pn-inbox .ib-rto-chip[data-ended] .ib-rto-n { color: var(--muted-foreground); }
@@ -12385,6 +12426,8 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* The scroll region (D1): the words grow and the region scrolls (no box inside a box). A voice note stays in view at
    its foot while the words run on. With a phone's keyboard up, a third of what is left. */
 .ib-rscroll { flex: 0 1 auto; min-height: 0; max-height: max(150px, calc(52vh - 120px)); overflow-y: auto; overscroll-behavior: contain; }
+/* Under the last line, a status's 1px would overflow a one-line box and show a scrollbar. */
+.ib-rscroll .ib-sr { top: 0; }
 .pn-inbox .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { max-height: none; }
 .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding: 14px 48px 8px 16px; min-height: 64px; }
 .pn-inbox .ib-pfoot .ib-rscroll .ib-vnote { position: sticky; bottom: 0; z-index: 1; padding: 4px 16px; background: var(--card); overflow: hidden; transition: height 160ms ease-out, opacity 160ms ease-out; }
@@ -12440,6 +12483,15 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-squote-src { display: inline-flex; gap: 6px; flex: none; white-space: nowrap; }
 .ib-squote:hover .ib-squote-nm { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in oklch, var(--foreground) 35%, transparent); }
 .ib-squote:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+/* The same line under the person's message, down to the replies: its arrow turned round. */
+.ib-sreplies { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; min-width: 0; margin-top: 4px; }
+.ib-sreply { display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; }
+.ib-sreply .ib-squote { margin: 0; }
+.ib-sreply .ib-squote-w { max-width: 30ch; }
+.ib-sreply-ic { transform: scaleX(-1); }
+.ib-sreply-more { flex: none; padding: 2px 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; line-height: 1.5; color: var(--muted-foreground); cursor: pointer; }
+.ib-sreply-more:hover { color: var(--foreground); }
+.ib-sreply-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 /* The quoted words in the original, tinted for a moment after that press (replyQuote.ts `flashQuoteWords`). */
 ::highlight(ib-quote-words) { background-color: color-mix(in oklch, var(--primary) 24%, transparent); }
 /* "Not saved …" on its own line over the row, in full, wrapping inside the box (a computer). */
@@ -13509,6 +13561,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
 }
 .ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > i { display: grid; place-items: center; color: var(--muted-foreground); }
+/* A picture waiting to load (a reused cell while scrolling) never shows the browser's broken-image frame. */
+.ib-art-mini > img:not([src]) { visibility: hidden; }
 .ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
 .ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
 .ib-art-mini:not([data-badge])::after { display: none; }
@@ -14281,23 +14336,9 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
 
-/* New coordinator shares New message's To and Send. Only the welcome scrolls when space is tight. */
-.pn-inbox dialog.ib-cp[data-co-welcome="open"]:not([data-phone]) {
-  top: max(12px, 4dvh);
-  max-height: calc(100dvh - max(24px, 8dvh));
-}
-.ib-cp-welcome { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; border-bottom: 1px solid var(--ib-line); }
-.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-body { flex: none; max-height: 22dvh; }
-.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-field :is(.ib-rtext,.ib-rmirror) { min-height: 1.6em; max-height: 16dvh; }
-.pn-inbox dialog.ib-cp[data-phone][data-co-welcome="open"] .ib-cp-pcard { flex: none; }
-dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14px; border: 0; }
-.ib-co-fold { display: block; flex: none; padding: 10px 16px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: left; min-height: 44px; }
-.ib-co-fold:hover { color: var(--foreground); }
 .pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
-.ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
 
 /* Usage setup for agents already in the Inbox. */
-.ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }
 .ib-u-shell .ib-uo { margin-top:30px; }
 .ib-u-shell .ib-uo[data-full] { margin-top:52px; }
 .ib-uo-head {display:flex; align-items:center;justify-content:space-between;gap:12px;}
@@ -14339,3 +14380,46 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 }
 .ib-vaddrctl { flex-wrap: wrap; }
 .ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
+
+/* Send later (compose/SendLater.tsx). At rest nothing here draws a box: Send is as it was. */
+.ib-later-send, .ib-later-hold, .ib-later-m { display: contents; }
+/* A press and hold on Send opens the times: it never selects the word or opens the phone's callout. */
+.ib-later-hold > * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* A time picked: Send and the time read as one pill; a press on the time takes it back. */
+.pn-inbox .ib-later-send[data-later-armed] { display: inline-flex; align-items: center; flex: none; margin-right: 6px; }
+.pn-inbox .ib-later-send[data-later-armed] :is(.ib-rsend, [data-compose-send]) { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
+.pn-inbox .ib-later-at { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 9px; border: 0; margin: 0 0 0 1px; border-radius: 0 999px 999px 0; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.pn-inbox .ib-later-at .ib-ic { opacity: 0.7; }
+.pn-inbox .ib-later-at:hover .ib-ic { opacity: 1; }
+.pn-inbox .ib-later-at:hover { filter: brightness(1.08); }
+.pn-inbox .ib-later-at:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-later-blocked { background: var(--muted); color: var(--foreground); font-weight: 400; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-later-at { height: 44px; }
+}
+/* A coordinator's chat (its one-line pill, coordinator/chatBox.css): Send and the time picked read as one pill, as in a
+   thread's box, the time on Send's right in a column the row makes for it. */
+.pn-inbox .ib-chatbar .ib-later-send[data-later-armed] { display: contents; }
+.pn-inbox .ib-rrow.ib-chatbar:has(.ib-later-send[data-later-armed]) { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action { grid-area: 1 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action .ib-chat-main { border-radius: 999px 0 0 999px; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-later-at { grid-area: 1 / 6; height: var(--chat-size); margin: 0 0 0 calc(1px - var(--chat-gap)); padding-left: 8px; border-radius: 0 999px 999px 0; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-later-at { grid-area: 2 / 6; }
+/* The waiting line at the end of its thread: one quiet line; its actions right after the words, on pointing. */
+.ib-later-lines { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 2px; }
+.ib-later-line { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 8px; border-radius: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-later-line > .ib-ic { flex: none; }
+.ib-later-words { min-width: 0; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); opacity: 0.8; }
+.ib-later-when { flex: none; white-space: nowrap; }
+.ib-later-line[data-later-line="failed"] .ib-later-when { white-space: normal; color: var(--foreground); }
+.ib-later-acts { display: none; align-items: center; gap: 2px; flex: none; }
+.ib-later-line:is(:hover, :focus-within, [data-open]) .ib-later-acts, .ib-later-acts[data-lasting] { display: inline-flex; }
+.pn-inbox .ib-later-act { height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
+.pn-inbox .ib-later-act:hover { background: var(--muted); }
+.pn-inbox .ib-later-act:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-later-act:disabled { opacity: 0.5; cursor: default; }
+/* Send later's New message: its row's line, where a preview stands (compose/LaterRow.tsx). */
+.pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-later-pv > .ib-ic { flex: none; }

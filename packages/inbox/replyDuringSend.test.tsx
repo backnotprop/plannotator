@@ -861,32 +861,6 @@ test.skipIf(!hasDom)('pressing Send keeps the caret in the open chat, even when 
   expect(state(el).words).toBe('Next words');
 });
 
-test.skipIf(!hasDom)('words typed while a worker answer travels stay out of the coordinator reply', async () => {
-  const el = await mount(false, true);
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  const extra = {
-    open: 1, drawn: 1, done: 0, draw: () => null, jump: () => false, sending: false,
-    picks: [{ id: 'worker/q', messageId: 'worker', key: 'q', number: 1, prompt: 'Ship?', answer: 'Yes', messageName: 'Release' }],
-    send: async () => { await held; return { left: 0, held: 0 }; },
-  };
-  act(() => inbox.root!.render(<div className="pn-inbox">
-    <ThreadPane coordinatorChat thread={threadNow(false, 1)} questionsExtra={extra} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
-  </div>));
-  await settle(2);
-  expect(state(el).words).toBe(WORDS);
-  try {
-    await pressSend(el);
-    type(el, 'Separate draft');
-  } finally {
-    release();
-  }
-  await until(() => replyPosts.length === 1 && !sendingNow(el), LIMIT * 6);
-  await settle(3);
-  expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
-  expect(state(el).words).toBe('Separate draft');
-});
-
 /** A plain Enter in the box: whether the field keeps it, as a new line. */
 const enterKey = (el: HTMLElement) => {
   const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });

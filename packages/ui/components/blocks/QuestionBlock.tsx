@@ -318,6 +318,9 @@ export interface QuestionBlockProps {
   acceptBehavior?: QuestionAcceptBehavior;
   /** A one-tap form (opt-in). Absent: today's card. */
   compact?: QuestionCompact;
+  /** The host's words over the full card's prompt, in sentence case, in place of "Question N of M". Absent:
+   *  `compact.eyebrow`, else "Question N of M". */
+  eyebrow?: string;
   /** Ledger keeps the facts flat and puts the recommendation beside its reason. */
   layout?: 'ledger';
 }
@@ -326,7 +329,8 @@ export interface QuestionBlockProps {
  * `QuestionBlockProps.compact`: the eyebrow, the prompt, the host's `renderBelowPrompt`, and two buttons in one row.
  * The first answers with the recommended choice exactly as Accept recommended does; the second opens today's full
  * card in place, focus on its first choice. Drawn only for an open question that recommends exactly one choice and
- * has no picture choices; any other question (and any once answered or opened) is the full card.
+ * has no picture choices, context, `Shows:`, choice descriptions or Why; any other question (and any once answered
+ * or opened) is the full card.
  */
 export interface QuestionCompact {
   /** The small label over the prompt, on the full card too. Absent: "Question N of M". */
@@ -357,6 +361,9 @@ export interface QuestionAcceptBehavior {
    *  answer the tap set, so a host can tell when it is no longer current. */
   onAccepted?: (undo: () => void, accepted: { key: string; answer: QuestionAnswer }) => void;
 }
+
+/** A question card's text field, for another card of questions to look the same (the Inbox's coordinator). */
+export const QUESTION_FIELD = 'block w-full rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring';
 
 /** A field a person types in: a textarea or a text input (not a choice's radio or checkbox). */
 const isTypingField = (el: EventTarget | null): boolean =>
@@ -450,6 +457,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   acceptBehavior,
   layout,
   compact,
+  eyebrow: hostEyebrow = compact?.eyebrow,
 }) => {
   const { question, number } = indexed;
   const resolveImage = useImageResolver();
@@ -518,6 +526,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const OtherTools = useContext(QuestionOtherToolsContext);
   const [otherRevision, setOtherRevision] = useState(0);
   const supersedeOther = () => { if (OtherTools) setOtherRevision((n) => n + 1); };
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Words on their way into a field: this card's own Save waits for them.
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const save = () => {
     if (!onSaveAnswer || !draft || saving) return;
@@ -635,6 +647,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
     // A warning (Can't be undone, Stakes) or the person's note shows only on the full card.
     && !question.reversible && !question.stakes && !answer?.note?.trim()
+    // So does what the agent wrote to decide by: context, things to look at, choice descriptions, a Why.
+    && !question.context.trim() && !question.shows && !question.looks?.length && !question.why
+    && !question.choices.some((c) => c.description?.trim())
     ? recommendedChoices[0]!.label
     : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
@@ -1167,8 +1182,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {...sourceLineAttrs(sourceBlock)}
     >
       {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
-        {compact?.eyebrow
-          ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
+        {hostEyebrow
+          ? <span className={COMPACT_EYEBROW}>{hostEyebrow}</span>
           : <span className={EYEBROW}>{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}
@@ -1274,11 +1289,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {question.kind === 'text' ? (
         <>
           {suggestedLine}
+          <div className="relative mt-2.5">
           <textarea
+            ref={textRef}
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              'annotation-exclude mt-2.5 block min-h-[74px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default',
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1288,6 +1305,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
+          </div>
         </>
       ) : (
         <>
@@ -1440,7 +1459,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
                 {/* One line tall, as the one-line field it replaced; it grows with its lines (wrapped or typed:
                     Enter makes a new line, as in the note) up to a cap, then scrolls. A read-only card shows it whole. */}
-                {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+                {/* The host's tools (the Inbox's mic) draw inside this box, as in the note's and the free text's: over the field's right edge, and below it. */}
                 <div className="relative flex min-w-0 flex-1 flex-col">
                 <textarea
                   ref={otherRef}
@@ -1464,7 +1483,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     !readOnly && 'max-h-48',
                   )}
                 />
-                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} />}
+                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} onBusyChange={setAnswerBusy} />}
                 </div>
               </div>
             )}
@@ -1573,9 +1592,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <p id={noteLabelId} data-question-note-label="" className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
             Note
           </p>
+          <div className="relative">
           <textarea
             ref={noteRef}
-            className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
+            className={cx(QUESTION_FIELD, 'annotation-exclude min-h-[54px] resize-y')}
             aria-labelledby={noteLabelId}
             dir="auto"
             placeholder="Context for the agent…"
@@ -1583,6 +1603,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setNote(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools textareaRef={noteRef} onBusyChange={setNoteBusy} />}
+          </div>
         </div>
       )}
 
@@ -1659,7 +1681,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   <button
                     type="button"
                     onClick={save}
-                    disabled={saving}
+                    disabled={saving || answerBusy || noteBusy}
                     aria-busy={saving || undefined}
                     className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60')}
                   >

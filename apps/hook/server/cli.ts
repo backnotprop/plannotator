@@ -376,8 +376,8 @@ const ROUTINE_CREATE_OPTIONS = [
   "                      folder. Never home, / or a hidden folder.",
   "  --scratch           A new empty folder, made at the first run, instead.",
   "  --agent <agent>     Who runs it: claude-code, codex, opencode, pi,",
-  "                      oh-my-pi or mistral-vibe. Default: the agent you are,",
-  "                      when the Inbox knows which one you are. If create",
+  "                      oh-my-pi, mistral-vibe or antigravity. Default: the agent",
+  "                      you are, when the Inbox knows which one you are. If create",
   "                      answers 'validation_error: agent: …', ask the person",
   "                      which agent runs it and pass that one. Never pick one",
   "                      yourself.",
@@ -802,6 +802,7 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox icon set <file> --request <id> [--json]",
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox capability [<capability> on|off] [--thread <id>]",
+  "  plannotator inbox later list|reply|new|at|edit|send-now|cancel [<id>] [--at <time>] [--words <text>]",
   "  plannotator inbox pulls ls|add|rm [--session <id>] <thread> [<ref>... | --all]",
   "  plannotator inbox export-decisions --thread <id> [--format md|html] [--out <file>] [--pr <ref>]",
   "  plannotator inbox link --offer [--tailscale] | link <code> | link --list",
@@ -1393,13 +1394,15 @@ export const SUBCOMMAND_HELP_ALIASES: Record<string, string> = {
  * invocation for a user-facing subcommand, or null otherwise. Lets the CLI
  * print usage and exit before a subcommand branch can launch the UI.
  */
+const INBOX_OWN_HELP = new Set(["projects", "threads", "questions", "plans", "agents", "subagents", "pulls", "cards", "rules", "settings", "files", "machines", "computers", "phones", "tags", "capability", "rows", "export", "icon", "connection"]);
+
 export function isSubcommandHelpInvocation(args: string[]): string | null {
   const sub = args[0];
   if (!sub) return null;
   const canonical = SUBCOMMAND_HELP_ALIASES[sub] ?? sub;
   if (!(canonical in SUBCOMMAND_HELP)) return null;
-  // `inbox projects --help` (and threads, rows, export, icon) is that command's own usage, not the whole guide.
-  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "threads" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
+  // `inbox projects --help` (and every command with its own usage) is that command's usage, not the whole guide.
+  if (canonical === "inbox" && INBOX_OWN_HELP.has(args[1] ?? "")) return null;
   return hasHelpFlag(args.slice(1)) ? canonical : null;
 }
 

@@ -3,8 +3,8 @@
  * temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake `claude`'s folder (tests/helpers/fake-claude-usage.ts):
  * Main, and one added account, `personal`.
  *
- * What only a browser shows: nothing in the sidebar's foot moving when a slow read answers, the row above Settings,
- * the amber at 90%, and the page inside a phone's window. PNGs land in .local/proof/inbox-accounts-page/.
+ * What only a browser shows: nothing in the sidebar's foot moving when a slow read answers, the Usage icon in the
+ * Settings bar and its panel on hover or focus, the amber at 90%, and the page inside a phone's window. PNGs land in .local/proof/inbox-accounts-page/.
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
@@ -50,8 +50,6 @@ test.beforeAll(async () => {
     // Each window here reads another answer, seconds apart: the 30 s between two runs would stand in the way.
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_CLAUDE_DIR: bin,
-    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
-    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: '0',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -69,10 +67,9 @@ test.afterAll(async () => {
 });
 
 const row = (page: Page) => page.locator('[data-accounts-nav]');
-const figure = (page: Page) => page.locator('[data-accounts-figure]');
+const panel = (page: Page) => page.locator('[data-usage-panel]');
 const overview = (page: Page) => page.locator('[data-accounts-page]');
 const scheme = (page: Page, name: 'light' | 'dark') => page.emulateMedia({ colorScheme: name, reducedMotion: 'reduce' });
-const color = (target: ReturnType<Page['locator']>, property: 'color' | 'fill' = 'color') => target.evaluate((el, name) => getComputedStyle(el)[name as 'color'], property);
 
 async function shot(page: Page, name: string) {
   // Off the left edge's 20 px strip, which slides the sidebar in over the page.
@@ -137,10 +134,10 @@ test('the foot does not move when a slow read answers: the row is there first, a
   // The "?" (Help) on the Settings row, below the Accounts row.
   const help = page.locator('[data-help-button]');
   await expect(row(page)).toBeVisible();
-  await expect(figure(page)).toHaveCount(0);
+  await expect(row(page)).not.toHaveAttribute('data-usage-pct', /.*/);
   const before = { help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) };
   answer();
-  await expect(figure(page)).toHaveText('92% used');
+  await expect(row(page)).toHaveAttribute('data-usage-pct', '92');
   expect({ help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) }).toEqual(before);
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { footShifts: string[] }).footShifts)).toEqual([]);
@@ -156,7 +153,7 @@ test('nothing is read before the window has drawn its first list: then each usag
   const usage: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (/^\/api\/inbox\/(accounts|accounts\/antigravity|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
+    if (/^\/api\/inbox\/(accounts|accounts\/antigravity|accounts\/codex|opencode\/usage)$/.test(path)) usage.push(path);
   });
   let letList = () => {};
   const held = new Promise<void>((go) => {
@@ -171,13 +168,13 @@ test('nothing is read before the window has drawn its first list: then each usag
   await page.waitForTimeout(1500);
   expect(usage).toEqual([]);
   letList();
-  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/accounts/antigravity', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
+  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/accounts/antigravity', '/api/inbox/accounts/codex', '/api/inbox/opencode/usage']);
   await page.waitForTimeout(1000);
   expect(usage).toHaveLength(4);
   await context.close();
 });
 
-test('desktop: the row sits above Settings with Claude Code or without, plain until 90%, and opens the Accounts page', async ({ browser }: { browser: Browser }) => {
+test('desktop: the icon sits in the Settings bar with Claude Code or without, opens its panel on hover or focus, opens the page on click, and goes when Usage is hidden', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
   const page = await context.newPage();
@@ -185,11 +182,24 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   page.on('pageerror', (error) => errors.push(error.message));
 
   await open(page, NORMAL);
-  await expect(row(page)).toHaveText('Usage');
-  await expect(figure(page)).toHaveCount(0);
-  // Each item sits in its sidebar-layout slot (`.ib-side-item`, approval "inbox-sidebar-customize").
-  const labels = await page.locator('.ib-side-foot > button, .ib-side-foot > .ib-side-item > button, .ib-side-foot > .ib-side-item > .ib-setrow > button.ib-nav').allTextContents();
-  expect(labels.slice(-2)).toEqual(['Usage', 'Settings']);
+  // The fullest limit, under 90%: drawn, not in the warning colour. No Usage row: the icon is in the Settings bar.
+  await expect(row(page)).toHaveAttribute('data-usage-pct', '67');
+  await expect(row(page)).not.toHaveAttribute('data-high', /.*/);
+  await expect(page.locator('[data-sidebar-item="settings"] .ib-setrow [data-accounts-nav]')).toHaveCount(1);
+  await expect(page.locator('[data-sidebar-item="usage"]')).toHaveCount(0);
+  await expect(row(page)).toHaveAccessibleName('Usage, Claude Code, 67 percent used');
+  await row(page).hover();
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page).locator('[data-usage-account]')).toHaveCount(2);
+  await expect(panel(page)).toContainText('67%');
+  await page.mouse.move(900, 500);
+  await expect(panel(page)).toHaveCount(0);
+  await page.locator('[data-sidebar-item="settings"] .ib-nav').focus();
+  await page.keyboard.press('Tab');
+  await expect(row(page)).toBeFocused();
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
   await row(page).click();
   await expect(page).toHaveURL(/#accounts$/);
   await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
@@ -200,33 +210,51 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);
-  await expect(figure(page)).toHaveText('92% used');
+  await expect(row(page)).toHaveAttribute('data-usage-pct', '92');
+  await expect(row(page)).toHaveAttribute('data-high', '');
   await scheme(page, 'dark');
-  // Only the number takes the warning color.
-  const amber = await color(figure(page).locator('strong'));
-  expect(await color(figure(page))).not.toBe(amber);
-  expect(amber).not.toBe(await color(row(page)));
+  // Only the filled part takes the warning colour, and in the panel only the limit at 92%.
+  const amber = await row(page).locator('.ib-ug-fill').evaluate((el) => getComputedStyle(el).stroke);
+  expect(amber).not.toBe(await row(page).locator('.ib-ug-track').evaluate((el) => getComputedStyle(el).stroke));
+  await row(page).hover();
+  await expect(panel(page).locator('[data-hot]')).toHaveCount(1);
+  await page.mouse.move(900, 500);
   await row(page).click();
   await expect(overview(page).locator('[data-ov-row] [data-high]')).toHaveCount(1);
   await shot(page, 'desktop-page-90');
 
-  // Main signed out: no reading, so no figure, and its row is still on the page.
+  // Main signed out: no reading of its own, so the icon shows the other account's 40%. Main is a set-up step with its
+  // command; the other account stays a row.
   await open(page, SIGNED_OUT);
-  await expect(figure(page)).toHaveCount(0);
+  await expect(row(page)).toHaveAttribute('data-usage-pct', '40');
   await row(page).click();
-  await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
+  await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(1);
+  await expect(overview(page).locator('[data-usage-step^="claude-code:"] code')).toHaveText('claude auth login');
 
   await open(page, null);
-  await expect(row(page)).toHaveText('Usage');
+  await expect(row(page)).toHaveAccessibleName('Usage');
+  await expect(row(page)).not.toHaveAttribute('data-usage-pct', /.*/);
   await row(page).click();
   await expect(overview(page)).not.toContainText('install');
   await shot(page, 'desktop-page-no-claude');
+
+  // Hidden in Customize sidebar: the icon is gone, and nothing else in the bar moves.
+  const settingsTop = await top(page.locator('[data-sidebar-item="settings"] .ib-nav'));
+  await page.locator('[data-sidebar-item="settings"]').click({ button: 'right' });
+  await page.locator('[data-sidebar-toggle="usage"]').click();
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(0);
+  expect(await top(page.locator('[data-sidebar-item="settings"] .ib-nav'))).toBe(settingsTop);
+  await page.locator('[data-sidebar-item="settings"]').click({ button: 'right' });
+  await page.locator('[data-sidebar-toggle="usage"]').click();
+  await page.keyboard.press('Escape');
+  await expect(row(page)).toHaveCount(1);
 
   expect(errors).toEqual([]);
   await context.close();
 });
 
-test('phone 390: the row in the sidebar sheet opens the page, inside the window, with no sideways scroll', async ({ browser }: { browser: Browser }) => {
+test('phone 390: a tap on the icon in the sidebar sheet opens the page, inside the window, with no sideways scroll', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await context.newPage();
@@ -234,8 +262,10 @@ test('phone 390: the row in the sidebar sheet opens the page, inside the window,
   page.on('pageerror', (error) => errors.push(error.message));
   await open(page, HIGH);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
-  await expect(figure(page)).toHaveText('92% used');
-  await row(page).click();
+  await expect(row(page)).toHaveAttribute('data-usage-pct', '92');
+  expect((await row(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await row(page).tap();
+  await expect(panel(page)).toHaveCount(0);
   await expect(overview(page).locator('[data-ov-row]')).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const box = (await overview(page).locator('[data-ov-row]').first().boundingBox())!;

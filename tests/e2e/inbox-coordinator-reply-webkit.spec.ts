@@ -158,6 +158,15 @@ for (const phone of [true, false]) {
       await shot('1-rest');
       for (const option of ['Yes', 'Harbor']) await press(pane(page, chat).getByRole('radio', { name: option }));
       await expect(box.getByRole('button', { name: 'Send 2 answers', exact: true })).toBeEnabled();
+      // A phone keeps the two answers behind one line, so they never take the room to type; a press opens them.
+      if (phone) {
+        const line = box.getByRole('button', { name: '2 answers go with this reply' });
+        await expect(box.locator('[data-reply-answer]').first()).toBeHidden();
+        await line.tap();
+        await expect(box.locator('[data-reply-answer]')).toHaveCount(2);
+        await expect(box.locator('[data-reply-answer]').first()).toBeVisible();
+        await line.tap();
+      }
       let chooser = false;
       page.on('filechooser', () => (chooser = true));
       await press(field);
@@ -455,7 +464,7 @@ for (const phone of [true, false]) {
   });
 }
 
-test('at 360 px the field and the open question count share one row before and after typing', async ({ browser }) => {
+test('at 360 px the open question count and Send share one row under the field, inside the box', async ({ browser }) => {
   const context = await contextOf(browser, true);
   try {
     const page = await context.newPage();
@@ -469,11 +478,18 @@ test('at 360 px the field and the open question count share one row before and a
       await expect(questions).toContainText('2');
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await expect.poll(async () => {
-        const [a, b] = await Promise.all([reply.boundingBox(), questions.boundingBox()]);
-        return a && b && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 3;
+        const [field, count, send, box] = await Promise.all([reply, questions, foot.locator('[data-chat-action]'), foot].map((l) => l.boundingBox()));
+        return field && count && send && box
+          && count.y >= field.y + field.height - 1
+          && Math.abs(count.y + count.height / 2 - send.y - send.height / 2) < 3
+          && send.x + send.width <= box.x + box.width;
       }).toBe(true);
     };
+    // Closed, the box holds no count; words open it.
+    await expect(questions).toBeHidden();
+    await reply.fill('Y');
     await checkRow();
+    await reply.fill('');
     await reply.tap();
     const box = pane(page, chat).locator('.ib-rbox');
     const field = box.getByRole('textbox');
@@ -486,7 +502,7 @@ test('at 360 px the field and the open question count share one row before and a
     await field.fill('');
     await field.press('Escape');
     await expect(field).not.toBeFocused();
-    await checkRow();
+    await expect(questions).toBeHidden();
   } finally {
     await context.close();
   }
@@ -563,3 +579,36 @@ test('a coordinator draft survives Escape and reload, and Reply quotes the lates
     await context.close();
   }
 });
+
+// A person who opens the chat and scrolls straight to its end stays there: nothing in it is drawn or grows after its
+// first frame (coordinator/chatReady.ts). The coordinator's first message, its look and its agents came late and left
+// the view 54 to 610 px short.
+for (const phone of [true, false]) {
+  const name = phone ? 'phone' : 'desktop';
+  test(`${name}: scrolled to the end the moment the chat shows, the view stays at the end`, async ({ browser }) => {
+    const context = await contextOf(browser, phone);
+    const page = await context.newPage();
+    try {
+      const { chat } = await openCoordinator(page, `ses-straight-${name}`, LONG);
+      const body = pane(page, chat).locator(':scope > .ib-pbody');
+      for (let i = 0; i < 3; i++) {
+        await page.reload();
+        await expect(body.locator(':scope > *').first()).toBeAttached({ timeout: 30_000 });
+        if (phone) {
+          await body.evaluate((b) => {
+            b.dispatchEvent(new Event('touchmove', { bubbles: true }));
+            b.scrollTop = b.scrollHeight;
+          });
+        } else {
+          const box = (await body.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + 200);
+          await page.mouse.wheel(0, 50_000);
+        }
+        await page.waitForTimeout(3000);
+        expect(await body.evaluate((b) => b.scrollHeight - b.clientHeight - b.scrollTop), `try ${i + 1}`).toBeLessThanOrEqual(2);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}

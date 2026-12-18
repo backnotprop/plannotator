@@ -24,6 +24,8 @@ export interface DecisionPick {
   revision: number;
   answer: QuestionAnswer | null;
   keepalive?: boolean;
+  /** Skip on a sitting's one decision closes its question at once, as on its card in the thread (data/actions/picks.ts). */
+  card?: 'skip';
 }
 
 export interface DecisionSavesDeps {
@@ -60,9 +62,9 @@ export interface DecisionSaves {
   /**
    * The person changed an answer: drawn at once, saved after the typing pause when only words changed, else at once.
    * `base`: the answer drawn from the thread when none waits here. Answers the answer it replaced, and whether it waits
-   * as typing.
+   * as typing. `closes`: whether this press of Skip closes the question, from the answer it replaced.
    */
-  change(id: string, answer: QuestionAnswer | null, base: QuestionAnswer | null, suggested?: string | null): { before: QuestionAnswer | null; typed: boolean };
+  change(id: string, answer: QuestionAnswer | null, base: QuestionAnswer | null, suggested?: string | null, closes?: (before: QuestionAnswer | null) => boolean): { before: QuestionAnswer | null; typed: boolean };
   /** Save this answer now (an Undo puts the one before back). */
   put(id: string, answer: QuestionAnswer | null): void;
   /** Words waiting for their pause are saved now. */
@@ -121,7 +123,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
   };
 
   const save =
-    (id: string, answer: QuestionAnswer | null, options: { keepalive?: boolean } = {}) =>
+    (id: string, answer: QuestionAnswer | null, options: { keepalive?: boolean; card?: 'skip' } = {}) =>
     async (): Promise<boolean> => {
       const [messageId, key] = split(id);
       // Read when the save starts, never when the answer changed: the save running before it raises the revision.
@@ -129,7 +131,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
       /** The words stay on the card: not saved (owed), or held for another computer. */
       let kept = false;
       try {
-        const outcome = await saveOverConflicts((at, tries) => deps.pick({ messageId, key, revision: at, answer, keepalive: options.keepalive && tries === 0 }), revision, {
+        const outcome = await saveOverConflicts((at, tries) => deps.pick({ messageId, key, revision: at, answer, keepalive: options.keepalive && tries === 0, ...(options.card ? { card: options.card } : {}) }), revision, {
           landed: (now) => {
             revision = now;
             revisions.set(id, Math.max(revisions.get(id) ?? 0, now));
@@ -183,10 +185,10 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
 
   return {
     pending: () => pending,
-    change(id, answer, base, suggested) {
+    change(id, answer, base, suggested, closes) {
       const before = pending.has(id) ? (pending.get(id) ?? null) : base;
       draw(id, answer);
-      const run = save(id, answer);
+      const run = save(id, answer, closes?.(before) ? { card: 'skip' } : {});
       if (isTypedChange(before, answer, suggested ?? null)) {
         typed.type(id, () => queue.put(id, run));
         return { before, typed: true };

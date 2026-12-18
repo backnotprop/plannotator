@@ -134,6 +134,15 @@ export function staleMachineThreads(client: QueryClient, machine: string): void 
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
 }
 
+/** Tests: no read out, nothing missed, no stale mark (all module-level, so one test file's would reach the next). */
+export function resetThreadReadsForTests(): void {
+  readsOut.clear();
+  missed.clear();
+  markedAt.clear();
+  marks = 0;
+  floor = 0;
+}
+
 export function dropThread(client: QueryClient, threadId: string): void {
   client.removeQueries({ queryKey: inboxKeys.thread(threadId), exact: true });
 }

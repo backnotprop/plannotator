@@ -163,13 +163,14 @@ test('desktop: tiles pick, zoom is separate, the contract lines show, and the ag
   }
   await shot(page, 'desktop-card', card);
 
-  // Zoom opens the lightbox and does not pick.
+  // Zoom opens the thread's viewer (as in v0.29.37) and does not pick.
   await tiles.nth(0).locator('[data-question-zoom]').click();
-  await expect(page.locator('[data-image-lightbox]')).toBeVisible();
-  await expect(page.locator('.ib-view')).toHaveCount(0);
+  await expect(page.locator('.ib-view')).toBeVisible();
+  await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await shot(page, 'desktop-zoom');
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.goto(`${world.url}#thread=${threadId}`);
   await expect(card.locator('input:checked')).toHaveCount(0);
 
   // The picture picks.

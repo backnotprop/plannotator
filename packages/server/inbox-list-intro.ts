@@ -9,7 +9,7 @@
  * grown, with no day count. Version 1's record is kept under `before`, not cleared.
  *
  * Never for someone who already picked a look (the owner, 2026-11-09, q-a85c7bc9: "Yes, skip it for them";
- * `listIntroLookPicked`), as the tab icon dialog drops once a favicon is chosen.
+ * `listIntroLookPicked`).
  */
 import { inboxRowsRead } from "@plannotator/core/inbox-types";
 import type { PlannotatorConfig } from "@plannotator/shared/config";

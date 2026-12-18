@@ -23,7 +23,7 @@ import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
 import { ListPlacesScope } from '../agents/placeMark';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
-import { AuthorMark, Icon } from '../icons';
+import { AuthorMark, Icon } from '../icons'; import { LaterPreview } from '../compose/LaterRow';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
 import { inboxHasUnsent, inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, ScheduledBadge } from '../scheduled/rowLook';
@@ -468,6 +468,28 @@ export function ClipText({ className, text }: { className: string; text: string 
   );
 }
 
+/** Keep the count next to the command, even when the folder and effects have to give way. */
+export function PreviewLine({ row, text, phone = false }: { row: InboxListRow; text: string; phone?: boolean }) {
+  // A scheduled New message (Send later): its time with the waiting line's clock, read in this reader's zone.
+  if (row.later) return <LaterPreview later={row.later} />;
+  const end = text === row.latest_preview && row.latest_command;
+  if (!end) return phone ? <span className="ib-pv" dir="auto">{text}</span> : <ClipText className="ib-pv" text={text} />;
+  const rest = text.slice(end);
+  const count = /^ · \+\d+ lines?\b/.exec(rest)?.[0] ?? '';
+  const line = (
+    <span className="ib-pv ib-pv-command" dir="ltr">
+      <code className="ib-mono">{text.slice(0, end)}</code>
+      {count && <span>{count}</span>}
+      <span>{rest.slice(count.length)}</span>
+    </span>
+  );
+  return phone ? line : <RowTip content={text} when={commandCut}>{line}</RowTip>;
+}
+
+function commandCut(trigger: Element): boolean {
+  return trigger.scrollWidth > trigger.clientWidth || Array.from(trigger.children).some((part) => part.scrollWidth > part.clientWidth);
+}
+
 /** The row the pointer is on now (`RowWithAction`), known by its state's setter: at most one row holds actions for the pointer. */
 let pointedRow: Dispatch<SetStateAction<number>> | null = null;
 /** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */
@@ -594,7 +616,7 @@ export function RowWithAction({
       }}
     >
       {children}
-      {((on & (HOVER | FOCUS)) !== 0 || (menu && (on & HELD) !== 0)) && !picking && (
+      {((on & (HOVER | FOCUS)) !== 0 || (menu && (on & HELD) !== 0)) && !picking && !row.later && (
         <RowHoverActs
           row={row}
           label={rowLabel(row, titleOf(row))}

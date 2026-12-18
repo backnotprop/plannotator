@@ -1,62 +1,65 @@
 /**
  * The person's answers to passed-up questions, in the coordinator's chat. The worker's question on its own Inbox is the
- * one record: a pick is saved there as it is made (the thread's own save machinery, decisions/saves.ts), and what waits
- * for the Send is read back from there (`now.picked`, packages/server/inbox-coordinator-brought.ts). A pick is held here
- * only while its save is on its way, and after it until the record read back is at least that new.
+ * one record: a pick is saved there as it is made (the thread's own save machinery, decisions/saves.ts), and read back
+ * from there (`now.picked`, packages/server/inbox-coordinator-brought.ts). A pick is held here only while its save is on
+ * its way, and after it until the record read back is at least that new. Each answer goes with its card's own Send,
+ * and with the chat's own (`sendPicked`): the person, 2026-12-16, "when I hit send, they get sent as well".
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
-import { questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { InboxApiError, inboxApi } from '../api';
+import { failedCommentWrite, watchCommentWrites } from '../commentSaves';
 import { useInboxQueryClient } from '../data/client';
-import { keepSavedQuestions, usePickSave } from '../data/actions/picks';
-import { putThread, readThread } from '../data/queries/thread';
+import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
+import { rereadThreadFiles } from '../data/queries/files';
+import { heldThread, putThread, readThread } from '../data/queries/thread';
 import { farMachine, heldSendLine, outboxNotApplied } from '../decisions/farThread';
 import { createDecisionSaves } from '../decisions/saves';
 import { threadOfMessage } from '../forwardThread';
 import { rememberMachine } from '../inboxUrl';
 import { usePageLeave } from '../pageLeave';
+import { questionUploading } from '../questionUploads';
 import { useWindowOutbox } from '../windowOutbox';
 import { readCoordinators } from './coordinatorStore';
+import { carriedComments } from './passedUpComments';
 import { PASSED_UP_READ_MS, unanswered, type PassedUpItem } from './passedUpItems';
 
-/** A pick waiting for the Send. */
-export interface PassedUpPick {
-  item: PassedUpItem;
-  messageId: string;
-  key: string;
-  /** Its question's number in its message (Q1, Q2…). */
-  number: number;
-  answer: QuestionAnswer;
-}
-
-/** How many answers did not go (they stay picked), and how many wait for a linked computer. */
+/** `left`: it did not go and stays picked, with its comments. */
 export interface PassedUpSent {
-  left: number;
-  held: number;
+  left: boolean;
+  /** Nothing went: a file is still uploading into the card. */
+  uploading?: true;
 }
 
 export interface PassedUpAnswers {
-  picks: readonly PassedUpPick[];
   sending: boolean;
   /** What the card shows picked: the pick here not read back yet, else `held` (its thread's copy). */
   answerOf: (id: string, held: InboxQuestion) => QuestionAnswer | null;
   change: (q: InboxQuestion, answer: QuestionAnswer | null) => void;
-  /** Undo of a Skip: the question is open again. */
+  /** Undo of a Skip on its folded line: the question is open again, with the note the skip carried. */
   reopen: (q: InboxQuestion) => void;
+  /** Skipped on its card here: the card stays, for a note or its Send, until its agent is told. */
+  stays: (id: string) => boolean;
   /** A change of it is on its way: the card's own copy is the newest there is. */
   saving: (id: string) => boolean;
   /** What its card says instead of where it goes: it waits for a linked computer, or never applied there. */
   lineOf: (id: string) => string | null;
   /** Its Send waits for the linked computer it lives on: nothing more to answer until that is settled. */
   sentAway: (id: string) => boolean;
-  /** Whether it still counts as waiting, this window's own press first: one made here leaves the count at once, its linked computer away or not. */
+  /** Whether it still waits on the person: until its Send, or its Skip. One made here counts at once, its linked computer away or not. */
   waits: (item: PassedUpItem) => boolean;
-  /** Sends every pick, each to the agent that asked, or the one on the card `only` is. */
-  send: (only?: InboxQuestion) => Promise<PassedUpSent>;
+  /**
+   * Sends this card's answer to the agent that asked, with the person's comments on that question (passedUpComments.ts).
+   * A card with comments and no answer sends those alone.
+   */
+  send: (q: InboxQuestion) => Promise<PassedUpSent>;
+  /** The chat's own Send: every card holding an answer sends it as its Send would, one reply each; one that did not go says so. */
+  sendPicked: () => Promise<void>;
 }
 
+export const NOT_SENT = 'Couldn’t send. Try again.';
 const Context = createContext<PassedUpAnswers | null>(null);
 export const PassedUpAnswersProvider = Context.Provider;
 /** How many wait on the person, as this window has them; outside the chat, as the record says. */
@@ -73,7 +76,6 @@ export function usePassedUpAnswersHere(): PassedUpAnswers {
 interface Saved {
   answer: QuestionAnswer | null;
   revision: number;
-  number: number;
   /** Its Skip closed it: nothing is left for the Send. */
   closed: boolean;
 }
@@ -109,12 +111,13 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
   const lostSends = useRef(new Map<string, number>());
   /** The newest revision this window saw of each question it changed, from the card's own copy or a save. */
   const known = useRef(new Map<string, number>());
-  const numbers = useRef(new Map<string, number>());
-  /** Undone skips on their way; a pick made meanwhile opens the question too. */
+  /** Changes to a question its Skip closed, on their way: each opens it again. */
   const reopening = useRef(new Set<string>());
+  /** Each question's newest Skip that closes it at once; a later change is another answer, saved as its own. */
+  const closing = useRef(new Map<string, QuestionAnswer>());
+  const [skippedHere, setSkippedHere] = useState<ReadonlySet<string>>(new Set());
   /** Skips that were not saved: the Send tries them again, and says so when they still do not go. */
   const unskipped = useRef(new Set<string>());
-  const cards = useRef(new Map<string, { answer: QuestionAnswer; revision: number }>());
   const live = useRef({ items, pickSave, saved, outbox, heldSends });
   live.current.outbox = outbox;
   live.current.items = items;
@@ -127,10 +130,11 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     live.current.saved = next;
     setSaved(next);
   };
+  const closes = (id: string, answer: QuestionAnswer | null) => answer !== null && closing.current.get(id) === answer;
   const [saves] = useState(() =>
     createDecisionSaves({
       // Skip closes the question at once and wakes no one, as on any card (an older Inbox keeps it picked for the Send).
-      pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: save.answer?.skipped ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
+      pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: closes(`${save.messageId}/${save.key}`, save.answer) ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
       known: (id) => Math.max(known.current.get(id) ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0),
       onPending: setPending,
       onSaved: (id, questions) => {
@@ -141,7 +145,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         if (q.state !== 'sent') reopening.current.delete(id);
         note(id, null);
         unskipped.current.delete(id);
-        keep(new Map(live.current.saved).set(id, { answer: q.answer, revision: q.revision, number: q.position + 1, closed: q.state === 'sent' }));
+        keep(new Map(live.current.saved).set(id, { answer: q.answer, revision: q.revision, closed: q.state === 'sent' }));
       },
       // Not saved: the pick stays on its card and is saved again by the Send, which says what did not go.
       // Held there and never applied (`refused`): the pick is gone from its card, which says why.
@@ -168,116 +172,143 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     return !!send && !send.lost && (live.current.items.find((i) => i.id === id)?.now?.revision ?? 0) <= send.revision;
   };
 
-  const picksNow = (): PassedUpPick[] => {
+  /** Whether the card holds an answer for its Send. */
+  const answered = (item: PassedUpItem, card: InboxQuestion): boolean => {
+    if (isSentAway(item.id)) return false;
     const waiting = saves.pending();
-    return live.current.items.flatMap((item) => {
-      const parts = item.kind === 'question' && !item.permission && (item.now?.state ?? 'waiting') === 'waiting' ? questionParts(item.id) : null;
-      if (!parts || isSentAway(item.id)) return [];
-      const mine = live.current.saved.get(item.id);
-      const here = mine && mine.revision > (item.now?.revision ?? 0) ? mine : null;
-      const answer = waiting.has(item.id) ? waiting.get(item.id)! : here ? here.answer : (item.now?.picked?.answer ?? cards.current.get(item.id)?.answer ?? null);
-      if (!answer || isQuestionAnswerEmpty(answer)) return [];
-      if (waiting.has(item.id) ? answer.skipped && !unskipped.current.has(item.id) : here?.closed) return [];
-      return [{ item, messageId: parts.message, key: parts.key, number: here?.number ?? item.now?.picked?.number ?? numbers.current.get(item.id) ?? 1, answer }];
-    });
+    const mine = live.current.saved.get(item.id);
+    const here = mine && mine.revision > (item.now?.revision ?? 0) ? mine : null;
+    // A skip opened again here reads answered until the record says so.
+    if ((item.now?.state ?? 'waiting') !== 'waiting' && !reopening.current.has(item.id) && (!here || here.closed)) return false;
+    // An older linked computer does not say what is picked: the card's own copy does.
+    const answer = waiting.has(item.id) ? waiting.get(item.id)! : here ? here.answer : (item.now?.picked?.answer ?? (card.state === 'picked' ? card.answer : null));
+    if (!answer || isQuestionAnswerEmpty(answer)) return false;
+    return !(waiting.has(item.id) ? closes(item.id, answer) && !unskipped.current.has(item.id) : here?.closed);
   };
 
-  const send = async (card?: InboxQuestion): Promise<PassedUpSent> => {
+  const send = async (card: InboxQuestion): Promise<PassedUpSent> => {
+    const { message_id: messageId, key } = card;
+    const id = `${messageId}/${key}`;
+    const item = live.current.items.find((i) => i.id === id);
+    if (!item) return { left: false };
+    const { thread_id: threadId, machine } = item;
+    if (questionUploading(threadId)) return { left: false, uploading: true };
     setSending(true);
-    const only = card ? `${card.message_id}/${card.key}` : null;
-    // An older linked computer does not say what is picked: the card's own copy does.
-    if (card && only && card.state === 'picked' && card.answer) cards.current.set(only, { answer: card.answer, revision: card.revision });
+    // A comment still on its way when Send was pressed goes with it.
+    const comments = watchCommentWrites();
+    // A skip its agent was not told of: sent now, so it opens again as a draft and goes.
+    const skipped = act.current.answerOf(id, card);
+    if (skipped?.skipped && isClosed(id, card)) {
+      reopening.current.add(id);
+      saves.put(id, { ...skipped });
+    }
     try {
       const release = await saves.forSend();
       const unsaved = saves.pending();
       // Held for a linked computer: the reply waits behind it there, and names the revision it makes.
-      const heldPicks = new Map(saves.heldPicks().map((pick) => [pick.id, pick]));
-      const isHeld = (id: string) => heldPicks.has(id) && heldPicks.get(id)!.answer === unsaved.get(id);
+      const heldPick = saves.heldPicks().find((pick) => pick.id === id && pick.answer === unsaved.get(id));
       try {
-        const byMessage = new Map<string, PassedUpPick[]>();
-        let left = 0;
-        for (const pick of picksNow()) {
-          if (only && pick.item.id !== only) continue;
-          if (unsaved.has(pick.item.id) && !isHeld(pick.item.id)) left += 1;
-          else byMessage.set(pick.messageId, [...(byMessage.get(pick.messageId) ?? []), pick]);
-        }
-        const revisionOf = (id: string) => isHeld(id) ? heldPicks.get(id)!.revision + 1 : Math.max(live.current.saved.get(id)?.revision ?? 0, cards.current.get(id)?.revision ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0);
-        const deliver = async (messageId: string, picks: readonly { pick: PassedUpPick; revision: number }[]): Promise<PassedUpSent> => {
-          const { thread_id: threadId, machine } = picks[0]!.pick.item;
-          // Its thread may never have been read here: this names the computer it lives on.
-          threadOfMessage.set(messageId, threadId);
-          rememberMachine([messageId, threadId], machine);
-          const questions = picks.map((p) => ({ key: p.pick.key, revision: p.revision }));
-          const again = lostSends.current.get(messageId);
-          try {
-            const result = await inboxApi.reply(messageId, {
-              // The same picks always have the same key, so a Send whose answer was lost, or pressed on two devices, lands once.
-              idempotency_key: `passed-up:${messageId}:${questions.map((q) => `${q.key}@${q.revision}`).sort().join(',')}${again ? `:${again}` : ''}`,
-              words: '',
-              questions,
-              with_thread: true,
-            });
-            if (result.held) {
-              const outboxKey = result.held.key;
-              keepHeldSends(new Map([...live.current.heldSends, ...picks.map((p) => [p.pick.item.id, { outboxKey, messageId, revision: p.revision, lost: false }] as const)]));
-              return { left: 0, held: picks.length };
-            }
-            if (result.thread_read) putThread(client, threadId, result.thread_read);
-            else keepSavedQuestions(client, messageId, result.questions);
-            return { left: 0, held: 0 };
-          } catch (cause) {
-            // It may have landed with only its answer lost: the thread says.
-            const model = await readThread(threadId, PASSED_UP_READ_MS).catch(() => null);
-            if (model) putThread(client, threadId, model);
-            if (!(cause instanceof InboxApiError) || (cause.code !== 'question_already_sent' && cause.code !== 'question_superseded')) return { left: picks.length, held: 0 };
-            // One was answered or replaced somewhere else meanwhile, and that stands. The rest of the message's did not go with it.
-            const now = model?.thread.messages.find((m) => m.id === messageId)?.questions;
-            if (!now) return { left: picks.length, held: 0 };
-            const rest = picks.flatMap((p) => {
-              const q = now.find((x) => x.key === p.pick.key);
-              return q?.state === 'picked' ? [{ ...p, revision: q.revision }] : [];
-            });
-            return rest.length === 0 ? { left: 0, held: 0 } : rest.length < picks.length ? deliver(messageId, rest) : { left: rest.length, held: 0 };
+        const writes = await comments.settled();
+        const picked = answered(item, card);
+        if (picked && unsaved.has(id) && !heldPick) return { left: true };
+        // Its thread may never have been read here: this names the computer it lives on.
+        threadOfMessage.set(messageId, threadId);
+        rememberMachine([messageId, threadId], machine);
+        // A comment that was not saved is not left behind in silence.
+        const thread = heldThread(client, threadId)?.thread ?? null;
+        const files = (thread?.messages ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((file) => file.id));
+        if (failedCommentWrite(writes, new Set([messageId, threadId, ...files]))) return { left: true };
+        const carried = await carriedComments(thread, messageId, [key], writes);
+        if (!picked && carried.records.length === 0) return { left: false };
+        const revision = heldPick ? heldPick.revision + 1 : Math.max(live.current.saved.get(id)?.revision ?? 0, card.state === 'picked' ? card.revision : 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0);
+        const again = lostSends.current.get(messageId);
+        // Comments on a question not answered yet go alone; it stays open.
+        const what = picked ? `${key}@${revision}` : `comments:${(carried.input.annotation_ids ?? []).join(',')}`;
+        try {
+          const result = await inboxApi.reply(messageId, {
+            // The same pick always has the same key, so a Send whose answer was lost, or pressed on two devices, lands once.
+            idempotency_key: `passed-up:${messageId}:${what}${again ? `:${again}` : ''}`,
+            words: '',
+            questions: picked ? [{ key, revision }] : [],
+            ...carried.input,
+            with_thread: true,
+          });
+          if (result.held) {
+            if (picked) keepHeldSends(new Map([...live.current.heldSends, [id, { outboxKey: result.held.key, messageId, revision, lost: false }]]));
+            return { left: false };
           }
-        };
-        const results = await Promise.all([...byMessage].map(([messageId, picks]) => deliver(messageId, picks.map((pick) => ({ pick, revision: revisionOf(pick.item.id) })))));
-        await readCoordinators();
-        return results.reduce((sum, r) => ({ left: sum.left + r.left, held: sum.held + r.held }), { left, held: 0 });
+          if (result.thread_read) putThread(client, threadId, result.thread_read);
+          else keepSavedQuestions(client, messageId, result.questions);
+          if (carried.records.length > 0) await rereadThreadFiles(threadId);
+          return { left: false };
+        } catch (cause) {
+          // It may have landed with only its answer lost: the thread says.
+          const model = await readThread(threadId, PASSED_UP_READ_MS).catch(() => null);
+          if (model) putThread(client, threadId, model);
+          if (carried.records.length > 0) await rereadThreadFiles(threadId);
+          if (!(cause instanceof InboxApiError) || (cause.code !== 'question_already_sent' && cause.code !== 'question_superseded')) return { left: true };
+          // Answered or replaced somewhere else meanwhile: that stands.
+          const now = model?.thread.messages.find((m) => m.id === messageId)?.questions?.find((q) => q.key === key);
+          return { left: !now || now.state === 'picked' };
+        } finally {
+          await readCoordinators();
+        }
       } finally {
-        cards.current.clear();
         release?.();
       }
     } finally {
+      comments.stop();
       setSending(false);
     }
   };
-  const act = useRef({ send });
-  act.current.send = send;
+  /** Its Skip closed it, as far as this window knows: in the thread's copy, or pressed or saved here since. */
+  const isClosed = (id: string, held: InboxQuestion): boolean => {
+    const waiting = saves.pending();
+    if (waiting.has(id)) return closes(id, waiting.get(id)!);
+    const mine = live.current.saved.get(id);
+    return mine && mine.revision > held.revision ? mine.closed : inboxSkipUntold(held);
+  };
+  const answerOf = (id: string, held: InboxQuestion): QuestionAnswer | null => {
+    const waiting = saves.pending();
+    if (waiting.has(id)) return waiting.get(id)!;
+    const mine = live.current.saved.get(id);
+    if (mine && mine.revision > held.revision) return mine.answer;
+    return held.state === 'picked' || inboxSkipUntold(held) ? held.answer : null;
+  };
+  const sendPicked = async () => {
+    for (const item of live.current.items) {
+      const at = item.id.lastIndexOf('/');
+      const card = item.kind === 'question' ? heldThread(client, item.thread_id)?.thread.messages.find((m) => m.id === item.id.slice(0, at))?.questions?.find((q) => q.key === item.id.slice(at + 1)) : undefined;
+      if (!card || !answered(item, card)) continue;
+      note(item.id, (await send(card).catch(() => ({ left: true }))).left ? NOT_SENT : null);
+    }
+  };
+  const act = useRef({ send, answerOf, sendPicked });
+  act.current = { send, answerOf, sendPicked };
 
   return useMemo(
     () => ({
-      picks: picksNow(),
       sending,
-      answerOf: (id, held) => {
-        if (pending.has(id)) return pending.get(id)!;
-        const mine = saved.get(id);
-        if (mine && mine.revision > held.revision) return mine.answer;
-        return held.state === 'picked' ? held.answer : null;
-      },
+      answerOf,
       change: (q, answer) => {
         const id = `${q.message_id}/${q.key}`;
         known.current.set(id, Math.max(known.current.get(id) ?? 0, q.revision));
         note(id, null);
         if (live.current.heldSends.has(id)) keepHeldSends(new Map([...live.current.heldSends].filter(([other]) => other !== id)));
-        numbers.current.set(id, q.position + 1);
-        saves.change(id, answer, q.state === 'picked' ? q.answer : null, q.suggested_text);
+        const before = answerOf(id, q);
+        if (answer && skipCloses(q, before, answer)) {
+          closing.current.set(id, answer);
+          setSkippedHere((now) => new Set(now).add(id));
+        } else if (isClosed(id, q)) reopening.current.add(id);
+        saves.change(id, answer, before, q.suggested_text);
       },
       reopen: (q) => {
         const id = `${q.message_id}/${q.key}`;
         known.current.set(id, Math.max(known.current.get(id) ?? 0, q.revision));
         reopening.current.add(id);
-        saves.put(id, null);
+        saves.put(id, unskipAnswer(answerOf(id, q)));
       },
+      stays: (id) => skippedHere.has(id),
       saving: (id) => pending.has(id),
       lineOf: (id) => {
         const send = heldSends.get(id);
@@ -287,14 +318,13 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       waits: (item) => {
         if (item.now && item.now.state !== 'waiting') return false;
         if (isSentAway(item.id)) return false;
-        const empty = (answer: QuestionAnswer | null) => !answer || isQuestionAnswerEmpty(answer);
-        if (pending.has(item.id)) return empty(pending.get(item.id)!);
+        if (pending.has(item.id)) return !closes(item.id, pending.get(item.id)!);
         const mine = saved.get(item.id);
-        if (mine && mine.revision > (item.now?.revision ?? 0)) return !mine.closed && empty(mine.answer);
-        return !item.now || unanswered(item);
+        return !(mine && mine.revision > (item.now?.revision ?? 0) && mine.closed);
       },
-      send: (only) => act.current.send(only),
+      send: (q) => act.current.send(q),
+      sendPicked: () => act.current.sendPicked(),
     }),
-    [items, pending, saved, sending, heldSends, notes, outbox], // eslint-disable-line react-hooks/exhaustive-deps
+    [items, pending, saved, sending, heldSends, notes, outbox, skippedHere], // eslint-disable-line react-hooks/exhaustive-deps
   );
 }

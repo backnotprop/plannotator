@@ -8,6 +8,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 
@@ -116,6 +117,7 @@ describe.if(hasDom)('the list beside an opened thread', () => {
         </SidebarProvider>,
       );
     React.act(() => draw(null));
+    await listFilled(host);
     expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
     expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(0);
 

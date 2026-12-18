@@ -31,6 +31,7 @@ import {
   setSwarmDoing,
   setSwarmOn,
   swarmJoinText,
+  swarmCallerAs,
   swarmStatusText,
   swarmThreadOf,
   swarmWire,
@@ -121,6 +122,8 @@ const callerOf = (ask: SwarmAsk): SwarmCaller => {
 export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: SwarmCaller, key: string | null = null): { text: string; swarm?: InboxThreadSwarm; thread_id?: string } {
   const { store } = ctx;
   const wire = (threadId: string) => swarmWire(store, threadId, ctx.live, ctx.far?.nameOf)!;
+  // `--as` on any other command: the member of the caller's session it joined as (a sub-agent in its parent's shell).
+  if (ask.action !== "join") caller = swarmCallerAs(store, caller, ask.as);
   switch (ask.action) {
     case "propose": {
       const threadId = callerSwarmThread(store, caller, ask.thread);
@@ -132,7 +135,8 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       const threadId = swarmThreadOf(store, ask.thread);
       const joined = joinSwarm(store, threadId, caller, { as: ask.as, for: ask.for });
       const swarm = wire(threadId);
-      return { text: swarmJoinText(store, threadId, swarm, joined.member.name, joined.again), swarm, thread_id: threadId };
+      const text = swarmJoinText(store, threadId, swarm, joined.member.name, joined.again);
+      return { text: joined.shared ? `${text}\n\n${SWARM_WORDS.sharedSession(joined.member.name, joined.member.for!)}` : text, swarm, thread_id: threadId };
     }
     case "say": {
       const threadId = callerSwarmThread(store, caller, ask.thread);
@@ -200,7 +204,8 @@ export async function swarmRoute(req: Request, url: URL, ctx: SwarmRouteContext,
       // The swarm's own thread, as that computer answered it (a ghost thread's or a message's id names its thread).
       const thread = typeof answer.json?.thread_id === "string" && /^msg_[A-Za-z0-9_-]{1,80}$/.test(answer.json.thread_id) ? answer.json.thread_id : far.thread;
       if (answer.status === 200 && ask.action === "join") farJoinsOf(ctx).set(caller.session, { machine: far.machine, thread });
-      if (answer.status === 200 && ask.action === "leave") farJoinsOf(ctx).drop(caller.session);
+      // A sub-agent's leave (`--as`) keeps its parent's way to that swarm.
+      if (answer.status === 200 && ask.action === "leave" && !ask.as) farJoinsOf(ctx).drop(caller.session);
       return Response.json(answer.json ?? { code: "machine_refused", error: `${ctx.far.nameOf(far.machine) ?? "The other computer"} did not answer.` }, { status: answer.status });
     }
     return Response.json(swarmAgentAnswer(ctx, ask, caller));
