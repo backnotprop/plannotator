@@ -2739,17 +2739,19 @@ function inboxPlainCommand(command: InboxReplyCommand): boolean {
  * The messages that go in with `first`, as one turn (owner, 2026-12-14: "When it finishes, all together"): the plain
  * ones waiting after it in the same thread, in the order they were written, up to the first that needs a wake of its
  * own. `first` leads the answer. `urgent` (Send now): only up to the newest one the person sent now, so a message
- * written after the press still waits. Another thread's messages never share the turn.
+ * written after the press still waits. Another thread's messages never share the turn. `alone`: the host's own
+ * "needs a turn of its own" (the Claude Code mod's slash command), held like a note: the group stops before it.
  */
-export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false): InboxReplyCommand[] {
+export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false, alone: (command: InboxReplyCommand) => boolean = () => false): InboxReplyCommand[] {
+  const plain = (command: InboxReplyCommand) => inboxPlainCommand(command) && !alone(command)
   const at = waiting.findIndex((command) => command.id === first.id)
-  if (at < 0 || !inboxPlainCommand(first)) return [first]
+  if (at < 0 || !plain(first)) return [first]
   const group = [first]
   let chars = first.body.length
   for (const command of waiting.slice(at + 1)) {
     if (command.thread_id !== first.thread_id) continue
     chars += command.body.length
-    if (!inboxPlainCommand(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
+    if (!plain(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
     group.push(command)
   }
   if (!urgent) return group

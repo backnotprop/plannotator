@@ -272,8 +272,12 @@ describe('next to replies for a subagent', () => {
     host.files.set(inboxRegistryPathOf('/data'), JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' }))
     const ran: unknown[] = []
     const told: string[] = []
+    const listed = { count: 0 }
     Object.assign(host, {
-      listCommands: async () => COMMANDS,
+      listCommands: async () => {
+        listed.count += 1
+        return COMMANDS
+      },
       runCommand: async (command: string, args: string) => void ran.push({ command, args }),
       tellSubagent: async (_id: string, text: string) => {
         if (!takes) throw new Error('gone')
@@ -304,8 +308,18 @@ describe('next to replies for a subagent', () => {
       link.onMainTurnComplete(`turn-${n}`)
     })
     await ticks(1)
-    return { submits, told, ran }
+    return { submits, told, ran, listed }
   }
+
+  // Catches: the session's command list read again for every waiting message (a slow `$.command.list` per message
+  // holds up the turn), instead of once for the delivery that groups them.
+  test('one delivery of several waiting messages reads the command list once', async () => {
+    const waiting = [said('msg_r1', 'Use Parquet.'), said('msg_r2', 'Keep a CSV too.'), said('msg_r3', 'And a README.')]
+    const { submits, listed } = await linkWorld(waiting, waiting, true)
+    expect(submits).toHaveLength(1)
+    for (const id of ['msg_r1', 'msg_r2', 'msg_r3']) expect(submits[0]).toContain(`(${id})`)
+    expect(listed.count).toBe(1)
+  })
 
   // Catches: the session running a command the person wrote to one of its subagents.
   test('a command for a subagent that could not be handed to it is passed on as words, never run by the session', async () => {
