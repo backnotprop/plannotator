@@ -13,7 +13,7 @@ This is the most important phase. The release notes are the public face of each 
 
 ### Step 1: Determine scope
 
-1. Find the latest release tag: `git tag --sort=-v:refname | head -1`
+1. Find the latest release tag: `git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1` (a candidate tag vX.Y.Z-rc.N is never a release)
 2. Determine the new version number. Ask the user if unclear (patch, minor, or major).
 3. Gather all changes since the last tag:
    - `git log --oneline <last-tag>..HEAD` for commit history
