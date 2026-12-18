@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
+import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -30,9 +31,10 @@ const CLOSED = 'http://127.0.0.1:9';
 const WIDE = { width: 1900, height: 1000 };
 const WORDS = 'Merge the retry worker once the morning deploy has settled, and tell Bob Tully when the dashboards are green.';
 
-interface Machine { name: string; root: string; dataDir: string; env: Record<string, string>; id: string; url: string; bin: string; folders: Record<string, string> }
+interface Machine { name: string; root: string; dataDir: string; env: Record<string, string>; id: string; url: string; bin: string; folders: Record<string, string>; fake: FakeClaude | null }
 
-function machine(name: string, bin = binary): Machine {
+/** `agents`: a stand-in Claude Code New message can start there (tests/helpers/fake-claude). */
+function machine(name: string, bin = binary, agents = false): Machine {
   const root = inboxScratch(`plannotator-send-later-linked-${name.toLowerCase()}-`);
   const binDir = join(root, 'bin');
   const dataDir = join(root, 'data');
@@ -40,15 +42,23 @@ function machine(name: string, bin = binary): Machine {
   writeFileSync(join(binDir, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(binDir, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], favicon: 'glass', inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const folders = Object.fromEntries(['harbor', 'fern-api', 'quill-docs'].map((project) => [project, scratchProject(join(root, 'code'), project)]));
+  const fake = agents ? installFakeClaude({ bin: binDir, state: join(root, 'fake-claude') }) : null;
+  if (fake) {
+    fake.configure({ body: 'On it: the release note goes to Bob Tully once the dashboards are green.' });
+    mkdirSync(join(root, '.claude'), { recursive: true });
+    writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+    writeFileSync(join(root, '.claude.json'), JSON.stringify({ projects: Object.fromEntries(Object.values(folders).map((folder) => [folder, { hasTrustDialogAccepted: true }])) }));
+  }
   return {
-    name, root, dataDir, id: '', url: '', bin, folders,
+    name, root, dataDir, id: '', url: '', bin, folders, fake,
     env: {
       PATH: `${binDir}:/usr/bin:/bin`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
       PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0',
       PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`,
       PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`, PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+      ...(fake ? { SHELL: fake.shell } : {}),
     },
   };
 }
@@ -111,8 +121,9 @@ async function seed(m: Machine, tag: string): Promise<string[]> {
 }
 
 async function windowOn(browser: Browser, m: Machine): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
-  const context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark' });
-  await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(m.url).origin });
+  const context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', deviceScaleFactor: 2 });
+  // WebKit knows none of these permissions.
+  if (browser.browserType().name() !== 'webkit') await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(m.url).origin });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const errors: string[] = [];
@@ -130,10 +141,19 @@ async function shot(page: Page, name: string): Promise<void> {
   mkdirSync(shots, { recursive: true });
   await page.mouse.move(1250, 60);
   await page.waitForTimeout(400);
-  await page.screenshot({ path: join(shots, `${name}.png`) });
+  await page.screenshot({ path: join(shots, `${name}.png`), scale: 'css' });
+}
+/** A 2x close-up of what the picture is about: the boxes of `parts`, with a margin. */
+async function closeUp(page: Page, name: string, parts: string[]): Promise<void> {
+  const boxes = (await Promise.all(parts.map((sel) => page.locator(sel).first().boundingBox()))).filter((b) => b !== null);
+  const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - 16);
+  const y = Math.max(0, Math.min(...boxes.map((b) => b.y)) - 16);
+  const right = Math.min(WIDE.width, Math.max(...boxes.map((b) => b.x + b.width)) + 16);
+  const bottom = Math.min(WIDE.height, Math.max(...boxes.map((b) => b.y + b.height)) + 16);
+  await page.screenshot({ path: join(shots, `${name}-2x.png`), scale: 'device', clip: { x, y, width: right - x, height: bottom - y } });
 }
 async function openReply(page: Page, thread: string): Promise<void> {
-  await page.locator(`[data-thread-id="${thread}"]`).first().click();
+  await openRow(page, thread);
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
   await expect(page.locator('.ib-rbox textarea')).toBeVisible();
 }
@@ -143,6 +163,18 @@ async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
   await page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
 }
 const line = (page: Page) => page.locator('[data-later-line="waiting"]');
+/** Opens a thread from the list; when its row is not there, says which rows the list holds. */
+async function openRow(page: Page, thread: string): Promise<void> {
+  const row = page.locator(`[data-thread-id="${thread}"]`).first();
+  try {
+    await row.waitFor({ timeout: 40_000 });
+  } catch (error) {
+    console.log('ROWS', thread, JSON.stringify(await page.locator('[data-thread-id]').evaluateAll((els) => els.map((e) => `${e.tagName}:${e.getAttribute('data-thread-id')}:${(e.textContent ?? '').slice(0, 40)}`))));
+    console.log('URL', page.url(), 'BODY', (await page.locator('body').innerText()).slice(0, 1500));
+    throw error;
+  }
+  await row.click();
+}
 async function act(page: Page, what: 'send_now' | 'edit' | 'cancel'): Promise<void> {
   await line(page).locator('.ib-later-words').hover();
   await page.locator(`[data-later-act="${what}"]`).click();
@@ -158,10 +190,13 @@ let threads: string[] = [];
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   studio = machine('Studio');
-  laptop = machine('Laptop');
+  laptop = machine('Laptop', binary, true);
   await pair(studio, laptop);
   await seed(studio, 'studio');
   threads = await seed(laptop, 'laptop');
+  // New message may start agents on Laptop (as inbox-send-later-new.spec.ts turns it on after the start).
+  const config = join(laptop.dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...(JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>), inboxLaunch: { enabled: true } }));
   await expect.poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((x) => x.id === laptop.id)?.marks?.includes('send-later') ?? false, { timeout: 30_000 }).toBe(true);
 });
 
@@ -184,7 +219,7 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
 
   // Laptop's own window shows the same line.
   const l = await windowOn(browser, laptop);
-  await l.page.locator(`[data-thread-id="${thread}"]`).first().click();
+  await openRow(l.page, thread);
   await expect(line(l.page)).toContainText('Merge the retry worker');
 
   // Edit from Studio: the words come back to Studio's box with the time on Send; Send keeps it on Laptop again.
@@ -198,10 +233,49 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
 
   // Cancel from Laptop's window: Studio's line goes too.
   await l.page.reload();
-  await l.page.locator(`[data-thread-id="${thread}"]`).first().click();
+  await openRow(l.page, thread);
   await act(l.page, 'cancel');
   await expect.poll(async () => (await later(laptop)).length).toBe(0);
   await expect(line(s.page)).toHaveCount(0, { timeout: 40_000 });
+
+  // Scheduled from Studio again; Edit from Laptop's window: the words come to Laptop's box with the time on its Send,
+  // and Laptop's Send keeps it there; Studio's window shows the line again.
+  await s.page.reload();
+  await openReply(s.page, thread);
+  await s.page.locator('.ib-rbox textarea').fill(`${WORDS} (edited on Laptop)`);
+  await pickHour(s.page);
+  await s.page.locator('[data-reply-send]').click();
+  await expect.poll(async () => (await later(laptop)).length).toBe(1);
+  await l.page.reload();
+  await openRow(l.page, thread);
+  await act(l.page, 'edit');
+  await expect(l.page.locator('.ib-rbox textarea')).toHaveValue(/\(edited on Laptop\)/);
+  await expect(l.page.locator('[data-later-at]')).toBeVisible();
+  await expect.poll(async () => (await later(laptop)).length).toBe(0);
+  await l.page.locator('[data-reply-send]').click();
+  await expect(line(l.page)).toHaveCount(1);
+  await expect.poll(async () => (await later(laptop)).length).toBe(1);
+  await s.page.reload();
+  await openRow(s.page, thread);
+  await expect(line(s.page)).toContainText('(edited on Laptop)');
+
+  // Cancel from Studio's window: Laptop's line goes too, and nothing was sent.
+  await act(s.page, 'cancel');
+  await expect.poll(async () => (await later(laptop)).length).toBe(0);
+  await expect(line(l.page)).toHaveCount(0, { timeout: 40_000 });
+  expect(await mine(laptop, thread, '(edited on Laptop)')).toBe(0);
+
+  // Send now from Laptop's window, for one scheduled in Studio's: once, in Laptop's thread.
+  await s.page.reload();
+  await openReply(s.page, thread);
+  await s.page.locator('.ib-rbox textarea').fill(`${WORDS} (now from Laptop)`);
+  await pickHour(s.page);
+  await s.page.locator('[data-reply-send]').click();
+  await expect.poll(async () => (await later(laptop)).length).toBe(1);
+  await l.page.reload();
+  await openRow(l.page, thread);
+  await act(l.page, 'send_now');
+  await expect.poll(() => mine(laptop, thread, '(now from Laptop)'), { timeout: 30_000 }).toBe(1);
 
   // Send now from Studio's window: once, in Laptop's thread.
   await s.page.reload();
@@ -231,16 +305,19 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
   await l.context.close();
 });
 
-test("b. a New message scheduled from Studio for Laptop's agent: its row in both lists, Cancel from Laptop's window", async ({ browser }) => {
-  test.setTimeout(180_000);
+test("b. a New message scheduled from Studio for Laptop's agent: its row in both lists, Cancel from Laptop's window, and one that starts the agent on Laptop once", async ({ browser }) => {
+  test.setTimeout(240_000);
   const project = (await read(laptop, `/api/inbox/threads/${threads[0]}`)).thread.project.id as string;
   // As Studio's New message sends it (compose/composeLater.tsx): through the forward, a press in Studio's window.
-  const made = (await press(studio, `/api/inbox/m/${laptop.id}/later`, { idempotency_key: 'new-later-1', kind: 'new', request: { to: { launch: { agent: 'claude-code', project_id: project } }, body: 'Add a retry budget to the webhook worker and tell Charlie Dunn.', uploads: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString() })).later as { id: string };
+  const schedule = async (key: string, body: string) =>
+    (await press(studio, `/api/inbox/m/${laptop.id}/later`, { idempotency_key: key, kind: 'new', request: { to: { launch: { agent: 'claude-code', project_id: project } }, body, uploads: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString() })).later as { id: string };
+  const made = await schedule('new-later-1', 'Add a retry budget to the webhook worker and tell Charlie Dunn.');
   expect((await later(laptop)).map((r) => r.id)).toEqual([made.id]);
   expect(await later(studio)).toEqual([]);
   const s = await windowOn(browser, studio);
   const l = await windowOn(browser, laptop);
   for (const page of [s.page, l.page]) await expect(page.locator(`.ib-rw[data-row="${made.id}"]`)).toBeVisible({ timeout: 40_000 });
+  await shot(s.page, 'L-4-studio-list-new-message-waiting-on-laptop');
   // Opened in Studio's window: read from Laptop.
   await s.page.locator(`.ib-rw[data-row="${made.id}"]`).click();
   await expect(s.page.locator(`[data-later-thread="${made.id}"]`)).toContainText('retry budget');
@@ -249,6 +326,22 @@ test("b. a New message scheduled from Studio for Laptop's agent: its row in both
   await l.page.locator(`[data-later-thread="${made.id}"] [data-later-act="cancel"]`).click();
   await expect.poll(async () => (await later(laptop)).length).toBe(0);
   await expect(s.page.locator(`.ib-rw[data-row="${made.id}"]`)).toHaveCount(0, { timeout: 40_000 });
+
+  // One that goes: at its time Laptop starts its agent once, and the row leaves both lists.
+  await expect.poll(async () => ((await read(laptop, '/api/inbox/sessions')).launch?.agents as { agent: string }[] | undefined)?.some((a) => a.agent === 'claude-code') ?? false, { timeout: 30_000 }).toBe(true);
+  const goes = await schedule('new-later-2', 'Write the release note for the retry worker and send it to Bob Tully.');
+  for (const page of [s.page, l.page]) await expect(page.locator(`.ib-rw[data-row="${goes.id}"]`)).toBeVisible({ timeout: 40_000 });
+  expect(laptop.fake!.starts()).toEqual([]);
+  await press(laptop, `/api/inbox/later/${goes.id}`, { op: 'edit', send_at: new Date(Date.now() + 3_000).toISOString() });
+  await expect.poll(async () => (await later(laptop)).find((r) => r.id === goes.id)?.state, { timeout: 60_000 }).toBe('sent');
+  await expect.poll(() => laptop.fake!.starts().length, { timeout: 30_000 }).toBe(1);
+  const sent = (await later(laptop)).find((r) => r.id === goes.id)!.sent as { thread_id: string };
+  await expect.poll(() => mine(laptop, sent.thread_id, 'release note for the retry worker'), { timeout: 30_000 }).toBe(1);
+  for (const page of [s.page, l.page]) await expect(page.locator(`.ib-rw[data-row="${goes.id}"]`)).toHaveCount(0, { timeout: 40_000 });
+  await l.page.waitForTimeout(35_000);
+  expect(laptop.fake!.starts().length).toBe(1);
+  expect(await mine(laptop, sent.thread_id, 'release note for the retry worker')).toBe(1);
+  expect(await later(studio)).toEqual([]);
   expect([...s.errors, ...l.errors]).toEqual([]);
   await s.context.close();
   await l.context.close();
@@ -266,38 +359,25 @@ test('C. a coordinator chat: + → Send later in its pill, the time picked, the 
   await bar.locator('[data-reply-plus]').click();
   await expect(s.page.locator('[data-reply-plus-item="later"]')).toBeVisible();
   await shot(s.page, 'C-1-coordinator-plus-menu-send-later');
+  await closeUp(s.page, 'C-1-coordinator-plus-menu-send-later', ['.ib-chatbar', '[data-reply-plus-menu]']);
   await s.page.locator('[data-reply-plus-item="later"]').click();
   await s.page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
   await expect(bar.locator('[data-later-at]')).toBeVisible();
   // The round Send keeps its place and size; the time stands before it (option A, as built).
   await expect(bar.locator('.ib-chat-main')).toHaveCSS('border-radius', '50%');
   await shot(s.page, 'C-2a-time-picked-chip-before-send');
-  // Option B, drawn for the picture only: Send and the time joined as one pill, as in a thread's reply box.
-  await s.page.evaluate(() => {
-    const at = document.querySelector<HTMLElement>('.ib-chatbar [data-later-at]')!;
-    const action = document.querySelector<HTMLElement>('.ib-chatbar .ib-chat-action')!;
-    const copy = at.cloneNode(true) as HTMLElement;
-    copy.dataset.option = 'b';
-    copy.removeAttribute('data-later-at');
-    copy.style.cssText = 'margin:0 0 0 1px;border-radius:0 999px 999px 0;height:var(--chat-size)';
-    at.style.visibility = 'hidden';
-    at.style.width = '0'; at.style.padding = '0';
-    action.style.cssText = 'width:auto;display:inline-flex';
-    (action.querySelector('.ib-chat-main') as HTMLElement).style.cssText = 'width:var(--chat-size);border-radius:999px 0 0 999px';
-    action.append(copy);
-  });
+  await closeUp(s.page, 'C-2a-time-picked-chip-before-send', ['.ib-chatbar']);
+  // Option B, the built CSS behind SendLater.tsx's CHAT_TIME_JOINED (off): the same switch, flipped on this page only.
+  await s.page.locator('.ib-chatbar .ib-later-send').evaluate((el) => el.setAttribute('data-later-joined', 'true'));
+  await expect(bar.locator('.ib-chat-main')).toHaveCSS('border-top-right-radius', '0px');
   await shot(s.page, 'C-2b-time-picked-joined-pill');
-  await s.page.evaluate(() => {
-    document.querySelector('.ib-chatbar [data-option="b"]')?.remove();
-    const at = document.querySelector<HTMLElement>('.ib-chatbar [data-later-at]')!;
-    at.style.cssText = '';
-    (document.querySelector('.ib-chatbar .ib-chat-action') as HTMLElement).style.cssText = '';
-    (document.querySelector('.ib-chatbar .ib-chat-main') as HTMLElement).style.cssText = '';
-  });
+  await closeUp(s.page, 'C-2b-time-picked-joined-pill', ['.ib-chatbar']);
+  await s.page.locator('.ib-chatbar .ib-later-send').evaluate((el) => el.removeAttribute('data-later-joined'));
   await bar.locator('[data-reply-send]').click();
   await expect(line(s.page)).toContainText('After the signing fix lands');
   expect(await mine(studio, chat, 'After the signing fix lands')).toBe(0);
   await shot(s.page, 'C-3-coordinator-waiting-line');
+  await closeUp(s.page, 'C-3-coordinator-waiting-line', ['[data-later-line="waiting"]', '.ib-chatbar']);
   const [record] = (await later(studio)).filter((r) => r.thread_id === chat);
   await press(studio, `/api/inbox/later/${record!.id}`, { op: 'edit', send_at: new Date(Date.now() + 3_000).toISOString() });
   await expect.poll(() => mine(studio, chat, 'After the signing fix lands'), { timeout: 60_000 }).toBe(1);
@@ -347,6 +427,7 @@ test('c. Laptop on an older Inbox: "Update Laptop to send later there" before an
   await pickHour(s.page);
   await expect(s.page.locator('[data-later-blocked]')).toHaveText('Update Laptop to send later there');
   await shot(s.page, 'L-2-update-laptop-to-send-later-there');
+  await closeUp(s.page, 'L-2-update-laptop-to-send-later-there', ['.ib-pfoot']);
   const before = await mine(old, ids[0]!, 'Tag the release');
   await s.page.locator('[data-reply-send]').click();
   await expect(s.page.getByText('Update Laptop to send later there').first()).toBeVisible();

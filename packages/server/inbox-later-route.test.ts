@@ -3,7 +3,7 @@
  * goes once through the reply route itself (the in-process Send), and a bare call's words wait for the person's OK.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -118,4 +118,59 @@ test("a scheduled New message: a row of the window's list only, never an agent's
   const cancelled = (await (await post(`/api/inbox/later/${other}`, { op: "cancel", put_back: true })).json()) as { draft?: { body: string; to: { session: string } | null } };
   expect(cancelled.draft).toMatchObject({ body: "Drop the old bulk retry endpoint.", to: { session: "ses_fern" } });
   expect((await listed()).some((row) => row.thread_id === other)).toBe(false);
+}, 30_000);
+
+test("a scheduled reply's files survive the upload sweep for as long as it waits; once cancelled they are swept, once sent they are the message's", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-later-files-")));
+  roots.push(root);
+  const folder = join(root, "harbor");
+  mkdirSync(folder, { recursive: true });
+  const dataDir = join(root, "data");
+  let server = await startInboxServer({ dataDir, phones: false });
+  servers.push(server);
+  const restart = async () => {
+    server.stop();
+    server = await startInboxServer({ dataDir, phones: false });
+    servers.push(server);
+  };
+  const base = () => `http://127.0.0.1:${server.port}`;
+  const post = (path: string, body: Record<string, unknown>) =>
+    fetch(`${base()}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base() }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  const client = new Client({ name: "inbox-later-files-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
+  clients.push(client);
+  const asked = (await client.callTool({ name: "send_message", arguments: { project_path: folder, agent_session: "ses_fern", body: "Which log should I read?" } })) as Result;
+  const messageId = asked.structuredContent.message_id as string;
+  const upload = async (name: string) =>
+    ((await (await fetch(`${base()}/api/inbox/uploads?name=${name}&serverSession=${server.serverSession}`, { method: "POST", body: "worker log, line 1" })).json()) as { upload: { upload_id: string } }).upload.upload_id;
+  const pending = (id: string) => join(dataDir, "inbox", "uploads", "pending", `${id}.json`);
+  // Older than the sweep's day, as a message scheduled for next week is by the time it waits a while.
+  const ageOut = (id: string) => writeFileSync(pending(id), JSON.stringify({ ...JSON.parse(readFileSync(pending(id), "utf8")), created_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }));
+  const schedule = async (words: string, file: string) =>
+    ((await (await post("/api/inbox/later", { kind: "reply", message_id: messageId, send_at: new Date(Date.now() + 7 * 86_400_000).toISOString(), request: { words, questions: [], uploads: [file] } })).json()) as { later: { id: string } }).later.id;
+
+  const kept = await upload("worker.log");
+  const sentFile = await upload("deploy.log");
+  const cancelledId = await schedule("Read this one.", kept);
+  const sentId = await schedule("And this one.", sentFile);
+  ageOut(kept);
+  ageOut(sentFile);
+  // The sweep at start and the hourly one both run through a restart: a waiting message's files stay.
+  await restart();
+  await restart();
+  expect(existsSync(pending(kept))).toBe(true);
+  expect(existsSync(pending(sentFile))).toBe(true);
+
+  // Sent: the file is the message's own, and stays through the sweep.
+  expect((await post(`/api/inbox/later/${sentId}`, { op: "send_now" })).status).toBe(200);
+  await restart();
+  const reply = server.store.message(((await (await fetch(`${base()}/api/inbox/later/${sentId}`)).json()) as { later: { sent: { message_id: string } } }).later.sent.message_id)!;
+  expect(reply.attachments?.map((a) => a.name)).toEqual(["deploy.log"]);
+  expect(existsSync(reply.attachments![0]!.path)).toBe(true);
+
+  // Cancelled with nothing naming its file (no box took it back): swept as any day-old upload.
+  expect((await post(`/api/inbox/later/${cancelledId}`, { op: "cancel" })).status).toBe(200);
+  expect(existsSync(pending(kept))).toBe(true);
+  await restart();
+  expect(existsSync(pending(kept))).toBe(false);
 }, 30_000);

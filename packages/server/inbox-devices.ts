@@ -289,8 +289,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // computer's window read, schedule, send now, change and cancel it there.
   { method: "GET", route: /^later$/, window: () => "/api/inbox/later" },
   { method: "POST", route: /^later$/, window: () => "/api/inbox/later" },
-  { method: "GET", route: /^later\/(ltr_[a-z0-9]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
-  { method: "POST", route: /^later\/(ltr_[a-z0-9]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
+  { method: "GET", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
+  { method: "POST", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
   // Star and Unstar (`threads/:id/pin`), and the stars' order or Unstar's Undo (`pins`): contract 7.65, approval
   // "inbox-starred-pills". A linked machine sends the same two for this Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/pin$/, window: (m) => `/api/inbox/threads/${m[1]}/pin` },

@@ -12,6 +12,7 @@
  *
  * One change since, on purpose: the row's paperclip is the + menu (compose/ReplyPlusMenu.tsx, the thread's canvas), so
  * every open box's file holds the + and its file input where the clip's label and input were.
+ * And Send stands in Send later's hold (compose/SendLater.tsx: `.ib-later-send` > `.ib-later-hold`, both `display: contents`).
  *
  * A change to the reply box made on purpose writes them again: REPLYBOX_PARITY_WRITE=1 with DOM_TESTS=1.
  *

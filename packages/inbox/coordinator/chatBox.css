@@ -190,3 +190,10 @@
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rrow.ib-chatbar { background: var(--chat-face); border-radius: inherit; }
   .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { inset: -11px; }
 }
+
+/* Send later's time, option B (SendLater.tsx CHAT_TIME_JOINED): Send and the time as one pill, the time on Send's right. */
+.ib-chatbar:has(.ib-later-send[data-later-armed][data-later-joined]) .ib-chat-action { grid-area: 1 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed][data-later-joined]) .ib-later-at { grid-area: 1 / 6; margin-left: calc(1px - var(--chat-gap)); border-radius: 0 999px 999px 0; padding-left: 8px; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed][data-later-joined]) .ib-chat-action .ib-chat-main { border-radius: 999px 0 0 999px; }
+.ib-chatbar:has(.ib-later-send[data-later-armed][data-later-joined]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed][data-later-joined]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-later-at { grid-area: 2 / 6; }

@@ -8593,7 +8593,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   assistantUploads = () => assistant.pendingUploads();
   assistant.recover();
-  compose.sweep();
   const liveReview = createInboxLiveReview({
     store,
     serverSession,
@@ -8658,6 +8657,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
+  // The first sweep reads `later`'s keep list, so it runs once the scheduled messages are read.
+  compose.sweep();
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
