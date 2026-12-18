@@ -97,7 +97,7 @@ describe.skipIf(!hasDom)("a question's pictures above its choices", () => {
     const el = mount(OWNER);
     act(() => el.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     act(() => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Add note')?.click());
-    const note = el.querySelector('textarea')!;
+    const note = el.querySelector('[data-question-note-label]')!.parentElement!.querySelector('textarea')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Charlie Dunn wants .ogg too');
       note.dispatchEvent(new Event('input', { bubbles: true }));
@@ -114,7 +114,7 @@ describe.skipIf(!hasDom)("a question's pictures above its choices", () => {
     expect(frame(el)).toBe(box);
     expect(box.className).toContain('aspect-[16/10]');
     expect(el.querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true);
-    expect(el.querySelector('textarea')!.value).toBe('Charlie Dunn wants .ogg too');
+    expect(note.value).toBe('Charlie Dunn wants .ogg too');
   });
 
   test('a picture that fails keeps its caption over a quiet fill, never a broken image', async () => {

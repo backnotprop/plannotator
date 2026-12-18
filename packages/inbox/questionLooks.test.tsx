@@ -22,7 +22,6 @@ afterEach(cleanup);
 
 /** A thing's row under "Based on" by its name; pictures and recordings are drawn above the choices (QuestionSeen). */
 const row = (el: HTMLElement, name: string) => rows(el).find((r) => r.textContent!.startsWith(name))!;
-const caption = (el: HTMLElement, name: string) => [...el.querySelectorAll<HTMLElement>('[data-question-seen-pick]')].find((b) => b.textContent!.startsWith(name))!;
 
 describe.skipIf(!hasDom)('things to look at in a thread', () => {
   test('a tap opens that file over the whole window, and the open file is the marked row', () => {
@@ -32,7 +31,7 @@ describe.skipIf(!hasDom)('things to look at in a thread', () => {
     );
     const el = mount(draw(null));
     act(() => row(el, 'upload-errors.log').click());
-    act(() => el.querySelector<HTMLElement>('[data-question-seen-open]')!.click());
+    act(() => row(el, 'Failed upload').click());
     expect(opened).toEqual(['att_log:full', 'att_png:full']);
     expect(el.querySelector('[data-question-looks] [aria-current]')).toBeNull();
     rerender(draw('att_log'));
@@ -47,7 +46,6 @@ describe.skipIf(!hasDom)('things to look at in a thread', () => {
     const el = mount(
       <MessageBody message={{ ...message, body, inline_images: [clip] } as unknown as InboxMessageWire} projectRoot={ROOT} onOpenAttachment={() => {}} onOpenInlineImage={(image) => opened.push(image.id)} onOpenUncapturedImage={() => opened.push('lightbox')} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} />,
     );
-    act(() => caption(el, 'clip').click());
     const video = el.querySelector<HTMLVideoElement>('[data-question-seen-frame] video')!;
     expect(video).not.toBeNull();
     act(() => video.click());
@@ -60,7 +58,6 @@ describe.skipIf(!hasDom)('things to look at in a thread', () => {
     const el = mount(
       <MessageBody message={{ ...message, body, inline_images: [clip] } as unknown as InboxMessageWire} projectRoot={ROOT} onOpenAttachment={() => {}} onOpenInlineImage={() => {}} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} />,
     );
-    act(() => caption(el, 'clip').click());
     expect(el.querySelector('[data-question-seen-frame] video')!.getAttribute('src')).toEndWith('#t=42');
   });
 });
