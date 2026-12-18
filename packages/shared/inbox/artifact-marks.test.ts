@@ -182,7 +182,7 @@ describe("emptying the trash", () => {
     // A send taking removed bytes again, its message not yet written: held (not removed under it); once written they are its.
     put("again.log", "after B");
     const again = await recordInboxAttachments(w.store.dir, ["again.log"], { base: w.work, at: new Date().toISOString() });
-    expect(w.book.empty(null)).toMatchObject({ blobs: [], held: 1 });
+    expect(w.book.empty([afterB.id])).toMatchObject({ blobs: [], held: 1 });
     w.send("ses_a", again, b.root.id);
     expect(w.blob(again[0]!)).toBe(true);
   });
@@ -214,7 +214,7 @@ describe("emptying the trash", () => {
     w.book.set(root.thread_id, v2.id, { trashed: true }, person);
     expect(w.book.get(v1.id)?.trashed).toBeDefined();
     w.book.set(root.thread_id, v1.id, { trashed: false }, person);
-    expect(w.book.empty(null)).toEqual({ artifacts: 0, blobs: [] });
+    expect(w.book.empty(null)).toEqual({ artifacts: 0, blobs: [], held: 0 });
     expect(w.blob(v1) && w.blob(v2)).toBe(true);
   });
 });
