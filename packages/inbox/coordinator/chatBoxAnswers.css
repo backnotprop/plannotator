@@ -6,12 +6,13 @@
   row-gap: 0;
   .ib-ranswer-a { flex: 0 0 auto; max-width: 62%; }
   .ib-ranswer-p { flex: 0 1 auto; min-width: 4em; }
-  .ib-ranswers-l { max-height: 242px; }
 }
 @media (min-width: 768px) {
   :root[data-cobox] .pn-inbox [data-co-chat] .ib-chat-context:has(.ib-ranswers, .ib-fsum) {
     .ib-ranswer { min-height: 22px; padding-block: 1px; }
-    .ib-fsum, .ib-ranswers-line { min-height: 22px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+    .ib-ranswers-l { max-height: 242px; }
+    .ib-fsum { min-height: 22px; }
+    .ib-ranswers-line { min-height: 22px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
   }
 }
 
