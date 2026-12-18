@@ -1009,8 +1009,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       return 'linked';
     }
     if (document.querySelector(SELF_CLOSING_DRAFTS)) return null;
-    const inField = !!target && isEditableTarget(target) && !!target.closest('[data-image-composer], [data-fcomp-field]') && !!sectionRef.current?.contains(target);
-    if (target && !inField && (isEditableTarget(target) || inOverlay(target))) return null;
+    const field = !!target && isEditableTarget(target) && !!target.closest('[data-image-composer], [data-fcomp-field]') && !!sectionRef.current?.contains(target), inField = field && /\S/.test((target as HTMLTextAreaElement).value ?? target!.textContent ?? '');
+    if (target && !field && (isEditableTarget(target) || inOverlay(target))) return null;
     return escapeRung({
       full: true,
       popoverOpen: menuOpen || moreOpen || !!props.composer?.reply.comments.list,
