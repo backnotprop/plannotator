@@ -603,11 +603,10 @@ export function useInboxNotifications(options: {
     };
     // Only the tab holding a live banner can update it. Never resurrect a dismissed
     // one when an answer arrives, or take a new question from the tab in front.
-    if (!front && tabsRef.current.otherInFront?.()) return closeQueueNotice();
     const keys = added.filter((d) => !front || !tabsRef.current.onScreen?.(d.thread.id)).map((d) => d.id);
-    if (!keys.length) {
-      // An answer in front closes the notice instead of raising a smaller count.
-      if (front && next.count < before.count) return closeQueueNotice();
+    if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
+      // An answer with an Inbox tab in front closes the notice instead of raising a smaller count.
+      if ((front || tabsRef.current.otherInFront?.()) && next.count < before.count) return closeQueueNotice();
       if (queueNotice.current && before.count !== next.count) show(false);
       return;
     }
