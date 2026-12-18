@@ -46,9 +46,9 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts', 'packages/server/inbox-coordinator-linked.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
-/** About 78 min of unit tests and 62 min of DOM tests on 2026-12-18: about 13 min a lane. */
+/** About 78 min of unit tests and 62 min of DOM tests on 2026-12-18; DOM lanes vary by a third between machines, so about 9 min a DOM lane. */
 export const UNIT_SHARDS = 6;
-export const DOM_SHARDS = 5;
+export const DOM_SHARDS = 7;
 export const DOM_LIST = 'tests/dom-test-list.txt';
 /** Seconds per file, by kind of lane, from full runs; files under a second are left out (they go by hash). */
 export const LANE_TIMES = 'tests/lane-times.json';

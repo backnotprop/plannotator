@@ -261,7 +261,7 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     await expect(page.locator('[data-reaction-tray]')).toHaveCount(0);
     await faceAt(page, Math.round(face));
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
-    await nameWith(page, 'ship', '🚢', '/br');
+    await nameWith(page, 'anchor', '⚓', '/br');
     const band = await headerBand(page);
     expect(band.cardTop - 2).toBeGreaterThanOrEqual(band.fitsAboveInWindow);
     expect(band.cardTop - 2).toBeLessThan(band.coversHeader);
