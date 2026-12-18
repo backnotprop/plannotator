@@ -7,13 +7,18 @@ import type { ThreadModel } from "@plannotator/core/inbox-wire-models";
  * always safe, including when something arrived after the list was drawn.
  * The pane opts in only for a plain coordinator open without a landing target.
  */
-export function firstThreadWindow(read: ThreadModel, previousGap: string | null = null): InboxThread | null {
+export function firstThreadWindow(read: ThreadModel, previousGap: string | null = null, cardAt: string | null = null): InboxThread | null {
   const { thread, row } = read;
   const { messages } = thread;
   const total = messages.length;
   const start = total - 24;
   const root = messages[0];
   if (!root || root.id !== thread.thread_id || start <= 1 || !row || row.unread || row.unsent || row.answered_not_sent || thread.resolved_at) return null;
+  // A coordinator's first card follows the last message older than it (CoordinatorScreen.tsx). Never omit that message.
+  if (cardAt !== null) {
+    const anchor = messages.findLastIndex((m) => m.created_at <= cardAt);
+    if (anchor >= 1 && anchor < start) return null;
+  }
   const boundary = lookBoundary(thread);
   if (boundary === null) return null;
   const fresh = newSinceLook(messages, boundary);

@@ -11681,7 +11681,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const known = url.searchParams.get("known_messages");
         const gap = url.searchParams.get("known_gap");
         if (!known && (gap !== null || url.searchParams.get("newest") === "24")) {
-          const thread = firstThreadWindow(read, gap);
+          const chat = coordinatorOn() ? coordinators.chat(threadMatch[1]!) : null;
+          const made = chat ? coordinators.get(chat.id) : null;
+          const thread = firstThreadWindow(read, gap, made?.welcome ? made.created_at : null);
           // The stamp and all patch positions always describe a complete history.
           if (thread) return json({ ...read, thread });
         }
