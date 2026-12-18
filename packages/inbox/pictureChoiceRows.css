@@ -1,0 +1,50 @@
+/* Proposal, switched by <html data-pc>: a picture choice drawn as a choice row. a: its picture under its words;
+   b: its picture at the row's end; c: as a, only where a card mixes picture and plain choices or has one choice. */
+html[data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc] .pn-inbox .question-block {
+  &:has(:is(html:is([data-pc="a"], [data-pc="b"]) [data-question-tiles], html[data-pc="c"] [data-question-tiles]:is([data-question-tiles-bare], [data-question-tiles-count="1"]))) {
+    & [data-question-divider="tiles"] { border-top-color: color-mix(in oklab, var(--foreground) 15%, transparent); }
+    & :is([role="radiogroup"], [role="group"]):has(> [data-question-tiles]) { margin-inline: -9px; }
+  }
+  & :is(html:is([data-pc="a"], [data-pc="b"]) [data-question-tiles], html[data-pc="c"] [data-question-tiles]:is([data-question-tiles-bare], [data-question-tiles-count="1"])) {
+    grid-template-columns: minmax(0, 1fr); gap: 2px; margin-bottom: 2px; --ib-qtile-text: 34px;
+    --pc-h: clamp(160px, 100vh - 640px, 340px); --ib-qpic-max: var(--pc-h);
+    &:has(> [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture])) { --pc-h: clamp(140px, (100vh - 620px) / 2, 300px); }
+    &:has(> [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture])) { --pc-h: clamp(120px, (100vh - 600px) / 3, 260px); }
+    & > [data-question-tile] { display: grid; grid-row: auto; grid-template-columns: 33px auto minmax(0, 1fr); grid-template-rows: auto auto; border-color: transparent; border-radius: 7px; background: transparent; }
+    & > [data-question-tile]:hover { border-color: transparent; }
+    & > [data-question-tile][data-question-tile-checked] { background: var(--ib-qc-opt-on-s, color-mix(in oklab, var(--primary) 12%, transparent)); }
+    & > [data-question-tile] > label { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
+    & > [data-question-tile] > label::before { content: none; display: none; }
+    & [data-question-tile-caption] { grid-column: 1 / -1; grid-row: 1; align-self: start; padding: 6px 8px; gap: 10px; }
+    & [data-question-tile-picture] { grid-column: 2; grid-row: 2; flex: none; width: min(100cqi - 44px, 640px, var(--question-picture-width, 640px), calc(var(--pc-h) * (var(--question-picture-ratio, 16 / 10)))); margin: 2px 0 8px; padding: 0; border-width: 0; border-radius: 6px; }
+    & > [data-question-tile-shape="scroll"] [data-question-tile-picture] { width: min(100cqi - 44px, calc(var(--pc-h) * 9 / 19.5)); }
+    & > [data-question-tile] > [data-question-zoom] { position: relative; inset: auto; z-index: 1; grid-column: 2; grid-row: 2; justify-self: end; align-self: start; margin: 8px 6px 0 0; }
+    & > [data-question-tile] > [data-question-choice-change] { grid-column: 1 / -1; grid-row: 3; padding-inline: 34px 12px; }
+  }
+  & :is(html[data-pc="b"] [data-question-tiles][data-question-tiles]) {
+    --pc-h: 132px;
+    &:has(> [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture])) { --pc-h: 112px; }
+    & > [data-question-tile] { grid-template-columns: 33px minmax(0, 1fr) auto; grid-template-rows: auto; }
+    & > [data-question-tile] > label { grid-row: 1; }
+    & [data-question-tile-caption] { grid-column: 1 / span 2; }
+    & [data-question-tile-picture] { grid-column: 3; grid-row: 1; align-self: start; width: min(42cqi, 260px, var(--question-picture-width, 260px), calc(var(--pc-h) * (var(--question-picture-ratio, 16 / 10)))); margin: 6px 8px 6px 14px; }
+    & > [data-question-tile-shape="scroll"] [data-question-tile-picture] { width: calc(var(--pc-h) * 9 / 19.5); }
+    & > [data-question-tile] > [data-question-zoom] { grid-column: 3; grid-row: 1; margin: 10px 12px 0 0; }
+    & > [data-question-tile] > [data-question-choice-change] { grid-column: 1 / span 2; grid-row: 2; }
+  }
+}
+@media (hover: hover) {
+  html[data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc] .pn-inbox .question-block :is(html:is([data-pc="a"], [data-pc="b"]) [data-question-tiles], html[data-pc="c"] [data-question-tiles]:is([data-question-tiles-bare], [data-question-tiles-count="1"])) > [data-question-tile]:not([data-question-tile-checked]):not(:has(input:disabled)):hover { background: var(--ib-qc-opt-hover-s, color-mix(in oklab, var(--muted) 45%, transparent)); }
+}
+@media (max-width: 720px) {
+  html[data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc][data-pc] .pn-inbox .question-block {
+    & :is(html:is([data-pc="a"], [data-pc="b"]) [data-question-tiles], html[data-pc="c"] [data-question-tiles]:is([data-question-tiles-bare], [data-question-tiles-count="1"])) {
+      --pc-h: 200px;
+      &:has(> [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture])) { --pc-h: 160px; }
+    }
+    & :is(html[data-pc="b"] [data-question-tiles][data-question-tiles]) {
+      --pc-h: 84px;
+      &:has(> [data-question-tile]:not([data-question-tile-no-picture]) ~ [data-question-tile]:not([data-question-tile-no-picture])) { --pc-h: 84px; }
+    }
+  }
+}

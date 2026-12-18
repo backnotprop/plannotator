@@ -68,6 +68,7 @@
 @import "../../packages/inbox/prototype-window.css";
 /* Pictures on question cards and the viewer's Pick on a picture choice. */
 @import "../../packages/inbox/questionPictures.css";
+@import "../../packages/inbox/pictureChoiceRows.css";
 /* System: the drawing's own sheet (sys- classes, packages/system), drawn in Reviews' System pane. */
 @import "../../packages/system/src/system.css";
 /* Floating reply drafts and Ask AI in the corner. */
