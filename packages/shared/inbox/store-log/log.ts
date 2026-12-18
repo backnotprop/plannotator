@@ -47,6 +47,8 @@ export interface InboxLog {
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
+  /** Rewrite a project's artifact mark lines to `lines` (the newest per id, in seq order). */
+  compactArtifactMarks?(project: InboxProject, lines: readonly InboxLine[]): void;
   /** Every stored line of one card, in any order: its History. */
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
   /** What a project takes on disk. */

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi, type AttachmentsModel } from '../../api';
 import { createSignal, type Signal } from '../../signal';
+import { noteThreadMarks } from '../artifactMarks';
 
 /**
  * The open threads' files are stale: each pane showing a thread reads its files again (a verdict on a file refused
@@ -35,7 +36,7 @@ export const rereadThreadFiles = async (threadId: string): Promise<void> => void
 const held = new Map<string, AttachmentsModel>();
 export const heldThreadFiles = (threadId: string): AttachmentsModel | undefined => held.get(threadId);
 /** One read of a thread's files into the held copy. */
-export const readThreadFiles = (threadId: string): Promise<AttachmentsModel> => inboxApi.attachments(threadId).then((next) => (held.set(threadId, next), next));
+export const readThreadFiles = (threadId: string): Promise<AttachmentsModel> => inboxApi.attachments(threadId).then((next) => (held.set(threadId, next), noteThreadMarks(threadId, next), next));
 
 export function useThreadAttachments(threadId: string, revision: unknown, again: number, signal: Signal | null = null) {
   const [model, setModel] = useState<AttachmentsModel | null>(() => held.get(threadId) ?? null);
@@ -51,6 +52,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     const before = changes.current;
     try {
       const next = await inboxApi.attachments(threadId);
+      noteThreadMarks(threadId, next);
       if (held.has(threadId)) held.set(threadId, next);
       if (n !== asked.current) return;
       if (before !== changes.current) return load();

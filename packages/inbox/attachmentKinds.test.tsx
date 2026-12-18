@@ -169,6 +169,39 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
   expect(fetched.filter((url) => url.includes('/view'))).toEqual([]);
 });
 
+test.skipIf(!hasDom)('an open picture or film its mark trashes, then removes, is drawn no more and takes no comment; Restore draws it again in place', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const noop = () => {};
+  const cases = [
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTA', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTA', 'board.png', 'image', { media_type: 'image/png', width: 1280, height: 800 }), drawn: '.ib-imgstage' },
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTB', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTB', 'walkthrough.mp4', 'video', { media_type: 'video/mp4' }), drawn: 'video' },
+  ];
+  for (const { thread, file: shown, drawn } of cases) {
+    await render(
+      <AttachmentPane attachment={shown} attachments={[shown]} records={[]} agent="Claude Code" projectName="api" projectRoot="/work/api"
+        version="current" onVersion={noop} full={false} onToggleFull={noop} focusId={null} readOnly={false} onSaved={noop}
+        onRemoved={noop} onOpenAt={noop} onClose={noop} strip={{ picks: 0, annotations: 0, onWriteReply: noop }} />,
+    );
+    const mark = { key: shown.name, ids: [shown.id], also: [] };
+    const away = () => host!.querySelector('[data-file-away]')?.getAttribute('data-file-away') ?? null;
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
+    expect(host!.querySelector(drawn)).toBeNull();
+    expect(away()).toBe('trashed');
+    expect(host!.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+    expect(host!.querySelector('[data-image-composer], [data-fcomp-field], textarea')).toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
+    expect(away()).toBe('removed');
+    expect(host!.querySelector('[data-file-away]')?.textContent).toBe('Removed Dec 18');
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [mark] }));
+    expect(away()).toBeNull();
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
 test.skipIf(!hasDom)('a text file too large to show (413 attachment_too_large) opens as the Download card', async () => {
   const log = file('att_01K7GGGGGGGGGGGGGGGGGGGGGG', 'worker.log', 'text');
   globalThis.fetch = (async () =>

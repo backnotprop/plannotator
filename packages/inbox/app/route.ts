@@ -35,6 +35,8 @@ export interface Route {
   prsFrom?: 'sheet' | 'stack' | 'reviews';
   /** The Artifacts wall on Pinned (`#artifacts=pinned`; approval "inbox-artifact-stars"); All is `#artifacts`. */
   pinned?: boolean;
+  /** The Artifacts wall's Archived or Trash (`#artifacts=archived`, `#artifacts=trash`), reached from its menu. */
+  shelf?: 'archived' | 'trash';
   /**
    * Reviews (`#reviews`, Code review on; `#pulls` is its permanent alias): the stack open beside the list (`&stack=`, its top layer's key),
    * and the layer under review (`&layer=`, with `&scope=stack` for the whole stack up to it).
@@ -194,7 +196,7 @@ export function routeOf(fullHash: string): Route {
   // Spaces (spaces/SpacesRoute.tsx): `#spaces`, `#spaces=pln_…`; with the switch off the page sends the address to the Inbox.
   if (params.has('spaces') && !params.get('thread')) return { page: 'spaces', project: null, thread: null, space: params.get('spaces') || null };
   // The Artifacts wall (the sidebar's Artifacts row). `#thread=…&artifacts` is a thread's own grid, below.
-  if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned' };
+  if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned', ...(params.get('artifacts') === 'trash' || params.get('artifacts') === 'archived' ? { shelf: params.get('artifacts') as 'archived' | 'trash' } : {}) };
   if (params.has('routine') || params.has('routines')) {
     const scheduled = params.get('routine') || null;
     return { page: 'scheduled', project: null, thread: null, scheduled, ...(scheduled && params.has('runs') ? { routineRuns: true } : {}) };

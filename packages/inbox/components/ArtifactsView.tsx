@@ -53,6 +53,7 @@ import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
 import { threadPinnedKeys, useArtifactPins } from '../artifactPins';
+import { markOfFile, useThreadMarks } from '../data/artifactMarks';
 import { ARTIFACT_PIN_LOOK, ArtifactPinButton } from './ArtifactPinButton';
 import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 
@@ -539,7 +540,11 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
   headingRef,
 ) {
   const openHtml = onOpenHtml ?? ((artifact: HtmlArtifact) => threadId !== undefined && openHtmlArtifact(threadId, artifact.key));
-  const ordered = useMemo(() => artifacts ? artifactsNewestFirst(artifacts) : [], [artifacts]);
+  // Key artifacts after the pinned ones, archived ones last; trashed and removed ones only in Trash.
+  const marks = useThreadMarks(threadId ?? null);
+  const markOf = (artifact: Artifact) => markOfFile(marks, artifactKey(artifact));
+  const all = useMemo(() => artifacts ? artifactsNewestFirst(artifacts) : [], [artifacts]);
+  const ordered = all.filter((artifact) => !markOf(artifact)?.trashed_at && !markOf(artifact)?.removed_at);
   const count = ordered.length;
   // The thread's pinned artifacts first, the newest pin first; the rest in the grid's own order.
   const { pins } = useArtifactPins();
@@ -547,7 +552,11 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
   const byKey = new Map(pinnedKeys.length ? ordered.map((artifact) => [artifactKey(artifact), artifact] as const) : []);
   const pinned = pinnedKeys.map((key) => byKey.get(key)).filter((artifact): artifact is Artifact => !!artifact);
   const pinnedSet = new Set(pinned);
-  const rest = pinned.length > 0 ? ordered.filter((artifact) => !pinnedSet.has(artifact)) : ordered;
+  const unpinned = pinned.length > 0 ? ordered.filter((artifact) => !pinnedSet.has(artifact)) : ordered;
+  const keyed = unpinned.filter((artifact) => markOf(artifact)?.key_set && !markOf(artifact)?.archived);
+  const archivedOnes = unpinned.filter((artifact) => markOf(artifact)?.archived);
+  const rest = unpinned.filter((artifact) => !keyed.includes(artifact) && !archivedOnes.includes(artifact));
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
   const pinsGrid = useRef<ArtifactGridHandle>(null);
   const restGrid = useRef<ArtifactGridHandle>(null);
@@ -655,7 +664,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
           <b>No artifacts in this thread yet</b>
           <span>Files, images and guided reviews an agent sends, and files you paste into a reply, show here.</span>
         </div>
-      ) : pinned.length === 0 ? (
+      ) : pinned.length === 0 && keyed.length === 0 && archivedOnes.length === 0 ? (
         grid(ordered, false)
       ) : (
         <>
@@ -669,10 +678,25 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
               {grid(pinned, true)}
             </div>
           )}
+          {keyed.length > 0 && (
+            <div className="ib-art-part" data-artifacts-group="key">
+              <h3 className="ib-art-gh">Key artifacts</h3>
+              <ArtifactGrid kind="thread" items={keyed} keyOf={artifactKey} render={tileOf} label={plural(keyed.length, 'key artifact')} current={-1} />
+            </div>
+          )}
           {rest.length > 0 && (
             <div className="ib-art-part" data-artifacts-group="rest">
               <h3 className="ib-art-gh">Everything else</h3>
               {grid(rest, false)}
+            </div>
+          )}
+          {archivedOnes.length > 0 && (
+            <div className="ib-art-part" data-artifacts-group="archived">
+              <button type="button" className="ib-wall-line" aria-expanded={archivedOpen} onClick={() => setArchivedOpen(!archivedOpen)}>
+                <span>Archived</span>
+                <Icon name={archivedOpen ? 'chevD' : 'chevR'} size={14} />
+              </button>
+              {archivedOpen && <ArtifactGrid kind="thread" items={archivedOnes} keyOf={artifactKey} render={tileOf} label={plural(archivedOnes.length, 'artifact')} current={-1} />}
             </div>
           )}
         </>

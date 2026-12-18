@@ -68,6 +68,8 @@
 @import "../../packages/inbox/prototype-window.css";
 /* Pictures on question cards and the viewer's Pick on a picture choice. */
 @import "../../packages/inbox/questionPictures.css";
+/* The image viewer's Mark up and Box tools. */
+@import "../../packages/inbox/imageBoxes.css";
 /* System: the drawing's own sheet (sys- classes, packages/system), drawn in Reviews' System pane. */
 @import "../../packages/system/src/system.css";
 /* Floating reply drafts and Ask AI in the corner. */
@@ -78,6 +80,7 @@
 @import "../../packages/inbox/board/boardSelect.css";
 /* The Board's columns as the person names them: their colours and Edit columns (packages/inbox/board/EditColumnsDialog.tsx). */
 @import "../../packages/inbox/board/boardColumns.css";
+@import "../../packages/inbox/components/artifactMarks.css";
 /* A PR's thread: its line, the empty thread before its first message, "Sent with" (packages/inbox/pulls/). */
 @import "../../packages/inbox/pulls/pullThread.css";
 /* Reviews' "On this computer" +: its heading's control and picker (packages/inbox/pulls/OpenLocalPicker.tsx). */

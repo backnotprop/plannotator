@@ -33,6 +33,7 @@
  * them. Pending uploads no draft names are swept after a day (`sweep`).
  */
 
+import { inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
 import { inboxCommentDraftUploadIds } from "@plannotator/shared/inbox/comment-drafts";
 import { homedir } from "node:os";
 import { basename } from "node:path";
@@ -545,6 +546,7 @@ export function createInboxCompose(options: {
       if (stale) return stale;
       const hit = typeof body.attachment_id === "string" ? store.attachment(body.attachment_id) : null;
       if (!hit) throw new InboxError("upload_not_found", "That file is no longer in the Inbox.");
+      inboxRefuseRemoved(store, hit);
       const version = body.version === "current" ? "current" : "sent";
       const sha256 = typeof body.sha256 === "string" ? body.sha256 : undefined;
       const upload = await inboxUploadFromAttachment(store.dir, hit.attachment, version, { at: now().toISOString(), ...(sha256 ? { sha256 } : {}) });

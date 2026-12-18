@@ -1,0 +1,3 @@
+/* The image viewer's comment tools: Mark up and Box side by side, one group (ImageAttachmentView.tsx). */
+.pn-inbox .ib-ccard .ib-cbtns { display: inline-flex; align-items: center; gap: 2px; }
+.ib-fcomp .ib-ccard > .ib-cbtns { grid-area: tools; }

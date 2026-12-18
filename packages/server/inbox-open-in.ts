@@ -41,6 +41,7 @@
  * and never start a real app.
  */
 
+import { inboxFileTrashState, inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
 import { commandByOf } from "./inbox-command-by";
 import { isWindowRequest } from "./inbox-cross-site";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -499,7 +500,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (!held) return null;
     const own = await readableWithin(reachOf(req, scope, named), scope, named, false);
     if (own.ok || own.code !== "missing") return null;
-    const attachment = store.attachment(held)?.attachment;
+    const heldHit = store.attachment(held);
+    const attachment = heldHit && inboxFileTrashState(store, heldHit.message.thread_id, held) !== "removed" ? heldHit.attachment : null;
     if (!attachment || !isInboxTextKind(attachment.kind) || holdsCredentials(attachment.path)) return null;
     for (const version of ["current", "sent"] as const) {
       const read = await readInboxAttachmentText(store.dir, attachment, version);
@@ -721,6 +723,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
 
     const hit = store.attachment(attachmentId);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${attachmentId}.`);
+    inboxRefuseRemoved(store, hit);
     const { attachment } = hit;
 
     // The record's realpath, checked just now: never a path from the request.
