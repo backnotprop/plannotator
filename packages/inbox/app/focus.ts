@@ -28,6 +28,7 @@ export function closeTo(route: Route): void {
     // Closing the file tab leaves Threads (or the selected worker) in front.
     // On a phone it takes the file's entry, so Forward cannot reopen it.
     if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
+    else if (!isPhone() && backTo(backHashOf(route), window.history, sameScreen)) return;
     return writeRoute(route, { replace: true, fullMark: null });
   }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);

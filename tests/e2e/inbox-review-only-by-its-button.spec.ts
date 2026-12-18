@@ -180,7 +180,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** Click `target` and record where the person ends up; then Escape (or Back) and check they are back where they were. */
-async function press(page: Page, tabs: () => number, where: string, what: string, target: Locator, expectPicture: boolean, leave: 'Escape' | 'Back' = 'Escape') {
+async function press(page: Page, tabs: () => number, where: string, what: string, target: Locator, expectPicture: boolean, leave: 'Escape' | 'Back' | 'Tab' = 'Escape') {
   const before = await probe(page);
   const opened = tabs();
   await target.click({ timeout: 15_000 });
@@ -194,6 +194,7 @@ async function press(page: Page, tabs: () => number, where: string, what: string
   if (after.review) await review(page).locator('.ib-review-icon').click();
   if (after.viewer || after.lightbox) {
     if (leave === 'Back') await page.goBack();
+    else if (leave === 'Tab') await page.locator('.ib-co-tabs [role="tab"][data-key^="file:"]').locator('xpath=ancestor::*[contains(@class, "pn-space-tab")][1]').locator('.pn-space-tab-close').click();
     else await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
     await expect(page.locator('[data-lightbox-stage]')).toHaveCount(0);
@@ -221,13 +222,15 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await press(page, tabs, where, 'picture choice tile', choice(pics, 'Tuesday'), false);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await press(page, tabs, where, 'picture choice zoom', pics.locator('[data-question-zoom]').nth(1), true);
-      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true);
+      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true, 'Back');
       await press(page, tabs, where, 'picture in the message', message(page, thread, id).locator('img[alt="Result"]').first(), true);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await expect(checked(words, 'CSV')).toBeChecked();
       await expect(words.locator('textarea').last()).toHaveValue('Charlie Dunn reads it in a spreadsheet.');
       await expect(review(page)).toHaveCount(0);
-      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
+      // In a coordinator's chat a document opens in a tab beside it, and tabs stay out of Back (desktop): its × closes it.
+      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, thread === chat ? 'Tab' : 'Back');
+      await expect(pics).toBeInViewport();
       expect(errors).toEqual([]);
     } finally {
       await close();
