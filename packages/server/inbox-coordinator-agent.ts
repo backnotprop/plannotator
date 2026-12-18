@@ -107,6 +107,8 @@ export interface CoordinatorAgentDeps {
   stopped?: (threadId: string) => boolean;
   /** Its agent failed now (the same run line). Absent: never. */
   failed?: (threadId: string) => boolean;
+  /** The session runs an older Plannotator that a reload replaces. */
+  oldPlugin?: (threadId: string, session: string) => boolean;
   /** Its newest launch's run line (`launch.threadRun`). Absent: not known, so none is known to hang. */
   runLine?: (threadId: string) => CoordinatorThreadIn["run"];
   /** The Inbox started moments ago (`COORDINATOR_RECONNECT_MS`). Absent: no. */
@@ -516,7 +518,7 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
  * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
  */
 export function coordinatorThreadReader(
-  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed" | "runLine" | "reconnecting">,
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed" | "runLine" | "reconnecting" | "oldPlugin">,
   list: ReturnType<CoordinatorAgentDeps["list"]>,
   managed: readonly string[],
 ) {
@@ -543,7 +545,7 @@ export function coordinatorThreadReader(
     const owner = owners.has(id) ? owners.get(id)! : agentOfThread(id);
     const agent = owner ? agents.get(owner.session) ?? null : null;
     const agentHere = !!owner && at(id) >= (latest.get(owner.session) ?? -Infinity);
-    return { entry, thread: permissionThreadForReader(deps.thread(id)), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true, run: deps.runLine?.(id) ?? null, ...(deps.reconnecting?.() ? { reconnecting: true } : {}) };
+    return { entry, thread: permissionThreadForReader(deps.thread(id)), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true, run: deps.runLine?.(id) ?? null, ...(owner && deps.oldPlugin?.(id, owner.session) ? { old_plugin: true } : {}), ...(deps.reconnecting?.() ? { reconnecting: true } : {}) };
   };
 }
 

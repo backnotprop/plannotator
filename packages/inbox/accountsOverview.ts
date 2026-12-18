@@ -319,16 +319,26 @@ export function overviewGroups(input: OverviewInput): OverviewGroup[] {
 }
 
 // An old reading, or a limit reset since, is no warning.
-export function overviewNearLimit(groups: OverviewGroup[]): { tool: OverviewTool; pct: number } | null {
-  let top: { tool: OverviewTool; pct: number } | null = null;
+/**
+ * The fullest limit of any account read in the last 15 minutes, the one that stops an agent first: the sidebar's Usage
+ * icon. A limit at 90% or more (or refused) wins over any below it.
+ */
+export function overviewFullest(groups: readonly OverviewGroup[]): { tool: OverviewTool; pct: number; high: boolean } | null {
+  let top: { tool: OverviewTool; pct: number; high: boolean } | null = null;
   for (const group of groups) {
     for (const row of group.rows) {
       if (row.stale) continue;
       for (const cell of [...row.cells, ...(row.scoped ?? []).map(s => s.meter)]) {
-        if (!cell || 'none' in cell || cell.expired || !cell.high) continue;
-        if (!top || cell.pct > top.pct) top = { tool: group.tool, pct: cell.pct };
+        if (!cell || 'none' in cell || cell.expired) continue;
+        if (!top || (cell.high && !top.high) || (cell.high === top.high && cell.pct > top.pct)) top = { tool: group.tool, pct: cell.pct, high: cell.high };
       }
     }
   }
   return top;
+}
+
+/** The fullest limit at 90% or more; null below. */
+export function overviewNearLimit(groups: OverviewGroup[]): { tool: OverviewTool; pct: number } | null {
+  const top = overviewFullest(groups);
+  return top?.high ? { tool: top.tool, pct: top.pct } : null;
 }

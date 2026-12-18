@@ -2312,10 +2312,7 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-quiet > p { margin: 0; color: var(--foreground); }
 p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* Usage by availability. */
-.ib-u-shell, .ib-u-fig, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
-.ib-u-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 0; font-weight: 450; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-usage-ink); white-space: nowrap; }
-.ib-u-fig .ib-mk, .ib-u-fig .ib-mk>* { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
-.ib-u-fig strong { color: var(--ib-usage-heat); font-weight: 600; margin: 0 3px 0 6px; }
+.ib-u-shell, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
 .pn-inbox .ib-u-shell { container-type: inline-size; padding: 26px 36px 48px; font-size: var(--ib-fs-14, 14px); color: var(--ib-usage-ink); line-height: 1.42; }
 .ib-u-wrap { max-width: 680px; margin-inline: auto; }
 .ib-u-header.ib-dh { gap: 10px; margin: 0 0 32px; padding: 0; min-height: 38px; }
@@ -7346,6 +7343,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-idle .ib-st-mark .r, .ib-st-ended .ib-st-mark .r { stroke: var(--ib-st-ring); }
 .ib-st-idle .ib-st-mark .d { transform: scale(0); }
 .ib-st-ended .ib-st-mark .d { fill: var(--ib-st-ring); }
+/* An opaque guide, canvas or full-screen sheet can hide a still-intersecting label. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-marks-covered] .ib-st-name[data-steps-live] { animation-play-state: paused !important; }
+}
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
@@ -10625,10 +10626,10 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-zp { display: flex; flex-direction: column; gap: 8px; width: 256px; padding: 2px 4px 4px; }
 .ib-zlists { display: grid; grid-template-columns: 1.15fr 1fr; }
 /* Real lists: the wheel, a touch and a drag scroll them; the scrollbar is the platform's thin one. */
-.ib-zcol { position: relative; display: flex; flex-direction: column; height: 182px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
+.ib-zcol { position: relative; display: flex; flex-direction: column; height: 180px; overflow-y: auto; scroll-snap-type: y proximity; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
 .ib-zcol:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .ib-zcol + .ib-zcol { border-left: 1px solid var(--border); border-radius: 0; }
-.ib-zli { flex: none; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
+.ib-zli { flex: none; scroll-snap-align: start; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
 .ib-zli:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
 .ib-zli[data-on], .ib-zli[data-on]:hover { background: color-mix(in oklch, var(--primary) 26%, transparent); font-weight: 550; }
 .ib-zfoot { display: flex; justify-content: flex-end; }
@@ -14341,7 +14342,6 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
 
 /* Usage setup for agents already in the Inbox. */
-.ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }
 .ib-u-shell .ib-uo { margin-top:30px; }
 .ib-u-shell .ib-uo[data-full] { margin-top:52px; }
 .ib-uo-head {display:flex; align-items:center;justify-content:space-between;gap:12px;}
@@ -14383,3 +14383,46 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 }
 .ib-vaddrctl { flex-wrap: wrap; }
 .ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
+
+/* Send later (compose/SendLater.tsx). At rest nothing here draws a box: Send is as it was. */
+.ib-later-send, .ib-later-hold, .ib-later-m { display: contents; }
+/* A press and hold on Send opens the times: it never selects the word or opens the phone's callout. */
+.ib-later-hold > * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* A time picked: Send and the time read as one pill; a press on the time takes it back. */
+.pn-inbox .ib-later-send[data-later-armed] { display: inline-flex; align-items: center; flex: none; margin-right: 6px; }
+.pn-inbox .ib-later-send[data-later-armed] :is(.ib-rsend, [data-compose-send]) { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
+.pn-inbox .ib-later-at { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 9px; border: 0; margin: 0 0 0 1px; border-radius: 0 999px 999px 0; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.pn-inbox .ib-later-at .ib-ic { opacity: 0.7; }
+.pn-inbox .ib-later-at:hover .ib-ic { opacity: 1; }
+.pn-inbox .ib-later-at:hover { filter: brightness(1.08); }
+.pn-inbox .ib-later-at:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-later-blocked { background: var(--muted); color: var(--foreground); font-weight: 400; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-later-at { height: 44px; }
+}
+/* A coordinator's chat (its one-line pill, coordinator/chatBox.css): Send and the time picked read as one pill, as in a
+   thread's box, the time on Send's right in a column the row makes for it. */
+.pn-inbox .ib-chatbar .ib-later-send[data-later-armed] { display: contents; }
+.pn-inbox .ib-rrow.ib-chatbar:has(.ib-later-send[data-later-armed]) { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action { grid-area: 1 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action .ib-chat-main { border-radius: 999px 0 0 999px; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-later-at { grid-area: 1 / 6; height: var(--chat-size); margin: 0 0 0 calc(1px - var(--chat-gap)); padding-left: 8px; border-radius: 0 999px 999px 0; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-later-at { grid-area: 2 / 6; }
+/* The waiting line at the end of its thread: one quiet line; its actions right after the words, on pointing. */
+.ib-later-lines { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 2px; }
+.ib-later-line { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 8px; border-radius: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-later-line > .ib-ic { flex: none; }
+.ib-later-words { min-width: 0; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); opacity: 0.8; }
+.ib-later-when { flex: none; white-space: nowrap; }
+.ib-later-line[data-later-line="failed"] .ib-later-when { white-space: normal; color: var(--foreground); }
+.ib-later-acts { display: none; align-items: center; gap: 2px; flex: none; }
+.ib-later-line:is(:hover, :focus-within, [data-open]) .ib-later-acts, .ib-later-acts[data-lasting] { display: inline-flex; }
+.pn-inbox .ib-later-act { height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
+.pn-inbox .ib-later-act:hover { background: var(--muted); }
+.pn-inbox .ib-later-act:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-later-act:disabled { opacity: 0.5; cursor: default; }
+/* Send later's New message: its row's line, where a preview stands (compose/LaterRow.tsx). */
+.pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-later-pv > .ib-ic { flex: none; }

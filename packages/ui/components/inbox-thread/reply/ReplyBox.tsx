@@ -100,7 +100,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   words,
   textSize,
 }: ReplyBoxProps<Scope>) {
-  const { FileTiles, PlusMenu, Answers, Actions, QuoteLine, Summary, DraftOffer, DraftHead, TakeBackNote } = parts;
+  const { FileTiles, PlusMenu, Answers, Actions, QuoteLine, Summary, DraftOffer, DraftHead, TakeBackNote, SendWrap } = parts;
   const w = boxWords(words);
   const recipientPill = recipients ? <ReplyBoxRecipientControl phone={phone} recipients={recipients} parts={parts} words={words} /> : null;
   // A file still uploading holds the Send back, whatever the host's own Send does.
@@ -165,7 +165,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       {!chat && carried}
     </div>
   );
-  const send = routeChoiceOpen ? null : (
+  const bare = routeChoiceOpen ? null : (
     <button type="button" className="ib-btn ib-pri ib-rsend" ref={sendRef} data-reply-send="" onClick={pressSend} disabled={sending || !!voice?.handle.busy || !!voice?.handle.others.busy} aria-keyshortcuts={sendAria}>
       {/* While it sends the spinner takes the word's place and Send keeps its width, so nothing beside it moves. */}
       {sending && <span className="ib-spin" aria-hidden="true" />}
@@ -174,6 +174,8 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       <span className="ib-rsend-w">{w.send}</span>
     </button>
   );
+  const send = bare && SendWrap ? <SendWrap send={bare} phone={phone} /> : bare;
+  const chatAction = chat && !routeChoiceOpen && variant.action && SendWrap ? <SendWrap send={variant.action} phone={phone} /> : chat && !routeChoiceOpen ? variant.action : null;
   const clip = onAttachFiles && PlusMenu ? (
     <PlusMenu iconSize={phone || chat ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} onSkills={chat ? skills?.onOpen : undefined} />
   ) : null;
@@ -237,7 +239,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {chat ? (
           <ChatRow
             phone={phone}
-            action={routeChoiceOpen ? null : variant.action}
+            action={chatAction}
             tools={variant.tools}
             editor={editor}
             clip={clip}

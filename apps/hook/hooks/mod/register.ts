@@ -1733,6 +1733,8 @@ export function register(on: On) {
     const candidate = allowed && callId && (e.tool === ASK_QUESTION_TOOL || e.tool === SHELL_TOOL) ? mod : null
     const watching = candidate && !candidate.isDisposed ? candidate : null
     if (watching && callId && e.tool === ASK_QUESTION_TOOL) await watching.onQuestionAsked(callId, typeof e.agentId === 'string' ? e.agentId : undefined).catch(() => undefined)
+    // A subagent's start: the Inbox ids its prompt names tell the Inbox which thread it works for (subagents.ts).
+    if (allowed && mod && !mod.isDisposed && (e?.tool === 'Agent' || e?.tool === 'Task')) mod.inbox?.subagents.prompted(e.description, e.prompt)
     try {
       // Claude's `plannotator` tool: answered here, with the same detached
       // launch the slash commands use. No other hook or core runs for it,
@@ -1997,7 +1999,7 @@ export function register(on: On) {
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
-    if (e.agentId && subagentLink(e.agentId) && reminderOn()) await tellSubagent($, e.agentId)
+    if (e.agentId && subagentLink(e.agentId) && mod?.inbox?.subagents.told && reminderOn()) await tellSubagent($, e.agentId)
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
