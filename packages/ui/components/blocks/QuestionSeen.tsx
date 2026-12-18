@@ -65,10 +65,11 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
       : <span key={item.index} className={cls} style={style}>{img}</span>;
   };
 
-  const caption = (item: QuestionSeenItem) => (
+  // On a narrow card only the picture in view keeps its reason, so the card's next lines reach the first screen.
+  const caption = (item: QuestionSeenItem, narrowReason = true) => (
     <span className="flex min-w-0 flex-col">
       <span className="min-w-0 text-[13px] font-medium leading-[1.35] text-foreground [overflow-wrap:anywhere]">{lookName(item.look)}</span>
-      {item.look.why && <span className="min-w-0 text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">{plainReason(item.look.why)}</span>}
+      {item.look.why && <span className={`min-w-0 text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere] ${narrowReason ? '' : 'hidden @min-[520px]/qcard:block'}`}>{plainReason(item.look.why)}</span>}
     </span>
   );
   const shownOk = settled.get(at(shownIndex).url) === 'ok';
@@ -90,7 +91,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
               <li key={item.index} className="min-w-0">
                 <button type="button" onClick={() => press(item.index)} aria-current={item.index === wanted ? 'true' : undefined} data-question-seen-pick=""
                   className={`flex w-full min-w-0 cursor-pointer items-start rounded-md border-0 px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 ${item.index === wanted ? 'bg-[var(--ib-sel,var(--muted))]' : 'bg-transparent hover:bg-muted'}`}>
-                  {caption(item)}
+                  {caption(item, item.index === wanted)}
                 </button>
               </li>
             ))}
