@@ -176,7 +176,8 @@ async function act(page: Page, what: 'send_now' | 'edit' | 'cancel'): Promise<vo
   await page.locator(`[data-later-act="${what}"]`).click();
 }
 
-test.describe.configure({ mode: 'serial' });
+// One worker runs them in order; a failure starts a fresh pair for the next (beforeAll) instead of skipping the rest.
+test.describe.configure({ mode: 'default' });
 test.afterAll(async () => removeInboxScratch());
 
 let studio: Machine;

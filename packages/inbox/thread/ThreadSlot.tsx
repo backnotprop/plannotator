@@ -33,7 +33,7 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
+import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
 export type { ThreadSlotProps } from './slotHost';
 
 /**
@@ -59,6 +59,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
   const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
   useEffect(() => void (ready && (shown.current = threadId)));
+  useEffect(() => laterOnEditedReply((id) => (host.draftSignals.emit(id), host.setReplyFor(id))), [host]);
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
   useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);

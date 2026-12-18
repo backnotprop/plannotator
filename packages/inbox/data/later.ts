@@ -140,6 +140,10 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
 
 export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
 
+/** A reply's Edit opens its thread's box on the words it put back (set by the thread's slot, thread/ThreadSlot.tsx). */
+let editedReply: ((threadId: string) => void) | null = null;
+export const laterOnEditedReply = (open: (threadId: string) => void) => void (editedReply = open);
+
 /** Send now, Try again, OK, Cancel (its words and files back in the box), or Edit: Cancel, and the time back on Send. */
 export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promise<{ draft?: InboxDraft }> {
   // A New message's row is known by its own id (the list named its computer): it acts on that computer.
@@ -149,6 +153,7 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
+  if (op === 'edit' && row.kind === 'reply' && threadId) editedReply?.(threadId);
   await laterRefresh(threadId && machineOf(threadId) ? threadId : null);
   return answer;
 }
