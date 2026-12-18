@@ -171,29 +171,6 @@ async function openRow(page: Page, thread: string): Promise<void> {
   await page.goto(`${new URL(page.url()).origin}/#thread=${thread}`);
   await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`)).toBeVisible({ timeout: 40_000 });
 }
-async function openReply(page: Page, thread: string): Promise<void> {
-  await openRow(page, thread);
-  await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
-  await expect(page.locator('.ib-rbox textarea')).toBeVisible();
-}
-async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
-  await page.locator(`${scope} [data-reply-plus]`).first().click();
-  await page.locator('[data-reply-plus-item="later"]').click();
-  await page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
-}
-const line = (page: Page) => page.locator('[data-later-line="waiting"]');
-/** Opens a thread from the list; when its row is not there, says which rows the list holds. */
-async function openRow(page: Page, thread: string): Promise<void> {
-  const row = page.locator(`[data-thread-id="${thread}"]`).first();
-  try {
-    await row.waitFor({ timeout: 40_000 });
-  } catch (error) {
-    console.log('ROWS', thread, JSON.stringify(await page.locator('[data-thread-id]').evaluateAll((els) => els.map((e) => `${e.tagName}:${e.getAttribute('data-thread-id')}:${(e.textContent ?? '').slice(0, 40)}`))));
-    console.log('URL', page.url(), 'BODY', (await page.locator('body').innerText()).slice(0, 1500));
-    throw error;
-  }
-  await row.click();
-}
 async function act(page: Page, what: 'send_now' | 'edit' | 'cancel'): Promise<void> {
   await line(page).locator('.ib-later-words').hover();
   await page.locator(`[data-later-act="${what}"]`).click();
