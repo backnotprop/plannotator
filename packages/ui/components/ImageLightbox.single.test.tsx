@@ -14,7 +14,7 @@
  * caption moving with motion under reduced motion.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import React, { act, useState } from 'react';
+import React, { act, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
@@ -313,5 +313,30 @@ describe.if(hasDom)('ImageLightbox: one picture on a phone, its caption', () => 
       await act(async () => { for (const cleanup of cleanups.splice(0)) cleanup(); });
       document.body.replaceChildren();
     }
+  });
+});
+
+/** Presses Escape in the commit that shows the overlay: after its layout effects, before any passive one. */
+function EscapeOnCommit() {
+  useLayoutEffect(() => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  }, []);
+  return null;
+}
+
+// Regresses: the picture is painted, an Escape lands before it listens, and the page under it closes instead.
+describe.if(hasDom)('ImageLightbox: Escape from the first moment it shows', () => {
+  test('an Escape in the very commit that shows it is its own, not the page’s', async () => {
+    const { ImageLightbox } = lightboxModule!;
+    let closed = 0;
+    let underneath = 0;
+    const page = (e: KeyboardEvent) => { if (e.key === 'Escape') underneath++; };
+    window.addEventListener('keydown', page);
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    cleanups.push(() => { window.removeEventListener('keydown', page); root.unmount(); });
+    await act(async () => {
+      root.render(<><ImageLightbox src="/api/image?path=%2Fdocs%2Ftarget.png" alt="Target mark" onClose={() => { closed++; }} /><EscapeOnCommit /></>);
+    });
+    expect({ closed, underneath }).toEqual({ closed: 1, underneath: 0 });
   });
 });

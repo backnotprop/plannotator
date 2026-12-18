@@ -516,6 +516,14 @@ export const ImageLightbox: React.FC<{
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     overlayRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Listening from the commit that shows it: a passive effect can run after the paint (the chunk's first
+  // arrival), and an Escape in between closes what is under the picture.
+  useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // The peek owns the keys while it is open (it is inside this modal, so they reach it from here).
       if (peekOpenRef.current) {
@@ -604,10 +612,7 @@ export const ImageLightbox: React.FC<{
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, []);
 
   // Ctrl + wheel (a pinch in Chrome and Firefox) and Safari's gesture events
