@@ -656,7 +656,6 @@ test.skipIf(!hasDom)('a long dock reserves its place on the first frame and keep
     await render(<CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
       host={{ stepsBus } as import('../thread/slotHost').ThreadSlotHost} phone={false} compact={false} visible lines={lines} target={null} show={() => {}}
       onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />);
-    await paint();
     const dock = document.querySelector('.ib-co-dock');
     expect(dock).not.toBeNull();
     expect(rowButton(LEDGER.id)).toBeNull();

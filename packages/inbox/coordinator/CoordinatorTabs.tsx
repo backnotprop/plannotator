@@ -239,14 +239,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
-  // Give a newly opened chat a paint before measuring a long list. The dock already
-  // reserves its width and listens for steps. Never unmount rows on a later resize or edit.
+  // A newly opened chat paints before a long list mounts: an update from a frame callback renders after that frame.
+  // The dock already reserves its width and listens for steps. Rows never unmount on a later resize or edit.
   const [listReady, setListReady] = useState(() => phone || !beside || !!target || lines.lines.length <= DRAW_ALL);
   useLayoutEffect(() => {
     if (listReady) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setListReady(true));
-    });
+    const frame = requestAnimationFrame(() => setListReady(true));
     return () => cancelAnimationFrame(frame);
   }, [listReady]);
   const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
