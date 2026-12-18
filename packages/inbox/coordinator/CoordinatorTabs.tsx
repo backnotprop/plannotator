@@ -12,6 +12,7 @@ import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
 import { shownLines } from './hiddenRows';
+import { DRAW_ALL } from './VisibleRows';
 import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
@@ -238,6 +239,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
+  // A newly opened chat paints before a long list mounts: an update from a frame callback renders after that frame.
+  // The dock already reserves its width and listens for steps. Rows never unmount on a later resize or edit.
+  const [listReady, setListReady] = useState(() => phone || !beside || !!target || lines.lines.length <= DRAW_ALL);
+  useLayoutEffect(() => {
+    if (listReady) return;
+    const frame = requestAnimationFrame(() => setListReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [listReady]);
   const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
   const [filter, setFilter] = useState<string | null>(null);
@@ -336,9 +345,9 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
+          {listReady && <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
             selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
-            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
+            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />}
         </PanelSteps.Provider>
       </div>
       <div className="ib-co-panel" ref={chatFile?.mount} hidden={!chatOpen} {...spaceTabPanelProps(prefix, `${FILE}chat`)} />
