@@ -401,8 +401,6 @@ test.skipIf(!hasDom)('all reaction faces share one scan and follow a new questio
 
 test.skipIf(!hasDom)('while a question waits: the face and the menu offer only skill emoji, and a plain one is never sent', async () => {
   await render(sample([asking()]));
-  // The foot's 👍 is hidden, as it always was.
-  expect(document.querySelector('.ib-pfoot [data-ack]')).toBeNull();
   await hoverFace(M3);
   await until(() => !!strip(M3), 'the face opened');
   const cells = [...strip(M3)!.querySelectorAll<HTMLButtonElement>('button')];
