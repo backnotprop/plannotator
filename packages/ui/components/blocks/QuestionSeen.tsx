@@ -5,7 +5,7 @@
  */
 import React, { useContext, useState } from 'react';
 import type { QuestionShows } from '@plannotator/core/question-block';
-import { lookKindOf, lookName, plainReason, QuestionLooksHost } from './QuestionLooks';
+import { lookIsPicture, lookKindOf, lookName, plainReason, QuestionLooksHost } from './QuestionLooks';
 
 export interface QuestionSeenItem { look: QuestionShows; index: number; url: string; clip: boolean }
 
@@ -98,5 +98,24 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
   );
 }
 
-/** A recording by its address. */
-export const seenIsClip = (look: QuestionShows) => lookKindOf(look.src) === 'recording';
+/**
+ * Which of the card's things go above the choices: every picture and recording with an address; none on a card with
+ * picture choices (`on` false), whose pictures are the choices. A picture the card already knows failed stays a row below.
+ */
+export function questionSeen(looks: readonly QuestionShows[] | null, on: boolean, src: (src: string) => string | null) {
+  const seen: QuestionSeenItem[] = [];
+  if (on) looks?.forEach((look, index) => {
+    const clip = lookKindOf(look.src) === 'recording';
+    const url = clip || lookIsPicture(look) ? src(look.src) : null;
+    if (url) seen.push({ look, index, url, clip });
+  });
+  const skip = seen.length ? new Set(seen.map((item) => item.index)) : undefined;
+  return { seen, skip, below: skip && looks ? looks.filter((_, index) => !skip.has(index)) : looks };
+}
+
+/** The context split where the pictures go: under its first paragraph, unless it opens with a list, heading, quote, table, fence or picture. */
+export function seenContext(context: string | null | undefined, on: boolean): [string | null, string | null | undefined] {
+  if (!on || !context || /^\s*(?:[-*#|>]|\d+\.|```|!\[)/.test(context)) return [null, context];
+  const at = context.indexOf('\n\n');
+  return at > 0 ? [context.slice(0, at), context.slice(at).trim()] : [context, null];
+}

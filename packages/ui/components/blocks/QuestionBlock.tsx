@@ -22,7 +22,7 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
-import { QuestionSeen, seenIsClip, type QuestionSeenItem } from './QuestionSeen';
+import { QuestionSeen, questionSeen, seenContext } from './QuestionSeen';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
@@ -960,17 +960,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
-  // The pictures and recordings it shows go above the choices (QuestionSeen.tsx); files and links stay under "Based on".
-  // With picture choices the pictures are the choices: its `Shows:` stay where they were.
-  const seen: QuestionSeenItem[] = [];
-  if (!showTiles && basedOnLooks) basedOnLooks.forEach((look, index) => {
-    const clip = seenIsClip(look);
-    const url = clip || lookIsPicture(look) ? pictureSrc(look.src) : null;
-    // A picture the card already knows failed stays a row under "Based on".
-    if (url && !failedPictures.has(url)) seen.push({ look, index, url, clip });
-  });
-  const skip = seen.length ? new Set(seen.map((item) => item.index)) : undefined;
-  const belowLooks = seen.length && basedOnLooks ? basedOnLooks.filter((_, index) => !seen.some((item) => item.index === index)) : basedOnLooks;
+  const { seen, skip, below: belowLooks } = questionSeen(basedOnLooks, !showTiles, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; });
   const ridesOn = questionRidesOn(question);
   const ledger = layout === 'ledger';
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
@@ -1017,26 +1007,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     waits: question.waits,
     scenarios: question.kind !== 'text' ? question.scenarios : undefined,
   });
-  // The pictures go under the first paragraph, unless the context opens with a list, heading, quote, table, fence or picture.
-  const firstBreak = seen.length && context ? context.indexOf('\n\n') : -1;
-  const contextFirst = seen.length && context && !/^\s*(?:[-*#|>]|\d+\.|```|!\[)/.test(context) ? (firstBreak > 0 ? context.slice(0, firstBreak) : context) : null;
-  const contextRest = contextFirst ? (firstBreak > 0 ? context!.slice(firstBreak).trim() : null) : context;
+  const [contextFirst, contextRest] = seenContext(context, seen.length > 0);
   const contextOf = (markdown: string | null | undefined, id: string) => markdown ? (
-    <QuestionContext
-      id={id}
-      markdown={markdown}
-      imageBaseDir={imageBaseDir}
-      onImageClick={onImageClick}
-      onOpenLinkedDoc={onOpenLinkedDoc}
-      onOpenCodeFile={onOpenCodeFile}
-      onNavigateAnchor={onNavigateAnchor}
-      githubRepo={githubRepo}
-      repoHost={repoHost}
-    />
+    <QuestionContext id={id} markdown={markdown} imageBaseDir={imageBaseDir} onImageClick={onImageClick} onOpenLinkedDoc={onOpenLinkedDoc}
+      onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
   ) : null;
-  const seenNode = seen.length ? <QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} /> : null;
-  const contextNode = seenNode
-    ? <>{contextFirst && contextOf(contextFirst, contextId)}{seenNode}{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
+  const contextNode = seen.length
+    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
     : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
