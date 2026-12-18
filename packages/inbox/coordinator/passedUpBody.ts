@@ -123,7 +123,7 @@ export function passedUpHeadData({ message, threadName, phone, acts, copy }: {
     message, phone, one: true, isNew: false, revealed: false,
     time: whenTime(message.created_at), fullWhen: fullTime(message.created_at),
     name, nameSaid: name, nameTip: name, named: null, kind: null, authorLabel: null, nameMenu: null,
-    folder: threadName, toLabel: 'you', ended: false, tagNames: null,
+    folder: threadName, home: '', toLabel: 'you', soloTo: false, ended: false, tagNames: null,
     fileCount: 0, filesOpen: false, changed: 0,
     live: true, face: null, acts, copy,
   };
