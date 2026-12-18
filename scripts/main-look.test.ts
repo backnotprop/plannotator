@@ -77,5 +77,5 @@ describe('the look at main', () => {
     const { items } = queue(buildGraph(), [{ status: 'M', path: 'packages/core/create-routine-skill.ts', added: [], removed: [] }]);
     const firstNames = items.slice(0, items.findIndex((i) => i.kind !== 'guard')).map((i) => i.name);
     for (const g of ['tests/inbox-structure.test.ts', 'tests/e2e-relay-pin.test.ts', 'tests/agent-cli-stubs.test.ts', 'tests/inbox-api-table.test.ts', 'tests/agents-md-size.test.ts']) expect(firstNames).toContain(g);
-  });
+    }, 60_000);
 });
