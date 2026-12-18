@@ -13,7 +13,8 @@ const R = 6;
 const CIRCLE = 2 * Math.PI * R;
 
 /**
- * How full the context window of the thread's live agent is, in the thread's bar after the title (`◔ 63%`): what the
+ * How full the context window of the thread's live agent is, in the thread's bar after the title (`◔ 63%`; in a
+ * coordinator's worker tab, first in its tools strip, hidden there below 390 px): what the
  * agent reports on each Inbox poll (`InboxAgent.context`; Claude Code's mod sends it). Several agents: the fullest
  * one's figure, each one's in the tooltip. Muted below 70%, amber from 70%, red from 90% (`contextLevel`); the number
  * always shows, so color is never the only signal. Nothing drawn while no live agent of the thread reports one.

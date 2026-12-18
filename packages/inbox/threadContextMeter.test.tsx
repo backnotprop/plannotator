@@ -5,7 +5,8 @@
  * What this catches: a one-agent thread with no meter (the sessions line draws only for two), a figure that does not
  * follow the next poll, a poll that draws the whole thread again for one number (the meter must read the agents
  * itself), an ended agent's figure left in the bar, a bar that changes when no agent reports, several agents showing
- * anything but the fullest, a level that does not follow the figure, and the meter left over the Artifacts view.
+ * anything but the fullest, a level that does not follow the figure, the meter left over the Artifacts view, a
+ * worker tab's strip without it, and a rename that takes it out of the bar.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -200,4 +201,49 @@ test.skipIf(!hasDom)('63 then 92: the level moves from muted to red on the same 
 test.skipIf(!hasDom)('the Artifacts view: no meter', async () => {
   const el = await render(threadOf(author('ses_a')), [agent('ses_a', { context: 63 })], true);
   expect(el.querySelector('[data-thread-context]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a coordinator's worker tab: the meter leads the tools strip, with the agent's figure", async () => {
+  const { WorkerHeader } = await import('./coordinator/workerHeader');
+  act(() => list([agent('ses_a', { context: 63 })]));
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  const slot = document.createElement('div');
+  document.body.appendChild(slot);
+  try {
+    act(() => {
+      root = createRoot(host!);
+      root.render(
+        <div className="pn-inbox">
+          <WorkerHeader.Provider value={{ tight: true, slot }}>
+            <ThreadPane coordinatorWorker thread={threadOf(author('ses_a'))} sent={null} agentContext={CONTEXT} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+          </WorkerHeader.Provider>
+        </div>,
+      );
+    });
+    await settle();
+    await settle();
+    const m = slot.querySelector<HTMLElement>('[data-thread-context]');
+    expect(m?.getAttribute('data-thread-context')).toBe('63');
+    expect(m?.getAttribute('aria-label')).toBe('Context 63% used');
+    // First in the strip: before any of its buttons.
+    const first = slot.querySelector('[data-thread-context], button');
+    expect(first).toBe(m);
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    slot.remove();
+  }
+});
+
+test.skipIf(!hasDom)('Rename turns the title into a field: the meter stays in the bar', async () => {
+  const { startThreadRename, endThreadRename } = await import('./thread/threadRename');
+  const el = await render(threadOf(author('ses_a')), [agent('ses_a', { context: 63 })]);
+  try {
+    await act(async () => startThreadRename(T));
+    expect(el.querySelector('.ib-phead [data-renaming] input')).not.toBeNull();
+    expect(meter(el)?.getAttribute('data-thread-context')).toBe('63');
+  } finally {
+    act(() => endThreadRename(T));
+  }
 });

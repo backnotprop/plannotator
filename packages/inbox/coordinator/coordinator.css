@@ -956,3 +956,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (min-width: 370px) and (max-width: 389px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }
+/* Below 390 px the context meter leaves the worker's strip, so its buttons and the tab's close keep their room. */
+@media (max-width: 389px) {
+  .pn-inbox .ib-phead[data-worker-tools] .ib-ctxm { display: none; }
+}

@@ -5,7 +5,6 @@ import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
 import { HeadMark } from '../parts/HeadMark';
 import { ThreadNameField } from './ThreadNameField';
 import { useThreadRenaming } from './threadRename';
-import { ThreadContextMeter } from './ThreadContextMeter';
 import { TitleFace, titleFaceAuthor } from './TitleFace';
 
 type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Parameters<typeof titleFaceAuthor>[0] };
@@ -19,26 +18,12 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Param
  *
  * `name`: the name the bar leads with (the list's rule, `threadChipName`; in Reviews, the review's), or null.
  * `heading`: what the body's heading said before it moved here (the review's title, a PR thread's name, the subject).
- * The caller keys it by thread: another thread's title opens closed. After it, with `meter`, the agents' context meter
- * (thread/ThreadContextMeter.tsx), kept here so the thread pane's big file does not grow.
+ * The caller keys it by thread: another thread's title opens closed.
  *
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
  * when it has none, or the coordinator's name in its chat (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
-export function ThreadBarTitle({ meter = false, participants = NO_PARTICIPANTS, agentContext = null, machine = null, ...title }: TitleProps & Partial<MeterProps> & { meter?: boolean }) {
-  return (
-    <>
-      <BarTitle {...title} />
-      {meter && <ThreadContextMeter participants={participants} agentContext={agentContext} machine={machine} />}
-    </>
-  );
-}
-
-type TitleProps = { thread: TitleThread; name: string | null; heading: string; face?: boolean };
-type MeterProps = Parameters<typeof ThreadContextMeter>[0];
-const NO_PARTICIPANTS: MeterProps['participants'] = [];
-
-function BarTitle({ thread, name, heading, face: faceRoom = true }: TitleProps) {
+export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true}: { thread: TitleThread; name: string | null; heading: string; face?: boolean }) {
   const renaming = useThreadRenaming(thread.thread_id);
   const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
