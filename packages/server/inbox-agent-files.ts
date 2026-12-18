@@ -181,11 +181,11 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
   const hit = files.find((f) => f.file === wanted || f.path === wanted) ?? (named.length === 1 ? named[0] : undefined);
   if (!hit) throw refuse("file_not_found", `${messageId} has no file ${JSON.stringify(wanted)}${named.length > 1 ? " by that name alone" : ""}. Its files: ${listed}.`);
   if (isDotenvFileName(hit.name)) throw refuse("attachment_refused", `${hit.name}: the Inbox does not hand out a .env file.`);
+  const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
+  if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
   const trash = "record" in hit.source ? inboxFileTrashState(store, message.thread_id, hit.file) : null;
   if (trash === "removed") throw refuse("attachment_removed", `${hit.name} was removed from the trash.`);
   if (trash === "trashed") throw refuse("attachment_in_trash", `${hit.name} is in the trash: the person put it there.`);
-  const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
-  if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
   const opened = await openSource(store.dir, hit.source);
   if (opened.size > INBOX_UPLOAD_MAX_BYTES) {
     await opened.handle.close().catch(() => {});
