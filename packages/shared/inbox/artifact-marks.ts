@@ -224,7 +224,7 @@ export class InboxArtifactMarkBook {
     const at = this.now().toISOString();
     const stamp = (on: boolean | undefined, now: InboxMarkBy | undefined) => (on === undefined ? now : on ? (now ?? { by, at }) : undefined);
     const refs = this.store.threadArtifactRefs(threadId);
-    const sentAfter = refs.slice(refs.indexOf(ref) + 1).some((later) => !later.inline && !!later.attachment?.path && later.attachment.path === ref.attachment?.path);
+    const sentAfter = refs.slice(refs.findIndex((each) => each.key === ref.key) + 1).some((later) => !later.inline && !!later.attachment?.path && later.attachment.path === ref.attachment?.path);
     const changed = this.put(ref, threadId, (mark) => {
       for (const field of ["key_set", "archived", "trashed"] as const) {
         const value = stamp(change[field], mark[field]);
