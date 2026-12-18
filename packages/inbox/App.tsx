@@ -73,7 +73,7 @@ import {
   type WhatsNewReleasesModel,
 } from './api';
 import { listReadRefused, readFirstList } from './firstListRead';
-import { adoptRestartedInbox, inboxReconnected, type RestartHello } from './sessionAdopt';
+import { adoptRestartedInbox, inboxReconnected, storeReplaced, type RestartHello } from './sessionAdopt';
 import { newRecordBatch, noteOwnRecord, noteRecord } from './openThreadReads';
 import { patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import { createOwnSaves } from './ownSaves';
@@ -1458,9 +1458,9 @@ function Inbox() {
         });
         // The open thread's look was refused while the page carried the old session: recorded now, once.
         const open = routeRef.current.thread;
-        // A browser proof's log (sharedEvents.ts `trace`): what the page decided, and why not.
         const log = (globalThis as { __plannotatorInboxEventLog?: unknown }).__plannotatorInboxEventLog;
         if (Array.isArray(log) && result.state !== 'same') log.push({ type: 'session', ...result, at: Date.now() });
+        if (storeReplaced(result)) void pageReload.reload(); // a restore (sessionAdopt.ts): saves first, then reloads
         const loaded = open ? paneReads.readOf(open).loaded : null;
         if (result.state === 'adopted' && !cancelled && open && loaded?.thread_id === open && !loadLook.waiting(open)) {
           await inboxApi.seen(open, latestAgentSeq(loaded)).catch(() => {});

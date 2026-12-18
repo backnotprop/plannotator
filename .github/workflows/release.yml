@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+      # A candidate (candidate.yml) is never released, attested or put on npm.
+      - '!v*-rc.*'
   # No pull_request trigger: a PR starts no run. A dry run is by hand
   # (`gh workflow run release.yml --ref <branch>`, dry-run on by default).
   workflow_dispatch:
