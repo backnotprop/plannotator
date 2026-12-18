@@ -218,21 +218,23 @@ async function headerBand(page: Page): Promise<{ head: number; fitsAboveInWindow
   });
 }
 
-/** Scrolls the thread until the newest message's face is at `y` (the thread may still place itself as it opens). */
+/**
+ * Scrolls the thread by the wheel, as a person would, until the newest message's face is at `y`: a scroll set by script
+ * while the thread still lands on its newest message is taken back (the view keeps to the end), and the wait never ended.
+ */
 async function faceAt(page: Page, y: number): Promise<void> {
-  await expect(page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last()).toBeAttached();
-  await page.waitForFunction((y) => {
-    const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
-    const last = slots[slots.length - 1]!;
-    const off = last.getBoundingClientRect().top - y;
-    if (Math.abs(off) < 2) return true;
-    // Moved only once the thread has stopped placing itself (its landing scrolls smoothly), so the two never fight.
-    const body = last.closest<HTMLElement>('.ib-pbody')!;
-    const seen = body.dataset.e2eLastTop;
-    body.dataset.e2eLastTop = String(body.scrollTop);
-    if (seen === String(body.scrollTop)) body.scrollTop += off;
-    return false;
-  }, y, { timeout: 15_000, polling: 100 }).catch(() => { throw new Error(`the newest message's face never settled at ${y} px`); });
+  const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
+  await expect(slot).toBeAttached();
+  const box = (await page.locator('section.ib-pane .ib-pbody').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const off = (await slot.evaluate((el) => el.getBoundingClientRect().top)) - y;
+    if (Math.abs(off) < 2) return;
+    if (Date.now() > end) throw new Error(`the newest message's face never settled at ${y} px (${Math.round(off)} px off)`);
+    await page.mouse.wheel(0, off);
+    await page.waitForTimeout(150);
+  }
 }
 
 const faceTop = (page: Page) => page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last().evaluate((el) => el.getBoundingClientRect().top);
