@@ -37,7 +37,8 @@ function threadApprovals(store: InboxStore, threadId: string): InboxApproval[] {
       id: key ? `${message.id}/${key}` : message.id,
       relayed: false,
       ...entry,
-      pulls: [...new Set([...pulls, ...(links.pulls ?? [])])],
+      // A thread of many pull requests does not say which one a yes was about: it has to be named.
+      pulls: links.pulls?.length ? links.pulls : pulls.length === 1 ? pulls : [],
       commits: links.commits ?? [],
       screens: links.screens ?? [],
       replaces: links.replaces ?? [],
