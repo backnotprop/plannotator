@@ -10,7 +10,7 @@
  * Each test works in its own temp folder (never the real data dir).
  */
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CUSTOM_THEME_LIMIT, type ThemeFile } from '@plannotator/core/theme-file';
@@ -153,6 +153,8 @@ describe('code colours', () => {
     expect(listCustomThemes(dir).themes[0]!.dark!.background).toBe('#0f1419');
     const path = join(customThemesDir(dir), 'harbor.json');
     writeFileSync(path, readFileSync(path, 'utf8').replace('#0f1419', '#0f141a'));
+    // The same size, and written within the clock tick of the save: a hand edit lands later.
+    utimesSync(path, new Date(), new Date(statSync(path).mtimeMs + 1000));
     expect(listCustomThemes(dir).themes[0]!.dark!.background).toBe('#0f141a');
   });
 });

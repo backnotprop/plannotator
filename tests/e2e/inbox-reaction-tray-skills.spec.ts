@@ -248,6 +248,10 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     // The card opens where its face puts it and stays put while the thread scrolls (since #5831): opened once from mid-
     // window to measure, then again from where its face puts the card in the band.
     await page.goto(`${world.url}#thread=${world.ledger}`);
+    // Read in the test before, the earlier messages fold to a line each and leave the newest one's face no room to come
+    // down: opened, as a person opens them, they give it that room.
+    await page.locator('section.ib-pane [data-expand-all]').click();
+    await expect(page.locator('section.ib-pane [data-folded]')).toHaveCount(0);
     await faceAt(page, 440);
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
     await nameWith(page, 'ship', '🚢', '/br');
