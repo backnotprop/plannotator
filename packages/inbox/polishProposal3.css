@@ -1,0 +1,45 @@
+/* PROPOSAL ONLY (branch proposal/inbox-polish-3, never merged). Each block is one proposal, switched on by a word in
+   <html data-polish3="…">, so one build shows today, each alone and all together. No block changes behaviour. */
+
+/* setrows: a Settings card's rows are held apart by their own padding; the 1 px stays, clear, so nothing moves. */
+html:root[data-polish3~="setrows"] .pn-inbox [data-settings-section] .ib-prow { border-bottom-color: transparent; }
+html:root[data-polish3~="setrows"] .pn-inbox [data-settings-section] :is(.ib-stbl, .ib-dd-tbl, table) td { border-bottom-color: transparent; }
+
+/* menuseps: a menu separator directly above a group label is clear (the label's weight and gap mark the group). */
+html:root[data-polish3~="menuseps"] .ib-pm .ib-pm-sep:has(+ .ib-pm-glabel),
+html:root[data-polish3~="menuseps"] .ib-pm .ib-pm-sep:has(+ * > .ib-pm-glabel:first-child) { background: transparent; }
+
+/* stroke: the filter menu's icons, the sidebar toggle and the sidebar's section marks at the one icon weight. */
+html:root[data-polish3~="stroke"] .ib-pm.ib-lflt-menu .ib-pmi > svg.ib-ic { width: 15px; height: 15px; }
+html:root[data-polish3~="stroke"] :is(.ib-pm.ib-lflt-menu .ib-pmi, .ib-sb-trigger, .ib-side-sec, .ib-dctl-b) svg,
+html:root[data-polish3~="stroke"] :is(.ib-pm.ib-lflt-menu .ib-pmi, .ib-sb-trigger, .ib-side-sec, .ib-dctl-b) svg * { stroke-width: 1.5; }
+
+/* searchline: one line between the search field's bar and the results, under the filters; none between the field
+   and its filters. */
+html:root[data-polish3~="searchline"] .ib-sp-inrow { border-bottom-color: transparent; }
+
+/* draftlines: Drafts rows are held apart by space. */
+html:root[data-polish3~="draftlines"] [data-drafts-page] .ib-draft { border-color: transparent; }
+
+/* newline: New message keeps the line under its header fields and the one above its foot; none between To and
+   Thread. */
+html:root[data-polish3~="newline"] dialog[data-compose] .ib-cp-to { border-bottom-color: transparent; }
+
+/* del: Storage's Delete reads at AA on the card and is 24 px tall. */
+html:root[data-polish3~="del"] .pn-inbox [data-settings-section] .ib-del-l { color: color-mix(in oklch, var(--destructive) 72%, var(--foreground)); min-height: 24px; display: inline-flex; align-items: center; }
+
+/* small: the 11.5 px leftovers (inline code in Settings, key caps in search) at 12. */
+html:root[data-polish3~="small"] .pn-inbox [data-settings-section] code,
+html:root[data-polish3~="small"] .ib-sp-foot kbd { font-size: 12px; }
+
+/* cbox: the comment box on a video or an image. One edge when focused; the words take the full width on their own
+   row; the time, the frame and the buttons share one row under them; the pressed comment button is quiet. */
+@media (min-width: 768px) {
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-ccard { flex-wrap: wrap; align-items: center; row-gap: 2px; }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-ccard:focus-within { box-shadow: var(--ib-float-s, 0 10px 30px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12)); }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-ccard > :is(.ib-crowfield, .ib-ta) { order: -1; flex: 0 0 100%; }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-ccard > .ib-csave { margin-left: auto; }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-imgcompose .ib-ccard > .ib-vtime { height: 26px; margin-left: 3px; }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-imgcompose .ib-ccard > .ib-vframe { width: 46px; height: 26px; }
+  html:root[data-polish3~="cbox"] .pn-inbox .ib-ccard .ib-cbtn[aria-pressed="true"] { background: var(--muted); }
+}
