@@ -79,7 +79,11 @@
 .ib-st-also .ib-work-window { display: grid; flex: 0 1 auto; height: auto; color: inherit; }
 .ib-st-also .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; line-height: 1.25; }
 .ib-st-also .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
-.pn-inbox .ib-btn.ib-st-line:has(> .ib-st-also) { max-width: min(100%, 46rem); }
+.pn-inbox .ib-btn.ib-st-line:has(.ib-st-also) { max-width: min(100%, 46rem); }
+/* Beside a checklist on a computer (StepsButton.tsx `.ib-st-namewrap`): after the step's whole name, it shows when it
+   fits whole or with about 8 letters and its "·"; else it goes whole to the hidden second line. Never a sliver. */
+.ib-st-namewrap { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: 6px; flex: 0 1 auto; min-width: 0; height: 1.25em; overflow: hidden; }
+.ib-st-namewrap > .ib-st-also { flex: 1 1 6em; max-width: max-content; }
 /* Under the steps in the checklist's panel: who works on it, the newest open with its last steps. */
 .ib-stp-subs { margin-top: 10px; }
 /* Opened, a subagent's name (what it was asked) is said once, whole, on its own line; in the checklist's panel the open

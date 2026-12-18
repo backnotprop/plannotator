@@ -191,6 +191,7 @@ packages/inbox/threadPane/workDecisionsIntro.test.tsx
 packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
+packages/inbox/decisions/decisionKeys.test.tsx
 packages/inbox/decisionCardContract.test.tsx
 packages/inbox/questionGoalCard.test.tsx
 packages/inbox/questionLooks.test.tsx

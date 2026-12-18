@@ -412,8 +412,8 @@
     outline-offset: 2px;
   }
 }
-/* The head a Send focuses to keep the person's place (Thread.tsx `focusSent`): no ring, as after a click on Send. Cleared on blur. */
-.pn-inbox [data-fold-head][data-sent-focus]:focus-visible { outline: none; }
+/* The head a Send focuses to keep the person's place (Thread.tsx `focusSent`), and a question card or its title focused for screen readers (DecisionCard, the open-questions list): no ring, as after a click. Cleared on blur. */
+.pn-inbox :is([data-fold-head][data-sent-focus], :is([data-question-part="prompt"], fieldset[data-question-key], .ib-dm-prompt, .ib-dm-card)[tabindex="-1"]):focus-visible { outline: none; }
 .ib-mut { color: var(--muted-foreground); }
 /* A message's Reply and the hold-ups toggle: icon buttons, so the focus ring follows a radius. */
 button.ib-mut { border-radius: 6px; }
@@ -7464,10 +7464,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
 @media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
-@media (hover: hover) and (pointer: fine) {
-  .pn-inbox .ib-pfoot .ib-footbtns { --ib-foot-reach: color-mix(in oklab, var(--foreground) 11%, transparent); }
-  .pn-inbox .ib-pfoot .ib-footbtns .ib-btn:not(.ib-rsend, [aria-pressed="true"]) { background: var(--ib-fill); }
-}
 /* Held down (a finger too): the pill deepens and the control gives a little, back at once on release. Not Reply's
    hold to talk, which has its own press. */
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):active { background: var(--ib-foot-reach-on); }
