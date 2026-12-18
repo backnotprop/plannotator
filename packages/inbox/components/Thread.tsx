@@ -23,7 +23,6 @@ import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages } from '../thread/EarlierMessages';
 import { ThreadMetaLine } from '../thread/ThreadMetaLine';
 import { commentGroups } from '../thread/sentFeedbackRows';
@@ -256,7 +255,7 @@ import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePa
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, targetsAtPress, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
@@ -4596,7 +4595,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               markRead={menuMarkRead} canMarkRead={markReadEnabled}
               markUnread={markUnreadInMenu ? onMarkUnread : undefined}
               archive={{ archived, onToggle: () => void resolve(!archived) }}
-              launch={launchMenu}
+              launch={launchMenu} details={{ thread, launched: startedAs, coordinatorChat, home: live?.home, withName: startedTo ? authors.sessionName(startedTo.session) ?? addresseeName(startedTo.host, startedTo.session) : root.author.kind === 'agent' ? authors.sessionName(root.author.session) ?? hostName(root.author.host) : null }}
               snooze={snoozeProps}
               snoozeRequest={snoozeRequest}
               requestGuide={guideOffered ? () => void requestGuide() : undefined}
@@ -4680,7 +4679,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
         {notice}
-        {startedAs && !startedAs.adopted_session && <StartedBy coordinatorChat={coordinatorChat} launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <LaunchDeleteConfirm
             launched={launched}
@@ -4700,15 +4698,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             {launchError}
           </p>
         )}
-        {startedTo && !startedAs && (root.coordinator_note?.kind === 'send' ? <SentBy root={root} project={thread.project} /> : (
-          <div className="ib-tmeta" data-started-by="">
-            <span>You started this thread</span>
-            <span className="ib-tdot" aria-hidden="true" />
-            <span>
-              to {authors.sessionName(startedTo.session) ?? addresseeName(startedTo.host, startedTo.session)} in <bdi>{thread.project.name}</bdi>
-            </span>
-          </div>
-        ))}
         {handedOff && (
           // The thread was handed to another session (approval "inbox-tag-handoff"): who has it now.
           <div className="ib-tmeta" data-thread-owner="">
@@ -4732,19 +4721,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             )}
           </div>
         )}
-        {/* The count and time; a one-message thread has none. No name chip: the top bar shows it (the owner, 2026-11-02). */}
-        {(!one || !!swarmUi.row) && !reviewView && (
-          <ThreadMetaLine body={bodyRef} sessions={sessions.length > 1 || !!swarmUi.row} words={`${thread.messages.length} ${showNew ? fresh.size : 0} ${sessions.length} ${!!swarmUi.row}`}>
-            {/* Two or more sessions: who at the start, the count and time at the end. A swarm thread: its summary row there (swarm/). */}
-            {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />)}
-            <span className="ib-tmeta-rest" data-thread-meta-rest="">
-                <span>{plural(firstWindow(thread)?.total ?? thread.messages.length, 'message')}</span>
-                <span className="ib-tdot" aria-hidden="true" />
-                <span>{spanWords(root.created_at, thread.messages[thread.messages.length - 1]!.created_at)}</span>
-                {showNew && (
-                  <><span className="ib-tdot" aria-hidden="true" /><b>{fresh.size} new since you looked</b></>
-                )}
-              </span>
+        {/* Only what changes the next move: a swarm's summary, or two or more sessions. The count, time and start are in ⋯ Details. */}
+        {(swarmUi.row || (!one && sessions.length > 1)) && !reviewView && (
+          <ThreadMetaLine body={bodyRef} sessions words={`${sessions.length} ${!!swarmUi.row}`}>
+            {swarmUi.row ?? <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />}
           </ThreadMetaLine>
         )}
         <ChatHistory key={`history-${thread.thread_id}`} ref={history} body={bodyRef} enabled={coordinatorChat && !landing && !snoozeBack && !artifactsOn && !questionsOnly.on}>
@@ -4919,9 +4899,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   named,
                   kind,
                   authorLabel, nameMenu: authors.menuOf(message),
-                  folder: multiAgent ? headFolder(message, thread, taggable) : thread.project.name,
+                  folder: multiAgent ? headFolder(message, thread, taggable) : thread.project.name, home: thread.project.name,
                   toLabel: isAgent ? 'you' : inboxTagsOnly(message, askedBy(message)) ? tagNames : message.to ? toName(message, message.to) : recipientName(askedBy(message)),
-                  ended: isAgent && askerEnded && message.id === asking?.message.id,
+                  ended: isAgent && askerEnded && message.id === asking?.message.id, soloTo: !multiAgent && sentTags.length === 0 && !askerEnded,
                   tagNames: sentTags.length > 0 && !inboxTagsOnly(message, askedBy(message)) ? tagNames : null,
                   fileCount,
                   filesOpen,
