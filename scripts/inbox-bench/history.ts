@@ -100,16 +100,25 @@ async function run(size: string) {
   const pictures = thread(101, "Pictures: layout check", PICTURES, (_i, m) => "Screenshot " + m + " of the layout.\n\n![screen " + m + "](" + pictureFiles[m - 1] + ")" + (m === PICTURES ? "\n\n:::question\nDo the screens look right?\n\n- [ ] Yes\n- [ ] No\n:::" : ""));
   const unseenAfter = Array.from({ length: UNSEEN_AFTER }, (_, k) => thread(200 + k, "Later change " + (k + 1), 12));
   const probes = Array.from({ length: PROBES }, (_, k) => thread(k + 1, "Change " + (k + 1) + ": review", 12, (i, m) => asking(i, m, 12)));
-  // BENCH_CHAT=1000: a caught-up coordinator chat of that many reports, opened from the sidebar (README.md).
-  const chatSize = Number(process.env.BENCH_CHAT || 0);
-  let chat: string | null = null;
+  // BENCH_CHAT=1000 (or 1000:200, the last 200 not seen yet): one coordinator chat of that many reports per open (README.md).
+  const [chatSize = 0, chatNew = 0] = (process.env.BENCH_CHAT || "").split(":").map(Number);
+  const chats: { thread: string; coordinator: string }[] = [];
   if (chatSize) {
-    const report = (_i: number, m: number) => paragraph(300, m) + "\n\n```ts\nexport const step" + m + " = await check(" + m + ", { widths: [390, 1440] });\n```\n\n| Check | Result |\n|---|---|\n| Phone | ok |\n| Desktop | ok |";
-    chat = thread(300, "Release coordinator", chatSize, report);
-    writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [{
-      id: "coo_01KBZ0000000000000000000AB", thread_id: chat, created_at: new Date().toISOString(), name: "Release coordinator", managed: [], welcome: "done",
-    }] }));
-    store.markSeen(chat);
+    const report = (m: number) => paragraph(300, m) + "\n\n```ts\nexport const step" + m + " = await check(" + m + ", { widths: [390, 1440] });\n```\n\n| Check | Result |\n|---|---|\n| Phone | ok |\n| Desktop | ok |";
+    for (const k of [0, 1, 2, 3]) {
+      let id: string | null = null;
+      let seen = 0;
+      for (let m = 1; m <= chatSize; m++) {
+        const { message } = store.sendMessage({ author: author(300 + k), project_id: project.id, subject: id ? null : "Release coordinator " + (k + 1), reply_to: id, thread: null, body: report(m) });
+        id ??= message.id;
+        if (m === chatSize - chatNew) seen = message.seq ?? 0;
+      }
+      chats.push({ thread: id!, coordinator: "coo_01KBZ0000000000000000000A" + "BCDE"[k] });
+      store.markSeen(id!, seen);
+    }
+    writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: chats.map((chat, k) => ({
+      id: chat.coordinator, thread_id: chat.thread, created_at: new Date().toISOString(), name: "Release coordinator " + (k + 1), managed: [], welcome: "done",
+    })) }));
   }
   console.log("Seeded", size, "in", Date.now() - seeded, "ms");
   const server = await startInboxServer({ dataDir, htmlContent, phones: false, binaryPath: null });
@@ -127,7 +136,7 @@ async function run(size: string) {
     const rows = (JSON.parse(list).sections as { threads: unknown[] }[]).flatMap((s) => s.threads).length;
     const longRead = await (await fetch(origin + "/api/inbox/threads/" + long, { headers: { "Sec-Fetch-Site": "same-origin" } })).text();
     console.log("Fixture ready", size, JSON.stringify({ rows, listBytes: list.length, longBytes: longRead.length }));
-    const fixture = { size, origin, probes, unseenAfter, long, pictures, probeSessions: probes.map((_, k) => "probe-" + (k + 1)), rows, chat };
+    const fixture = { size, origin, probes, unseenAfter, long, pictures, probeSessions: probes.map((_, k) => "probe-" + (k + 1)), rows, chats };
     const browser = Bun.spawn([process.env.BENCH_NODE!, "scripts/inbox-bench/history-window.ts"], {
       stdin: new TextEncoder().encode(JSON.stringify(fixture)), stdout: "inherit", stderr: "inherit", windowsHide: true,
     });

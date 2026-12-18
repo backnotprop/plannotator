@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { launchRawChromium } from "../../tests/e2e/raw-cdp.ts";
 
-const { size, origin, probes, unseenAfter, long, pictures, probeSessions, chat } = JSON.parse(readFileSync(0, "utf8")) as {
-  size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[]; chat: string | null;
+const { size, origin, probes, unseenAfter, long, pictures, probeSessions, chats } = JSON.parse(readFileSync(0, "utf8")) as {
+  size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[]; chats: { thread: string; coordinator: string }[];
 };
 const phone = size === "phone";
 // BENCH_FRAMES=1: pictures instead of timings' only purpose: a 1900-wide window, the sidebar closed, and a frame
@@ -329,13 +329,13 @@ async function benchmark() {
 }
 
 /**
- * BENCH_CHAT: cold opens of a caught-up coordinator chat from the sidebar (storage cleared each time), then 20 keys
+ * BENCH_CHAT: cold opens of a coordinator chat from the sidebar, a new chat each time with storage cleared, then 20 keys
  * typed in its reply box at once. `chatMs` ends when a chat message is in view. `chatGapMs` is the longest frame gap
  * from the press to 300 ms after that, `chatMissed` the frames missed in that time. `chatKeyMs` is each key's wait until
  * its letter is in the box, `chatKeyBackfillMs` the same for keys pressed while older rows were still unbuilt.
  * `chatInitialKiB`: decoded chat reads that ended before it was readable.
  */
-const CHAT_WATCH = `(() => {
+const chatWatch = (chat: string) => `(() => {
   const start = performance.now();
   const out = { ms: -1, gapMs: 0, missed: 0, typingGapMs: 0, initialKiB: 0, doneMs: -1 };
   const inView = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
@@ -363,14 +363,15 @@ const CHAT_WATCH = `(() => {
 async function chatBenchmark() {
   console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu, "chat");
   const box = "[data-co-chat] .ib-rbox textarea";
-  for (let i = 0; i < 4; i++) {
+  for (const { thread, coordinator } of chats) {
+    const nav = '[data-coordinator-nav="' + coordinator + '"]';
     await page.goto("about:blank");
     await page.call("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
     await page.goto(origin + "/");
-    await page.evaluate(`new Promise((resolve, reject) => { const t = performance.now(); const f = () => document.querySelector('[data-coordinator-nav]') ? resolve() : performance.now() - t > 30000 ? reject(Error('No coordinator')) : requestAnimationFrame(f); f(); })`, 45_000);
+    await page.evaluate(`new Promise((resolve, reject) => { const t = performance.now(); const f = () => document.querySelector(${JSON.stringify(nav)}) ? resolve() : performance.now() - t > 30000 ? reject(Error('No coordinator')) : requestAnimationFrame(f); f(); })`, 45_000);
     await sleep(2000);
-    await page.evaluate(CHAT_WATCH);
-    await click("[data-coordinator-nav]");
+    await page.evaluate(chatWatch(thread));
+    await click(nav);
     await page.evaluate(`new Promise((resolve, reject) => { const t = performance.now(); const f = () => window.__chat.ms >= 0 && document.querySelector(${JSON.stringify(box)}) ? resolve() : performance.now() - t > 30000 ? reject(Error('Chat not readable')) : requestAnimationFrame(f); f(); })`, 45_000);
     await page.evaluate(`document.querySelector(${JSON.stringify(box)}).focus()`);
     let typed = "";
@@ -388,11 +389,6 @@ async function chatBenchmark() {
     const out = await page.evaluate<Record<string, number>>("window.__chatStop = true, window.__chat");
     for (const [k, v] of Object.entries(out)) (samples["chat" + k[0]!.toUpperCase() + k.slice(1)] ??= []).push(Math.round(v));
     console.log(size, "chat", JSON.stringify(out));
-    // Leave no draft: unsent work would change how the next open reads the chat.
-    await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2, commands: ["selectAll"] });
-    await page.call("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    for (const type of ["keyDown", "keyUp"]) await page.call("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
-    await sleep(2500);
   }
   const keys = samples.chatKeyMs ?? [];
   const sorted = [...keys].sort((a, b) => a - b);
@@ -403,7 +399,7 @@ async function chatBenchmark() {
 }
 
 try {
-  await (chat ? chatBenchmark() : benchmark());
+  await (chats.length ? chatBenchmark() : benchmark());
   const summary: Record<string, number> = { ...facts };
   for (const [key, xs] of Object.entries(samples)) {
     if (key.includes(".")) { if (xs.some((x) => x > 0)) summary[key] = key.endsWith("blank") || key.endsWith("anchorLost") ? xs.reduce((a, b) => a + b, 0) : key.endsWith("readMs") || key.endsWith("readKiB") ? median(xs) : Math.max(...xs); }
