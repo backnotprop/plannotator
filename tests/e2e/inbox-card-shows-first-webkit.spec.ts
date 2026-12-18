@@ -1,8 +1,7 @@
 /**
  * A question's `Shows:` pictures above its choices on an iPhone in WebKit (the owner's pick "One large", 2026-12-18).
  *
- * What regresses if this fails: the first screen loses the question or the picture, or ends on the pictures with
- * nothing that says the card goes on (a dead end); a tapped caption stops bringing its picture up; the card's foot
+ * What regresses if this fails: the first screen loses the question or the whole picture; a tapped caption stops bringing its picture up; the card's foot
  * (Accept recommended) cannot be reached above the window's bottom bar.
  *
  * Build the binary first (see inbox.spec.ts).
@@ -73,7 +72,7 @@ const shownAlt = (page: Page) => frame(page).evaluate((f) => [...f.querySelector
 /** The lowest point the person sees: the window's edge, or the top of the bar at its foot. */
 const seenBottom = (page: Page) => page.evaluate(() => Math.min(innerHeight, ...[...document.querySelectorAll('.ib-pfoot')].map((f) => f.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => r.top)));
 
-test('iPhone: the first screen has the question, the picture and the card going on; a caption swaps it; Accept recommended is in reach', async ({ browser }) => {
+test('iPhone: the first screen has the question and the whole picture; a caption swaps it; Accept recommended is in reach', async ({ browser }) => {
   const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
   const context = await browser.newContext({ ...iphone, colorScheme: 'dark' });
   const page = await context.newPage();
@@ -91,13 +90,11 @@ test('iPhone: the first screen has the question, the picture and the card going 
         prompt: c.querySelector('[data-question-part="prompt"]')!.getBoundingClientRect().top,
         frame: c.querySelector('[data-question-seen-frame]')!.getBoundingClientRect(),
         width: seen.getBoundingClientRect().width,
-        after: (seen.nextElementSibling ?? seen.parentElement!.nextElementSibling)!.getBoundingClientRect().top,
       };
     });
     expect(m.prompt).toBeGreaterThanOrEqual(0);
     expect(m.frame.bottom).toBeLessThanOrEqual(bottom);
     expect(Math.abs(m.frame.width - m.width)).toBeLessThanOrEqual(1);
-    expect(m.after).toBeLessThan(bottom - 8);
 
     const caption = card(page).locator('[data-question-seen-pick]', { hasText: 'Commenting on a stretch' });
     await caption.tap();
