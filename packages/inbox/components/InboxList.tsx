@@ -684,7 +684,7 @@ export function InboxList(props: InboxListProps) {
   const noProject = props.filtered || look.hideProject;
   // Another project on a phone starts at its top. Resizing keeps the scroll and Quiet fold.
   const bodyRef = useRef<HTMLDivElement>(null);
-  useCoveredMarks(bodyRef, asAgents && !!props.covered);
+  useCoveredMarks(bodyRef, !!props.covered);
   useReturnHold(props.phone ? null : bodyRef, props.scope ?? null);
   useBesideHold(bodyRef, props.selectedThreadId, props.narrow === true, !asAgents && !props.phone && !props.covered); // Open and Back keep the row in place.
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
