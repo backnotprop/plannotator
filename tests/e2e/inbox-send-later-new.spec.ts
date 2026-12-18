@@ -328,11 +328,12 @@ test("couldn't start: the row and its page say why, with Try again; the phone sh
   const phone = await browser.newContext({ ...devices['iPhone 13'], colorScheme: 'dark' });
   const p = await phone.newPage();
   await p.goto(on.url);
-  await expect(laterRow(p).first()).toBeVisible();
+  // The phone's rows are its own markup: found by the thread id they open.
+  await expect(p.locator(`[data-thread-id="${waiting.id}"]`).first()).toBeVisible();
   await p.waitForTimeout(400);
   mkdirSync(shots, { recursive: true });
   await p.screenshot({ path: join(shots, 'N-phone-1-list.png') });
-  await p.locator(`.ib-rw[data-row="${waiting.id}"] [data-thread-id]`).first().click();
+  await p.locator(`[data-thread-id="${waiting.id}"]`).first().click();
   await expect(p.locator(`[data-later-thread="${waiting.id}"] [data-later-line="waiting"]`)).toBeVisible();
   await p.waitForTimeout(400);
   await p.screenshot({ path: join(shots, 'N-phone-2-opened.png') });
