@@ -131,6 +131,7 @@ const marksOn = async (m: Machine): Promise<Mark[]> => (await read<{ marks: Mark
 const markOn = async (m: Machine, key: string) => (await marksOn(m)).find((mark) => mark.key === key);
 const linesFor = (m: Machine, key: string): number => {
   const dir = join(m.dataDir, 'inbox', 'projects');
+  if (!existsSync(dir)) return 0;
   return readdirSync(dir).reduce((n, p) => {
     const file = join(dir, p, 'artifact-marks.jsonl');
     return n + (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((l) => l.includes(`"key":"${key}"`)).length : 0);
