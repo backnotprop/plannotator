@@ -361,11 +361,10 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
     // From the thread's comments list: the picture, its box ringed.
-    const summary = pane.locator('[data-reply-summary]');
-    await expect(summary).toContainText(/1 comment/);
-    await summary.locator('[data-foot-summary]').first().click();
-    const row = page.locator('[data-foot-sheet-row="comments"] button').first();
-    if (!(await list(page).isVisible()) && (await row.isVisible())) await row.click();
+    // The thread's foot counts it beside Send; its link opens the list.
+    const link = pane.locator('[data-draft-comments]').first();
+    await expect(link).toHaveText(/1 comment/);
+    await link.click();
     await list(page).locator('.ib-af').first().click();
     await expect(viewer(page)).toBeVisible();
     await expect(page.locator('[data-region-box][data-region-selected]')).toHaveCount(1);
