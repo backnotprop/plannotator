@@ -73,59 +73,16 @@ export function snapshotDay(day: string): string {
 
 export const OSS_ORG_URL = 'https://github.com/plannotator';
 
-/** The drop-down's repositories, in order, with the line each one shows. The first is the lead card. */
-export const OSS_MENU_REPOS = [
-  { repo: 'backnotprop/plannotator', line: 'The workspace to stay in the loop and on top of agents' },
-  {
-    repo: 'plannotator/effective-html',
-    line: 'Agent skills for useful HTML artifacts, wireframes, interactive prototypes, plans, and diagrams.',
-  },
-  { repo: 'plannotator/herdr-annotate', line: 'Annotate terminal text, review documents and agent replies in Herdr' },
-  { repo: 'plannotator/artifact-server', line: 'Open source alternative to Claude artifacts.' },
-  { repo: 'plannotator/plannotator-tui', line: 'Annotate Markdown in the terminal' },
-  { repo: 'plannotator/talkto', line: 'Message boards for AI agents' },
-] as const;
-
-export interface OssMenuRepo {
-  name: string;
-  href: string;
-  line: string;
-  /** "14,366", or null when the snapshot has no count for it. */
-  count: string | null;
-  /** What a screen reader hears after the count, and its tooltip. */
-  said: string | null;
-}
-
 /**
- * What the header's "Open source" drop-down shows and says. The trigger's
- * label is its one accessible name, so the visible count is hidden from
- * screen readers. With no snapshot: the words alone, no counts.
+ * The header's "Open source" link: the short count it shows and its one
+ * accessible name (the visible count is hidden from screen readers). With no
+ * snapshot: the words alone.
  */
-export function ossMenu(stars: OssStars | null) {
-  const day = stars ? snapshotDay(stars.fetchedAt) : null;
-  const entry = ({ repo, line }: { repo: string; line: string }): OssMenuRepo => {
-    const n = stars?.repos[repo.toLowerCase()];
-    const count = n === undefined ? null : exactStars(n);
-    return {
-      name: repo.slice(repo.indexOf('/') + 1),
-      href: `https://github.com/${repo}`,
-      line,
-      count,
-      said: count === null ? null : `${count} GitHub stars as of ${day}`,
-    };
-  };
-  const [lead, ...rows] = OSS_MENU_REPOS.map(entry);
-  if (!stars) {
-    return { count: null, label: 'Open source', summary: null, lead, rows, all: 'All repositories on GitHub' };
-  }
-  const across = `${exactStars(stars.total)} stars across ${stars.repoCount} repositories`;
+export function ossLink(stars: OssStars | null) {
+  if (!stars) return { count: null, label: 'Open source' };
   return {
     count: formatStars(stars.total),
-    label: `Open source, ${across}`,
-    summary: `${across}, as of ${day}`,
-    lead,
-    rows,
-    all: `All ${stars.repoCount} repositories on GitHub`,
+    label: `Open source, ${exactStars(stars.total)} stars across ${stars.repoCount} repositories`,
   };
 }
 
