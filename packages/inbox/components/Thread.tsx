@@ -4596,7 +4596,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               markRead={menuMarkRead} canMarkRead={markReadEnabled}
               markUnread={markUnreadInMenu ? onMarkUnread : undefined}
               archive={{ archived, onToggle: () => void resolve(!archived) }}
-              launch={launchMenu} details={{ thread, launched: startedAs, coordinatorChat, home: live?.home, withName: startedTo ? authors.sessionName(startedTo.session) ?? addresseeName(startedTo.host, startedTo.session) : root.author.kind === 'agent' ? authors.sessionName(root.author.session) ?? hostName(root.author.host) : null }}
+              launch={launchMenu} details={{ thread, launched: startedAs, coordinatorChat, home: live?.home, withName: startedTo ? authors.sessionName(startedTo.session) ?? addresseeName(startedTo.host, startedTo.session) : root.author.kind === 'agent' ? (root.author.session && authors.sessionName(root.author.session)) || agentName(root.author) : null }}
               snooze={snoozeProps}
               snoozeRequest={snoozeRequest}
               requestGuide={guideOffered ? () => void requestGuide() : undefined}

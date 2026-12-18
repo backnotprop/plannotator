@@ -27,7 +27,8 @@ import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItem
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
-import { ThreadDetailsItem, type ThreadFactsInput } from '../parts/ThreadDetails';
+import { ThreadDetailsItem } from '../parts/ThreadDetails';
+import type { ThreadFactsInput } from '../parts/threadFacts';
 import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
