@@ -294,10 +294,10 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(viewer(page)).toContainText('quiet Friday');
     await page.waitForTimeout(700);
     await shot(page, '05c-comment-again-on-its-picture');
-    // The jump opens the picture with its comments beside it: one Escape per layer (the comments, then the viewer).
+    // The jump opens the picture with its comments beside it: Escape closes them first; × closes the viewer.
     await page.keyboard.press('Escape');
     await expect(viewer(page)).toBeVisible();
-    await page.keyboard.press('Escape');
+    await page.locator('[data-full-view-close]').click();
     await expect(viewer(page)).toHaveCount(0);
     await expect(pics).toBeInViewport();
     await openList();
