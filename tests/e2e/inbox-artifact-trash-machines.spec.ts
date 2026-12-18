@@ -271,6 +271,7 @@ test('5. An older linked computer: its files offer no Move to trash, and nothing
   const sent = await agent.send({ project_path: project, subject: 'Docs on the older Mini', body: 'One file.', attachments: ['old.md'] });
   const key = (await read<{ thread: { messages: { attachments?: { id: string }[] }[] } }>(mini, `/api/inbox/threads/${sent.thread_id}`)).thread.messages.flatMap((m) => m.attachments ?? [])[0]!.id;
   await page.goto(`${studio.url}#artifacts`);
+  await page.reload();
   const tile = wallTile(page, key);
   await expect(tile).toBeVisible({ timeout: 30_000 });
   await tile.hover();
