@@ -4219,14 +4219,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // the room): Mark read whenever it can be done (never disabled: the menu lists what can be done), and Mark unread
   // (`markUnreadInMenu`), first on a thread marked read.
   const menuMarkRead = markReadOffered && readAt === null ? () => onMarkRead!(true) : undefined;
-  // A thread's PRs: read and changed on the thread's own machine, one that takes them (mark `pulls`).
-  const pullsOffered = !machine || (machine.marks ?? []).includes('pulls');
+  // A thread's PRs: read and changed on the thread's own machine, one that takes them (mark `pulls`). A coordinator's
+  // chat offers none: PRs belong to the threads doing the work.
+  const pullsOffered = !coordinatorChat && (!machine || (machine.marks ?? []).includes('pulls'));
   // A linked machine's thread: what its messages name is read, and attached when commented on, through its door.
   const fileRefsHere = !machine || (machine.marks ?? []).includes('file-refs');
   const [addingPull, setAddingPull] = useState(false);
   // Export decisions › Post on a pull request › Add a pull request…: the PR the person adds next gets the post.
   const [postAfterAdd, setPostAfterAdd] = useState(false);
-  const decisionsPostable = !machine && threadHasQuestionCards(thread);
+  const decisionsPostable = !coordinatorChat && !machine && threadHasQuestionCards(thread);
   const postOn = (ref: string) => void postDecisions(thread.thread_id, ref, onToast);
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
