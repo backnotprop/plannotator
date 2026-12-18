@@ -13,6 +13,7 @@ import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
 import type { DecideSitting } from './useDecideSitting';
 import { writeRoute } from './writeRoute';
+import { viewerOpenedOver, type DecidePicture } from './decideViewer';
 
 export interface DecideTuckDeps {
   setDecide: Dispatch<SetStateAction<DecideSitting | null>>;
@@ -25,8 +26,13 @@ export interface DecideTuckDeps {
  * The dialog tucks into its pill and the thread opens behind it: on a question, on a message (no `key`: a card's
  * "N files in this message"), on an attached file, or on a named file.
  */
-export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }): void {
-  deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined } : current));
+export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }) | DecidePicture, question?: { messageId: string; key?: string }): void {
+  const picture = fileId && typeof fileId !== 'string' && 'picture' in fileId ? fileId : null;
+  deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined, ...(picture && { viewer: true }) } : current));
+  if (picture) {
+    viewerOpenedOver(threadId);
+    return writeRoute({ page: 'inbox', project: null, thread: threadId, file: { id: picture.picture, version: 'current', focus: picture.focus ?? null, view: 'full', set: picture.set } });
+  }
   if (question && !fileId) {
     // A card's "Open the thread": the dialog closes into its pill and the thread (already behind it) lands on that
     // question, its prompt focused. With no question key it lands on the message, as a link to it (`&msg=`) does:
@@ -39,7 +45,7 @@ export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: stri
     writeRoute({ page: 'inbox', project: same ? now.project : null, thread: threadId, msg: question.messageId }, same ? { replace: true } : {});
     return;
   }
-  writeRoute({ page: 'inbox', project: null, thread: threadId, file: typeof fileId === 'string' ? { id: fileId, version: 'current', focus: null } : null, ...(fileId && typeof fileId !== 'string' ? { ref: fileId } : {}) });
+  writeRoute({ page: 'inbox', project: null, thread: threadId, file: typeof fileId === 'string' ? { id: fileId, version: 'current', focus: null } : null, ...(fileId && typeof fileId !== 'string' && !('picture' in fileId) ? { ref: fileId } : {}) });
 }
 
 /**
