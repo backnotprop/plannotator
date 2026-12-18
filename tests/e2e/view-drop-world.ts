@@ -34,7 +34,9 @@ export async function startWorld(): Promise<void> {
   mkdirSync(join(project, 'docs'), { recursive: true });
   writeFileSync(join(project, 'docs', 'NOTES.md'), '# Notes\n\nThe per-account totals are in.\n');
   writeFileSync(join(project, 'docs', 'app.ts'), '/** Adds two numbers. */\nexport const add = (a: number, b: number) => a + b;\n');
-  writeFileSync(join(project, 'docs', 'clip.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]));
+  // An EBML header naming DocType "webm": the Inbox takes it for a video (shared/inbox/video.ts); without the DocType it is a
+  // download, and its tile never opens a view.
+  writeFileSync(join(project, 'docs', 'clip.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]));
   claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const sent = await claude.send({ project_path: project, subject: 'Harbor files', thread: 'harbor', body: 'The files.', attachments: VIEWS.map((v) => join(project, 'docs', v.name)) });
   world.threadId = (sent as { thread_id: string }).thread_id;
