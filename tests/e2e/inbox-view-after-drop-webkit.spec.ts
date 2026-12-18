@@ -25,24 +25,38 @@ for (const view of VIEWS) {
       const context = await browser.newContext({ ...devices['iPhone 13'] });
       const page = await context.newPage();
       const logs: string[] = [];
+      const steps: string[] = [];
+      const t0 = Date.now();
       page.on('console', (message) => logs.push(message.text().slice(0, 200)));
+      page.on('framenavigated', (frame) => frame === page.mainFrame() && steps.push(`nav@${Date.now() - t0} ${frame.url().replace(world.url, '')}`));
       const line = await dropLine(context, page);
+      const step = (name: string) => steps.push(`${name}@${Date.now() - t0} loads=${line.loads()} cuts=${line.cuts()}`);
       try {
+        step('open');
         await openThread(page);
+        step('reply');
         await writeReply(page, WORDS);
-        await tile(page, view.name).click();
+        step('tile');
+        await tile(page, view.name).click({ timeout: 15_000 });
         await expect.poll(line.cuts, { timeout: 10_000 }).toBe(1);
+        step('cut');
         // Once the line is back, with no further press.
         await expect(view.drawn(page)).toBeVisible({ timeout: 30_000 });
+        step('drawn');
         await expect(failed(page)).toHaveCount(0);
         expect(line.loads()).toBeLessThanOrEqual(2);
         expect(page.url()).toContain(world.threadId);
         expect(page.url()).toContain('file=');
-        await page.goBack();
+        step('back');
+        await page.goBack({ timeout: 15_000 });
+        step('backed');
         await expect(replyBox(page)).toHaveValue(WORDS);
+        console.log(`[ok] ${view.name}: steps=${steps.join(' ; ')}`);
       } catch (error) {
-        const shown = await page.locator('[data-attachment-pane]').first().innerText().catch(() => '(no pane)');
-        console.log(`[diag] ${view.name}: ${String(error).split('\n')[0]} loads=${line.loads()} notice=${await failed(page).count()} url=${page.url()} pane=${shown.slice(0, 120).replace(/\s+/g, ' ')} console=${logs.slice(-6).join(' | ')}`);
+        step('caught');
+        const shown = await page.locator('[data-attachment-pane]').first().innerText({ timeout: 2_000 }).catch(() => '(no pane)');
+        const notices = await failed(page).count().catch(() => -1);
+        console.log(`[diag] ${view.name}: ${String(error).split('\n')[0]} notice=${notices} url=${page.url().replace(world.url, '')} steps=${steps.join(' ; ')} pane=${shown.slice(0, 120).replace(/\s+/g, ' ')} console=${logs.slice(-8).join(' | ')}`);
         throw error;
       } finally {
         await context.close().catch(() => {});
