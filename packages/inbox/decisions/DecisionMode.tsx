@@ -18,8 +18,8 @@
  * message names opens beside the thread as from the thread's card: the dialog tucks into its pill meanwhile and comes
  * back on the same card once the file closes.
  *
- * No new keyboard shortcuts: Tab, Enter, Space, the arrows inside a choice group, and Escape, which walks out one
- * layer at a time (a field, the overview, then the dialog).
+ * Keys: 1–9 pick and Enter sends or accepts the recommended choice (decisionKeys.ts); Tab, Space, the arrows inside a
+ * choice group, and Escape, which walks out one layer at a time (a field, the overview, then the dialog).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -91,6 +91,7 @@ import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { useDecisionKeys } from './decisionKeys';
 
 /** The answer lands as a stamp before the card leaves (brief §7). */
 const STAMP_MS = 350;
@@ -1056,6 +1057,7 @@ export function DecisionMode(props: DecisionModeProps) {
     if (overview) return setOverview(false);
     close();
   };
+  useDecisionKeys(dialogRef, !!(lightbox || proto));
 
   const chips = useMemo(() => queue.globalQueue ? [] : sessionChips(queue), [queue]);
   const position = headLine(queue);
