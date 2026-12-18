@@ -353,6 +353,42 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
   });
 
+  test('coming back to the tab closes the queue notice, and an answer after raises no new one', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    back();
+    expect(notices[0]!.closed).toBe(true);
+    await updateQueue([decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('an answer with the tab in front closes the approval notice instead of raising a smaller count', async () => {
+    await updateQueue([]);
+    onScreen = 'old';
+    const open = decision('m1/q', 'old');
+    const approval = { ...decision('m2/q', 'checkout'), command_preview: 'git push origin main' };
+    await updateQueue([open]);
+    await updateQueue([open, approval]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.body).toBe(approval.command_preview);
+    await updateQueue([open]);
+    expect(raised).toHaveLength(1);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
+  test('another Inbox tab in front closes this tab\'s queue notice when an answer lowers the count', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    otherTabInFront = true;
+    await updateQueue([decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
   test('a new thread that asks nothing notifies with the tab in front, and the sound hears it as news that asks nothing', async () => {
     await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
     expect(raised).toHaveLength(1);
