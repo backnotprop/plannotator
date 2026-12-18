@@ -55,6 +55,11 @@ export function artifactEnds(threadId: string | undefined): ReadonlySet<string> 
 /** A file in the trash or removed, in any thread this window read: nothing of it is drawn, even what is in memory, only its line. */
 export function useFileAway(fileId: string): { mark: ThreadArtifactMark; threadId: string } | null {
   useSyncExternalStore(subscribe, () => version);
+  return fileAwayOf(fileId);
+}
+
+/** `useFileAway` for a list, read under `useMarksVersion`. */
+export function fileAwayOf(fileId: string): { mark: ThreadArtifactMark; threadId: string } | null {
   for (const [threadId, marks] of byThread) {
     const mark = markOfFile(marks, fileId);
     if (mark?.removed_at || mark?.trashed_at) return { mark, threadId };
