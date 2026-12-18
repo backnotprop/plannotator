@@ -65,6 +65,12 @@ test.afterAll(async () => {
   }
 });
 
+let dbg: string[] = [];
+test.afterEach(async ({}, info) => {
+  if (dbg.length && (info.status !== info.expectedStatus || process.env.DBG_ALL)) console.log(`DBG ---- ${info.status} ${info.title.slice(0, 40)} repeat ${info.repeatEachIndex}\n${dbg.join('\n')}`);
+  dbg = [];
+});
+
 /** What sits on the body besides the app's own root, and whether the window scrolls past the app. */
 const outside = (page: Page) =>
   page.evaluate(() => ({
@@ -142,20 +148,44 @@ test('a diagram that does not parse shows its source in the message, and nothing
  * drew the diagram. What regresses: the Inbox build preloads its lazy chunks
  * again (`modulePreload` in apps/inbox/vite.config.ts).
  */
-test('a diagram chunk whose download breaks off once draws on the automatic re-attempt, with no reload', async ({ browser }) => {
-  const sent = await claude.send({ project_path: project, subject: 'Flaky', thread: 'flaky', body: SEQUENCE_ONLY });
-  const { context, page } = await openOnIpad(browser);
+test('a diagram chunk whose download breaks off once draws on the automatic re-attempt, with no reload', async ({ browser }, info) => {
+  test.setTimeout(60_000);
+  const t0 = Date.now();
+  const log: string[] = (dbg = []);
+  const note = (m: string) => log.push(`DBG +${Date.now() - t0}ms ${m}`);
+  const step = <T,>(name: string, body: () => Promise<T>) => test.step(name, async () => { note(`> ${name}`); const v = await body(); note(`< ${name}`); return v; });
+  const sent = await step('send', () => claude.send({ project_path: project, subject: 'Flaky', thread: 'flaky', body: SEQUENCE_ONLY }));
+  const { context, page } = await step('open', () => openOnIpad(browser));
+  page.on('console', (m) => note(`console.${m.type()} ${m.text().slice(0, 300)}`));
+  page.on('pageerror', (e) => note(`pageerror ${String(e).slice(0, 300)}`));
+  page.on('requestfailed', (r) => note(`requestfailed ${r.url().replace(url, '')} ${r.failure()?.errorText}`));
+  page.on('request', (r) => { if (/sequenceDiagram|\/assets\/index|^[^?]*\/$/.test(r.url()) || r.isNavigationRequest()) note(`request ${r.method()} ${r.url().replace(url, '')}`); });
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) note(`navigated ${f.url().replace(url, '')}`); });
+  page.on('load', () => note('load'));
   try {
     let tries = 0;
-    await withoutPele(page);
-    await page.route(/\/assets\/sequenceDiagram-[^/]+\.js$/, (route) => (++tries === 1 ? route.abort('connectionreset') : route.continue()));
-    await page.goto(`${url}#thread=${sent.thread_id}`);
+    await step('route withoutPele', () => withoutPele(page));
+    await page.route(/\/assets\/sequenceDiagram-[^/]+\.js$/, async (route) => {
+      const n = ++tries;
+      note(`route sequenceDiagram try ${n}`);
+      if (n === 1) await route.abort('connectionreset');
+      else await route.continue();
+      note(`route sequenceDiagram try ${n} answered`);
+    });
+    await step('goto', () => page.goto(`${url}#thread=${sent.thread_id}`));
     const block = page.locator(`[data-message-id="${sent.message_id}"] [data-diagram-block="mermaid"]`);
-    await expect(block.locator('[data-diagram-svg] svg')).toBeVisible();
-    expect(tries).toBe(2);
-    expect(await outside(page)).toEqual({ stray: [], overflows: false });
+    await step('diagram drawn', () => expect(block.locator('[data-diagram-svg] svg')).toBeVisible());
+    await step('two asks', async () => expect(tries).toBe(2));
+    await step('nothing outside', async () => expect(await outside(page)).toEqual({ stray: [], overflows: false }));
+  } catch (error) {
+    note(`FAILED ${String(error).slice(0, 400)}`);
+    const shown = await page.locator('[data-diagram-block]').first().innerText({ timeout: 2_000 }).catch((e) => `(no block: ${String(e).slice(0, 80)})`);
+    note(`block text: ${shown.slice(0, 200).replace(/\n/g, ' | ')}`);
+    throw error;
   } finally {
-    await closeIpad({ context, page });
+    const close = closeIpad({ context, page });
+    const done = await Promise.race([close.then(() => 'closed'), new Promise((r) => setTimeout(() => r('close HUNG 20s'), 20_000))]);
+    note(`closeIpad: ${done}`);
   }
 });
 
