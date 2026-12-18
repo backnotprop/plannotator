@@ -305,7 +305,12 @@ describe("a thread the person starts", () => {
   test("a poll answered at once releases only its own hold: a held poll keeps the session live until it answers", async () => {
     let now = 1_000_000;
     const { server, billing } = await setup(undefined, () => now);
-    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at: Date.now(), busy: false });
+    // A connection's first poll is answered at once (it is asked for its subagents): the hold is its next one.
+    const started_at = Date.now();
+    expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false })).status).toBe(200);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
+    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false });
     // The held poll is noted before the second one starts.
     for (let tries = 0; tries < 200 && (await liveNow(server)).length === 0; tries += 1) await Bun.sleep(10);
     await poll(server, "ses-a", "claude-code", billing);
