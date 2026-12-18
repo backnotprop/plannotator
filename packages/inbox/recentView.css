@@ -1,8 +1,8 @@
 /* The views' bar (components/ViewSwitchBar.tsx, listViewSwitch.ts): a slim line directly above the list, always there,
-   at Filter by typing's insets (.ib-tflt), its line as wide as the group bands. The three views are buttons, the one on
+   at Filter by typing's insets (.ib-tflt), with no line of its own under the header's. The three views are buttons, the one on
    in the sidebar's current-page look (.ib-nav.ib-on). No entrance: it is part of the list's first paint. */
 .ib-rview { flex: none; padding: 0 10px 2px; }
-.ib-rview-row { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 2px; border-bottom: 1px solid var(--ib-line); color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-rview-row { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 2px; color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-vsw-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: var(--muted-foreground); cursor: pointer; }
 .ib-vsw-x > svg.ib-ic { width: 14px; height: 14px; }
 .ib-vsw-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
