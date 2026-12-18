@@ -10,7 +10,7 @@ import type { InboxLaterRow } from '@plannotator/core/inbox-later';
 import type { InboxDraft } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
-import { inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
+import { hasMachineMark, inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
 
 export type LaterArm = { at: string } | { blocked: string };
 
@@ -75,29 +75,34 @@ export function useLaterArmed(box: string): LaterArm | null {
   useLaterVersion();
   return armed.get(box) ?? null;
 }
+/** The time picked in a box, read at its Send. A box that says why it cannot (another computer too old or away) refuses
+ * the Send with those words, so nothing goes now that the person meant for later; the words stay in the box. */
 export const laterArmedAt = (box: string): string | null => {
   const arm = armed.get(box);
-  return arm && 'at' in arm ? arm.at : null;
+  if (arm && 'blocked' in arm) throw new InboxApiError(409, 'later_blocked', arm.blocked);
+  return arm ? arm.at : null;
 };
 export function laterDisarm(box: string): void {
   if (armed.delete(box)) changed();
 }
 
-/** A time picked: on another computer's thread, first whether that Inbox can keep it ("Update Laptop to send later there"). */
-export async function laterArm(box: string, at: string): Promise<void> {
+/**
+ * A time picked. On another computer's thread it waits there, so that computer must take it now: one too old to have
+ * Send later says "Update Laptop to send later there", one away says it cannot be reached (it would otherwise wait on
+ * the wrong computer). Read from what this window already knows of it: no request.
+ */
+export function laterArm(box: string, at: string): void {
   const machine = box === 'compose' ? null : machineOf(box);
-  if (machine) {
-    try {
-      await get(urlFor(box, '', `thread=${encodeURIComponent(box)}`));
-    } catch (cause) {
-      if (cause instanceof InboxApiError && cause.status === 404) {
-        armed.set(box, { blocked: `Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there` });
-        return changed();
-      }
-    }
-  }
-  armed.set(box, { at });
+  armed.set(box, (machine && laterRefusalFor(machine)) ? { blocked: laterRefusalFor(machine)! } : { at });
   changed();
+}
+
+/** Why another computer cannot keep a scheduled message now, in the words the box shows; null when it can. */
+export function laterRefusalFor(machine: string): string | null {
+  const facts = linkedMachineFacts(machine);
+  const name = facts?.name ?? 'that computer';
+  if (!hasMachineMark(machine, 'send-later')) return `Update ${name} to send later there`;
+  return facts && facts.state !== 'online' ? `${name} cannot be reached now.` : null;
 }
 
 export const isScheduledKey = (key: string) => scheduledKeys.has(key);
@@ -118,9 +123,13 @@ export function laterBecameThread(threadId: string): void {
 export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?: string; threadId?: string; machine?: string | null }, request: Record<string, unknown>, sendAt: string): Promise<InboxLaterRow> {
   if (typeof request.idempotency_key === 'string') scheduledKeys.add(request.idempotency_key);
   const machine = target.machine ?? (target.threadId ? machineOf(target.threadId) : target.messageId ? machineOf(target.messageId) : null);
-  const { later } = await post<{ later: InboxLaterRow }>(inboxUrl('/later', undefined, machine), { kind, ...(target.messageId ? { message_id: target.messageId } : {}), request, send_at: sendAt }).catch((cause: unknown) => {
+  const refused = machine ? laterRefusalFor(machine) : null;
+  if (refused) throw new InboxApiError(409, 'later_blocked', refused);
+  const { later } = await post<{ later: InboxLaterRow }>(inboxUrl('/later', undefined, machine), { idempotency_key: crypto.randomUUID(), kind, ...(target.messageId ? { message_id: target.messageId } : {}), request, send_at: sendAt }).catch((cause: unknown) => {
     // An older Inbox on that computer has no Send later: nothing was scheduled, and the box says what to do.
-    if (machine && cause instanceof InboxApiError && cause.status === 404 && cause.code !== 'message_not_found') throw new Error(`Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there`);
+    if (machine && cause instanceof InboxApiError && cause.status === 404 && cause.code !== 'message_not_found') throw new InboxApiError(409, 'later_blocked', `Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there`);
+    // Gone away since the time was picked: nothing was scheduled, said in the box's own line, the words kept.
+    if (machine && cause instanceof InboxApiError && cause.code === 'machine_offline') throw new InboxApiError(409, 'machine_offline', cause.message);
     throw cause;
   });
   if (kind === 'new') for (const listener of ownNew) listener(later.id);
@@ -135,7 +144,8 @@ export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
 export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promise<{ draft?: InboxDraft }> {
   // A New message's row is known by its own id (the list named its computer): it acts on that computer.
   const threadId = row.thread_id ?? (row.kind === 'new' ? row.id : null);
-  const body = op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op };
+  // A key, as every write another computer's door takes.
+  const body = { ...(op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op }), idempotency_key: crypto.randomUUID() };
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
