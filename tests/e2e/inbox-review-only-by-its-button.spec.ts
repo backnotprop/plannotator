@@ -186,6 +186,7 @@ async function press(page: Page, tabs: () => number, where: string, what: string
   await target.click({ timeout: 15_000 });
   await page.waitForTimeout(700);
   const after = await probe(page);
+  if (where.includes('Laptop') && !test.info().project.name.includes('webkit')) await shot(page, `click-${what.replace(/\W+/g, '-')}`);
   table.push({ project: test.info().project.name, where, what, before: before.hash, after: after.hash, review: after.review, viewer: after.viewer, lightbox: after.lightbox, caption: after.caption, newTab: tabs() > opened });
   expect.soft(after.review, `${where}: ${what} must not open Review`).toBe(false);
   expect.soft(tabs(), `${where}: ${what} must not open a tab`).toBe(opened);
@@ -220,8 +221,8 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await press(page, tabs, where, 'picture choice tile', choice(pics, 'Tuesday'), false);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await press(page, tabs, where, 'picture choice zoom', pics.locator('[data-question-zoom]').nth(1), true);
-      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button').first(), true);
-      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button').nth(1), false, 'Back');
+      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true);
+      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       await press(page, tabs, where, 'picture in the message', message(page, thread, id).locator('img[alt="Result"]').first(), true);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await expect(checked(words, 'CSV')).toBeChecked();

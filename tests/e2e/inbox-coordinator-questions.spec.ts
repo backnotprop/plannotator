@@ -610,7 +610,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
+test("a question's picture opens over that question's options: the full screen viewer in the chat and an agent's tab, the lightbox on a passed-up card, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -643,15 +643,36 @@ test("a question's picture opens in the lightbox over that question's options: i
     await expect(zoom).toBeFocused();
     await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
   };
+  /** The chat and an agent's tab (the person, 2026-12-18: "I click on an image, it opens the light box, I can annotate right there"): the viewer over the choices, never Review. */
+  const overChoices = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
+    await zoom.scrollIntoViewIfNeeded();
+    await opens();
+    const file = page.locator('[data-attachment-pane]');
+    const caption = page.locator('[data-option-caption]');
+    await expect(file).toHaveClass(/ib-full/);
+    await expect(caption).toContainText('A · One by one');
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(page.locator('.ib-review-window')).toHaveCount(0);
+    if (!(page.viewportSize()!.width < 500)) {
+      await caption.locator('[data-option-step="next"]').click();
+      await expect(caption).toContainText('B · Together');
+      await expect(caption.locator('[data-option-step="next"]')).toHaveAttribute('aria-disabled', 'true');
+      await caption.locator('[data-option-step="prev"]').click();
+      await expect(caption).toContainText('A · One by one');
+    }
+    await page.keyboard.press('Escape');
+    await expect(file).toHaveCount(0);
+    await expect(zoom).toBeInViewport();
+  };
   const inMessage = (page: Page, id: string) => page.locator(`article[data-message-article="${id}"] [data-question-zoom]`).first();
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
     for (const page of [w.here, w.far]) {
-      await through(page, inMessage(page, ask.message_id));
+      await overChoices(page, inMessage(page, ask.message_id));
       await through(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
-      await through(page, inMessage(page, agent.message_id));
+      await overChoices(page, inMessage(page, agent.message_id));
     }
     // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
     for (const page of [w.here, w.far]) {
@@ -670,7 +691,8 @@ test("a question's picture opens in the lightbox over that question's options: i
       await expect(pane(page, r.chat)).toBeVisible();
     }
 
-    const zoom = inMessage(w.phone, ask.message_id);
+    await overChoices(w.phone, inMessage(w.phone, ask.message_id), () => inMessage(w.phone, ask.message_id).tap());
+    const zoom = w.phone.locator('[data-co-passed-up] [data-question-zoom]').first();
     await through(w.phone, zoom, () => zoom.tap());
     await zoom.tap();
     const area = (await viewer(w.phone).locator('[data-lightbox-swipe]').boundingBox())!;
