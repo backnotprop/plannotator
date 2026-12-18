@@ -81,6 +81,10 @@ function LaterMessage({ row }: { row: InboxLaterRow }) {
       <div className="ib-msg">
         {row.words.trim() && drawMessageBody(body)}
         {files.length > 0 && <AttachmentTiles attachments={files} annotationCounts={NO_COUNTS} onOpen={(file) => file.kind === 'image' && open(file)} />}
+        {/* Where a sent message's delivery line stands: when it goes, and Send now, Edit, Cancel. */}
+        <div className="ib-later-lines" data-later-lines="">
+          <LaterLine row={row} words={false} />
+        </div>
       </div>
     </article>
   );
@@ -122,12 +126,7 @@ export function LaterThread({ id, phone, backLabel, onClose, onSent }: { id: str
       </div>
       <div className="ib-pbody">
         {row && (
-          <>
-            <LaterMessage row={row} />
-            <div className="ib-later-lines" data-later-lines="">
-              <LaterLine row={row} words={false} />
-            </div>
-          </>
+          <LaterMessage row={row} />
         )}
       </div>
     </section>

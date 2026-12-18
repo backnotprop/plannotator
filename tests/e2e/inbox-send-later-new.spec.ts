@@ -309,7 +309,7 @@ test("couldn't start: the row and its page say why, with Try again; the phone sh
   const { page, context } = await window(browser, on);
   const { later } = await on.press('/api/inbox/later', {
     kind: 'new',
-    request: { to: { launch: { agent: 'claude-code', project_id: (await on.list()).projects.find((p) => p.name === 'harbor')!.id, folder: join(on.folders.harbor, '..', 'harbor-old') } }, body: 'Move the retry worker into its own package and keep the old import path working.', uploads: [] },
+    request: { to: { launch: { agent: 'claude-code', folder: join(on.folders.harbor, '..', 'harbor-old') } }, body: 'Move the retry worker into its own package and keep the old import path working.', uploads: [] },
     send_at: new Date(Date.now() + 86_400_000).toISOString(),
   });
   await dueSoon(on, later.id, 1_500);

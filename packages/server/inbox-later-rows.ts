@@ -10,7 +10,7 @@ import type { InboxAuthor, InboxListRow, InboxUpload } from "@plannotator/core/i
 
 const TITLE_MAX = 120;
 
-type Target = { host?: unknown; session?: unknown; launch?: { agent?: unknown; project_id?: unknown; folder?: unknown } };
+type Target = { host?: unknown; session?: unknown; launch?: { agent?: unknown; project_id?: unknown; folder?: unknown; model?: unknown } };
 
 export interface InboxLaterRowsDeps {
   /** A project by id, as the list names it. */
@@ -80,7 +80,7 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
 /** A New message's page (GET one): its files' facts, and To as New message showed it (agent, project, model). */
 export function inboxLaterFacts(record: InboxLater, deps: InboxLaterRowsDeps, upload: (id: string) => InboxUpload | null): Pick<InboxLaterRow, "uploads" | "to"> {
   const { author, project } = inboxLaterTarget(record.request, deps);
-  const launch = (record.request.to as Target | undefined)?.launch as { model?: unknown } | undefined;
+  const launch = (record.request.to as Target | undefined)?.launch;
   const ids = Array.isArray(record.request.uploads) ? record.request.uploads.filter((id): id is string => typeof id === "string") : [];
   return {
     uploads: ids.flatMap((id) => upload(id) ?? []),

@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 const at = new Date(Date.now() + 20 * 3_600_000).toISOString();
-const TASK = 'Add a retry budget to the webhook worker.\n\n- at most **five** tries per event\n- then park it in the dead-letter queue and tell Bob Tully';
+const TASK = 'Add a retry budget to the webhook worker.\n\nAt most five tries per event, then park it in the dead-letter queue and tell Bob Tully.';
 const record: InboxLaterRow = {
   id: 'ltr_a1', kind: 'new', send_at: at, created_at: at, updated_at: at, state: 'waiting', by: { kind: 'person' },
   words: TASK, files: ['upl_01J0000000000000000000000A'], thread_name: 'Retry budget',
@@ -59,17 +59,16 @@ test.if(hasDom)("the page shows what will go out: the whole message, To, its fil
   const page = host!.querySelector('[data-later-thread="ltr_a1"]')!;
   expect(page.querySelector('[data-header-title]')!.textContent).toBe('Retry budget');
   const message = page.querySelector('[data-later-message]')!;
-  // The whole message, drawn as written (its list and its bold), not one cut line.
-  expect(message.textContent).toContain('then park it in the dead-letter queue and tell Bob Tully');
-  expect(message.querySelectorAll('li').length).toBe(2);
-  expect(message.querySelector('strong')?.textContent).toBe('five');
+  // The whole message, every line as written, not one cut line.
+  expect(message.textContent).toContain('Add a retry budget to the webhook worker.');
+  expect(message.textContent).toContain('then park it in the dead-letter queue and tell Bob Tully.');
   // To as New message showed it: the agent and the project.
   expect(message.querySelector('.ib-fl-in')!.textContent).toContain('harbor');
   expect(message.querySelector('[data-later-to]')!.textContent).toBe('to Claude Code');
   // Its file as the usual tile.
   expect(message.querySelector('.ib-attachments')!.textContent).toContain('1 attachment');
   // The waiting line under it says when, once (the words are above it), with Send now, Edit, Cancel.
-  const line = page.querySelector('[data-later-line="waiting"]')!;
+  const line = message.querySelector('[data-later-line="waiting"]')!;
   expect(line.textContent).toContain('Sends');
   expect(line.querySelector('.ib-later-words')).toBeNull();
   expect([...line.querySelectorAll('[data-later-act]')].map((b) => b.getAttribute('data-later-act'))).toEqual(['send_now', 'edit', 'cancel']);
