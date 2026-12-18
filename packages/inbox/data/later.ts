@@ -163,6 +163,8 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
 /** One scheduled message by id, read on the computer that keeps it: `gone` once sent's record left or it was cancelled. */
 const one = new Map<string, InboxLaterRow | 'gone'>();
 async function laterRecordRead(id: string): Promise<void> {
+  // Cancelled: nothing comes back, and every read again would be a 404 in the console.
+  if (one.get(id) === 'gone') return;
   try {
     one.set(id, (await get<{ later: InboxLaterRow }>(urlFor(id, `/${encodeURIComponent(id)}`))).later);
   } catch (cause) {
