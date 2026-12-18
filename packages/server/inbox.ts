@@ -400,6 +400,7 @@ import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps"
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
 import { createSharedSessions } from "./inbox-shared-session";
+import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
@@ -6116,9 +6117,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
       // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
       const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
-      // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
-      // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
-      const reloadOffer = () => live.reloadAnswerFor(session, body);
+      // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told the
+      // version a /reload-plugins loads while the session is outdated (fix `restart`). An agent that reloads only
+      // when written to is told with its items held back, so the reload runs before the turn they start.
+      const reloadFor = (list: readonly unknown[]) => live.reloadAnswerFor(session, body, list.length > 0);
       // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
       const stepsClaude = sendsClaudeSteps(bridgeHost(body));
       const stepsLaunched = bridgeHost(body) === "claude-code" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
@@ -6140,10 +6142,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const messagesAsked = bridgeHost(body) === "claude-code" && coordinatorOutside.wanted(session) ? { [INBOX_MESSAGES_WANTED_FIELD]: true } : {};
       const items = handedOut();
       const now = commands(items);
-      if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
+      const reload = reloadFor(now);
+      const handed = reload.holdMs === null ? now : [];
+      if (requested === 0 && reload.holdMs === null) store.handover.asked(items.map((item) => item.message), session);
+      if (handed.length > 0 || reload.first || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
+        return json({ commands: handed, ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -6162,9 +6166,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
+          const list = commands();
+          const reload = reloadFor(list);
+          resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
         };
-        const timer = setTimeout(finish, waitMs);
+        const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
         const unsubscribe = store.subscribe((line) => {
           if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
             // A New coordinator's root and setup are saved together in this turn. Read the recap after both.
@@ -6400,6 +6406,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const t3Turns = createT3Turns({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
+    reloadsOnlyWhenWritten: (session) =>
+      reloadsOnlyWhenWritten([session, ...live.continuesOf(session)], {
+        on: coordinatorOn,
+        coordinators: () => coordinators.list(),
+        owner: (threadId) => store.threadOwner(threadId)?.session ?? null,
+        wrote: (one) => store.listRows({ session: one }).map((row) => ({ thread_id: row.thread_id, archived: inboxRowArchived(row) })),
+        messages: (threadId) => store.thread(threadId)?.messages ?? [],
+      }),
     // A session tagged in from another computer (inbox-far-tags.ts).
     farLive: (session) => farTags.lists(session),
     farConnection: (session) => farTags.connectionOf(session),
@@ -7679,6 +7693,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
     runLine: (threadId: string) => launch.threadRun(threadId)?.run ?? null,
     reconnecting: () => Date.now() - coordinatorReadsFrom < COORDINATOR_RECONNECT_MS,
+    oldPlugin: (_threadId: string, session: string) => live.reloadOfferFor(session) !== null,
   };
   // Count this computer's own connections too, including agents the Inbox can reach but cannot start.
   const coordinatorWorkers = () => {
@@ -7738,6 +7753,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     steps: (id: string) => linkedThreads.get(id)?.steps ?? reads.steps(id),
     stopped: (id: string) => linkedThreads.get(id)?.stopped ?? reads.stopped(id),
     failed: (id: string) => linkedThreads.get(id)?.failed ?? reads.failed(id),
+    oldPlugin: (id: string, session: string) => {
+      const there = linkedThreads.get(id);
+      return there ? there.old_plugin === true : reads.oldPlugin(id, session);
+    },
     runLine: (id: string) => {
       const there = linkedThreads.get(id);
       return there ? there.run : reads.runLine(id);
