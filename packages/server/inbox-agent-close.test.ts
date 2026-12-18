@@ -223,7 +223,7 @@ describe("closed", () => {
       expect(await refusal(world({ ...w, agents: () => [me, next], said: (s) => (s === SES ? at.place! : { kind: "terminal", app: "ghostty" }) }))).toBe("closed");
       // It quits while the Inbox looks.
       let quit = false;
-      expect(await refusal(world({ ...w, lastPoll: () => ({ at: NOW - 5_000, holding: !quit }), typedAt: async () => ((quit = true), null) }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, lastPoll: () => ({ at: NOW - 5_000, holding: !quit }), startedAt: async () => ((quit = true), NOW - 3_600_000) }))).toBe("close_unsure");
     }
     // One that names its session needs no such word.
     expect(await refusal(world({ ...inRex, pane: idle, lastPoll: () => null }))).toBe("closed");
@@ -311,6 +311,32 @@ describe("closed", () => {
     const own = world({ runs: { in: "rex" }, pane: idle, launched });
     expect(await own.closer.close(SES)).toMatchObject({ left: "nothing", restarts: true });
     expect(own.did).toEqual(["stop"]);
+  });
+
+  test("its coordinator closes one that only waits on the person's answer only where the Inbox started it, so their reply starts it again", async () => {
+    const waits = { who: { state: "waiting" } as Partial<InboxAgent> };
+    const own = world({ ...waits, runs: { in: "rex" }, pane: idle, launched: () => ({ in: "rex" as const, block: BLOCK, ref: null }) });
+    expect(await own.closer.close(SES, { waiting: ["msg_wait"] })).toMatchObject({ closed: true, restarts: true });
+    expect(own.did).toEqual(["stop"]);
+    const background = world({ ...waits, runs: { in: "background" }, launched: () => ({ in: "background" as const, block: null, ref: "a1b2c3d4" }), typedMsAgo: null });
+    expect(await background.closer.close(SES, { waiting: ["msg_wait"] })).toMatchObject({ closed: true, restarts: true });
+    // A pane the person opened, or a plain terminal: nothing would start it again.
+    for (const w of [world({ ...waits, ...inRex, pane: idle }), world(waits)]) {
+      await expect(w.closer.close(SES, { waiting: ["msg_wait"] })).rejects.toMatchObject({ code: "agent_waits_on_person" });
+      expect(w.did).toEqual([]);
+    }
+    // At a prompt in its terminal, or with no thread it may wait in: never.
+    const prompt = world({ who: { state: "waiting", status_mark: { state: "blocked", where: "terminal" } } as Partial<InboxAgent>, runs: { in: "rex" }, pane: idle, launched: () => ({ in: "rex" as const, block: BLOCK, ref: null }) });
+    await expect(prompt.closer.close(SES, { waiting: ["msg_wait"] })).rejects.toMatchObject({ code: "agent_waits_on_person" });
+    expect(await refusal(world({ ...waits, runs: { in: "rex" }, pane: idle, launched: () => ({ in: "rex" as const, block: BLOCK, ref: null }) }))).toBe("agent_waits_on_person");
+  });
+
+  test("in a Rex or Herdr pane, input its terminal got is no sign of the person (Rex writes to every pane): only the pane in front is", async () => {
+    for (const at of [inRex, { runs: { in: "herdr" as const }, place: { kind: "herdr" as const, pane: "w1:p1" } }]) {
+      const w = world({ ...at, pane: idle, typedMsAgo: 5_000 });
+      expect(await w.closer.close(SES)).toMatchObject({ closed: true });
+    }
+    expect(await refusal(world({ typedMsAgo: 5_000 }))).toBe("person_is_there");
   });
 
   test("a fork of its conversation is another agent: left alone, by its session file or its command line", async () => {

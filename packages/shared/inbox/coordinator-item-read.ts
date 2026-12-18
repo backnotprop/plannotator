@@ -13,8 +13,8 @@ import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxNote, type InboxMessag
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "./coordinator-items";
-import { activePulls, answeredAt, questionId, waiting, type CoordinatorThreadIn } from "./coordinator-view";
-import { COORDINATOR_REPORT_MS, coordinatorWatchThread, type CoordinatorWatchRead } from "./coordinator-watch";
+import { activePulls, ageWords, answeredAt, doingOf, questionId, waiting, type CoordinatorThreadIn } from "./coordinator-view";
+import { COORDINATOR_REPORT_MS, coordinatorMovedAt, coordinatorWatchThread, type CoordinatorWatchRead } from "./coordinator-watch";
 import { quoted } from "./coordinator-watch-words";
 
 /** The longest first sentence of a report an item carries. */
@@ -83,6 +83,35 @@ export interface CoordinatorSubagentEnd {
   at: number;
 }
 const SUBAGENT_ENDED = { done: "finished", failed: "failed", stopped: "was stopped" } as const;
+
+/** An agent with nothing to do this long is `idle`: its coordinator closes it (owner, 2026-12-18: "not fine when they're just sitting there doing nothing"). */
+export const COORDINATOR_IDLE_MS = 30 * 60_000;
+
+/**
+ * Its agent still runs with nothing to do, where `close` ends it: the thread is marked done, or the Inbox started its
+ * agent and it only waits on the person's answer (their reply starts it again). The key is the session and when the
+ * thread last moved, so each idle stretch is one item. Null: it has something to do, or `close` would not take it.
+ */
+export function coordinatorIdleKey(t: CoordinatorThreadIn): { key: string; moved: number; waits: boolean } | null {
+  const agent = t.agent;
+  if (!agent?.live || agent.state === "ended" || agent.launch?.run === "stopped" || !t.agentHere || t.stopped || t.failed) return null;
+  const { doing, blocked_on } = doingOf(t);
+  // A permission prompt waits mid-turn: not idle.
+  const prompt = t.thread?.messages.some((m) => permissionPrompt(m) && m.questions?.some((q) => q.state === "open")) ?? false;
+  const waits = !t.entry.done_at && doing === "blocked" && blocked_on === "the person's answer" && !!agent.launch && !prompt;
+  if (!waits && (!t.entry.done_at || doing !== "idle")) return null;
+  const moved = coordinatorMovedAt(t);
+  return { key: `${agent.session}@${moved}`, moved, waits };
+}
+
+/** The `idle` item of a thread whose agent has had nothing to do for `COORDINATOR_IDLE_MS`; null otherwise. */
+export function coordinatorIdleItem(t: CoordinatorThreadIn, now: number): CoordinatorItemInput | null {
+  const idle = coordinatorIdleKey(t);
+  if (!idle || now - idle.moved < COORDINATOR_IDLE_MS) return null;
+  const named = coordinatorWatchThread(t);
+  const host = t.agent?.host ?? t.owner?.host ?? null;
+  return { kind: "idle", key: idle.key, at: idle.moved + COORDINATOR_IDLE_MS, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail: `nothing to do for ${ageWords(now - idle.moved)}, ${idle.waits ? "waits on the person's answer" : "finished"}` };
+}
 
 /** What one look knows of a thread besides its own records. */
 export interface CoordinatorItemLook {
@@ -167,10 +196,12 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
   if ((read.state === "reported" || read.state === "finished" || read.state === "stale") && last && newest?.id === last.id && now - ms(last.created_at) >= COORDINATOR_REPORT_MS && !look.carried(last.id) && !items.some((i) => i.message === last.id)) add("report", last.id, ms(last.created_at), where, last);
   // The time is in the key: one that was told to go on ends again, and its address is the same.
   for (const end of look.subagentEnds ?? []) add("subagent", `${end.address}@${end.at}`, end.at, `its subagent ${quoted(end.name, 60)} ${SUBAGENT_ENDED[end.state]}`, undefined, end.report);
+  const idle = coordinatorIdleItem(t, now);
+  if (idle && idle.at > since && !look.has("idle", idle.key)) items.push(idle);
   return items.sort((a, b) => a.at - b.at);
 }
 
-/** Whether an item has settled itself: its question has an answer, its agent runs again, it moved again, its checks are no longer failing, its agent wrote since its subagent ended. */
+/** Whether an item has settled itself: its question has an answer, its agent runs again, it moved again, its checks are no longer failing, its agent wrote since its subagent ended, its idle agent closed or did something. */
 export function coordinatorItemSettled(item: Pick<CoordinatorItem, "kind" | "key">, t: CoordinatorThreadIn, read: CoordinatorWatchRead): boolean {
   if (item.kind === "question" || item.kind === "blocked") {
     if (!t.thread) return false;
@@ -184,6 +215,7 @@ export function coordinatorItemSettled(item: Pick<CoordinatorItem, "kind" | "key
     return !!t.thread?.messages.some((m) => agentWords(m) && m.author.kind === "agent" && !m.author.subagent && ms(m.created_at) > at);
   }
   if (item.kind === "failed" || item.kind === "stopped") return read.live === true;
+  if (item.kind === "idle") return coordinatorIdleKey(t)?.key !== item.key;
   if (item.kind === "silent" || item.kind === "stale") return (read.state !== "silent" && read.state !== "stale") || (read.state === item.kind && read.key !== item.key);
   if (item.kind === "checks") return !!t.row && !activePulls(t).some((p) => p.checks === "failing" && p.state !== "merged" && item.key.startsWith(`${p.key} `));
   return false;
