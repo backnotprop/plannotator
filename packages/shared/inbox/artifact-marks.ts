@@ -108,12 +108,17 @@ const marked = (mark: InboxArtifactMark) => !!(mark.key_set || mark.archived || 
  * anyone), `trashed` (the person's window still reads it, for Restore; an agent does not), or null.
  */
 export function inboxFileTrashState(store: Pick<InboxMarksStore, "artifactMarkLines" | "threadArtifactRefs">, threadId: string, id: string): "removed" | "trashed" | null {
+  const mark = inboxFileTrashMark(store, threadId, id);
+  return mark?.removed ? "removed" : mark?.trashed ? "trashed" : null;
+}
+
+/** The trash or removed mark `inboxFileTrashState` reads, for its date. */
+export function inboxFileTrashMark(store: Pick<InboxMarksStore, "artifactMarkLines" | "threadArtifactRefs">, threadId: string, id: string): InboxArtifactMarkRecord | null {
   const marks: InboxArtifactMarkRecord[] = [];
   for (const { record } of store.artifactMarkLines()) if (record.thread_id === threadId && (record.trashed || record.removed)) marks.push(record);
   if (marks.length === 0) return null;
   const ref = store.threadArtifactRefs(threadId).find((r) => familyIds(r).includes(id));
-  const mark = ref && marks.find((m) => m.key === ref.key);
-  return mark?.removed ? "removed" : mark?.trashed ? "trashed" : null;
+  return (ref && marks.find((m) => m.key === ref.key)) || null;
 }
 
 /** A file removed from the trash, refused (`attachment_removed`): for every route that reads or copies its bytes. */

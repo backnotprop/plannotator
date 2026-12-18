@@ -5,6 +5,8 @@ import type { Annotation } from '@plannotator/ui/types';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
 import { ImageAttachmentView } from '../components/ImageAttachmentView';
 import { FieldVoice } from '../components/FieldVoice';
+import { FileAwayStage } from '../components/FileAway';
+import { useFileAway } from '../data/artifactMarks';
 import { useLookSeen } from './useLookSeen';
 import { Icon } from '../icons';
 import { GoalMediaSwitch } from './GoalResult';
@@ -76,7 +78,8 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
   }, [index, zoom]);
   const picture = item.pictures[index];
   const file = picture?.file;
-  const ready = !item.pictures.length || (index === item.start && file && loaded === file.id && !failure);
+  const away = useFileAway(file?.id ?? '');
+  const ready = !item.pictures.length || (index === item.start && file && (away || (loaded === file.id && !failure)));
   useLookSeen(stage, item.id, active && ready ? onSeen : undefined);
   useLayoutEffect(() => {
     const img = image.current;
@@ -145,12 +148,13 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
           {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
           <span className="ib-look-spacer" />
           {!zoom && !editing && <button type="button" className="ib-co-btn" onClick={() => openComment()}><Icon name="comment" size={16} /> Comment</button>}
-          {!zoom && file?.kind === 'image' && <button type="button" ref={enlarge} className="ib-iconbtn" aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}><Icon name="expand" size={16} /></button>}
+          {!zoom && !away && file?.kind === 'image' && <button type="button" ref={enlarge} className="ib-iconbtn" aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}><Icon name="expand" size={16} /></button>}
           {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
         </div>
       <div className="ib-look-media" ref={stage} onLoadCapture={() => file && setLoaded(file.id)}>
       {item.pictures.length > 0 && <div className="ib-look-view" key={file?.id}>
-        {!file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
+        {file && away ? <FileAwayStage away={away} attachment={file} />
+          : !file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
           : file.kind === 'html' ? <LookText file={file} onRead={() => setLoaded(file.id)} />
           : file.kind === 'video' ? <video onLoadedData={() => setLoaded(file.id)} controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
           : zoom ? <ImageAttachmentView attachment={file} version="sent" annotations={marks} selectedId={null} readOnly={pending}

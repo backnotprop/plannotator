@@ -118,3 +118,9 @@ export function inboxRowMark(mark: InboxArtifactMark | undefined, nowMs: number)
     ...(mark.trashed ? { trashed_at: mark.trashed.at, days_left: inboxTrashDaysLeft(mark.trashed.at, nowMs) } : {}),
   };
 }
+
+/** A file's words once trashed or removed, the same in the window and the decision export: "In trash", "Removed Dec 18". */
+export function inboxFileAwayWords(mark: Pick<InboxArtifactRowMark, "trashed_at" | "removed_at">, timeZone?: string): string | null {
+  if (mark.removed_at) return `Removed ${new Date(mark.removed_at).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone })}`;
+  return mark.trashed_at ? "In trash" : null;
+}

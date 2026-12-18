@@ -5,7 +5,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import type { InboxArtifactRowMark } from '@plannotator/core/inbox-artifact-marks';
+import { inboxFileAwayWords, type InboxArtifactRowMark } from '@plannotator/core/inbox-artifact-marks';
 import { InboxHeldError, post } from '../api';
 import { inboxUrl, linkedMachineFacts, machineOf, selfMachineId } from '../inboxUrl';
 import { threadFilesStale } from './queries/files';
@@ -70,8 +70,8 @@ export function markOfFile(marks: readonly ThreadArtifactMark[], fileId: string)
 /** What a message's file says of its artifact: "In trash", "Removed Dec 18", "Version 1 · newer below"; null for none. */
 export function fileMarkLine(mark: ThreadArtifactMark | null, fileId: string): string | null {
   if (!mark) return null;
-  if (mark.removed_at) return `Removed ${new Date(mark.removed_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-  if (mark.trashed_at) return 'In trash';
+  const away = inboxFileAwayWords(mark);
+  if (away) return away;
   const at = mark.ids.indexOf(fileId);
   return at >= 0 && at < mark.ids.length - 1 ? `Version ${at + 1} · newer below` : null;
 }

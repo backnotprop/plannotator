@@ -5,6 +5,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { InboxApiError } from '../apiError';
 import { inboxApi } from '../api';
+import { noteThreadMarks } from '../data/artifactMarks';
 import { DecisionMode } from '../decisions/DecisionMode';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -48,6 +49,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     queryKey: ['review-files', current?.thread.id, current?.id], enabled: active && !!current,
     queryFn: async () => {
       const model = await inboxApi.attachments(current!.thread.id);
+      noteThreadMarks(current!.thread.id, model);
       return [...model.attachments, ...(model.inline_images ?? [])];
     },
   });
