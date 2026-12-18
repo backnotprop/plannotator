@@ -141,16 +141,20 @@ async function coordinator() {
     await shown(nav);
     await sleep(400);
   }
-  // From the click, in the page: the first worker row in view (any count), and the list read with Grid's fields that fills its count.
+  // From the click, in the page: the frame that first holds the chat message, a worker row and its count in view
+  // (it paints them), and the list read with Grid's fields that fills the counts.
   await page.evaluate(`(() => {
     const t = window.__co = { start: performance.now() };
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start) t.grid ??= e.responseEnd - t.start;
     }).observe({ type: "resource" });
-    (function look() {
-      const row = [...document.querySelectorAll("[data-co-row]")].some((el) => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0; });
-      if (row) t.row = performance.now() - t.start; else requestAnimationFrame(look);
-    })();
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
+    (function look(now) {
+      if (t.chat === undefined && [...document.querySelectorAll(${JSON.stringify('section[data-thread-id="' + chat + '"] .ib-body[data-message-id]')})].some(inView)) t.chat = now - t.start;
+      if (t.row === undefined && [...document.querySelectorAll("[data-co-row]")].some((el) => el.getBoundingClientRect().height && inView(el))) t.row = now - t.start;
+      if (t.count === undefined && [...document.querySelectorAll(${JSON.stringify(worker)})].some((el) => el.textContent === "0/2" && inView(el))) t.count = now - t.start;
+      if (t.chat === undefined || t.row === undefined || t.count === undefined) requestAnimationFrame(look);
+    })(performance.now());
   })()`);
   const startCoordinator = performance.now();
   await measure("coordinatorMs", async () => {
@@ -164,7 +168,9 @@ async function coordinator() {
   }
   metrics.rowsAtWorker = await shown(worker, 'el.textContent === "0/2"', true);
   metrics.chatAndRowMs = Math.round(performance.now() - startCoordinator);
-  const at = await page.evaluate<{ row?: number; grid?: number }>("window.__co");
+  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; grid?: number }>("window.__co");
+  metrics.chatFrameMs = Math.round(at.chat ?? -1);
+  metrics.countFrameMs = Math.round(at.count ?? -1);
   metrics.firstRowMs = Math.round(at.row ?? -1);
   metrics.gridListMs = Math.round(at.grid ?? -1);
   if (navigationOnly) return;
