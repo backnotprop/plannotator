@@ -75,7 +75,7 @@ export interface ThreadSlotHost {
   backToCard: () => void;
   openThreadRow: InboxListRow | null;
   snoozeBack: { until: string } | null;
-  refreshThread: (threadId: string, given?: ThreadModel) => Promise<InboxThread | null>;
+  refreshThread: (threadId: string, given?: ThreadModel, reason?: 'history') => Promise<InboxThread | null>;
   refreshList: (adopt: boolean) => Promise<unknown>;
   shown: InboxListSection[] | null;
   markRead: (threadId: string, read: boolean) => Promise<unknown>;

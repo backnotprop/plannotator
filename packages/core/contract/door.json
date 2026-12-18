@@ -291,6 +291,74 @@
       "relay": true
     },
     {
+      "name": "GET later",
+      "method": "GET",
+      "path": "later",
+      "params": [],
+      "call": "getLater",
+      "window": "/api/inbox/later",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST later",
+      "method": "POST",
+      "path": "later",
+      "params": [],
+      "call": "postLater",
+      "window": "/api/inbox/later",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET later/:id",
+      "method": "GET",
+      "path": "later/{later}",
+      "params": [
+        "later"
+      ],
+      "call": "getLaterMessage",
+      "window": "/api/inbox/later/{later}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST later/:id",
+      "method": "POST",
+      "path": "later/{later}",
+      "params": [
+        "later"
+      ],
+      "call": "postLaterMessage",
+      "window": "/api/inbox/later/{later}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/pin",
       "method": "POST",
       "path": "threads/{thread}/pin",

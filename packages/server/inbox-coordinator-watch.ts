@@ -46,7 +46,7 @@ import { heldSnoozes, isSilenced } from "@plannotator/shared/inbox/coordinator-i
 import { inItemOrder, rowLine } from "@plannotator/shared/inbox/coordinator-item-words";
 import { itemRows } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { COORDINATOR_TOLD_NEW, coordinatorCrashed, coordinatorCrashRepeats, coordinatorEndKey, coordinatorEventsSince, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
-import { COORDINATOR_SLIP_MS, coordinatorAsksLine, coordinatorSlipLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { COORDINATOR_SLIP_MS, coordinatorAsksLine, coordinatorSlipLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine, coordinatorOldPluginLine } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
@@ -996,6 +996,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     return batchDue({ last, first, urgent: news.causes.some(breaksBatchGap), pace: paceOf(c), every: deps.items.prefs(c.id).every });
   };
 
+  /** Threads already named as on an old Plannotator, so a batch says each once. */
+  const toldOld = new Map<string, Set<string>>();
+  /** Its agents on an old Plannotator: named in a batch that goes anyway, never a reason for one. */
+  const oldPluginsOf = (c: InboxCoordinator, threads: LookParts["threads"]): { ids: Set<string>; line: string | null } => {
+    const ids = threads.filter((t) => t.old_plugin).map((t) => t.entry.thread_id);
+    const fresh = ids.filter((id) => !toldOld.get(c.id)?.has(id));
+    return { ids: new Set(ids), line: fresh.length ? coordinatorOldPluginLine(fresh) : null };
+  };
+
   /** The batch of what came in since the last note, written to `target`; false when it could not be written. */
   const batch = (c: InboxCoordinator, at: number, target: { host: string; session: string }, { threads, news, readOf, eventsOf }: LookParts, last: number | null): boolean => {
     const asks = askCheckOf(c, at);
@@ -1018,10 +1027,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       slip: slipLineOf(c, at),
       silenced: news.silenced,
     });
-    if (!deps.note(c, target, made.body)) {
+    const old = oldPluginsOf(c, threads);
+    if (!deps.note(c, target, old.line ? `${made.body}\n${old.line}` : made.body)) {
       deps.log(`[coordinator watch] a batch for ${c.id} could not be written; tried again at its next time`);
       return false;
     }
+    toldOld.set(c.id, old.ids);
     toldAsks(c, asks);
     namedGoals(c, goals, at);
     toldSlips(c, at);

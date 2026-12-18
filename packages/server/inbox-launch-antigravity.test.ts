@@ -2,7 +2,7 @@
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
  * the real one. What each test guards: To offers Antigravity by default when `agy` is there, and with the off switch
- * set every refusal and list reads as the other agents' only; a routine never names it; a coordinator's start does
+ * set every refusal and list reads as the other agents' only; a routine and a coordinator's start name it
  * unless it is switched off, and then runs `agy acp` as a Send does; a session started while it was offered
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
@@ -175,8 +175,8 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }
   });
 
-  test("a routine never names Antigravity, offered or switched off: the agent refusal, also when the agent comes from an Antigravity session's host", async () => {
-    for (const switchValue of ["0", undefined]) {
+  test("a routine names Antigravity while it is offered, also as the default from an Antigravity session's host; switched off, the agent refusal", async () => {
+    for (const switchValue of [undefined, "0"]) {
       const t = setup({ switchValue });
       const scheduled = createInboxScheduled({
         store: t.store,
@@ -189,15 +189,22 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
         log: () => {},
       });
       cleanup.push(() => scheduled.stop());
-      const mains = "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.";
+      const refusal = "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.";
       const direct = scheduled.create({ name: "Daily", prompt: "Check.", schedule: null, folder: { project_id: t.project.id }, agent: "antigravity" }, { kind: "person" });
-      await expect(direct).rejects.toThrow(mains);
       const tools: Record<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
       const server = { registerTool: (name: string, _config: unknown, handler: (input: Record<string, unknown>) => Promise<never>) => void (tools[name] = handler) } as unknown as McpServer;
       registerInboxScheduledTool(server, { scheduledOn: () => true, scheduled: () => scheduled });
+      if (switchValue === undefined) {
+        expect((await direct).record.agent).toBe("antigravity");
+        const made = await tools.routine!({ op: "create", name: "Weekly", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
+        expect(made.isError).toBeUndefined();
+        expect(scheduled.list().map((r) => r.agent)).toEqual(["antigravity", "antigravity"]);
+        continue;
+      }
+      await expect(direct).rejects.toThrow(refusal);
       const made = await tools.routine!({ op: "create", name: "Daily", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
       expect(made.isError).toBe(true);
-      expect(made.content[0]!.text).toContain(`validation_error: ${mains}`);
+      expect(made.content[0]!.text).toContain(`validation_error: ${refusal}`);
       expect(scheduled.list()).toHaveLength(0);
     }
   });

@@ -285,6 +285,12 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/snooze$/, window: (m) => `/api/inbox/threads/${m[1]}/snooze`, fromMachine: `?${INBOX_SNOOZE_HELD}` },
   // Ship it and its Stop (inbox-ship-it.ts): on the thread's own computer, from a phone or a linked computer's window.
   { method: "POST", route: /^threads\/([^/]+)\/ship-it$/, window: (m) => `/api/inbox/threads/${m[1]}/ship-it` },
+  // Send later (inbox-later.ts): a scheduled message waits on the computer of its thread or agent; a phone and a linked
+  // computer's window read, schedule, send now, change and cancel it there.
+  { method: "GET", route: /^later$/, window: () => "/api/inbox/later" },
+  { method: "POST", route: /^later$/, window: () => "/api/inbox/later" },
+  { method: "GET", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
+  { method: "POST", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
   // Star and Unstar (`threads/:id/pin`), and the stars' order or Unstar's Undo (`pins`): contract 7.65, approval
   // "inbox-starred-pills". A linked machine sends the same two for this Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/pin$/, window: (m) => `/api/inbox/threads/${m[1]}/pin` },
