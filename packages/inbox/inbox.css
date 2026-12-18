@@ -7614,6 +7614,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* a phone: the sheet, 44 px rows and targets, a grab handle */
 .ib-oq-pos[data-phone] .ib-stp { width: auto; max-height: 72vh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); animation: ib-oq-up 240ms var(--ib-st-calm); }
 @media (prefers-reduced-motion: reduce) { .ib-oq-pos[data-phone] .ib-stp { animation: none; } }
+/* A phone sheet's grab bar sits in a full-width zone a finger can hit and drag (SheetGrab.tsx). */
+.ib-sheet-dragzone { flex: none; display: flex; justify-content: center; align-self: stretch; padding: 10px 0; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.ib-sheet-dragzone > span { display: block; margin: 0; }
 .ib-st-grab { flex: none; width: 32px; height: 4px; border-radius: 2px; background: color-mix(in oklch, var(--foreground) 16%, transparent); margin: 7px auto 0; }
 .ib-oq-pos[data-phone] .ib-stp-scroll { padding: 0 8px; }
 .ib-oq-pos[data-phone] .ib-st-head { height: 48px; padding: 0 0 0 10px; font-size: var(--ib-fs-14, 14px); }

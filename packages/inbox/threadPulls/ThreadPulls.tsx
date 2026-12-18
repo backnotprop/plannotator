@@ -51,6 +51,7 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { heardPullCard, useShownWithLive } from './liveState';
 import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
 import { Tip } from '../components/Tip';
+import { SheetGrab } from '../components/SheetGrab';
 
 const WIDTH = 400;
 const EDGE = 12;
@@ -300,7 +301,7 @@ function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { 
         if (e.key !== 'Escape') e.stopPropagation();
       }}
     >
-      {sheet && <div aria-hidden="true" className="ib-prpop-grab" />}
+      {sheet && <SheetGrab sheetSelector="[data-pr-popover]" barClassName="ib-prpop-grab" onClose={onClose} />}
       {children}
     </div>
   );

@@ -127,13 +127,18 @@ export interface ShellProgress {
  * 4. no React rerender per animation frame — geometry rides MotionValues;
  *    the only state is the at-zero `mounted` flip.
  */
-export function useShellProgress(open: boolean): ShellProgress {
+export function useShellProgress(open: boolean, held = false): ShellProgress {
 	const reducedMotion = usePrefersReducedMotion();
 	const progress = useMotionValue(open ? 1 : 0);
 	const [mounted, setMounted] = useState(open);
 
 	useEffect(() => {
 		progress.stop();
+		// A finger holds the phone sheet (edgeSwipe.ts) and sets progress itself. The release springs from where it let go.
+		if (held) {
+			setMounted(true);
+			return;
+		}
 		const target = open ? 1 : 0;
 		if (open) setMounted(true);
 		if (reducedMotion) {
@@ -178,7 +183,7 @@ export function useShellProgress(open: boolean): ShellProgress {
 			cancelled = true;
 			controls?.stop();
 		};
-	}, [open, reducedMotion, progress]);
+	}, [open, held, reducedMotion, progress]);
 
 	return { progress, mounted };
 }

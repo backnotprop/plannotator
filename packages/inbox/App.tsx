@@ -5375,6 +5375,8 @@ function Inbox() {
       <SidebarShell
         className="ib-shell"
         toggleNotice={sidebarToggleNotice}
+        // A touch from the left edge pulls the drawer out on the phone's list, where no Back sits on that edge.
+        edgeSwipe={view === 'list'}
         open={route.page === 'settings' ? settingsSidebar : sidebarOpen && !fileOpen && !sidebarHeld && !full}
         onOpenChange={(next) => {
           if (routeRef.current.page === 'settings') {

@@ -20,6 +20,7 @@ import { pageAttentive } from '../idleClock';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
+import { SheetGrab } from '../components/SheetGrab';
 import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } from './model';
 import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
@@ -242,7 +243,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
           <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel=""
             // With its subagents under the steps, focus starts on the panel, not in their opened row (whose Escape folds it).
             ref={also?.panel ? panel : undefined} initialFocus={also?.panel ? panel : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
-            {phone && <div className="ib-st-grab" aria-hidden="true" />}
+            {phone && <SheetGrab sheetSelector=".ib-stp" barClassName="ib-st-grab" onClose={() => setOpen(false)} />}
             <div className="ib-stp-scroll">
               {work && !work.under && work.history}
               <StepsLists
