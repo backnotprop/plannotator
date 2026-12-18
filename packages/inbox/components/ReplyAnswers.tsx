@@ -64,8 +64,12 @@ function useRowsLine(compact: boolean | undefined, count: number, words: string)
  * its card. The answers are never written into the words: the Send carries
  * them under "Answers to your questions".
  */
-export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }) {
+export function ReplyAnswers({ answers, onJump, compact, fold }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; fold?: number }) {
   const headingId = useId();
+  // Proposal (data-cobox): past `fold` rows the rest stand behind one line, its arrow at the right end.
+  const [all, setAll] = useState(false);
+  const cut = fold && answers.length > fold ? fold : 0;
+  const kept = cut && !all ? new Set(answers.slice(0, cut).map((a) => a.id)) : null;
   const rows = useRowsLine(compact, answers.length, `${plural(answers.length, 'answer')} go with this reply`);
   // Answers to several messages go as one reply each, and each message numbers its own
   // questions (Q1 twice): the rows are grouped under the message they answer.
@@ -114,11 +118,17 @@ export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly D
                 <li className="ib-ranswers-g" data-reply-answers-group={g.messageId} aria-hidden="true">
                   {g.name}
                 </li>
-                {g.rows.map(row)}
+                {g.rows.filter((a) => !kept || kept.has(a.id)).map(row)}
               </Fragment>
             ))
-          : answers.map(row)}
+          : answers.filter((a) => !kept || kept.has(a.id)).map(row)}
       </ul>
+      {cut > 0 && (
+        <button type="button" className="ib-ranswers-line" data-reply-answers-more="" aria-expanded={all} aria-controls={rows.listId} onMouseDown={(e) => e.preventDefault()} onClick={() => setAll(!all)}>
+          <span>{all ? 'Show fewer' : `${answers.length - cut} more`}</span>
+          <Icon name={all ? 'chevD' : 'chevU'} size={14} />
+        </button>
+      )}
     </div>
   );
 }
