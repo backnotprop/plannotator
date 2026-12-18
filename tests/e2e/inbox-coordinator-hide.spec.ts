@@ -121,6 +121,8 @@ test.beforeAll(async () => {
   for (const [key, name, state] of [['release', 'Release 4.2', 'in-progress'], ['search', 'Search fits on a phone', 'in-progress'], ['dark', 'Dark mode for the docs site, when there is time, with the same colours on the blog', 'open']]) {
     await coordinatorSays({ verb: 'ask', key, from, name, state });
   }
+  // Answered, so its row has both links: the most a goal row's hover group holds.
+  await coordinatorSays({ verb: 'ask', key: 'said', from, name: 'Which colours the blog, the changelog and the docs site should share, and why', state: 'complete', answer: chatFirst });
 });
 
 test.afterAll(async () => removeInboxScratch());
@@ -132,13 +134,16 @@ const hidden = (page: Page) => panel(page).locator('.ib-co-hidden');
 const hiddenRow = (page: Page, id: string) => panel(page).locator(`[data-co-hidden="${id}"]`);
 const hideOn = (page: Page, el: ReturnType<typeof row>) => el.locator('xpath=ancestor::li[1]').locator('.ib-co-hide');
 
-/** Pointing at a row moves nothing in it, and Hide is right beside the row's other hover action, inside the panel. */
+/** Pointing at a row moves nothing in it; its hover actions are one group after its words, never over them, inside the panel. */
 async function hoverHoldsStill(page: Page, el: ReturnType<typeof row>, name: string): Promise<void> {
   const li = el.locator('xpath=ancestor::li[1]');
   await page.mouse.move(1, 1);
   const before = await li.locator(name).boundingBox();
   await el.hover();
   expect(await li.locator(name).boundingBox()).toEqual(before);
+  // The words end before the first action: a long name is cut, not lain on.
+  const words = before!;
+  expect(words.x + words.width).toBeLessThanOrEqual((await li.locator('.ib-co-go').first().boundingBox())!.x);
   const arrow = (await li.locator('.ib-co-go').last().boundingBox())!;
   const hide = (await li.locator('.ib-co-hide').boundingBox())!;
   expect(Math.abs(hide.x - (arrow.x + arrow.width))).toBeLessThanOrEqual(3);
@@ -152,11 +157,11 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** The coordinator's chat with its panel, sidebar closed, as the person keeps it. */
-async function openOn(browser: Browser, m: Machine, phone = false): Promise<Page> {
+async function openOn(browser: Browser, m: Machine, phone = false, panelWidth?: number): Promise<Page> {
   const { defaultBrowserType: _, ...iphone } = devices['iPhone 15']!;
   const context = await browser.newContext({ ...(phone ? iphone : { viewport: { width: 1900, height: 1100 } }), colorScheme: 'dark' });
   const host = new URL(m.url).hostname;
-  await context.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator'], ['plannotator-inbox-text-size', '14'], ['plannotator-inbox-sidebar-open', 'false']].map(([name, value]) => ({ name: name!, value: value!, domain: host, path: '/' })));
+  await context.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator'], ['plannotator-inbox-text-size', '14'], ['plannotator-inbox-sidebar-open', 'false'], ...(panelWidth ? [['plannotator-inbox-coordinator-threads-width', String(panelWidth)]] : [])].map(([name, value]) => ({ name: name!, value: value!, domain: host, path: '/' })));
   await context.addInitScript(() => localStorage.setItem('plannotator-inbox-sidebar-open', 'false'));
   const page = await context.newPage();
   await page.goto(`${m.url}#thread=${chat}`);
@@ -178,7 +183,7 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await shot(here, '01-today');
 
   // Studio's window on Laptop's coordinator. Short and long names, threads and goals: one group of hover actions.
-  for (const [el, name, picture] of [[row(here, changelog), '.ib-co-name', '02-thread-short'], [row(here, working), '.ib-co-name', '03-thread-long'], [ask(here, 'release'), '.ib-co-askrow-name', '04-goal-short'], [ask(here, 'dark'), '.ib-co-askrow-name', '05-goal-long']] as const) {
+  for (const [el, name, picture] of [[row(here, changelog), '.ib-co-name', '02-thread-short'], [row(here, working), '.ib-co-name', '03-thread-long'], [ask(here, 'release'), '.ib-co-askrow-name', '04-goal-short'], [ask(here, 'dark'), '.ib-co-askrow-name', '05-goal-long'], [ask(here, 'said'), '.ib-co-askrow-name', '05b-goal-answered-long']] as const) {
     await hoverHoldsStill(here, el, name);
     await shot(here, picture);
   }
@@ -226,6 +231,42 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await expect(ask(here, 'dark')).toBeVisible();
   await expect(ask(there, 'dark')).toBeVisible({ timeout: 20_000 });
   for (const page of [here, there]) await page.context().close();
+});
+
+/** What lies past the list's right edge, by class: empty when nothing can scroll it sideways. */
+const sideways = (page: Page) => panel(page).locator('.ib-co-scroll').evaluate((scroller) => {
+  const edge = scroller.getBoundingClientRect().right + 0.5;
+  const past = [...scroller.querySelectorAll<HTMLElement>('*')].filter((el) => el.getBoundingClientRect().right > edge).map((el) => `${el.tagName.toLowerCase()}.${el.className}`);
+  return { over: scroller.scrollWidth - scroller.clientWidth, past: past.slice(0, 8) };
+});
+
+// The person, 2026-12-17: "The threads panel has a weird horizontal scroll ... I don't think there should ever be a scroll over there."
+test('a computer: the Threads panel never scrolls sideways, at its narrowest, with long words and the hover actions', async ({ browser }) => {
+  test.setTimeout(120_000);
+  await coordinatorSays({ verb: 'status', thread: working, line: 'Splitting the search index into per-section shards so a phone on a slow connection loads only what it needs first' });
+  await coordinatorSays({ verb: 'status', thread: waiting, line: 'Waits-on-the-signing-certificate-and-the-notarization-ticket-from-the-release-machine-before-anything-else-ships' });
+  const page = await openOn(browser, laptop, false, 360);
+  await expect(row(page, working).locator('.ib-co-status')).toContainText('Splitting', { timeout: 20_000 });
+  const fold = hidden(page).locator('.ib-co-hiddenfold');
+  if (await fold.count()) await fold.click();
+  await page.mouse.move(1, 1);
+  expect(await sideways(page)).toEqual({ over: 0, past: [] });
+  for (const el of [row(page, waiting), row(page, working), ask(page, 'dark'), ask(page, 'said')]) {
+    await el.hover();
+    expect(await sideways(page)).toEqual({ over: 0, past: [] });
+    await el.locator('xpath=ancestor::li[1]').locator('.ib-co-go').last().focus();
+    expect(await sideways(page)).toEqual({ over: 0, past: [] });
+    expect(await panel(page).locator('.ib-co-scroll').evaluate((el) => el.scrollLeft)).toBe(0);
+  }
+  // Whatever a row may hold later: one far wider than the panel is cut at its edge, and nothing can scroll to it.
+  await ask(page, 'dark').locator('.ib-co-askrow-name').evaluate((el) => { el.style.cssText = 'flex: none; width: 2000px'; });
+  await ask(page, 'dark').locator('xpath=ancestor::li[1]').locator('.ib-co-go').last().focus();
+  const scroller = panel(page).locator('.ib-co-scroll');
+  expect(await scroller.evaluate((el) => { el.scrollLeft = 400; return [el.scrollWidth - el.clientWidth, el.scrollLeft]; })).toEqual([0, 0]);
+  await ask(page, 'dark').locator('.ib-co-askrow-name').evaluate((el) => { el.style.cssText = ''; });
+  await page.mouse.move(1, 1);
+  await shot(page, '12-narrow-panel');
+  await page.context().close();
 });
 
 test('a phone: hide a thread from its drop-down and a goal from its page', async ({ browser }) => {

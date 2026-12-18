@@ -204,12 +204,12 @@ test('first visit, dismissal and readings replace setup on both computers', asyn
   await expect(step('opencode').locator('code')).toHaveText('/connect');
   await expect(step('claude-code')).toHaveCount(2);
   await expect(step('claude-code').first().locator('code')).toHaveText('claude auth login');
-  await expect(page.locator('[data-accounts-nav]').first()).toContainText('Set up');
+  await expect(page.locator('[data-accounts-nav]').first()).toHaveAttribute('data-setup', '');
   await pictures(page, 'first');
   await page.locator('.ib-uo-later').click();
   await page.reload();
   await expect(page.locator('.ib-uo-reopen')).toBeVisible();
-  await expect(page.locator('[data-accounts-nav]').first()).not.toContainText('Set up');
+  await expect(page.locator('[data-accounts-nav]').first()).not.toHaveAttribute('data-setup', /.*/);
   await pictures(page, 'later');
   await page.locator('.ib-uo-reopen').click();
   await expect(step('codex').locator('code')).toHaveText('codex login');

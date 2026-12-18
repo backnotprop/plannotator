@@ -24,7 +24,10 @@
 .ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
-.ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
+.ib-co-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px 8px 16px; }
+/* Never a sideways scroll (the person, 2026-12-17): whatever a row holds is cut at the list's edge, and clip (not hidden)
+   leaves nothing for focus or a scroll into view to move to. */
+.ib-co-scroll > .ib-co-rows { overflow-x: clip; }
 /* Changing a group's own margin disables scroll anchoring for its rows when a group appears above it. */
 .ib-co-group + .ib-co-group > .ib-co-gh { margin-top: 10px; }
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
@@ -74,22 +77,18 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-/* A goal row's "Asked ↗", "Answer ↗" (RowGo.tsx) and Hide: one group right after its name. Nothing moves when the row is
-   pointed at (the person, 2026-12-17): no room is made, and where a long name leaves none the group sits at the row's end,
-   over the name's tail, on the row's own hover colour. */
+/* A goal row's "Asked ↗", "Answer ↗" (RowGo.tsx) and Hide: one group right after its name, in room the row always keeps,
+   as a thread row's (the person, 2026-12-17): a long name is cut before it, nothing lies on the name, and nothing moves
+   when the row is pointed at. */
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
 .ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
-.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; anchor-name: --co-ask-go; }
-/* The colour under the group, opaque so a covered name does not show through: the row's own at rest (keyboard focus
-   lights nothing) and filled. */
-.ib-co-asks .ib-co-gos { --co-cover: var(--card); background: var(--co-cover); border-radius: 5px; }
-.ib-co-asks li:hover > .ib-co-gos, .ib-co-askrow[data-selected] + .ib-co-gos { --co-cover: color-mix(in srgb, var(--muted) 75%, var(--card)); }
-.ib-co-asks .ib-co-gos::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; background: linear-gradient(to right, transparent, var(--co-cover)); }
+.ib-co-askrow > .ib-co-goslot { width: calc(var(--co-go-w, 5.2em) + var(--co-hide-w, 0px)); font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
+.ib-co-asks li:has(.ib-co-go + .ib-co-go) { --co-go-w: 10.8em; }
+.ib-co-asks li:has(.ib-co-hide) { --co-hide-w: 26px; }
 @supports (anchor-name: --co-go) {
-  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; margin-left: 8px; position-try-fallbacks: --co-ask-end; }
+  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; }
 }
-@position-try --co-ask-end { left: auto; right: 4px; margin-left: 0; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
@@ -100,12 +99,6 @@
 .ib-co-asktip-name { font-weight: 600; }
 .ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
-/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
-   row changes that row alone, here in CSS (the person, 2026-12-15). */
-.ib-co-askn {
-  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
-}
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
@@ -662,11 +655,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
 
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
-.pn-inbox [data-co-chat] { --co-feed: 760px; --co-box: 1080px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
+.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
-/* The box and its line are as wide as drawn in "A · Line above", wider than the column of messages. */
-.pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: max(20px, calc((100% - var(--co-box)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
    above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
@@ -988,7 +979,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (max-width: 369px) {
   .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
 }
+/* The narrowest phones have no room for it beside the questions button. */
+@media (max-width: 340px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has(.ib-qo-switch) [data-artifacts-button] { display: none; }
+}
 /* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
-@media (min-width: 370px) and (max-width: 389px) {
+@media (min-width: 370px) and (max-width: 403px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }

@@ -1,6 +1,6 @@
 /**
  * The coordinator's asks linked to its threads (the person, 2026-12-14, option C; docs/agent-guides/inbox-coordinator.md,
- * "Asks"): in the Threads panel a worker counts the person's asks on it, an ask carries no agent (the person, 2026-12-16), and the
+ * "Asks"): in the Threads panel an ask carries no agent (the person, 2026-12-16), and the
  * row under the pointer changes alone (the person, 2026-12-15: "the whole hover interaction needs to go"). The links are
  * written by the coordinator's `ask --thread`, through the Inbox's own coordinator route. ASKS_LINKED_SHOTS=<dir> writes
  * pictures. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
@@ -19,7 +19,7 @@ const shots = process.env.ASKS_LINKED_SHOTS ? resolve(process.env.ASKS_LINKED_SH
 
 test.afterAll(async () => removeInboxScratch());
 
-test('asks and threads linked: counts on the workers, no agent on an ask, and the row under the mouse changes alone', async ({ browser }) => {
+test('asks and threads linked: no agent on an ask, and the row under the mouse changes alone', async ({ browser }) => {
   test.setTimeout(180_000);
   const root = inboxScratch('plannotator-asks-linked-');
   const dataDir = join(root, 'data');
@@ -84,8 +84,7 @@ test('asks and threads linked: counts on the workers, no agent on an ask, and th
   /** Every row's look, by its id or key. */
   const looks = () => list.locator('[data-co-row], [data-co-ask]').evaluateAll((all) => Object.fromEntries(all.map((el) => {
     const { backgroundColor, opacity, color } = getComputedStyle(el);
-    const count = el.querySelector('.ib-co-askn');
-    return [el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask')!, [backgroundColor, opacity, color, count && getComputedStyle(count).color].join(' ')];
+    return [el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask')!, [backgroundColor, opacity, color].join(' ')];
   })));
   const shoot = async (on: Page, name: string) => {
     if (!shots) return;
@@ -93,9 +92,6 @@ test('asks and threads linked: counts on the workers, no agent on an ask, and th
     await on.locator('.ib-co-dock').first().screenshot({ path: join(shots, `${name}.png`) });
   };
   await expect(row(audit.thread_id)).toBeVisible({ timeout: 30_000 });
-  await expect(row(reply.thread_id).locator('.ib-co-askn')).toHaveText('2');
-  await expect(row(panel.thread_id).locator('.ib-co-askn')).toHaveText('1');
-  await expect(row(audit.thread_id).locator('.ib-co-askn')).toHaveCount(0);
   for (const key of ['tot', 'icon']) await expect(ask(key).locator('.ib-co-agent')).toHaveCount(0);
   await page.mouse.move(1, 1);
   await shoot(page, 'desktop-1-rest');
@@ -138,8 +134,7 @@ test('asks and threads linked: counts on the workers, no agent on an ask, and th
   await phone.locator('[data-co-phone-toggle]').first().tap();
   const phoneList = phone.locator('[data-coordinator-list]').first();
   await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
-  // A long title and its goal count must leave the same two columns as a short title.
-  await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"] .ib-co-askn`)).toHaveText('2');
+  // A long title must leave the same two columns as a short one.
   for (const width of [320, 390]) {
     await phone.setViewportSize({ width, height: 844 });
     const columns = await phoneList.locator('[data-co-row]').evaluateAll(rows => rows.map(row =>

@@ -267,7 +267,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
     await phone.close();
   }
 
-  // Laptop's asks link to their threads in Studio's window as in Laptop's own: the count, and the goal under the mouse changes alone.
+  // Laptop's asks show in Studio's window as in Laptop's own, and the goal under the mouse changes alone.
   await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-ask', words: 'Finish the changelog first.' });
   const inChat = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
   const from = inChat.thread.messages.find((m) => m.author.kind === 'person')!.id;
@@ -277,7 +277,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const linked = await context.newPage();
   await linked.goto(`${studio.url}#thread=${chat}`);
   const list = linked.locator('[data-coordinator-list]').first();
-  await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
+  await expect(list.locator('[data-co-ask="changelog"]')).toBeVisible({ timeout: 30_000 });
   await list.locator('[data-co-ask="changelog"]').hover({ position: { x: 40, y: 16 } });
   for (const worker of workers.slice(0, 2)) {
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
@@ -364,21 +364,24 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await press(field);
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
-  // The field has a row of its own over Add and the mic, and they stay put when Send becomes primary.
+  // Closed, the box is one row. Words open it, the field over Add and the mic, which stay where they were.
   // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
   await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
     a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
   ))).toBe(false);
   const empty = (await box.boundingBox())!;
   const before = (await mic.boundingBox())!;
+  const closed = (await field.boundingBox())!;
+  expect(Math.abs(closed.y + closed.height / 2 - before.y - before.height / 2)).toBeLessThan(2);
   await field.fill('Y');
   await expect(send).toBeEnabled();
   const add = (await box.locator('[data-reply-plus]').boundingBox())!;
   const input = (await field.boundingBox())!;
   const dictate = (await mic.boundingBox())!;
   const arrow = (await send.boundingBox())!;
-  expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
+  expect((await box.boundingBox())!.height).toBeGreaterThan(empty.height);
   expect(dictate.x).toBeCloseTo(before.x, 0);
+  expect(dictate.y).toBeCloseTo(before.y, 0);
   expect(add.y).toBeGreaterThanOrEqual(input.y + input.height - 1);
   expect(Math.abs(add.y + add.height / 2 - dictate.y - dictate.height / 2)).toBeLessThan(2);
   expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);

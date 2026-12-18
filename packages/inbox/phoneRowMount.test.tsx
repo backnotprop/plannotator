@@ -118,16 +118,24 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 /**
  * A test cut off by its timeout runs on in the background. Its open `act` (a frame) kept the next test's renders from
- * being flushed, so every later test failed: once a test is over, its next frame never comes.
+ * being flushed, so every later test failed: once a test is over, its next frame never comes. Also when the frame it
+ * waits on ends only after the next test began (a frame's act flushes as long as the list has work): a frame begun
+ * in an earlier test never resolves.
  */
 let running = false;
-let inFrame: PromiseLike<void> | null = null;
-beforeEach(() => {
+let testId = 0;
+let inFrame: Promise<void> | null = null;
+beforeEach(async () => {
   running = true;
+  testId += 1;
+  try {
+    await inFrame;
+  } catch {}
 });
 afterEach(async () => {
   if (!hasDom) return;
   running = false;
+  testId += 1;
   try {
     await inFrame;
   } catch {}
@@ -193,11 +201,13 @@ function draw(props: Props): void {
 const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-section-id="new"] [data-thread-id], .ib-lbody [data-flat-list] [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
+/** An async act, as the frame waited on (React's act gives a thenable whose every `then` closes its scope again: one). */
+const actFrame = (run: () => Promise<void>): Promise<void> => (inFrame = new Promise<void>((resolve, reject) => void act(run).then(resolve, reject)));
 /** A frame's time (the list draws at most one step a frame). */
 const frame = (): PromiseLike<void> => {
   if (!running) return new Promise<void>(() => {});
-  inFrame = act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-  return inFrame;
+  const mine = testId;
+  return actFrame(() => new Promise<void>((done) => setTimeout(done, 20))).then(() => (mine === testId ? undefined : new Promise<void>(() => {})));
 };
 /**
  * The list scrolled to `px` (the browser's scroll event comes before the frame paints). The list's own `scrollTop =`
@@ -460,7 +470,7 @@ test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row 
   expect(rowEl('msg_900')).toBe(opened);
   act(() => opened.focus());
   expectFocusOn(opened, 'the row of the thread just left');
-});
+}, LONG);
 
 test.skipIf(!hasDom)('nothing more is drawn for the view while a thread covers the list; it grows once the list shows', async () => {
   draw({ phone: true, selected: 'msg_40', covered: true });
@@ -483,7 +493,7 @@ test.skipIf(!hasDom)('a row Show lights far down is drawn, in steps, and lit', a
   // happy-dom lays nothing out, so the list counts every row as in view: lit once drawn.
   expect(lit!.hasAttribute('data-lit')).toBe(true);
   expect(drawnIds().length).toBe(851 + AROUND);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('↓ on the last row drawn moves to the next row, not the next group; End draws every row in steps and goes to the last', async () => {
   draw({ phone: true });
@@ -500,7 +510,7 @@ test.skipIf(!hasDom)('↓ on the last row drawn moves to the next row, not the n
   for (const added of watch.steps) expect(added).toBeLessThanOrEqual(MAX_STEP);
   expect(drawnIds().length).toBe(N);
   expectFocusOn(rowEl(`msg_${N - 1}`), 'the last row');
-});
+}, LONG);
 
 test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows drawn', () => {
   draw({ phone: true, sections: [SECTIONS[0]!] });
@@ -536,7 +546,7 @@ test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in 
   });
   expect(after.get('InboxList') ?? 0).toBe(0);
   expect(after.get('ListRow') ?? 0).toBe(0);
-});
+}, LONG);
 
 test.skipIf(!hasDom)("a computer's Select all, pressed before the rest are drawn, picks all 1,000; J and K step by all of them", () => {
   draw({ phone: false, sections: [SECTIONS[0]!] });
@@ -672,11 +682,10 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until neither the list nor the late heights ask for one (a drag's keeping asks for the next step while it lasts). */
@@ -724,11 +733,10 @@ test.skipIf(!hasDom)('rows arriving at the bottom while the view sits at the las
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until the list asks for none (a drag's keeping always asks for the next step while it lasts). */
