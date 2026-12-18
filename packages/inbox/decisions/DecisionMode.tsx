@@ -1131,11 +1131,11 @@ export function DecisionMode(props: DecisionModeProps) {
   };
   /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed (the lightbox for one not captured). */
   const openOptionSet = (decision: InboxDecision, key: string, choice: number) => {
-    const message = messageOf(decision.message.id) ?? decision.message;
-    const q = message.questions?.find((x) => x.key === key) ?? decision.question;
-    const kept = message.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
-    if (kept) openPicture(decision, kept.id, { messageId: message.id, key, choice });
-    else setLightbox(choicePictures(message, q.choices, choice));
+    const message = messageOf(decision.message.id);
+    const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
+    const kept = message?.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
+    if (kept) openPicture(decision, kept.id, { messageId: decision.message.id, key, choice });
+    else setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
   };
 
   return (

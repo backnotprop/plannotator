@@ -28,7 +28,7 @@ export interface DecideTuckDeps {
  */
 export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }) | DecidePicture, question?: { messageId: string; key?: string }): void {
   const picture = fileId && typeof fileId !== 'string' && 'picture' in fileId ? fileId : null;
-  deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined, viewer: !!picture } : current));
+  deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined, ...(picture && { viewer: true }) } : current));
   if (picture) {
     decideViewerOpened(threadId);
     return writeRoute({ page: 'inbox', project: null, thread: threadId, file: { id: picture.picture, version: 'current', focus: picture.focus ?? null, view: 'full', set: picture.set } });
@@ -45,7 +45,7 @@ export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: stri
     writeRoute({ page: 'inbox', project: same ? now.project : null, thread: threadId, msg: question.messageId }, same ? { replace: true } : {});
     return;
   }
-  writeRoute({ page: 'inbox', project: null, thread: threadId, file: typeof fileId === 'string' ? { id: fileId, version: 'current', focus: null } : null, ...(fileId && typeof fileId !== 'string' ? { ref: fileId } : {}) });
+  writeRoute({ page: 'inbox', project: null, thread: threadId, file: typeof fileId === 'string' ? { id: fileId, version: 'current', focus: null } : null, ...(fileId && typeof fileId !== 'string' && !('picture' in fileId) ? { ref: fileId } : {}) });
 }
 
 /**
