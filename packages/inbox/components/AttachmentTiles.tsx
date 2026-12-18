@@ -203,7 +203,7 @@ function GalleryImage({
   if (mark?.trashed_at || mark?.removed_at) {
     return (
       <div className="ib-gal-w" style={frame} data-gallery-image={image.id} data-gallery-gone="">
-        <div className="ib-gal-item ib-att-gone">
+        <div className="ib-gal-item ib-att-gone" data-file-away={mark.removed_at ? 'removed' : 'trashed'}>
           <span className="ib-gal-frame ib-gal-gone" style={{ aspectRatio: String(shown) }}>
             <Icon name="photo" size={20} />
           </span>
@@ -355,6 +355,7 @@ export function AttachmentTiles({
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
   const tiles = allTiles.filter(shown);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a));
+  const gone = attachments.filter((a) => shown(a) && markOfFile(marks, a.id)?.removed_at);
   return (
     <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
       {!header && allTiles.length > 0 && (folds ? (
@@ -402,7 +403,7 @@ export function AttachmentTiles({
             </span>
           );
           const text = (
-            <span className="ib-att-text">
+            <span className="ib-att-text" data-file-away={mark?.removed_at ? 'removed' : undefined}>
               <FileName name={attachment.name} className="ib-nm" />
               {approvalShown(attachment) ? (
                 // A file the agent asked to approve: where it stands takes the kind line's place (AttachmentApproval).
@@ -532,6 +533,7 @@ export function AttachmentTiles({
           );
         })}
       </div>}
+      {!header && gone.length > 0 && <p className="ib-att-gonel" data-removed-line=""><span>{gone.map((a) => a.name).join(', ')}</span> · {fileMarkLine(markOfFile(marks, gone[0]!.id), gone[0]!.id)}</p>}
     </div>
   );
 }

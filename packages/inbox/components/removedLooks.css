@@ -1,0 +1,39 @@
+/* Proposal: how a removed file looks, picked by `data-removed` on <html> ("a", "b", "c"); absent is the look as built. */
+.ib-att-gonel { display: none; }
+
+/* a: no box at all, the name struck out and its line beside it. */
+html[data-removed="a"] .ib-attachments:has(.ib-tiles [data-file-away="removed"]) .ib-gal-w:has([data-file-away="removed"]) { display: none; }
+html[data-removed="a"] .ib-gal-w:has([data-file-away="removed"]) { flex: 1 0 100% !important; max-width: 100% !important; }
+html[data-removed="a"] .ib-gal-item[data-file-away="removed"] .ib-gal-frame { display: none; }
+html[data-removed="a"] .ib-gal-item[data-file-away="removed"] .ib-gal-cap { flex-direction: row; align-items: baseline; gap: 6px; }
+html[data-removed="a"] .ib-att-t:has([data-file-away="removed"]) { min-height: 58px; border-color: transparent; background: none; box-shadow: none; }
+html[data-removed="a"] .ib-att-t:has([data-file-away="removed"]) :is(.ib-fi, .ib-open) { display: none; }
+html[data-removed="a"] .ib-att-t [data-file-away="removed"] { flex-direction: row; align-items: baseline; gap: 6px; }
+html[data-removed="a"] [data-file-away="removed"] .ib-nm { font-weight: 450; color: var(--muted-foreground); text-decoration: line-through; opacity: 1; }
+html[data-removed="a"] .ib-att-t [data-file-away="removed"] > .ib-kd::before, html[data-removed="a"] .ib-gal-item[data-file-away="removed"] .ib-att-mark::before { content: "·"; margin-right: 6px; }
+html[data-removed="a"] [data-file-away="removed"] :is(.ib-kd, .ib-att-mark) { flex: none; }
+
+/* b: the box keeps its size and says so in its middle, on a hatched ground. */
+html[data-removed="b"] { --ib-gone-hatch: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in oklch, var(--foreground) 6%, transparent) 7px 8px); }
+html[data-removed="b"] .ib-gal-item[data-file-away="removed"] { display: grid; grid-template-columns: minmax(0, 1fr); }
+html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-gal-cap { display: contents; }
+html[data-removed="b"] .pn-inbox .ib-gal-item[data-file-away="removed"] .ib-gal-frame { grid-area: 1 / 1; background: var(--ib-gone-hatch); }
+html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-gal-frame > svg { display: none; }
+html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-att-mark { grid-area: 1 / 1; place-self: center; z-index: 1; font-size: var(--ib-fs-13, 13px); color: var(--foreground); }
+html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-nm { grid-area: 2 / 1; padding: 0 2px 18px; text-decoration: line-through; }
+html[data-removed="b"] .ib-att-t:has([data-file-away="removed"]) { border-color: transparent; background: var(--ib-gone-hatch); box-shadow: none; }
+html[data-removed="b"] .ib-att-t:has([data-file-away="removed"]) .ib-fi { background: none; opacity: 0.55; }
+html[data-removed="b"] .ib-att-t [data-file-away="removed"] .ib-nm { color: var(--muted-foreground); text-decoration: line-through; }
+html[data-removed="b"] .ib-att-t [data-file-away="removed"] .ib-kd { color: var(--foreground); }
+html[data-removed="b"] .ib-away-stage[data-file-away="removed"]::before { content: ""; position: absolute; inset: 12%; border-radius: 14px; background: var(--ib-gone-hatch); }
+html[data-removed="b"] .ib-away-stage[data-file-away="removed"] > svg { display: none; }
+html[data-removed="b"] .ib-away-stage[data-file-away="removed"] .ib-att-mark { position: relative; font-size: var(--ib-fs-14, 14px); color: var(--foreground); }
+
+/* c: removed files leave the row and share one line under it. */
+html[data-removed="c"] :is(.ib-gal-w, .ib-att-w, .ib-atts > .ib-att-t):has([data-file-away="removed"]) { display: none; }
+html[data-removed="c"] .ib-att-gonel { display: block; margin: 8px 2px 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); overflow-wrap: anywhere; }
+html[data-removed="c"] .ib-att-gonel > span { text-decoration: line-through; }
+
+/* a and c: the viewer's stage keeps only the line. */
+html:is([data-removed="a"], [data-removed="c"]) .ib-away-stage[data-file-away="removed"] > svg { display: none; }
+html:is([data-removed="a"], [data-removed="c"]) .ib-away-stage[data-file-away="removed"] .ib-att-mark { font-size: var(--ib-fs-14, 14px); color: var(--foreground); }
