@@ -225,6 +225,8 @@ import type { ThreadPaneProps } from '../thread/paneProps';
 export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
+import { quickMode, QuickPlusLead } from '../quickProposal';
+import { QuickPlusItems } from '../thread/QuickPlusItems';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
 import { footAck } from '../thread/footAck';
 import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
@@ -4395,7 +4397,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const stepsButton = !footWork && !chatSend && !work.active ? work.steps(stepsProps) : null;
   const footTools = (
     <>
-      {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && (
+      {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && quickMode() !== 'a' && quickMode() !== 'b' && (
         <ReactionTray
           messageId={ackTarget!.id} agent={authors.nameOf(ackTarget!)} phone={phone}
           on={ackOn} current={ackTarget!.ack?.reaction ?? null}
@@ -5163,12 +5165,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
         {nextChat.choice}
         {listHome && box.open && (
+          <QuickPlusLead.Provider value={quickMode() === 'b' && ackOffered && !coordinatorChat && !waiting && !planWaiting ? <QuickPlusItems message={ackTarget!} api={reactApi} phone={phone} /> : null}>
           <ReplyBox
             {...replyComposer.box.props}
             away={boxAway.away}
             variant={coordinatorChat ? { kind: 'chat', action: chatAction, tools: footTools } : undefined}
             sendWord={planThread.sendWord}
           />
+          </QuickPlusLead.Provider>
         )}
         {resolved ? (
           <ArchivedFoot movedTo={root.moved_to} shipIt={root.ship_it} asker={asker} onUnarchive={() => void resolve(false)} end={<ShipItFoot thread={thread} />} />
@@ -5219,7 +5223,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             <div className="ib-footbtns" data-foot-buttons="">
               <ClosedReplyButtons phone={phone} draft={waiting || draftKept}
                 draftCount={draftCount} draftWords={draftWords} footStatusIds={footStatusIds} openBox={openBox}
-                onHold={ackOffered && !boxAway.away ? () => setTrayRequest((n) => n + 1) : undefined}
+                onHold={ackOffered && !boxAway.away && quickMode() !== 'a' && quickMode() !== 'b' ? () => setTrayRequest((n) => n + 1) : undefined}
                 busy={sending || voice.others.busy} onSend={() => void pressSend()} sendRef={sendRef} />
               {footTools}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.

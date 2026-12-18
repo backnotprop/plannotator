@@ -34,7 +34,8 @@ import type { EmojiRow } from './emojiData';
 import { atEnd } from '../seenOnSight';
 import { hasSkill, nameAndSkillText, skillPreview, skillSaid } from '../thread/messageReact';
 import { SkillNameInput } from './SkillNameInput';
-import { previewHandlers, SkillMark } from '../thread/ReactStrip';
+import { FaceIcon, previewHandlers, SkillMark } from '../thread/ReactStrip';
+import { quickMode } from '../quickProposal';
 import { addSavedReaction, changeSavedReaction, freeSlots, nameAndSkillSavedReaction, namesNoSkill, rememberEmoji, removeSavedReaction, savedReactions, useSavedReactions } from '../reactions';
 
 const LOOKS_GOOD_LABEL = 'Looks good';
@@ -475,10 +476,12 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
   const label = on ? (current ? current.label || 'Reacted' : LOOKS_GOOD_LABEL) : LOOKS_GOOD_LABEL;
   const shownEmoji = on && current ? current.emoji : '👍';
   const spoken = on && current ? reactionSpeech(current) : LOOKS_GOOD_LABEL;
-  const tip = on
+  const tip = quickMode() === 'c' && !anchor && !on ? 'Reactions' : on
     ? `Take back ${current ? (current.label ? current.label : `your ${current.emoji}`) : LOOKS_GOOD_LABEL}`
     : `Sends ${agent} 👍 Looks good. Moves to Quiet until it writes again.${phone ? ' Hold for more reactions.' : ''}`;
   const cells = 1 + saved.length + free + 1;
+  // Proposal C: the foot's control is the face; a press opens the person's emoji instead of sending 👍.
+  const faceMode = quickMode() === 'c' && !anchor && !on;
 
   const main = (
     <button
@@ -487,7 +490,8 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
       className="ib-btn ib-ack"
       data-ack=""
       aria-pressed={on}
-      aria-label={on && current && !current.label ? spoken : undefined}
+      aria-label={faceMode ? `Reactions for ${agent}'s message` : on && current && !current.label ? spoken : undefined}
+      data-quick-face={faceMode ? '' : undefined}
       onPointerDown={down}
       onPointerUp={up}
       onPointerCancel={clear}
@@ -503,14 +507,18 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
           onAck(false, current);
           return;
         }
+        if (faceMode) {
+          setOpen(true);
+          return;
+        }
         send(null, e.currentTarget.querySelector('.ib-ack-emoji'));
       }}
     >
       <span className="ib-ack-emoji" aria-hidden="true" data-apple-thumb={isMac && shownEmoji === '👍' ? '' : undefined}>
-        {shownEmoji}
+        {faceMode ? <FaceIcon size={16} /> : shownEmoji}
       </span>
       {/* Its own box, so the thread foot can show the emoji alone (inbox.css `.ib-ack-l`), the name whole. */}
-      <span className="ib-ack-l">{label}</span>
+      <span className="ib-ack-l">{faceMode ? 'React' : label}</span>
     </button>
   );
 

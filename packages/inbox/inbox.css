@@ -14443,3 +14443,6 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-later-pv > .ib-ic { flex: none; }
+
+/* Proposal only (never merged): B's Looks good row in the reply box's +. */
+.ib-quick-thumb { display: inline-flex; width: 15px; justify-content: center; font-size: 13px; line-height: 1; }

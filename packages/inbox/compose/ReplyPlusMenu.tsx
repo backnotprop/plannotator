@@ -11,7 +11,8 @@
  *   End and type-ahead move; Escape or Tab closes it and focus goes back to +. No shortcut of its own.
  * - The + turns into × while the menu is open; the menu rises and fades in (none of it with reduced motion).
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { QuickPlusLead } from '../quickProposal';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -46,6 +47,7 @@ export function ReplyPlusMenu({
   triggerClass?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const lead = useContext(QuickPlusLead);
   // Send later (SendLater.tsx): its row swaps the menu in place for the times, as Snooze's does in ⋯.
   const laterBox = useLaterBox();
   const [later, setLater] = useState<SnoozeView | null>(null);
@@ -82,6 +84,7 @@ export function ReplyPlusMenu({
                 <LaterTimes view={later} onView={setLater} onBack={() => setLater(null)} onPick={(at) => void laterArm(laterBox, at)} onClose={() => setOpen(false)} />
               ) : (
               <>
+              {lead}
               <Menu.Item className="ib-pmi" label="Attach a file" onClick={() => input.current?.click()} data-reply-plus-item="attach">
                 <Icon name="clip" size={15} />
                 Attach a file

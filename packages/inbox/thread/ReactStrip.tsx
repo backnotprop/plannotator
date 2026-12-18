@@ -175,14 +175,14 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
  * The menu's first row: the same emoji, ending in the face. Arrow keys move along it (Base UI's menu items). While a
  * question waits: the skill emoji alone (the menu draws no row when none has a skill).
  */
-export function MenuEmojiRow({ message, api, phone }: { message: InboxMessageWire; api: MessageReactApi; phone: boolean }) {
+export function MenuEmojiRow({ message, api, phone, noThumb = false }: { message: InboxMessageWire; api: MessageReactApi; phone: boolean; noThumb?: boolean }) {
   const saved = useSavedReactions();
   const ref = useRef<HTMLDivElement>(null);
   const agent = api.agentOf(message);
   const container = () => ref.current?.closest('.ib-pm') ?? ref.current;
   useEffect(() => () => skillPreview.set(null), []);
   const plain = api.plain();
-  const cells = offeredCells(saved, plain);
+  const cells = offeredCells(saved, plain).filter((c) => !noThumb || c !== null);
   return (
     <div ref={ref} className="ib-emrow" role="group" aria-label="Reactions" data-menu-reactions="" data-skills-only={plain ? undefined : ''}>
       {cells.map((reaction) => {
