@@ -180,7 +180,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** Click `target` and record where the person ends up; then Escape (or Back) and check they are back where they were. */
-async function press(page: Page, tabs: () => number, where: string, what: string, target: Locator, expectPicture: boolean, leave: 'Escape' | 'Back' | 'Tab' = 'Escape') {
+async function press(page: Page, tabs: () => number, where: string, what: string, target: Locator, expectPicture: boolean, leave: 'Escape' | 'Back' = 'Escape') {
   const before = await probe(page);
   const opened = tabs();
   await target.click({ timeout: 15_000 });
@@ -194,7 +194,6 @@ async function press(page: Page, tabs: () => number, where: string, what: string
   if (after.review) await review(page).locator('.ib-review-icon').click();
   if (after.viewer || after.lightbox) {
     if (leave === 'Back') await page.goBack();
-    else if (leave === 'Tab') await page.locator('.ib-co-tabs [role="tab"][data-key^="file:"]').locator('xpath=ancestor::*[contains(@class, "pn-space-tab")][1]').locator('.pn-space-tab-close').click();
     else await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
     await expect(page.locator('[data-lightbox-stage]')).toHaveCount(0);
@@ -228,8 +227,7 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await expect(checked(words, 'CSV')).toBeChecked();
       await expect(words.locator('textarea').last()).toHaveValue('Charlie Dunn reads it in a spreadsheet.');
       await expect(review(page)).toHaveCount(0);
-      // In a coordinator's chat a document opens in a tab beside it, and tabs stay out of Back (desktop): its × closes it.
-      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, thread === chat ? 'Tab' : 'Back');
+      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       await expect(pics).toBeInViewport();
       expect(errors).toEqual([]);
     } finally {

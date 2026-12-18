@@ -927,6 +927,7 @@ test.skipIf(!hasDom)('an image with nothing typed in its comment row: one Escape
   const harness = harnessOf();
   await render(<Pane start={shot} harness={harness} />);
   const row = host!.querySelector<HTMLTextAreaElement>('[data-image-composer] textarea')!;
+  await typeInto(row, '');
   row.focus();
   await escapeOn(row);
   expect(harness.toggles).toBe(1);

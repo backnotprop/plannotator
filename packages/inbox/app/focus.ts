@@ -27,8 +27,9 @@ export function closeTo(route: Route): void {
   if (from.thread && from.thread === route.thread && (from.file || from.ref) && isCoordinatorChat(from.thread)) {
     // Closing the file tab leaves Threads (or the selected worker) in front.
     // On a phone it takes the file's entry, so Forward cannot reopen it.
+    // Full screen over the chat was an entry of its own: closing it is Back to the chat, on a phone too.
+    if ((!isPhone() || from.file?.view === 'full') && backTo(backHashOf(route), window.history, sameScreen)) return;
     if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
-    else if (!isPhone() && backTo(backHashOf(route), window.history, sameScreen)) return;
     return writeRoute(route, { replace: true, fullMark: null });
   }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
