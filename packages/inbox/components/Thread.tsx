@@ -224,9 +224,8 @@ import { useTileArrows } from '../useTileArrows';
 import type { ThreadPaneProps } from '../thread/paneProps';
 export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
-import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
-import { footAck } from '../thread/footAck';
+import { newestAgentMessage } from '../thread/footAck';
 import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
@@ -701,7 +700,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       setFoldState(fold);
     }
   }
-  // The coordinator chat is a feed: whatever asks for a fold (a header click, "Fold the earlier messages", a pane that became the chat), nothing folds.
+  // The coordinator chat is a feed: whatever asks for a fold (a header click, a pane that became the chat), nothing folds.
   if (coordinatorChat && fold.folded.size > 0) setFoldState((fold = { ...fold, folded: new Set<string>() }));
   // The row went while the person is here: the link to what was left out went with it, so nothing stays left out.
   if (!reviewView && reviewPlan.current.left.size > 0) reviewPlan.current = { ...reviewPlan.current, left: NO_IDS };
@@ -2601,7 +2600,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The box is closed and its words are kept as a draft (Cancel or Escape kept them): Edit draft brings them back. */
   const draftKept = !box.open && (replyDraft.draft !== null || replyDraft.conflict !== null);
   // On a phone, holding Reply opens the reaction tray (owner, 2026-11-07, approval "inbox-reaction-tray"); a tap still replies.
-  const [trayRequest, setTrayRequest] = useState(0);
   /** What a phone's Edit draft counts (approval "reply-bar-pairs"): the picks, comments and marked action items. */
   const draftCount = picksCount + records.length + draftActions.length;
   /** The same in words: "your reply, 1 pick, 1 comment". */
@@ -3417,9 +3415,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Replacing a receipt can briefly clamp WebKit's scrollTop during commit without a net resize.
   useLayoutEffect(() => followEnd.settle(), [followEnd, thread, shownRun, sending, sendsDrawn.length]);
   const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
-  // The pending reply already answers the agent, even before it reaches thread.messages.
-  const { ackTarget, ackOffered } = footAck(feed, onAck !== undefined && !sending, archived);
-  const ackOn = ackTarget?.ack != null;
+  const ackTarget = newestAgentMessage(feed);
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
   // is not the last message then: the 👍 is offered only before it): its line reads the same connection.
   const ackSession = ackTarget?.author.kind === 'agent' && ackTarget.author.session ? ackTarget.author.session : null;
@@ -4024,7 +4020,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // The row comes and goes (the reply box, the route choice, the stale guard, compose).
   }, [footRowShown]);
   // An ended session's foot on one line on a phone (thread/phoneFootFit.ts), fitted again when what sets a button's width changes.
-  const phoneFit = usePhoneFootFit(footRowRef, phone && showAskerNote && footRowShown, [footSig, typeKey, waiting, anotherTakes, ackOffered, ackOn, ackTarget?.ack?.reaction?.emoji, ackTarget?.ack?.reaction?.label]);
+  const phoneFit = usePhoneFootFit(footRowRef, phone && showAskerNote && footRowShown, [footSig, typeKey, waiting, anotherTakes]);
   const [pillAbove, setPillAbove] = useState(false);
   const pillOnRow = (showNew || chrome.back !== null) && phone && !waiting && !draftKept;
   const placePill = useCallback(() => {
@@ -4395,15 +4391,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const stepsButton = !footWork && !chatSend && !work.active ? work.steps(stepsProps) : null;
   const footTools = (
     <>
-      {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && (
-        <ReactionTray
-          messageId={ackTarget!.id} agent={authors.nameOf(ackTarget!)} phone={phone}
-          on={ackOn} current={ackTarget!.ack?.reaction ?? null}
-          onAck={(next, reaction, was) => onAck!(ackTarget!.id, next, authors.nameOf(ackTarget!), reaction, was)}
-          onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
-          openRequest={trayRequest}
-        />
-      )}{phone && !coordinatorChat && <ShipItPill thread={thread} />}
+      {phone && !coordinatorChat && <ShipItPill thread={thread} />}
       {/* A coordinator's box: the step first, then the open questions, as drawn ("A · Line above"). */}
       {coordinatorChat && stepsButton}
       {openQShown && (
@@ -4577,7 +4565,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && !(phone && coordinatorChat) && !worker && !(coordinatorChat && allOpen) && (
+            {!one && !artifactsOn && !coordinatorChat && !worker && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                   <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
@@ -4589,7 +4577,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               chatActions={worker || (phone && coordinatorChat) ? {
                 steps: worker ? { lists: stepLists, pane: sectionRef } : undefined,
                 artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(!artifactsOn) } : null,
-                fold: one || (!worker && allOpen) ? null : { allOpen, toggle: expandAll },
               } : undefined}
               pin={onPin ? { pinned: pinShown, onToggle: togglePin } : undefined}
               priority={priority}
@@ -4770,7 +4757,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               </div>,
             );
           }
-          if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} press={earlierPress} />);
+          if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} stepsOnly={coordinatorChat} press={earlierPress} />);
           if (hiddenNow.has(message.id)) return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
           const isAgent = message.author.kind === 'agent';
@@ -5213,7 +5200,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             <div className="ib-footbtns" data-foot-buttons="">
               <ClosedReplyButtons phone={phone} draft={waiting || draftKept}
                 draftCount={draftCount} draftWords={draftWords} footStatusIds={footStatusIds} openBox={openBox}
-                onHold={ackOffered && !boxAway.away ? () => setTrayRequest((n) => n + 1) : undefined}
                 busy={sending || voice.others.busy} onSend={() => void pressSend()} sendRef={sendRef} />
               {footTools}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.

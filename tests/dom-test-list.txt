@@ -389,7 +389,7 @@ packages/inbox/reactionLanding.test.ts
 packages/inbox/reactionTray.test.tsx
 packages/inbox/reactionSkillEnter.test.tsx
 packages/inbox/reactionSkillList.test.tsx
-packages/inbox/replyHoldTray.test.tsx
+packages/inbox/replyFootReact.test.tsx
 packages/inbox/reactEveryMessage.test.tsx
 packages/inbox/actionChecklist.test.tsx
 packages/inbox/actionCommandRun.test.tsx

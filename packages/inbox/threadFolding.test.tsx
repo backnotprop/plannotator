@@ -1343,6 +1343,9 @@ test.skipIf(!hasDom)('a same-chat link to omitted history keeps its target until
   root = createRoot(host);
   draw(partial, false);
   expect(reads).toBe(0);
+  // Older messages are still left out, and nothing here loads them all at once.
+  expect(host.querySelector('[data-expand-all], [data-fold-all]')).toBeNull();
+  expect(host.querySelector('[data-fold-step]')).not.toBeNull();
   draw(partial, true);
   expect(reads).toBe(1);
   expect(landed).toBe(0);

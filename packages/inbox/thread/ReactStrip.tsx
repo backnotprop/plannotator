@@ -2,18 +2,20 @@
  * The small parts of reactions on every agent message (approval "inbox-reactions-every-message", items 3, 4, 5, 6, 9):
  * - `ReactFace`: each agent message's face in its head's buttons (parts/MessageHead.tsx). Shown by CSS alone
  *   (hover or focus inside the message, `inbox.css` `.ib-rface`), so a message adds no listener that measures and no
- *   layout read; React's own delegated handlers tell the one shared host which face the pointer reached.
+ *   layout read; React's own delegated handlers tell the one shared host which face the pointer reached. Tab reaches
+ *   it after Reply; Enter opens the strip with focus on 👍, and a pick or Escape gives focus back to the face.
  * - `FaceStrip`: what the face opens into once the pointer rests on it (`faceHover`): 👍, the person's saved emoji, then the face
  *   again, which opens the full tray. Drawn by the host into the face's own slot (a portal); CSS opens it under the head.
  * - `MenuEmojiRow`: the same emoji as the first row of the message's menu; on a phone a skill emoji has its name under it.
  * - `SkillMark`: the small "/" at a skill emoji's lower right.
  */
-import { useEffect, useRef, type FocusEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxReaction } from '@plannotator/core/inbox-types';
 import { useSavedReactions } from '../reactions';
 import { machineOf } from '../inboxUrl';
-import { faceHover, hasSkill, skillPreview, skillSaid, skillTip, type MessageReactApi } from './messageReact';
+import { sameReaction } from '../components/ReactionTray';
+import { faceHover, faceStrip, hasSkill, skillPreview, skillSaid, skillTip, useFaceStrip, type MessageReactApi } from './messageReact';
 
 const LOOKS_GOOD = 'Looks good';
 
@@ -89,13 +91,14 @@ function SkillsOnlyFace({ messageId }: { messageId: string }) {
 }
 
 function FaceButton({ messageId }: { messageId: string }) {
-  const at = (slot: HTMLElement | null) => (slot ? { messageId, slot } : null);
+  const at = (slot: HTMLElement | null, keys = false) => (slot ? { messageId, slot, keys } : null);
+  const open = useFaceStrip()?.messageId === messageId;
   return (
     <button
       type="button"
       className="ib-rface"
-      tabIndex={-1}
-      aria-hidden="true"
+      aria-label="React"
+      aria-expanded={open}
       data-react-face={messageId}
       onPointerEnter={(e) => {
         const where = e.pointerType === 'mouse' ? at(e.currentTarget.parentElement) : null;
@@ -103,7 +106,8 @@ function FaceButton({ messageId }: { messageId: string }) {
       }}
       onPointerLeave={(e) => e.pointerType === 'mouse' && faceHover.leave()}
       onClick={(e) => {
-        const where = at(e.currentTarget.parentElement);
+        if (open && e.detail === 0) return faceHover.close();
+        const where = at(e.currentTarget.parentElement, e.detail === 0);
         if (where) faceHover.openNow(where);
       }}
     >
@@ -117,9 +121,24 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
   const saved = useSavedReactions();
   const ref = useRef<HTMLDivElement>(null);
   const agent = api.agentOf(message);
-  const close = () => faceHover.close();
+  const close = (keys: boolean) => {
+    const face = keys ? ref.current?.parentElement?.querySelector<HTMLElement>('[data-react-face]') : null;
+    faceHover.close();
+    face?.focus();
+  };
   const plain = api.plain();
   const cells = offeredCells(saved, plain);
+  useEffect(() => {
+    if (faceStrip.get()?.keys) ref.current?.querySelector<HTMLElement>('button')?.focus();
+  }, []);
+  const arrows = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    const all = [...(ref.current?.querySelectorAll<HTMLElement>('button') ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    if (!step || i < 0) return;
+    e.preventDefault();
+    all[(i + step + all.length) % all.length]?.focus();
+  };
   return (
     <div
       ref={ref}
@@ -127,6 +146,7 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
       role="toolbar"
       aria-label={`React to ${agent}'s message`}
       data-react-strip={message.id}
+      onKeyDown={arrows}
       onPointerEnter={(e) => e.pointerType === 'mouse' && faceHover.enter({ messageId: message.id, slot: e.currentTarget.parentElement! })}
       onPointerLeave={(e) => e.pointerType === 'mouse' && faceHover.leave()}
     >
@@ -141,9 +161,10 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
             data-tip={hasSkill(reaction) ? undefined : tip}
             data-skill={hasSkill(reaction) ? reaction.skill : undefined}
             aria-label={said}
+            aria-pressed={hasSkill(reaction) ? undefined : !!message.ack && sameReaction(message.ack.reaction ?? null, reaction)}
             {...previewHandlers(reaction, agent, () => ref.current, message.id)}
             onClick={(e) => {
-              close();
+              close(e.detail === 0);
               api.react(message, reaction, e.currentTarget.querySelector('.ib-react-e'));
             }}
           >
@@ -160,7 +181,7 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
           data-react-all=""
           onPointerEnter={() => skillPreview.set(null)}
           onClick={() => {
-            close();
+            close(false);
             api.openTray(message);
           }}
         >
