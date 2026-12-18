@@ -1247,7 +1247,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : promptNode}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
       {grouped && contextNode}
-      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
+      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} roomy={seen.length > 0} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
       {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
       {question.shows?.why && place && (

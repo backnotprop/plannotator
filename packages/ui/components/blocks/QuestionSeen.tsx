@@ -81,7 +81,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
   );
   const one = items.length === 1;
   return (
-    <div className={`annotation-exclude mb-2.5 mt-2.5 grid gap-x-3 gap-y-2 ${one ? '' : '@min-[520px]/qcard:grid-cols-[var(--q-seen-w)_minmax(0,1fr)]'}`} style={{ '--q-seen-w': STAGE } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="">
+    <div className={`annotation-exclude mb-4 mt-3 grid gap-x-3 gap-y-2 ${one ? '' : '@min-[520px]/qcard:grid-cols-[var(--q-seen-w)_minmax(0,1fr)]'}`} style={{ '--q-seen-w': STAGE } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="">
       <div className={`min-w-0 ${one ? '@min-[520px]/qcard:w-[var(--q-seen-w)]' : ''}`}>{frame}</div>
       {one ? <div className="@min-[520px]/qcard:w-[var(--q-seen-w)]">{caption(items[0]!)}</div> : (
         <div className="relative min-h-0 min-w-0">
