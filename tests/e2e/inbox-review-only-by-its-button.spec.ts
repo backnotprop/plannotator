@@ -269,6 +269,34 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(review(page)).toHaveCount(0);
     await page.waitForTimeout(900);
     await shot(page, '05-back-on-the-card');
+    // The comment is kept where the person can see it: the chat's box counts it, its list jumps to it, edits and removes it.
+    const summary = paneOf(page, chat).locator('[data-reply-summary]');
+    await expect(summary).toContainText(/1 comment/);
+    const list = page.locator('[data-comments-list]');
+    const openList = async () => {
+      await summary.locator('[data-foot-summary]').first().click();
+      const row = page.locator('[data-foot-sheet-row="comments"] button').first();
+      if (!(await list.isVisible()) && (await row.isVisible())) await row.click();
+      await expect(list).toBeVisible();
+    };
+    await openList();
+    await expect(list).toContainText('second test run');
+    await shot(page, '05b-comment-list');
+    await list.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await list.getByRole('textbox', { name: 'Edit the comment' }).fill('Thursday gives Bob Tully the second test run and a quiet Friday.');
+    await list.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(list).toContainText('quiet Friday');
+    await list.locator('.ib-af').first().click();
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page)).toContainText('quiet Friday');
+    await page.waitForTimeout(700);
+    await shot(page, '05c-comment-again-on-its-picture');
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    await openList();
+    await list.getByRole('button', { name: 'Remove', exact: true }).first().click();
+    await expect(summary).not.toContainText(/comment/);
+    await expect(review(page)).toHaveCount(0);
   } finally {
     await close();
   }
