@@ -1460,3 +1460,72 @@ for (const direction of ['laptop', 'studio']) {
     }
   });
 }
+
+for (const direction of ['laptop', 'studio']) {
+  test('caught-up coordinator on ' + direction + ' reads only the root and newest messages until history is needed', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'window');
+    const session = 'ses-window-' + direction;
+    const report = (i: number) => 'Update ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(24);
+    const lead = await say(session, 'History', report(1), undefined, owner, project);
+    for (let i = 2; i <= 48; i++) await say(session, 'History', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
+    await pressOn('/api/inbox/threads/' + lead + '/seen', {}, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await view.goto(reader.url);
+      const requests: string[] = [];
+      await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
+        const query = new URL(route.request().url()).searchParams;
+        const kind = query.get('newest') ?? (query.has('known_gap') ? 'refresh' : 'all');
+        requests.push(kind);
+        if (kind === 'all') await held;
+        await route.continue();
+      });
+      // Delivery of the linked look refreshes the thread even with no arrivals.
+      const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
+      await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
+      const chat = view.locator('[data-co-chat]');
+      const rows = chat.locator('.ib-message:not([data-co-first])');
+      const box = chat.locator('.ib-rbox textarea').first();
+      const earlier = chat.locator('[data-fold-step]').first();
+      await expect(rows.last()).toContainText('Update 48.');
+      await expect(rows.first()).toContainText('Update 1.');
+      await expect(earlier).toContainText('44 hidden');
+      await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
+      expect((await (await refreshed).json()).thread.messages).toHaveLength(25);
+      expect(requests[0]).toBe('24');
+      expect(requests.slice(1).every(kind => kind === 'refresh')).toBe(true);
+      await box.fill('Draft during history');
+      await earlier.click();
+      await expect(rows).toHaveCount(24);
+      await expect(earlier).toContainText('24 hidden');
+      const next = rows.nth(1);
+      await expect(next).toContainText('Update 26.');
+      // One direction presses twice on the stalled link. The other waits
+      // for the full history and checks that its arrival did not move a row.
+      const early = direction === 'studio';
+      if (early) await earlier.click();
+      const before = (await next.boundingBox())!.y;
+      const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
+      release();
+      await (await history).finished();
+      if (!early) {
+        await view.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await expect(earlier).toContainText('24 hidden');
+        expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);
+        await earlier.click();
+      }
+      await expect(rows).toHaveCount(44);
+      await expect(rows.nth(1)).toContainText('Update 6.');
+      await expect(chat.locator('[data-new-divider]')).toHaveCount(0);
+      await expect(box).toHaveValue('Draft during history');
+    } finally {
+      release();
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+}
