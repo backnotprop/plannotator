@@ -1,0 +1,39 @@
+/* PROPOSAL ONLY (branch proposal/inbox-polish-1, never merged). Each block is one small win, switched on by a word in
+   <html data-polish="…"> so one build can show each alone and all together. Nothing here changes behaviour. */
+
+/* bands: section rows lose their filled bar; the fill returns on hover. Same box, same hit area. */
+html:root[data-polish~="bands"] .pn-inbox .ib-band { background: transparent; }
+html:root[data-polish~="bands"] .pn-inbox .ib-band:hover { background: var(--ib-hover); }
+
+/* type: five neighbouring sizes (12, 12.5, 13, 13.5, 14) become three. Nothing gets smaller. */
+html:root[data-polish~="type"] .pn-inbox { --ib-fs-12-5: var(--ib-fs-13); --ib-fs-13-5: var(--ib-fs-14); }
+
+/* nums: list numerals and bullets in the quiet text colour (3.4:1 today, under AA). */
+html:root[data-polish~="nums"] .pn-inbox .ib-body :is([data-list-numeral], .text-primary\/60) { color: var(--muted-foreground); }
+
+/* stroke: one icon stroke (1.5) where 1, 1.6 and 1.8 are mixed today. */
+html:root[data-polish~="stroke"] .pn-inbox :is(.ib-mut, .ib-btn, .ib-c, .ib-oq-chev, .ib-hcount, .ib-iconbtn, .ib-ricon, .ib-rclose, .ib-sb-trigger) svg { stroke-width: 1.5; }
+
+/* ground: the same lightness steps with a third of the blue (chroma 0.02 -> 0.006). */
+html:root[data-polish~="ground"], html:root[data-polish~="ground"] .pn-inbox, html:root[data-polish~="ground"] body {
+  --background: oklch(0.15 0.006 260); --card: oklch(0.22 0.006 260); --popover: oklch(0.22 0.006 260);
+  --muted: oklch(0.26 0.006 260); --secondary: oklch(0.26 0.006 260); --border: oklch(0.35 0.006 260);
+  --input: oklch(0.35 0.006 260); --muted-foreground: oklch(0.72 0.008 260); --foreground: oklch(0.9 0.004 260);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* shape (buttons, treatment A): one corner for every button, 8 px. Pills and the 6, 7 and 10 px corners go. */
+  html:root[data-polish~="shape"] .pn-inbox :is(.ib-btn, .ib-rsend, .ib-mut, .ib-iconbtn, .ib-ricon, .ib-rclose, .ib-sb-trigger, .ib-lflt, .ib-lhead-search, .ib-lhead-compose, .ib-cp-tobtn, .ib-cp-clip) { border-radius: 8px; }
+  html:root[data-polish~="shape"] .pn-inbox .question-block > div.border-t button { border-radius: 8px; min-height: 28px; }
+
+  /* fill (buttons, treatment B): quiet buttons get a faint fill, so they read as buttons at rest. */
+  html:root[data-polish~="fill"] .pn-inbox .ib-pfoot .ib-footbtns .ib-btn:not(.ib-rsend) { background: var(--ib-fill); }
+  html:root[data-polish~="fill"] .pn-inbox .ib-pfoot .ib-footbtns .ib-btn:not(.ib-rsend):hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
+  html:root[data-polish~="fill"] .pn-inbox .question-block > div.border-t button { background: var(--ib-fill); min-height: 28px; padding-left: 10px; padding-right: 10px; }
+  html:root[data-polish~="fill"] .pn-inbox .question-block > div.border-t button:hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
+
+  /* ink (buttons, treatment C): the one main button is the text colour on the ground, not lavender. */
+  html:root[data-polish~="ink"] .pn-inbox .ib-rsend:not(:disabled) { background: var(--foreground) !important; border-color: var(--foreground) !important; color: var(--background) !important; }
+  html:root[data-polish~="ink"] .pn-inbox .ib-rsend:not(:disabled):hover { background: color-mix(in oklch, var(--foreground) 88%, var(--background)) !important; }
+  html:root[data-polish~="ink"] .pn-inbox .ib-rsend:not(:disabled) .ib-rsend-w { color: inherit; }
+}

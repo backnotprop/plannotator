@@ -146,6 +146,7 @@
 @import "../../packages/inbox/super/super.css";
 /* Settings → Reviews: code review's own page in the Inbox's settings look (packages/inbox/reviewSettings/). */
 @import "../../packages/inbox/reviewSettings/reviewSettings.css";
+@import "../../packages/inbox/polishProposal.css";
 /* The window's font and its row in Settings → General (packages/inbox/inboxFont.ts). */
 @import "../../packages/inbox/inboxFont.css";
 /* An agent's links to threads as chips and cards (packages/inbox/threadRefs/). */
