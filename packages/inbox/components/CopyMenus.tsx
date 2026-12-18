@@ -357,7 +357,6 @@ export function ThreadMore(
     chatActions?: {
       steps?: WorkerSteps;
       artifacts: { label: string; open: () => void } | null;
-      fold: { allOpen: boolean; toggle: () => void } | null;
     };
   },
 ) {
@@ -643,12 +642,6 @@ export function ThreadMore(
                 {props.chatActions?.artifacts && (
                   <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
                     <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
-                  </Menu.Item>
-                )}
-                {props.chatActions?.fold && (
-                  <Menu.Item className="ib-pmi" label={props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'} onClick={props.chatActions.fold.toggle}>
-                    <Icon name={props.chatActions.fold.allOpen ? 'fold' : 'unfold'} size={15} />
-                    {props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
                   </Menu.Item>
                 )}
                 {phone && <PaneMenuItem trigger={ref} />}
