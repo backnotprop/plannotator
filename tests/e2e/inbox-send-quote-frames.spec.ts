@@ -135,7 +135,9 @@ async function seed(owner: Machine, scenario: Scenario, prefix = '') {
   // Reply on the newest agent message would be a plain reply.
   const last = await say({
     ...(multi ? second : first), reply_to: target,
-    body: scenario === 'ordinary-refuse' ? ':::question\nWhich day works?\n\n- [ ] Tuesday\n- [ ] Friday\n:::' : 'The footer is finished too.',
+    // In the refused case the thread above the reply gets about 39 px shorter while it sends: the thread must scroll by
+    // more than that for the reply to stay still (at 1440 x 900 with 46 px heads it scrolled by only 36).
+    body: scenario === 'ordinary-refuse' ? 'Both builds are green and the notes are drafted.\n\nThe store review takes a day, so the day matters.\n\n:::question\nWhich day works?\n\n- [ ] Tuesday\n- [ ] Friday\n:::' : 'The footer is finished too.',
   });
   expect(last.thread_id).toBe(id);
   return { id, target, session, latest: last.message_id };
