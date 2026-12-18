@@ -35,6 +35,8 @@ const urlFor = (threadId: string | null, rest = '', query?: string) => inboxUrl(
 /** Read again: this Inbox's list, and each linked thread a window shows. */
 export async function laterRefresh(threadId?: string | null): Promise<void> {
   const far = threadId && machineOf(threadId) ? threadId : null;
+  // An older computer has no scheduled messages to read (its 404 would be a console error on every thread opened).
+  if (far && !hasMachineMark(machineOf(far), 'send-later')) return void (rows.set(far, []), changed());
   try {
     const { later } = await get<{ later: InboxLaterRow[] }>(far ? urlFor(far, '', `thread=${encodeURIComponent(far)}`) : urlFor(null));
     rows.set(far ?? '', later);

@@ -154,7 +154,8 @@ async function closeUp(page: Page, name: string, parts: string[]): Promise<void>
 }
 async function openReply(page: Page, thread: string): Promise<void> {
   await openRow(page, thread);
-  await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  // Reply, or Edit draft once a Cancel put words back.
+  await page.locator('.ib-pfoot [data-reply-button]').click();
   await expect(page.locator('.ib-rbox textarea')).toBeVisible();
 }
 async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
