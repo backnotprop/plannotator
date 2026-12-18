@@ -537,3 +537,45 @@ test.skipIf(!hasDom)('a fresh poll leaves the sidebar face alone while its own s
   act(() => root!.render(show('done', '2026-12-15T08:00:02Z')));
   expect(mark.dataset.rxState).toBe('done');
 });
+
+test.skipIf(!hasDom)('status loops only move the art, hold their phase under a cover and release their clocks on exit', () => {
+  const original = Element.prototype.animate;
+  const states = new Map<Animation, string>();
+  const tracks: { target: Element; frames: Keyframe[]; options: KeyframeAnimationOptions }[] = [];
+  Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+    const a = original.call(this, frames, options);
+    if (options.iterations === Infinity && this.closest('.ib-rxm')) {
+      tracks.push({ target: this, frames, options });
+      states.set(a, 'live');
+      a.pause = () => { states.set(a, 'paused'); };
+      a.play = () => { states.set(a, 'live'); };
+      a.cancel = () => { states.set(a, 'released'); };
+    }
+    return a;
+  } as typeof original;
+  try {
+    const marks: InboxRexMark[] = [{ state: 'working' }, { state: 'blocked' }, { state: 'blocked', kind: 'question' },
+      { state: 'blocked', kind: 'auth' }, { state: 'blocked', kind: 'permission' }];
+    setInboxAgents(list(marks.map((mark, i) => agent('loop_' + i, mark))));
+    const host = draw(<>{marks.map((_, i) => <HostMark key={i} host="claude-code" agent={'loop_' + i} />)}</>);
+    const arc = tracks.find(t => t.target.matches('.ib-rxm-arc'))!;
+    expect(arc.frames.map(f => f.transform)).toEqual(['rotate(0deg)', 'rotate(180deg)', 'rotate(360deg)']);
+    expect(arc.options.delay).toBeLessThan(0);
+    for (const mark of host.querySelectorAll('.ib-rxm')) expect(tracks.some(t => mark.contains(t.target))).toBe(true);
+    const props = new Set(tracks.flatMap(t => t.frames.flatMap(f => Object.keys(f))));
+    expect([...props].filter(p => !['offset', 'easing', 'transform', 'rotate', 'translate', 'scale', 'opacity'].includes(p))).toEqual([]);
+    motion.coverAgentMarks(host, true);
+    expect(new Set(states.values())).toEqual(new Set(['paused']));
+    motion.coverAgentMarks(host, false);
+    expect(new Set(states.values())).toEqual(new Set(['live']));
+    act(() => root!.render(null));
+    expect(new Set(states.values())).toEqual(new Set(['released']));
+    const count = tracks.length;
+    reduce = true;
+    act(() => root!.render(<HostMark host="claude-code" agent="loop_0" />));
+    expect(host.querySelector('.ib-rxm-arc')).not.toBeNull();
+    expect(tracks.length).toBe(count);
+  } finally {
+    Element.prototype.animate = original;
+  }
+});

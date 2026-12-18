@@ -12,7 +12,7 @@
  * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
  * (RowAgents.tsx).
  *
- * Motion is CSS, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
+ * Motion is CSS and Web Animations, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
  * drawn at rest at first (everything has long arrived when a page loads); a change while shown arrives with its own
  * motion, and a waiting mark that is answered pops with a check and goes as the next one fades in. A tap, the pointer
  * resting on its row or the window coming back pops a waiting mark once more (at most every 1.5 s). Off screen, its
@@ -27,7 +27,7 @@ import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/co
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
 import { RexMarkArc, RexMarkGlyph, RexMarkShape, rexMarkDiameter, rexMarkKey, rexMarkOffsets, rexMarkSeed, rexMarkWaits, type RexMarkKey, type RexMarkSize } from './rexMarkArt';
-import { watchMarkMotion } from './motion';
+import { watchRexLoops } from './rexLoops';
 import { RowTip } from '../components/RowTip';
 
 /** The state's words, for the mark's text alternative only (never shown). */
@@ -313,11 +313,11 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     return () => clearTimeout(timer);
   }, [shown.n, shown.arrive]);
 
-  // Off screen: paused.
-  useEffect(() => {
+  // Only the incoming layer loops. Keep the same clocks through polls, pops and resizes.
+  useLayoutEffect(() => {
     const el = ref.current;
-    if (el) return watchMarkMotion(el, off => el.toggleAttribute('data-rx-off', off));
-  }, []);
+    if (el) return watchRexLoops(el, key, rexMarkSeed(seed));
+  }, [key, seed]);
 
   // A tap, the pointer resting on its row or the window coming back: one more pop for a waiting mark.
   const waits = rexMarkWaits(key);
@@ -341,7 +341,6 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     };
   }, [waits]);
 
-  const { tempo, phase } = rexMarkSeed(seed);
   const d = rexMarkDiameter(measured, key);
   const corner = rexMarkOffsets(measured, side);
   // The sidebar's mark is 24 px in its 28 px button: placed from the mark's corner, 2 px inside the button's.
@@ -396,7 +395,7 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
       data-rx-wait={waits ? '' : undefined}
       data-rx-size={measured}
       data-rx-side={side ? '' : undefined}
-      style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px`, ['--rx-t' as string]: tempo.toFixed(3), ['--rx-p' as string]: phase.toFixed(3) }}
+      style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px` }}
     >
       {shown.out && layer(shown.out, { out: shown.outHow })}
       {layer(key, { arrive: shown.arrive })}
