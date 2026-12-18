@@ -106,7 +106,7 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
   const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
   function Foot({ waiting, working }: { waiting: string | null; working: boolean }) {
     const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
-    return <>{work.strip({ run: working ? run : null, waiting, session: null, phone: false, lists: [], onWaiting: () => null })}</>;
+    return <>{work.strip({ run: working ? run : null, waiting, phone: false, lists: [], onWaiting: () => null })}</>;
   }
   try {
     expect([rexWaitWords({ state: 'blocked' }), rexWaitWords({ state: 'blocked', kind: 'permission' }), rexWaitWords({ state: 'working' }), rexWaitWords(null)])
