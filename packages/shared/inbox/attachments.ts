@@ -75,12 +75,12 @@ export function inboxBlobPath(inboxDirPath: string, sha256: string): string {
   return join(inboxBlobsDir(inboxDirPath), sha256);
 }
 
-const SENDING_HOLD_MS = 10 * 60_000;
+export const INBOX_SEND_HOLD_MS = 10 * 60_000;
 const sending = new Map<string, number>();
 
 /** The blobs a send took in the last minutes, kept from Empty trash until its message is written (it may reuse old bytes); 10 minutes at most. */
 export function inboxBlobsBeingSent(now = Date.now()): Set<string> {
-  for (const [sha256, at] of sending) if (now - at > SENDING_HOLD_MS) sending.delete(sha256);
+  for (const [sha256, at] of sending) if (now - at > INBOX_SEND_HOLD_MS) sending.delete(sha256);
   return new Set(sending.keys());
 }
 

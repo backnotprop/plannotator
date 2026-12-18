@@ -294,6 +294,8 @@ export interface InboxAttachmentRoutesContext {
   scheduleImageCapture?: (threadId: string) => void;
   /** A thread's Key, Archived and Trash marks (inbox-artifact-marks.ts), each by its artifact's key. */
   artifactMarksOf?: (threadId: string) => unknown[];
+  /** A file whose artifact was emptied from the trash: never served, whether or not its bytes are still on disk. */
+  removedFile?: (threadId: string, attachmentId: string) => boolean;
   /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
   onThreadsGone?: () => void;
 }
@@ -338,6 +340,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
   const attachmentOf = (id: string) => {
     const hit = store.attachment(id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${id}.`);
+    if (context.removedFile?.(hit.message.thread_id, id)) throw new InboxError("attachment_removed", `${hit.attachment.name} was removed from the trash.`);
     return hit;
   };
 

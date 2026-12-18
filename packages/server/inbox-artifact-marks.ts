@@ -14,6 +14,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { inboxTrashClock } from "@plannotator/core/inbox-artifact-marks";
 import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_SEND_HOLD_MS } from "@plannotator/shared/inbox/attachments";
 import { commandByOf } from "./inbox-command-by";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 
@@ -65,7 +66,9 @@ export function createInboxArtifactMarks(options: {
       const keys = body.keys === undefined ? null : Array.isArray(body.keys) && body.keys.every((k) => typeof k === "string") ? (body.keys as string[]) : null;
       if (body.keys !== undefined && keys === null) throw new InboxError("validation_error", "keys: artifact keys.", { field: "keys" });
       const done = book.empty(keys);
-      return json({ emptied: done.artifacts, blobs: done.blobs.length });
+      // Bytes a send still holds go when the hold ends, not at the next hourly run.
+      if (done.held > 0) (setTimeout(timer, INBOX_SEND_HOLD_MS + 1_000) as { unref?: () => void }).unref?.();
+      return json({ emptied: done.artifacts, blobs: done.blobs.length, held: done.held });
     }
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
     // A command's list (`plannotator inbox artifacts key|archive|unarchive`): paths as sent, or att_ ids.
@@ -90,13 +93,14 @@ export function createInboxArtifactMarks(options: {
   };
 
   /** The hourly timer: never in the first minutes after a start, and never by a clock that jumped while running. */
-  const timer = () => {
+  function timer() {
     try {
-      book.emptyDue(clock.read());
+      const done = book.emptyDue(clock.read());
+      if (done.held > 0) (setTimeout(timer, INBOX_SEND_HOLD_MS + 1_000) as { unref?: () => void }).unref?.();
     } catch {
       // Best effort: the next run tries again.
     }
-  };
+  }
 
   return { route, timer };
 }

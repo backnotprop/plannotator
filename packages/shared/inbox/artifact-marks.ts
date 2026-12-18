@@ -302,7 +302,7 @@ export class InboxArtifactMarkBook {
    * Empty: the trashed artifacts `keys` names (null: every one) are marked removed, then every removed artifact's
    * blob no live record uses is removed (so running it again finishes what a crash cut off). Answers what went.
    */
-  empty(keys: readonly string[] | null): { artifacts: number; blobs: InboxRemovedBlob[] } {
+  empty(keys: readonly string[] | null): { artifacts: number; blobs: InboxRemovedBlob[]; held: number } {
     this.writable();
     const at = this.now().toISOString();
     let artifacts = 0;
@@ -315,25 +315,35 @@ export class InboxArtifactMarkBook {
       artifacts += 1;
     }
     if (artifacts > 0) this.save();
-    return { artifacts, blobs: this.removeBytes() };
+    return { artifacts, ...this.removeBytes() };
+  }
+
+  /** A removed artifact's file: its bytes are never served again, from the moment of the mark, whether or not they are still on disk. */
+  removedFile(threadId: string, id: string): boolean {
+    let any = false;
+    for (const mark of this.map().values()) if (mark.removed && mark.thread_id === threadId) any = true;
+    if (!any) return false;
+    const ref = this.refOf(threadId, id);
+    return ref !== null && this.map().get(ref.key)?.removed !== undefined;
   }
 
   /** The timer: every artifact trashed 30 days ago by its own trash time (inboxTrashDue); and what a stop cut off is finished. */
-  emptyDue(clock: { nowMs: number; upMs: number }): { artifacts: number; blobs: InboxRemovedBlob[] } {
+  emptyDue(clock: { nowMs: number; upMs: number }): { artifacts: number; blobs: InboxRemovedBlob[]; held: number } {
     const due = this.all().filter((mark) => mark.trashed && inboxTrashDue(mark.trashed.at, clock.nowMs, clock.upMs)).map((mark) => mark.key);
-    return due.length > 0 ? this.empty(due) : { artifacts: 0, blobs: this.removeBytes() };
+    return due.length > 0 ? this.empty(due) : { artifacts: 0, ...this.removeBytes() };
   }
 
-  /** The blobs of removed artifacts that are still on disk and that no live record uses, removed. */
-  private removeBytes(): InboxRemovedBlob[] {
+  /** The blobs of removed artifacts that are still on disk and that no live record uses, removed; `held`: those a send still holds. */
+  private removeBytes(): { blobs: InboxRemovedBlob[]; held: number } {
     const removedIds = new Set<string>();
     for (const mark of this.map().values()) {
       if (!mark.removed) continue;
       const ref = this.refOf(mark.thread_id, mark.key);
       if (ref) for (const a of this.familyAttachments(ref)) removedIds.add(a.id);
     }
-    if (removedIds.size === 0) return [];
-    const used = new Set([...pendingInboxUploadBlobs(this.store.dir), ...inboxBlobsBeingSent()]);
+    if (removedIds.size === 0) return { blobs: [], held: 0 };
+    const holds = inboxBlobsBeingSent();
+    const used = new Set(pendingInboxUploadBlobs(this.store.dir));
     const named = new Map<string, string[]>();
     for (const message of this.store.everyMessage()) {
       for (const file of [...(message.attachments ?? []), ...(message.inline_images ?? [])]) {
@@ -343,8 +353,11 @@ export class InboxArtifactMarkBook {
       if (message.guide) used.add(message.guide.sha256);
     }
     const gone: InboxRemovedBlob[] = [];
+    let held = 0;
     for (const [sha256, ids] of named) {
-      if (!used.has(sha256) && existsSync(inboxBlobPath(this.store.dir, sha256))) gone.push({ sha256, attachment_ids: ids });
+      if (used.has(sha256) || !existsSync(inboxBlobPath(this.store.dir, sha256))) continue;
+      if (holds.has(sha256)) held += 1;
+      else gone.push({ sha256, attachment_ids: ids });
     }
     if (gone.length > 0) blobsRemoved(gone);
     for (const { sha256 } of gone) {
@@ -361,6 +374,6 @@ export class InboxArtifactMarkBook {
       if (existsSync(kept)) rmSync(kept, { recursive: true, force: true });
     }
     if (gone.length > 0) removeOrphanInboxBlobCopies(this.store.dir);
-    return gone;
+    return { blobs: gone, held };
   }
 }

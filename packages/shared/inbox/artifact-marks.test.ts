@@ -143,6 +143,50 @@ describe("emptying the trash", () => {
     expect(w.blob(files[0]!)).toBe(false);
   });
 
+  test("a file emptied seconds after it was sent loses its bytes at once, the same bytes sent again elsewhere stay, and a removed file stays removed", async () => {
+    const w = open();
+    const put = (name: string, text: string) => writeFileSync(join(w.work, name), text);
+    const sent = async (names: string[], reply_to?: string) => {
+      const files = await recordInboxAttachments(w.store.dir, names, { base: w.work, at: new Date().toISOString() });
+      return { files, root: w.send("ses_a", files, reply_to) };
+    };
+    put("plan.md", "plan");
+    put("board-before.png", "before");
+    put("replay-1.log", "replay");
+    put("probe.ts", "probe");
+    const a = await sent(["plan.md", "board-before.png", "replay-1.log", "probe.ts"]);
+    const [, beforeA, replayA] = a.files;
+    w.book.set(a.root.thread_id, beforeA!.id, { trashed: true }, person);
+    w.book.set(a.root.thread_id, replayA!.id, { trashed: true }, person);
+    expect(w.book.empty([replayA!.id])).toMatchObject({ artifacts: 1, held: 0 });
+    expect(w.blob(replayA!)).toBe(false);
+    put("board-after.png", "after A");
+    const afterA = (await sent(["board-after.png"], a.root.id)).files[0]!;
+    w.book.set(a.root.thread_id, afterA.id, { trashed: true }, person);
+    expect(w.book.empty([afterA.id]).blobs.length).toBe(1);
+    expect(w.book.removedFile(a.root.thread_id, afterA.id)).toBe(true);
+    // The same four files in a new thread, a new picture in reply, three trashed and two emptied at once.
+    const b = await sent(["plan.md", "board-before.png", "replay-1.log", "probe.ts"]);
+    const [, beforeB, replayB] = b.files;
+    expect(w.blob(replayB!)).toBe(true);
+    expect(w.book.removedFile(b.root.thread_id, replayB!.id)).toBe(false);
+    put("board-after.png", "after B");
+    const afterB = (await sent(["board-after.png"], b.root.id)).files[0]!;
+    for (const f of [beforeB!, replayB!, afterB]) w.book.set(b.root.thread_id, f.id, { trashed: true }, person);
+    expect(w.book.empty([replayB!.id, afterB.id])).toMatchObject({ artifacts: 2, held: 0 });
+    expect(w.blob(replayB!) || w.blob(afterB)).toBe(false);
+    // Trashed, not emptied: restorable, bytes kept, not removed.
+    expect(w.blob(beforeB!)).toBe(true);
+    expect(w.book.removedFile(b.root.thread_id, beforeB!.id)).toBe(false);
+    expect(w.book.removedFile(a.root.thread_id, replayA!.id)).toBe(true);
+    // A send taking removed bytes again, its message not yet written: held (not removed under it); once written they are its.
+    put("again.log", "after B");
+    const again = await recordInboxAttachments(w.store.dir, ["again.log"], { base: w.work, at: new Date().toISOString() });
+    expect(w.book.empty(null)).toMatchObject({ blobs: [], held: 1 });
+    w.send("ses_a", again, b.root.id);
+    expect(w.blob(again[0]!)).toBe(true);
+  });
+
   test("a stop between the removed line and the unlink is finished by the next timer run", () => {
     const w = open();
     const gone = w.file("gone.md", "cut off by a stop");
