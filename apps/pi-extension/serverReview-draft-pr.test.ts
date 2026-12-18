@@ -15,7 +15,7 @@ import type { PRMetadata } from './generated/pr-types.ts';
 import { startReviewServer } from './server/serverReview.ts';
 import { setPRCommandRuntimeForTests } from './server/pr.ts';
 import { createFakePRRuntime, type FakePRRuntime } from '../../tests/helpers/fake-pr-runtime.ts';
-import '../../tests/helpers/real-process-timeout';
+import '../../tests/helpers/real-process-timeout.ts';
 
 const ENV_KEYS = ['PLANNOTATOR_AI', 'PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_PORT', 'PLANNOTATOR_REMOTE', 'PLANNOTATOR_BROWSER'] as const;
 const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};

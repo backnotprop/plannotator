@@ -26,7 +26,7 @@ import {
 	waitFor,
 	type InboxWorld,
 } from "../../tests/helpers/inbox-world.ts";
-import "../../tests/helpers/real-process-timeout";
+import "../../tests/helpers/real-process-timeout.ts";
 
 let stubs: string[] = [];
 const worlds: InboxWorld[] = [];
