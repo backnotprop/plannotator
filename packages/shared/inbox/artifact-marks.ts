@@ -274,6 +274,19 @@ export class InboxArtifactMarkBook {
     });
   }
 
+  /** A thread's files this session sent that are neither key nor archived nor trashed, and whether any file is key. */
+  curation(threadId: string, session: string): { loose: number; anyKey: boolean } {
+    let loose = 0;
+    let anyKey = false;
+    for (const ref of this.store.threadArtifactRefs(threadId)) {
+      const mark = this.map().get(ref.key);
+      if (mark?.key_set) anyKey = true;
+      const own = ref.message.author.kind === "agent" && ref.message.author.session === session;
+      if (own && ref.attachment && !mark) loose += 1;
+    }
+    return { loose, anyKey };
+  }
+
   /** What each entry (a sent path or an att_ id) names in a thread: its artifact's key, or null. */
   keysOf(threadId: string, entries: readonly string[]): { entry: string; key: string | null }[] {
     const refs = this.store.threadArtifactRefs(threadId);
