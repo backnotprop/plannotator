@@ -6,6 +6,8 @@ import { launchRawChromium } from "../../tests/e2e/raw-cdp.ts";
 const { size, navigationOnly, origin, chat, probe, probeSession, sessions } = JSON.parse(readFileSync(0, "utf8"));
 const phone = size === "phone";
 const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+const cpu = Number(process.env.BENCH_CPU || 1);
+if (cpu > 1) await page.call("Emulation.setCPUThrottlingRate", { rate: cpu });
 const metrics: Record<string, number> = {};
 const row = '.ib-lbody [data-thread-id="' + probe + '"]';
 const pane = 'section.ib-pane[data-thread-id="' + probe + '"]';
@@ -72,7 +74,7 @@ async function advance(id: string, session: string) {
 }
 
 async function benchmark() {
-  console.log((await page.call("Browser.getVersion")).product);
+  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu);
   await measure("inboxMs", async () => {
     await page.goto(origin);
     await shown(row);
@@ -139,6 +141,28 @@ async function coordinator() {
     await shown(nav);
     await sleep(400);
   }
+  // From the click, in the page: the frame that first holds the chat message, a worker row and its count in view
+  // (it paints them), and the list read with Grid's fields that fills the counts.
+  await page.evaluate(`(() => {
+    const t = window.__co = { start: performance.now() };
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start) {
+        t.gridReads = (t.gridReads ?? 0) + 1;
+        if (t.grid !== undefined) continue;
+        t.gridStart = e.startTime - t.start;
+        t.grid = e.responseEnd - t.start;
+      }
+    }).observe({ type: "resource" });
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
+    (function look() {
+      // The callback's own time: a frame's timestamp can precede the long task that delayed it.
+      const now = performance.now();
+      if (t.chat === undefined && [...document.querySelectorAll(${JSON.stringify('section[data-thread-id="' + chat + '"] .ib-body[data-message-id]')})].some(inView)) t.chat = now - t.start;
+      if (t.row === undefined && [...document.querySelectorAll("[data-co-row]")].some((el) => el.getBoundingClientRect().height && inView(el))) t.row = now - t.start;
+      if (t.count === undefined && [...document.querySelectorAll(${JSON.stringify(worker)})].some((el) => el.textContent === "0/2" && inView(el))) t.count = now - t.start;
+      if (t.chat === undefined || t.row === undefined || t.count === undefined) requestAnimationFrame(look);
+    })();
+  })()`);
   const startCoordinator = performance.now();
   await measure("coordinatorMs", async () => {
     await click(nav);
@@ -151,6 +175,13 @@ async function coordinator() {
   }
   metrics.rowsAtWorker = await shown(worker, 'el.textContent === "0/2"', true);
   metrics.chatAndRowMs = Math.round(performance.now() - startCoordinator);
+  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; gridStart?: number; grid?: number; gridReads?: number }>("window.__co");
+  metrics.chatFrameMs = Math.round(at.chat ?? -1);
+  metrics.countFrameMs = Math.round(at.count ?? -1);
+  metrics.firstRowMs = Math.round(at.row ?? -1);
+  metrics.gridStartMs = Math.round(at.gridStart ?? -1);
+  metrics.gridListMs = Math.round(at.grid ?? -1);
+  metrics.gridReads = at.gridReads ?? 0;
   if (navigationOnly) return;
   await sleep(800);
   const id = await page.evaluate('document.querySelector("[data-co-row]").dataset.coRow');

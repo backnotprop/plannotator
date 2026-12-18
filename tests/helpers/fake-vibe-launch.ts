@@ -41,6 +41,12 @@ export interface FakeVibeLaunchState {
   inboxToolName?: string;
   /** A running `SPEAKLATER` turn says "Still here." once this is set. */
   speak?: boolean;
+  /** Once stdin closes: the running turn (only one whose words hold this text, when it is one) is answered `end_turn` (a turn that ended as the Inbox closed). */
+  answerOnClose?: boolean | string;
+  /** Once stdin closes, it exits only this long after (ms): an agent slow to end. SIGTERM still ends it. */
+  lingerMs?: number;
+  /** `session/load` answers only this long after (ms). */
+  loadMs?: number;
 }
 
 export type FakeVibeLaunchCall =
@@ -78,7 +84,12 @@ const logStart = () => { if (!started) { started = true; log({ event: "start", c
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
 process.on("SIGTERM", () => stop("SIGTERM"));
-process.stdin.on("end", () => stop("stdin"));
+process.stdin.on("end", () => {
+  const now = state();
+  if (now.answerOnClose && active && (now.answerOnClose === true || active.text.includes(now.answerOnClose))) finish(active, { stopReason: "end_turn" });
+  if (now.lingerMs) setTimeout(() => stop("stdin"), now.lingerMs);
+  else stop("stdin");
+});
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 let session = null;
@@ -182,6 +193,7 @@ function handle(msg) {
       // Vibe replays the history before it answers.
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
       if (now.history) update({ sessionUpdate: "tool_call", toolCallId: now.history.toolCallId, title: "bash: " + now.history.command, kind: "execute", status: "completed", rawInput: { command: now.history.command }, _meta: { tool_name: "bash", effect_kind: "shell" } });
+      if (now.loadMs) return void setTimeout(() => reply({ configOptions: configOptions() }), now.loadMs);
       return reply({ configOptions: configOptions() });
     case "session/prompt": {
       if (active) return fail("a prompt is already running");

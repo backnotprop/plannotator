@@ -42,6 +42,8 @@ const H = 60 * MIN;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 interface Shape {
+  /** Its agent runs an older Plannotator. */
+  old?: boolean;
   name?: string;
   agent: "idle" | "working" | "ended";
   agentAt?: number;
@@ -140,7 +142,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       ...(pull ? { pulls: { headline: { key: pull.key, state: pull.state }, items: pulls } } : {}),
     } as unknown as InboxListRow;
     const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
-    return { entry, thread, row, owner: { host: "codex", session: `ses_${id}` }, agent, agentHere: true, steps: null, stopped: s.run?.state === "stopped" };
+    return { entry, thread, row, owner: { host: "codex", session: `ses_${id}` }, agent, agentHere: true, steps: null, stopped: s.run?.state === "stopped", ...(s.old ? { old_plugin: true } : {}) };
   };
   /** What the threads linked to goals came to; null: the goals are not checked (an older wiring). */
   const goals = { facts: null as Map<string, GoalThreadFact> | null };
@@ -230,6 +232,21 @@ const later = (w: ReturnType<typeof setup>, ms: number) => (w.state.now += ms);
 const liveTimers = (w: ReturnType<typeof setup>) => w.timers.filter((t) => t.live);
 
 describe("what wakes it, and how often", () => {
+  test("an agent on an old Plannotator never wakes it; the next note names it, once", () => {
+    const w = setup();
+    shape(w, "msg_quill", { old: true });
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q1", prompt: "Retry?", at: w.state.now }] });
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain("On an older Plannotator: msg_quill.");
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q2", prompt: "Which Node?", at: w.state.now }] });
+    later(w, 30 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[1]).not.toContain("older Plannotator");
+  });
+
   test("after Done the watch ignores a failure on that worker and still reports the other worker", () => {
     const w = setup();
     w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");

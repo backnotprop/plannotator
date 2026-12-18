@@ -50,15 +50,18 @@ const CHUNK_FAILED = /dynamically imported module|Importing a module script fail
 
 let checking = false;
 
-/** The window's entry script is no longer on the server: it was updated under this window. */
-export function entryGone(doc: Document = document, read: typeof fetch = fetch): Promise<boolean> {
+/** The server's answer for the window's entry script now: 404 when it was updated under this window, null when the line is down. */
+export function entryStatus(doc: Document = document, read: typeof fetch = fetch): Promise<number | null> {
   const entry = [...doc.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].find((script) => new URL(script.src, location.href).origin === location.origin);
-  if (!entry) return Promise.resolve(false);
+  if (!entry) return Promise.resolve(null);
   return read(entry.src, { method: 'HEAD', cache: 'no-store' }).then(
-    (response) => response.status === 404,
-    () => false,
+    (response) => response.status,
+    () => null,
   );
 }
+
+/** The window's entry script is no longer on the server: it was updated under this window. */
+export const entryGone = (doc?: Document, read?: typeof fetch): Promise<boolean> => entryStatus(doc, read).then((status) => status === 404);
 
 function reloadedLately(): boolean {
   try {
@@ -93,14 +96,23 @@ export async function reloadOntoNewBuild(error: unknown, deps: NewBuildDeps = pa
   if (!CHUNK_FAILED.test(message) || checking || reloadedLately()) return;
   checking = true;
   try {
-    if (!(await deps.gone())) return;
-    await deps.reload(() => {
-      sessionStorage.setItem(RELOADED, String(Date.now()));
-      keepPresses();
-    });
+    if (await deps.gone()) await reloadKeepingWork(deps.reload);
   } finally {
     checking = false;
   }
+}
+
+/**
+ * This path's reload (also a part stuck in WebKit, stuckPart.ts): what the person wrote saved, the held presses kept,
+ * then reloaded; never within a minute of the last. `mark` runs just before. False when the page stays.
+ */
+export function reloadKeepingWork(reload: NewBuildDeps['reload'] = pageDeps.reload, mark: () => void = () => {}): Promise<boolean> {
+  if (reloadedLately()) return Promise.resolve(false);
+  return reload(() => {
+    sessionStorage.setItem(RELOADED, String(Date.now()));
+    keepPresses();
+    mark();
+  });
 }
 
 /** Once, as the window starts. */

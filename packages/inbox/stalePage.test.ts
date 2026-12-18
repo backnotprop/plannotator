@@ -31,15 +31,26 @@ describe('newerInbox', () => {
     expect(newerInbox('0.28.46', '0.27.99')).toBeNull();
   });
 
+  test('a switch to a candidate and back to the release asks for a reload', () => {
+    // plannotator update --candidate, then --release: the page open during each switch.
+    expect(newerInbox('0.28.46', '0.28.47-rc.1')).toBe('0.28.47-rc.1');
+    expect(newerInbox('0.28.47-rc.1', '0.28.47-rc.2')).toBe('0.28.47-rc.2');
+    expect(newerInbox('0.28.47-rc.1', '0.28.47')).toBe('0.28.47');
+    expect(newerInbox('0.28.47-rc.1', '0.28.46')).toBe('0.28.46');
+    // The candidate's own page, and a release's page on an older candidate, stay quiet.
+    expect(newerInbox('0.28.47-rc.1', '0.28.47-rc.1')).toBeNull();
+    expect(newerInbox('0.28.47', '0.28.47-rc.1')).toBeNull();
+  });
+
   test('a development build on either side is skipped', () => {
     // A source run says `dev`; CI's and a local compiled build say `0.0.0-dev`.
     expect(newerInbox('0.28.46', 'dev')).toBeNull();
     expect(newerInbox('0.28.46', '0.0.0-dev')).toBeNull();
     expect(newerInbox('0.28.46', '0.0.0')).toBeNull();
     expect(newerInbox('0.0.0', '0.28.46')).toBeNull();
-    // A page with no build (a test, a bare bundle) and a pre-release.
+    // A page with no build (a test, a bare bundle) and a pre-release that is not a candidate.
     expect(newerInbox(null, '0.28.47')).toBeNull();
-    expect(newerInbox('0.28.46', '0.28.47-rc.1')).toBeNull();
+    expect(newerInbox('0.28.46', '0.28.47-beta.1')).toBeNull();
     expect(newerInbox('0.28.46', undefined)).toBeNull();
   });
 });

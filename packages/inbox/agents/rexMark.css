@@ -95,7 +95,8 @@
 .ib-rxm-l[data-rx-pop="a"]:not([data-rx-arrive="now"]) { animation: rex-pop 900ms linear; }
 .ib-rxm-l[data-rx-pop="b"]:not([data-rx-arrive="now"]) { animation: rex-pop-b 900ms linear; }
 
-/* Off screen: nothing runs. */
+/* The place and the status take turns on the same corner. Hold both clocks while covered. */
+.ib-place[data-place-alt]:has(.ib-rxm[data-rx-off]) > :is(.ib-place-status, .ib-place-mark),
 .ib-rxm[data-rx-off] * { animation-play-state: paused !important; }
 
 /* Reduced motion: still marks at rest; working's arc rests at 60 degrees; a change simply swaps the mark. */

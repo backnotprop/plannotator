@@ -959,6 +959,9 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(wait).toHaveCount(1, { timeout: 30_000 });
       await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
       await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
+      // This coordinator never runs, so once the passed-up questions could not wake it the chat says so at its top
+      // (CoordinatorNotRunning.tsx), on Studio over the link a moment later. Its arrival is not Decide moving the chat.
+      await expect(pane(page, r.chat).locator('[data-co-not-running]')).toBeVisible({ timeout: 30_000 });
       await wait.scrollIntoViewIfNeeded();
       await page.waitForTimeout(900);
       await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
