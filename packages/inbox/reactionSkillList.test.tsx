@@ -24,7 +24,7 @@ import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction 
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 
 const hasDom = typeof document !== 'undefined';
-const { TrayOnFace } = (hasDom ? await import('../../tests/helpers/tray-on-face') : {}) as typeof import('../../tests/helpers/tray-on-face');
+const { TrayOnFace } = (hasDom ? await import('./trayOnFace.fixtures') : {}) as typeof import('./trayOnFace.fixtures');
 const { SKILL_LIST_WIDTH } = (hasDom ? await import('./components/SkillNameInput') : {}) as typeof import('./components/SkillNameInput');
 const { resetSavedReactionsForTests } = await import('./reactions');
 const catalogMod = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
