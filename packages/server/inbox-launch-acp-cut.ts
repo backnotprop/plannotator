@@ -55,7 +55,7 @@ export function takeAcpTurn(launchDir: string, ref: string): AcpTurnRecord | nul
  */
 export async function acpProcessRuns(pid: number, startedAt: number): Promise<boolean | null> {
   try {
-    const ps = Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 1_000, killSignal: "SIGKILL" });
+    const ps = Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 1_000, killSignal: "SIGKILL", windowsHide: true });
     const out = new Response(ps.stdout).text();
     const code = await ps.exited;
     if (ps.signalCode) return null;
