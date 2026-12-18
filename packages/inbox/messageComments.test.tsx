@@ -23,7 +23,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';

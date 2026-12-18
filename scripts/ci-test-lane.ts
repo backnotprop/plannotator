@@ -255,7 +255,7 @@ export function timesFromLogs(logs: readonly string[]): LaneTimes {
       }
     }
   }
-  const mean = (map: Map<string, number[]>) => Object.fromEntries([...map].map(([file, list]) => [file, Math.round(list.reduce((a, b) => a + b, 0) / list.length)] as const).filter(([, s]) => s >= 1).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const mean = (map: Map<string, number[]>) => Object.fromEntries([...map].map(([file, list]) => [file, list.reduce((a, b) => a + b, 0) / list.length] as const).filter(([, s]) => s >= 1).map(([file, s]) => [file, Math.round(s)] as const).sort(([a], [b]) => (a < b ? -1 : 1)));
   return { unit: mean(seen.unit), dom: mean(seen.dom) };
 }
 

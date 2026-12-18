@@ -22,7 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 import { MARK_READ_LOOK_WAIT_MS } from './markRead';

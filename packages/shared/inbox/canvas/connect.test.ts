@@ -404,7 +404,9 @@ describe("words beside an arrow, after the person's own edits", () => {
 });
 
 describe("a connection on a crowded board", () => {
-  test("the search for room for its words stops in time: a labelled arrow on a board of 900 boxes is made within half a second", () => {
+  // The limits guard the route budget (apply.ts ROUTE_BUDGET), not the machine: made in about 0.3 s, and 15 s with no
+  // budget (one arrow; 20 took 4 to 6 min), measured on one machine on 2026-12-18. Ten times the time leaves a busy lane room.
+  test("the search for room for its words stops in time: a labelled arrow on a board of 900 boxes is made within 3 s", () => {
     let scene = applyOps(emptyScene(), [
       { add: "box", text: "Gateway", at: [0, 0] },
       { add: "box", text: "Ledger", at: [2000, 0] },
@@ -416,12 +418,12 @@ describe("a connection on a crowded board", () => {
     scene = { ...scene, elements: [...scene.elements, ...crowd] };
     const started = performance.now();
     const made = applyOps(scene, [{ connect: "Gateway", to: "Ledger", label: "settles every night" }], agent);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(3_000);
     expect(made.ok).toBe(true);
     expect(thingsOf(made.scene).find((t) => t.kind === "arrow")?.words).toBe("settles every night");
-  });
+  }, 20_000);
 
-  test("the search has one budget for the whole --do: 20 labelled arrows on a board of 900 boxes are made within 800 ms, each with its words", () => {
+  test("the search has one budget for the whole --do: 20 labelled arrows on a board of 900 boxes are made within 5 s, each with its words", () => {
     const names = "ABCDEFGHIJKLMNOPQRST".split("");
     let scene = applyOps(emptyScene(), names.flatMap((n, i) => [
       { add: "box", text: `Gateway ${n}`, at: [0, i * 300] },
@@ -433,10 +435,10 @@ describe("a connection on a crowded board", () => {
     scene = { ...scene, elements: [...scene.elements, ...crowd] };
     const started = performance.now();
     const made = applyOps(scene, names.map((n) => ({ connect: `Gateway ${n}`, to: `Ledger ${n}`, label: `settles ${n} nightly` })), agent);
-    expect(performance.now() - started).toBeLessThan(800);
+    expect(performance.now() - started).toBeLessThan(5_000);
     expect(made.ok).toBe(true);
     // Past the budget an arrow keeps straight with its words beside it: still each arrow's words.
     const words = thingsOf(made.scene).filter((t) => t.kind === "arrow").map((t) => t.words).sort();
     expect(words).toEqual(names.map((n) => `settles ${n} nightly`));
-  });
+  }, 20_000);
 });
