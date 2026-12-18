@@ -26,7 +26,6 @@ import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { usePassedUpComments } from '../coordinator/usePassedUpComments';
-import { DraftFootNote } from '../components/DraftLabel';
 import { AnnotationsList } from '../components/AnnotationsChip';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
@@ -83,14 +82,10 @@ function CommentedBody({ thread, message, q, onFile, children }: { thread: Inbox
       <CommentPictures thread={thread.thread_id} records={comments.records}>{children(comments.body)}</CommentPictures>
       {records.length > 0 && (
         <div className="ib-dm-comments" data-decision-comments="">
-          <DraftFootNote unsent={{ reply: false, picks: 0, comments: records.length }} onComments={() => comments.chip.onList(list ? null : { at: null })} commentsOpen={!!list} />
-        </div>
-      )}
-      {list && (
-        <div className="ib-annat ib-annfoot">
-          <div className="ib-annat-in">
-            <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />
-          </div>
+          <button type="button" className="ib-comments-link" data-draft-comments="" aria-expanded={!!list} onClick={() => comments.chip.onList(list ? null : { at: null })}>
+            {records.length === 1 ? '1 comment' : `${records.length} comments`}
+          </button>
+          {list && <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />}
         </div>
       )}
     </div>

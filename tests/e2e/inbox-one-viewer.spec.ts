@@ -28,6 +28,8 @@ let folder = '';
 let chat = '';
 let worker = { thread: '', message: '', key: '' };
 let plain = { thread: '', message: '' };
+let far = { thread: '', message: '' };
+let pocket = { thread: '', message: '' };
 const errors: string[] = [];
 
 function machine(name: string): Machine {
@@ -120,6 +122,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await verb({ verb: 'pass-up', item: `${worker.message}/${worker.key}`, why: 'It changes what customers see.' });
   const other = await say('ses-quill-docs', 'Quill docs release day', BODY);
   plain = { thread: other.thread_id, message: other.message_id };
+  const another = await say('ses-fern-api', 'Fern api release day', BODY);
+  far = { thread: another.thread_id, message: another.message_id };
+  const third = await say('ses-quill-site', 'Quill site release day', BODY);
+  pocket = { thread: third.thread_id, message: third.message_id };
 });
 
 test.afterAll(async () => {
@@ -181,9 +187,11 @@ const waiting = async (thread: string) => (await read<{ annotations: { text?: st
 for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio (linked)', 'studio']] as const) {
   test(`${where}: a picture choice opens the viewer with its name and Pick; ×, Escape and Back return to the card; its comment is the thread's`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
+    // Each its own thread: a pick left in one is a draft the next sitting would open on.
+    const decided = side === 'laptop' ? plain : far;
     const { page, close } = await open(browser);
     try {
-      let q = await openDecide(page, m, plain.thread);
+      let q = await openDecide(page, m, decided.thread);
       // By keys: a click on a pick-one choice answers the card and the next one rises.
       await checked(q, 'Tuesday').focus();
       await page.keyboard.press('Space');
@@ -214,7 +222,7 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
       await expect(viewer(page)).toHaveCount(0);
       await expect(dialogOf(page)).toBeVisible();
       await expect(checked(q, 'Thursday')).toBeChecked();
-      await expect.poll(() => waiting(plain.thread)).toBe(1);
+      await expect.poll(() => waiting(decided.thread)).toBe(1);
       const count = dialogOf(page).locator('[data-decision-comments] [data-draft-comments]');
       await expect(count).toHaveText(/1 comment/);
       if (side === 'laptop') await shot(page, 'decide-03-back-on-the-card');
@@ -234,7 +242,7 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
       await expect(dialogOf(page)).toBeVisible();
       if (!(await list(page).isVisible())) await count.click();
       await list(page).getByRole('button', { name: 'Remove', exact: true }).first().click();
-      await expect.poll(() => waiting(plain.thread)).toBe(0);
+      await expect.poll(() => waiting(decided.thread)).toBe(0);
       await expect(count).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
@@ -301,8 +309,8 @@ for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up
 test('a phone: Decide\'s picture choice opens the viewer with its name and Pick; Back to the thread returns to the card', async ({ browser }) => {
   const { page, close } = await open(browser, true);
   try {
-    await goto(page, laptop, plain.thread);
-    const pane = paneOf(page, plain.thread);
+    await goto(page, laptop, pocket.thread);
+    const pane = paneOf(page, pocket.thread);
     if (!(await page.locator('[data-open-questions-list]').isVisible())) await pane.locator('[data-open-questions]').first().tap();
     await page.locator('[data-thread-decide]').tap();
     await expect(dialogOf(page)).toBeVisible();

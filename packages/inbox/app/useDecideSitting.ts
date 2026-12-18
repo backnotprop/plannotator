@@ -10,7 +10,7 @@ import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
-import { decideViewerGone } from './decideViewer';
+import { viewerGone } from './decideViewer';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
@@ -79,7 +79,7 @@ export function useDecideSitting({
     if (fileOpen) fileSeen.current = true;
     else if (fileSeen.current) {
       fileSeen.current = false;
-      if (decide.viewer) decideViewerGone();
+      if (decide.viewer) viewerGone();
       if (decide.viewer || (route.page === 'inbox' && route.thread === decide.thread)) setDecide((current) => (current ? { ...current, tucked: false, file: false, viewer: false } : current));
     }
   }, [decide?.tucked, decide?.file, decide?.viewer, decide?.thread, fileOpen, route.page, route.thread]);

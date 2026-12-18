@@ -650,6 +650,9 @@ test("a question's picture opens over that question's options: the full screen v
     for (const page of [w.here, w.far]) {
       await overChoices(page, inMessage(page, ask.message_id));
       await overChoices(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      // The card's picture opened in the agent's own tab: back to the list of threads.
+      const threads = page.getByRole('tab', { name: /^Threads/ });
+      if ((await threads.getAttribute('aria-selected')) !== 'true') await threads.click();
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
       await overChoices(page, inMessage(page, agent.message_id));

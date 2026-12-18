@@ -13,7 +13,7 @@ import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
 import type { DecideSitting } from './useDecideSitting';
 import { writeRoute } from './writeRoute';
-import { decideViewerOpened, type DecidePicture } from './decideViewer';
+import { viewerOpenedOver, type DecidePicture } from './decideViewer';
 
 export interface DecideTuckDeps {
   setDecide: Dispatch<SetStateAction<DecideSitting | null>>;
@@ -30,7 +30,7 @@ export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: stri
   const picture = fileId && typeof fileId !== 'string' && 'picture' in fileId ? fileId : null;
   deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined, ...(picture && { viewer: true }) } : current));
   if (picture) {
-    decideViewerOpened(threadId);
+    viewerOpenedOver(threadId);
     return writeRoute({ page: 'inbox', project: null, thread: threadId, file: { id: picture.picture, version: 'current', focus: picture.focus ?? null, view: 'full', set: picture.set } });
   }
   if (question && !fileId) {

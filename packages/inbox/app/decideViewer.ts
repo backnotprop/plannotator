@@ -1,5 +1,5 @@
 /**
- * A picture Decide opens: the thread's own full screen viewer (its comments, the pen, Pick on a picture choice), with
+ * A picture Decide or a passed-up card opens: its thread's own full screen viewer (its comments, the pen, Pick on a picture choice), with
  * the dialog tucked under it. Its entry is the only one pushed, so ×, Escape and Back all go Back to where the person
  * was, and the dialog is back on the same card, its picks and note kept (useDecideSitting.ts).
  */
@@ -14,23 +14,26 @@ export interface DecidePicture {
 }
 
 let open: string | null = null;
+// The person's own Back (or the close's) leaves that entry: nothing to go Back from after it.
+if (typeof window !== 'undefined') window.addEventListener('popstate', () => void (open = null));
 
 export function decidePicture(fileId: string, set?: { messageId: string; key: string; choice: number } | string | null, focus: string | null = null): DecidePicture {
   return { picture: fileId, set: typeof set === 'object' && set ? `${optionSetId(set.messageId, set.key)}@${set.choice}` : (set ?? null), focus };
 }
 
-export function decideViewerOpened(thread: string): void {
+/** A picture of `thread` opened full screen over the place the person was (Decide, a passed-up card): its close is Back. */
+export function viewerOpenedOver(thread: string): void {
   open = thread;
 }
 
-/** The viewer Decide opened is closed by the person: Back to the entry under it. False: not that viewer. */
-export function decideViewerCloses(thread: string | null | undefined): boolean {
+/** That viewer is closed by the person (×, Escape): Back to the entry under it. False: not that viewer. */
+export function viewerClosesBack(thread: string | null | undefined): boolean {
   if (!open || open !== thread) return false;
   open = null;
   window.history.back();
   return true;
 }
 
-export function decideViewerGone(): void {
+export function viewerGone(): void {
   open = null;
 }
