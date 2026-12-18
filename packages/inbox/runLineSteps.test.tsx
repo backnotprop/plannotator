@@ -122,7 +122,8 @@ test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on t
   // The reel stays where it was, the control that closes it.
   expect(el.querySelector('[data-run-steps-reel]')).toBe(reel);
   const list = [...pop()!.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
-  expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s', 'Edited a.tsnow']);
+  expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s']);
+  expect(pop()!.querySelector('[data-work-now]')!.textContent).toContain('Edited a.ts');
   expect(pop()!.querySelector('li[data-failed]')!.textContent).toContain('Ran bun test');
   await press(reel);
   expect(pop()).toBeNull();

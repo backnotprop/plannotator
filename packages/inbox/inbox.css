@@ -7595,6 +7595,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-m { flex: 0 1 auto; min-width: 0; max-width: 50%; margin-left: auto; padding-left: 12px; color: var(--ib-st-mut); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A done step's time is never cut ("2:…"): only a note gives way, and the step's text before it. */
 .ib-st-m.ib-st-time, .ib-st-m.ib-st-wait { flex: none; max-width: none; }
+/* The step in hand is read whole: its note goes under its name, in full, never cut. */
+.ib-st-row[data-step-status="doing"] { flex-wrap: wrap; row-gap: 0; }
+.ib-st-row[data-step-status="doing"] .ib-st-t { white-space: normal; overflow-wrap: anywhere; flex: 1 1 0; }
+.ib-st-row[data-step-status="doing"] .ib-st-m:not(.ib-st-time) { flex: 1 0 100%; max-width: none; margin: 0; padding: 0 0 6px 24px; white-space: normal; overflow-wrap: anywhere; line-height: 20px; }
 .ib-st-row[data-step-status="done"] .ib-st-t, .ib-st-row[data-step-status="dropped"] .ib-st-t { color: var(--ib-st-mut); }
 .ib-st-row[data-step-status="dropped"] .ib-st-t { text-decoration: line-through; text-decoration-color: var(--ib-st-faint); }
 .ib-st-wait { color: var(--ib-st-amber); }
@@ -7644,6 +7648,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-pos[data-phone] .ib-st-gl { margin-top: 4px; }
 .ib-oq-pos[data-phone] .ib-st-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .ib-oq-pos[data-phone] .ib-st-m { line-height: 22px; }
+.ib-oq-pos[data-phone] .ib-st-row[data-step-status="doing"] .ib-st-t { display: block; -webkit-line-clamp: unset; }
+.ib-oq-pos[data-phone] .ib-st-row[data-step-status="doing"] .ib-st-m:not(.ib-st-time) { line-height: 22px; padding-left: 24px; }
 .ib-oq-pos[data-phone] .ib-st-jump { margin: -11px 0; }
 
 /* The checklist lives only in its thread (owner, 2026-11-09): no mark on a list row or a Board card. The panel's head
