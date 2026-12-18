@@ -15,6 +15,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { useAskAgain } from './askAgain';
+import { useStuckReload } from './stuckPart';
 import { diffDrawReady, diffLanguages, diffReadyNow } from './threadDrawReady';
 import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
@@ -68,9 +69,12 @@ export function Failed({ run }: { run: () => void }) {
   return null;
 }
 
-/** While a part's failure shows: its chunk asked for again (askAgain.ts); once it arrives, `back()`. */
+/**
+ * While a part's failure shows: its chunk asked for again (askAgain.ts); once it arrives, `back()`. A module WebKit keeps
+ * failed once the line is back reloads the window at a quiet moment (stuckPart.ts).
+ */
 function Recover({ load, back }: { load: () => Promise<unknown>; back: () => void }) {
-  useAskAgain('part', load, back);
+  useAskAgain('part', useStuckReload(load), back);
   return null;
 }
 
