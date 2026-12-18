@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { RowAvatar, RowProjectMark, useAvatarRow } from './rowMarks';
+import { GivenRowMarks, RowAvatar, RowProjectMark, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
@@ -384,7 +384,7 @@ function DesktopRow(props: DesktopRowProps) {
   const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
   const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
   const wordsId = useId(), dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
-  const avatarRow = useAvatarRow();
+  const avatarRow = useListAvatarRow() && narrow;
   return (
     <>
     <button
@@ -1159,7 +1159,7 @@ export const ListRow = memo(
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} picking={picking} tint={tint} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
-        {desktop}
+        <GivenRowMarks>{desktop}</GivenRowMarks>
       </RowWithAction>
     );
   },
