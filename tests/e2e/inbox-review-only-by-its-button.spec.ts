@@ -337,8 +337,14 @@ test('a phone: a tap on a picture choice opens the viewer with its name and Pick
     await expect(page.locator('[data-option-caption]')).toContainText('Tuesday');
     await page.waitForTimeout(700);
     await shot(page, '07-phone-viewer');
-    await page.keyboard.press('Escape');
+    // A phone's way out is the bar's first control, Back to the thread, in thumb reach (approvals "inbox-fullscreen-close", "inbox-image-swipe").
+    const out = page.locator('[data-full-view-exit="back"]');
+    await expect(out).toHaveAccessibleName('Back to the thread');
+    const box = (await out.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await out.tap();
     await expect(viewer(page)).toHaveCount(0);
+    await expect(pics).toBeInViewport();
   } finally {
     await close();
   }
