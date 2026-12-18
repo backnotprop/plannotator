@@ -24,7 +24,7 @@ import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
-import { EarlierMessages } from '../thread/EarlierMessages';
+import { EarlierMessages, useEarlierUsage } from '../thread/EarlierMessages';
 import { ThreadMetaLine } from '../thread/ThreadMetaLine';
 import { commentGroups } from '../thread/sentFeedbackRows';
 import { PersonMessage, openPersonMessage } from '../coordinator/PersonMessage';
@@ -192,7 +192,7 @@ import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
-import { optionSetOpener } from '../thread/optionSetOpener';
+import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
 import { questionFooter } from '../thread/questionFooter';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
@@ -706,13 +706,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (!reviewView && reviewPlan.current.left.size > 0) reviewPlan.current = { ...reviewPlan.current, left: NO_IDS };
   const foldRef = useRef(fold);
   foldRef.current = fold;
-  // Opened from Reviews: what came before the first review stays out of this view (the link over the messages opens the
-  // thread whole; expand-all and a link to one of those messages show them here).
+  // Opened from Reviews: what came before the first review stays out of this view until the thread opens whole, expand-all or a link shows it.
   const [earlierShownIn, setEarlierShownIn] = useState<string | null>(null);
   const hiddenEarlier = earlierShownIn !== thread.thread_id ? reviewPlan.current.left : NO_IDS;
   if (landing && hiddenEarlier.has(landing.messageId)) setEarlierShownIn(thread.thread_id);
   const walks = useMessageWalks(thread.messages, fresh, sendsDrawn, fold);
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
+  const earlierPress = useEarlierUsage(thread.thread_id, !parked && !coordinatorChat, fold.folded.size > 0 || hiddenNow.size > 0 || !!fold.omitted);
   const allOpen = !fold.omitted && thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
   const boxAway = useBoxAway({ persistent: coordinatorChat, threadId: thread.thread_id, open: box.open, mine: threadSends.wordsAway.has(thread.thread_id), earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
@@ -818,7 +818,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     announce(`${plural(n, 'earlier message')} shown${left > 0 ? `, ${formatCount(left)} still folded` : ''}`);
   };
   const earlier = useFirstHistory(thread, loadHistory, !!(landing || file || artifactsRoute || linksRoute || decide || !coordinatorChat), stepLoaded, expandLoaded);
-  const expandAll = earlier.expand;
+  const expandAll = () => { if (!allOpen) earlierPress('all'); earlier.expand(); };
   const stepRun = (i: number, all: boolean) => earlier.step(i, all, fold.hidden[i]!.length - (fold.shown[i] ?? 0));
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const history = useRef<ChatHistory>(null);
@@ -1399,7 +1399,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const found = optionOf(optionSet, attachmentId, at === null ? null : (optionSet.choices[at]?.choice ?? null));
     return found ? optionSetAddress(optionSet, found.choice.choice) : null;
   };
-  const openOptionSet = optionSetOpener(coordinatorChat || coordinatorWorker, thread.messages, steps, (image, set) => openFromMessage(image, null, undefined, set));
+  const openOptionSet = optionSetOpener(thread.messages, steps, (image, set) => openFromMessage(image, null, undefined, set));
   /** The Artifacts view swaps the thread's body for the grid (the messages never change). */
   const artifactsOn = artifactsRoute;
   // The thread's web links (threadLinks.ts). With none, nothing here changes: the same button, the same view.
@@ -1637,7 +1637,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts
   // button (the messages keep the scroll they had: keptScroll.ts). Only on a change in this
   // pane, never on the first draw (a reload or a link lands where the window puts focus).
-  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on || (coordinatorChat && parked), thread.thread_id);
+  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on || (coordinatorChat && (parked || (file !== null && shownFull))), thread.thread_id);
   const artifactsWas = useRef(artifactsOn);
   useLayoutEffect(() => {
     if (artifactsWas.current === artifactsOn) return;
@@ -4219,14 +4219,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // the room): Mark read whenever it can be done (never disabled: the menu lists what can be done), and Mark unread
   // (`markUnreadInMenu`), first on a thread marked read.
   const menuMarkRead = markReadOffered && readAt === null ? () => onMarkRead!(true) : undefined;
-  // A thread's PRs: read and changed on the thread's own machine, one that takes them (mark `pulls`).
-  const pullsOffered = !machine || (machine.marks ?? []).includes('pulls');
+  // A thread's PRs: read and changed on the thread's own machine, one that takes them (mark `pulls`). A coordinator's
+  // chat offers none: PRs belong to the threads doing the work.
+  const pullsOffered = !coordinatorChat && (!machine || (machine.marks ?? []).includes('pulls'));
   // A linked machine's thread: what its messages name is read, and attached when commented on, through its door.
   const fileRefsHere = !machine || (machine.marks ?? []).includes('file-refs');
   const [addingPull, setAddingPull] = useState(false);
   // Export decisions › Post on a pull request › Add a pull request…: the PR the person adds next gets the post.
   const [postAfterAdd, setPostAfterAdd] = useState(false);
-  const decisionsPostable = !machine && threadHasQuestionCards(thread);
+  const decisionsPostable = !coordinatorChat && !machine && threadHasQuestionCards(thread);
   const postOn = (ref: string) => void postDecisions(thread.thread_id, ref, onToast);
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
@@ -4757,7 +4758,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               </div>,
             );
           }
-          if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} stepsOnly={coordinatorChat} />);
+          if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} stepsOnly={coordinatorChat} press={earlierPress} />);
           if (hiddenNow.has(message.id)) return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
           const isAgent = message.author.kind === 'agent';
@@ -4821,7 +4822,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 ref={arms.ref(message.id)}
               >
                 <ArmScope arms={arms} id={message.id}>
-                <button type="button" className={`ib-fline${isNew ? ' ib-fl-unread' : ''}`} data-fold-head="" aria-expanded={false} aria-label={label} onClick={() => toggleMessage(message.id)}>
+                <button type="button" className={`ib-fline${isNew ? ' ib-fl-unread' : ''}`} data-fold-head="" aria-expanded={false} aria-label={label} onClick={() => { earlierPress('row'); toggleMessage(message.id); }}>
                   <HeadMark message={message} bare={bare} />
                   <Tip content={nameTip} cut={!authorLabel && !named}>
                     {authorLabel ? (
@@ -5284,7 +5285,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         openIn={openIn}
         steps={optionSet ? optionSet.steps : steps}
         allSteps={steps}
-        optionSet={optionSet}
+        optionSet={optionSet} optionPick={optionPick(optionSet, thread.messages, (id) => (pending.has(id) ? pending.get(id)! : (questionById(id)?.answer ?? null)), pick)}
         // The choice on screen: a picture two choices share is one file, so the file alone cannot say which.
         stepAt={optionSet && option ? option.index : null}
         // A step keeps the frame the person is in, and the option set it is in (a step out of it, from the sheet, leaves the set), and replaces the route.

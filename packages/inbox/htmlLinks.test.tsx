@@ -15,7 +15,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -62,6 +62,10 @@ function loopback(path: string, method = 'GET', body?: string | Uint8Array, enco
 }
 
 const TESTS = 10;
+
+// A test here takes 1-5 s against the real Inbox (the first, cold, the longest). Bun's 5 s default cut one mid-act()
+// on a slower runner and that dangling act() failed all ten; each `until` names what it waited for within 5 s itself.
+setDefaultTimeout(30_000);
 
 beforeAll(async () => {
   if (!hasDom) return;
