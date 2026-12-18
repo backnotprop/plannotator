@@ -84,12 +84,18 @@ export function inboxBlobsBeingSent(now = Date.now()): Set<string> {
   return new Set(sending.keys());
 }
 
+function holdSent(sha256: string): void {
+  sending.delete(sha256);
+  sending.set(sha256, Date.now());
+  if (sending.size > 512) inboxBlobsBeingSent();
+}
+
 /** Write a blob once (temp file, then rename), owner-only. Also the guided reviews' writer (step 5, packages/server/inbox-guides.ts). */
 export function writeBlob(inboxDirPath: string, sha256: string, bytes: Uint8Array): void {
   const dir = inboxBlobsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = inboxBlobPath(inboxDirPath, sha256);
-  sending.set(sha256, Date.now());
+  holdSent(sha256);
   if (existsSync(path)) return;
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, bytes, { mode: 0o600 });
@@ -439,7 +445,7 @@ export async function recordInboxAttachments(
   const attachments: InboxAttachment[] = [];
   for (const { named, real, scan, stat, temp, video } of read) {
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
-    sending.set(scan.sha256, Date.now());
+    holdSent(scan.sha256);
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
     const decided = decideInboxAttachmentKind(real, scan.head, scan.text, scan.size, video);
