@@ -34,10 +34,11 @@ export function dropKind(reason: string): DropKind {
   return 'unknown'
 }
 
-/** The hold after a refusal at `now`; `compaction`: one ran around it. */
+/** The hold after a refusal at `now`; `compaction`: one ran around it. A run of retries goes on to its bound. */
 export function holdAfterDrop(reason: string, compaction: boolean, previous: WakeHold | null, now: number): WakeHold {
   const kind = dropKind(reason)
-  if (kind !== 'passing' && !(kind === 'unknown' && compaction)) return { kind: 'input', reason, droppedAt: now, gaveUp: false }
+  const retrying = previous?.kind === 'retry'
+  if (kind !== 'passing' && !(kind === 'unknown' && (compaction || retrying))) return { kind: 'input', reason, droppedAt: now, gaveUp: false }
   const tries = previous?.kind === 'retry' ? previous.tries + 1 : 1
   const delay = WAKE_RETRY_DELAYS_MS[tries - 1]
   if (delay === undefined) return { kind: 'input', reason, droppedAt: now, gaveUp: true }
