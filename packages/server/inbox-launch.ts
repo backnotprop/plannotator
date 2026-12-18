@@ -3039,6 +3039,24 @@ ${result.text}`);
     }
   };
 
+  /**
+   * Turns this computer's last Inbox closed (or died) during, on agents it runs over its own stdio (ACP: Antigravity,
+   * Vibe, Muse Code): each session is started again at once and goes on, as a reply would start it ("Starting … again").
+   * Not one the person or a coordinator stopped, a deleted one, or one whose thread has another agent by now.
+   */
+  const resumeCutTurns = (): void => {
+    if (closed) return;
+    for (const root of store.launchedRoots()) {
+      const launch = root.launch!;
+      if (!launch.session_ref || !root.to || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || launch.boat || isAppOwned(launch) || inboxLaunchInRex(launch)) continue;
+      if (threadLaunch(root.thread_id)?.id !== root.id || starting.has(launch.id) || respawning.has(launch.id)) continue;
+      const host = hostOf(launch);
+      if (!host?.turnCut?.(launch)) continue;
+      startLog(launch.id, "The Inbox closed during a turn: it starts again and goes on");
+      respawn(root, host, root.id);
+    }
+  };
+
   /** Try again (the run line's, and a coordinator's `restart` of a failed start): the line it leaves. */
   const retryLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
     const launch = root.launch!;
@@ -4465,6 +4483,8 @@ ${result.text}`);
       rmSync(launchDir(launchId), { recursive: true, force: true });
     },
   };
+  // Once every host is wired (its permissions, its threads): turns the last Inbox cut short go on.
+  setTimeout(resumeCutTurns, 0);
   return api;
 }
 

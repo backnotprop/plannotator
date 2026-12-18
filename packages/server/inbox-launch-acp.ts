@@ -7,7 +7,8 @@
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
  * folder, with the person's own login env through the launch filter. **A launched session runs only while the Inbox
  * runs**: Stop, Delete and an Inbox exit end the process (the agent saves the session as it goes), and a reply starts
- * a new process that `session/load`s it before the reply goes in.
+ * a new process that `session/load`s it before the reply goes in. A turn an Inbox exit cut short is loaded again by
+ * the next Inbox and told to go on, once (inbox-launch-acp-cut.ts).
  *
  * - Start: `initialize`, `session/new { cwd, mcpServers }`. No first turn: the engine moves the root to the session,
  *   and the agent's wake (inbox-vibe-wake.ts) hands it over.
@@ -46,6 +47,8 @@ import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
+import { acpTurnCut, clearAcpTurn, markAcpTurn } from "./inbox-launch-acp-cut";
+import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -223,6 +226,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   const spawning = new Map<string, AcpSpawning>();
   /** Every message a session's processes wrote, counted across them by the Inbox's id (`live.polls` never goes back). */
   const polls = new Map<string, number>();
+  /** Sessions whose turn an earlier Inbox's exit cut short (`turnCut`), by the agent's id: their launch's folder. */
+  const goOn = new Map<string, string>();
   let threads: LaunchPermissionContext | null = null;
   let permissions: AcpPermissions | null = null;
   let rpcIds = 0;
@@ -330,7 +335,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const before = turn.latest;
     p.turn = turn;
     // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
-    if (into === null) p.openCalls.clear();
+    if (into === null) {
+      p.openCalls.clear();
+      markAcpTurn(ctx.launchDir(p.launchId), p.ref);
+    }
     p.failed = null;
     if (!into) ctx.steps?.turnStart(p.launchId);
     threads?.onChange();
@@ -386,6 +394,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         }
         permissions?.turnEnded(p.ref);
         ctx.steps?.turnEnd(p.launchId);
+        // An Inbox that closes keeps the turn on record: the next one tells the session to go on.
+        if (p.ending !== "close") clearAcpTurn(ctx.launchDir(p.launchId));
         handOn(p);
         threads?.onChange();
       });
@@ -688,11 +698,15 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (mark.cancel) return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: nothing started`);
         const result = await spawnAgent(launch, session, ref, login, () => mark.cancel !== null);
         if (mark.cancel) {
+          goOn.delete(ref);
           const p = running(ref);
           if (p) await end(p, mark.cancel);
           return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
         }
         if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
+        const p = running(ref);
+        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, null))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
       } finally {
         spawning.delete(ref);
@@ -729,6 +743,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
 
     /** The turn is cancelled (while one runs) and the process ends; a restart under way is cancelled and waited for. */
     async stop(ref: string): Promise<LaunchHostResult> {
+      const cut = goOn.get(ref);
+      if (cut !== undefined) clearAcpTurn(cut);
+      goOn.delete(ref);
       const mark = spawning.get(ref);
       if (mark) mark.cancel = "stop";
       const p = running(ref);
@@ -764,6 +781,17 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       if (!p) return spec.attachCommand(launch.folder, ref);
       void end(p, "handoff");
       return spec.handoffCommand(launch.folder, ref, p.proc.pid);
+    },
+
+    /**
+     * An earlier Inbox closed (or died) during a turn of the launch's session: its next `resume` tells it to go on. Read
+     * at the Inbox's start; Stop forgets it.
+     */
+    turnCut(launch: InboxLaunchRecord): boolean {
+      const ref = launch.session_ref;
+      if (!ref || !acpTurnCut(ctx.launchDir(launch.id), ref)) return false;
+      goOn.set(ref, ctx.launchDir(launch.id));
+      return true;
     },
 
     /** No process of this Inbox runs the session (it ended, or never ran here), and no restart is under way. */
