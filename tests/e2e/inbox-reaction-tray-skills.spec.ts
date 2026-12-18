@@ -73,11 +73,12 @@ test.beforeAll(async () => {
   const long = await agent.send({ project_path: project, thread: 'Harbor search index', subject: 'The search index rebuild is done', body: 'I rebuilt the search index for harbor.\n\n- 1,204 documents indexed\n- 3 skipped (empty)' });
   await agent.send({ project_path: project, reply_to: long.thread_id, body: 'Query times: p50 is 38 ms, p95 is 120 ms. Nothing needs you here.' });
   const short = await agent.send({ project_path: project, thread: 'Docs deploy', subject: 'Docs deploy finished', body: 'The docs deploy for quill-docs finished. Nothing needs you here.' });
-  // A thread that scrolls, ending in a long message: its face can be placed anywhere in the window.
+  // A thread that scrolls, ending in a long message after a long one: its face, at the message's head since #5831, can
+  // be placed anywhere in the window.
   const books = scratchProject(join(root, 'src'), 'ledger');
   const ledger = await agent.send({ project_path: books, thread: 'Ledger import', subject: 'The March import is in', body: 'I imported the March statements into ledger.\n\n- 412 entries\n- 2 duplicates dropped' });
-  for (const body of ['The totals match the bank export to the cent.', 'The two duplicates were the same card refund, entered twice.']) await agent.send({ project_path: books, reply_to: ledger.thread_id, body });
   const lines = Array.from({ length: 30 }, (_, i) => `- Account ${String(i + 1).padStart(2, '0')}: balanced, no open items`).join('\n');
+  for (const body of ['The totals match the bank export to the cent.', `The two duplicates were the same card refund, entered twice.\n\n${lines.replaceAll('balanced, no open items', 'checked')}`]) await agent.send({ project_path: books, reply_to: ledger.thread_id, body });
   await agent.send({ project_path: books, reply_to: ledger.thread_id, body: `Every account balances after the import.\n\n${lines}` });
   world = { url: started.stdout.trim(), agent, long: String(long.thread_id), short: String(short.thread_id), ledger: String(ledger.thread_id) };
 });
@@ -240,8 +241,7 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
     await expect(slot).toBeAttached();
     // Scrolled until it stays there (the thread may still place itself as it opens), or as near as the thread's scroll
-    // reaches: since the earlier messages fold above the newest, it stops near 210 px at the top, and this loop ran to
-    // the test's limit. cardWhereHeaderWasCovered places the card itself.
+    // reaches: when the thread could not bring it there, this loop ran to the test's limit.
     await page.waitForFunction(() => {
       const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
       const last = slots[slots.length - 1]!;

@@ -244,6 +244,9 @@ test('the keyboard: Tab reaches ⋯ and shows it, Enter opens, the arrows walk, 
   const { page, ids } = world;
   await openThread(page);
   await article(page, ids.last).getByRole('button', { name: 'Reply' }).focus();
+  // Since #5831 the message's face (React) comes after Reply, then ⋯.
+  await page.keyboard.press('Tab');
+  await expect(article(page, ids.last).locator('[data-react-face]')).toBeFocused();
   await page.keyboard.press('Tab');
   const button = more(page, ids.last);
   await expect(button).toBeFocused();
