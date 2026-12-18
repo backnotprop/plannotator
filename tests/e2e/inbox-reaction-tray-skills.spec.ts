@@ -153,11 +153,17 @@ test('a computer: the tray\'s / list is all on screen, above the tray near the b
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {
-    // The thread's 👍, at the bottom of the pane: the tray opens above it.
-    await page.goto(`${world.url}#thread=${world.long}`);
-    await page.locator('section.ib-pane [data-react-more]').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.locator('[data-reaction-tray]')).toBeVisible();
+    // The newest message's face near the bottom of the window (the thread's foot has no 👍 since the owner's pick
+    // "A · On the message"): the list opens above the tray.
+    await page.goto(`${world.url}#thread=${world.ledger}`);
+    const newest = page.locator('section.ib-pane [data-react-face]').last();
+    await expect(newest).toHaveCount(1);
+    await newest.evaluate((f) => {
+      const body = f.closest('section.ib-pane')!.querySelector<HTMLElement>('.ib-pbody')!;
+      body.scrollTop += f.getBoundingClientRect().top - (innerHeight - 170);
+    });
+    await page.waitForTimeout(200);
+    await allReactionsFrom(page, newest);
     await nameWith(page, 'turkey', '🦃', '/br');
     // Outside the tray's card: its clip-path cut what was more than 60 px above it.
     expect(await page.locator('.ib-react-pop [data-skill-menu]').count()).toBe(0);

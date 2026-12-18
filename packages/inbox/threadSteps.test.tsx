@@ -924,18 +924,6 @@ test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way, and
   }
 });
 
-// The crowded phone foot (amendment 3, approved as shown): 👍 Looks good sits before the checklist.
-test.skipIf(!hasDom)('the foot: 👍 Looks good comes before the checklist', async () => {
-  const quiet: InboxThread = { ...THREAD, messages: [message(1, A, 'Starting the retry worker.')] };
-  await render({ thread: quiet, onAck: () => {} });
-  await until(() => !!button(), 'the steps button');
-  const buttons = [...document.querySelector('[data-foot-buttons]')!.children];
-  const ack = buttons.findIndex((el) => el.matches('[data-ack]') || !!el.querySelector('[data-ack]'));
-  const steps = buttons.findIndex((el) => el.matches('[data-steps-line]'));
-  expect(ack).toBeGreaterThanOrEqual(0);
-  expect(steps).toBeGreaterThan(ack);
-});
-
 // Amendment 3: the checklist gives way first ("Step 3 of 6" and its chevron), from the row's `steps` step or the
 // buttons' own fit; on a phone a step's words wrap to two lines in the sheet. Checked with the window's stylesheet.
 // The edge line is text at rest: no surface or border of its own (Reply's hover surface under the pointer or open).
