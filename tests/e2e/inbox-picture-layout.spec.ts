@@ -199,6 +199,10 @@ test('nothing moves when the "Based on" pictures load, each drawn readable', asy
     release();
     await expect.poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     expect([await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()]).toEqual(before);
+    // Its name reads whole under it, never cut beside it.
+    const name = page.locator('section.ib-pane [data-question-look-lead] [data-question-look] .truncate').first();
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect((await name.boundingBox())!.y).toBeGreaterThan(before[1]!.y + before[1]!.height - 1);
   } finally {
     release();
     await page.unroute(isPicture);
