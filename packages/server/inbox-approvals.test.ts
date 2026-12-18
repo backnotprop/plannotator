@@ -140,7 +140,8 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   write(box, old);
   const release = commit("cut");
   git("switch", "-q", "main");
-  expect(checkChange(repo, release, removed, [yes], map).takenBack).toEqual([]);
+  git("merge", "-q", "--no-ff", "release", "-m", "back");
+  expect(checkChange(repo, release, git("rev-parse", "HEAD").trim(), [yes], map).takenBack).toEqual([]);
   // Another project's pull request of the same number is not this one.
   git("remote", "add", "origin", "git@github.com:acme/other.git");
   expect(checkChange(repo, approved, removed, [yes], map).takenBack).toEqual([]);
