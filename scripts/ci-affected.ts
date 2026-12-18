@@ -337,8 +337,9 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
 /**
  * How every job of every workflow is decided on a PR. scripts/ci-affected-map.test.ts
  * fails on a job missing here, and checks each kind against the workflow:
- *  - `always`: every PR (the picker's own jobs, Gitleaks);
- *  - `code`: every PR but a docs-only or a website-only one (test.yml checks);
+ *  - `always`: every PR (the picker's own jobs, which read whether it is a draft);
+ *  - `ready`: every PR that is not a draft (Gitleaks);
+ *  - `code`: every ready PR but a docs-only or a website-only one (test.yml checks);
  *  - `heavy`: the heavy run only, never a PR or a push (test.yml's heavy jobs);
  *  - `site`: a website-only PR or push, and the heavy run (test.yml site);
  *  - `lanes`: the plan's lane list (test.yml unit, dom);
@@ -346,7 +347,8 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  *  - `own-gate`: a path gate step of its own (guides-show);
  *  - `paths`: the workflow's own `pull_request.paths` (a heavy suite);
  *  - `tag`: release tags only; `no-pr`: the job never runs on a PR (the
- *    workflow has no pull_request trigger, or the job's `if` names only other events).
+ *    workflow has no pull_request trigger, or the job's `if` names only other events);
+ *  - `fork`: a pull request from a fork only (fork-look.yml: the report-only look, scripts/main-look.ts).
  */
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
@@ -354,33 +356,34 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
     'opencode-v2': 'heavy', 'claude-code-mod': 'heavy', 'guides-show': 'heavy', 'portal-budget': 'heavy',
   },
   'browser-smoke.yml': { gate: 'always', smoke: 'gate:smoke' },
-  'security.yml': { changes: 'always', gitleaks: 'always', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },
+  'security.yml': { changes: 'always', gitleaks: 'ready', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },
   'windows.yml': {
     gate: 'always', 'uninstall-windows': 'gate:uninstall', 'qwen-installers-windows': 'gate:qwen', 'diagram-engine-windows': 'gate:diagram_engine',
     'claude-code-mod-windows': 'gate:claude_code_mod', 'pi-extension-ai-runtime-windows': 'gate:pi_runtime',
     'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1', 'install-scenarios-windows': 'gate:install_scenarios',
   },
   'release.yml': {
-    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
-    'install-script-smoke': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
-    'release-security': 'paths', 'npm-publish': 'tag',
+    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'no-pr', build: 'no-pr', 'smoke-binaries': 'no-pr', 'pi-extension-ai-runtime-windows': 'no-pr',
+    'install-script-smoke': 'no-pr', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'no-pr',
+    'release-security': 'no-pr', 'npm-publish': 'tag',
   },
   'inbox-pi.yml': { 'inbox-pi': 'no-pr' },
   'inbox-claude-code.yml': { 'inbox-claude-code': 'no-pr' },
-  'inbox-login-session.yml': { build: 'no-pr', 'login-session-macos': 'no-pr' },
-  'relay.yml': { relay: 'no-pr' },
-  'mobile-contract.yml': { contract: 'paths' },
+  'mobile-contract.yml': { contract: 'no-pr' },
   'e2e-slice.yml': { plan: 'no-pr', slice: 'no-pr' },
   'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr' },
   'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
-    head: 'no-pr', pick: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
-    'inbox-claude-code': 'no-pr', relay: 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
+    head: 'no-pr', pick: 'no-pr', apps: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
+    'inbox-claude-code': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
   },
   'dast.yml': { 'passive-baseline': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
   'guides-show-deploy.yml': { publish: 'no-pr' },
+  'main-look.yml': { look: 'no-pr' },
+  'fork-look.yml': { look: 'fork' },
   'snapshots-sign-check.yml': { 'sign-and-notarize': 'no-pr' },
+  'candidate.yml': { build: 'no-pr', roundtrip: 'no-pr', macos: 'no-pr', publish: 'no-pr' },
 };
 
 /** Heavy suites (windows.yml) run every job on these, besides their own paths. */
@@ -1165,10 +1168,11 @@ export const PUSH_LIGHT = ['apps/marketing/**', 'docs/**', 'adr/**', '.github/as
  * files (PERSONAL_AGENTS_BANNER_BASE), the announcement dialogs' footage and
  * posters (MEDIA_BASE_URL), and the pages a cloud agent is told to follow
  * (INBOX_CLOUD_SETUP_PAGE, INBOX_CLOUD_MUSE_PAGE) with their sources, and the
- * launch switch with its art (LAUNCH_SWITCH_URL: public/launch.json, public/launch/).
+ * launch switch's art (public/launch/). launch.json itself is light: the site lane
+ * publishes it after the site's checks, launch-json.test.ts and launch-switch.test.ts among them.
  */
 export const PUSH_RUNTIME_SITE: RegExp[] = [
-  /^apps\/marketing\/public\/(launch\.json$|launch\/)/,
+  /^apps\/marketing\/public\/launch\//,
   /^apps\/marketing\/public\/assets\/(icon-sets|decisions|hosted)\//,
   /^apps\/marketing\/public\/assets\/(ask-this-session|inbox-film|tui-herdr)[^/]*$/,
   /^apps\/marketing\/src\/lib\/inbox-(cloud-agent|muse)\.md$/,

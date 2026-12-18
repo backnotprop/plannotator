@@ -1,6 +1,6 @@
 /**
  * Work and decisions' row in Settings → Capabilities → Experimental (threadPane/ThreadPaneSettingsRow.tsx), rendered on
- * its own, no server. What this catches: the row missing or out of place (after Swarm), its switch not saying the
+ * its own, no server. What this catches: the row missing or out of place (first in Experimental), its switch not saying the
  * setting or turning another feature, an environment variable's lock not shown, the row shown by an older Inbox that
  * reports no such switch, or the Capabilities row's value not naming it when it is on.
  *
@@ -75,11 +75,11 @@ async function renderSettings(settings: object, section: 'capabilities' | null, 
   return host;
 }
 
-test.skipIf(!hasDom)('Experimental has Work and decisions after Swarm, off by default, and a press turns it alone', async () => {
+test.skipIf(!hasDom)('Experimental has Work and decisions first, off by default, and a press turns it alone', async () => {
   const turns: [boolean, string | undefined][] = [];
   const el = await renderSettings({ ...MODEL, experimental: experimental(OFF) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const names = [...el.querySelectorAll<HTMLElement>('[data-settings-experimental] .ib-prow')].map((row) => row.querySelector('.ib-l')!.textContent);
-  expect(names.slice(0, 2)).toEqual(['Swarm', 'Work and decisions']);
+  expect(names[0]).toBe('Work and decisions');
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-thread-pane]')!;
   expect(row.querySelector('.ib-desc')!.textContent).not.toMatch(/PLANNOTATOR_EXPERIMENTAL/);
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;

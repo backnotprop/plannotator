@@ -3,8 +3,8 @@
  * real sheet. What regresses if this fails: reaching (the pointer or keyboard focus), pressing or opening any control
  * in the foot moves or resizes the row (an open list's focus guards beside its button included); reaching one control
  * fills its neighbours too; a divider line comes back; a group stops starting further on than a control inside one, or
- * neighbours' boxes overlap in the tight fit; a hover pill sticks after a tap; the 👍's words leave its accessible
- * name; a reach or press paints over a pressed 👍's green; or a mouse click's lingering focus keeps a fill.
+ * neighbours' boxes overlap in the tight fit; a hover pill sticks after a tap;
+ * a reach or press paints over a pressed control's green; or a mouse click's lingering focus keeps a fill.
  * The rest look (no fill, no edge) is checked on the cascade in packages/inbox/phoneFootOneRow.test.tsx; the real
  * boxes are measured in tests/e2e/inbox-ack.spec.ts.
  */
@@ -128,6 +128,15 @@ const valueOn = (el: El, root: El, prop: string) =>
   rules.filter((r) => r.parent?.type !== 'atrule' && r.selectors.some((s) => s.includes('.ib-pfoot') && !reached(s) && !s.includes('::') && matches(s, el, root))).flatMap((r) => decl(r, prop)?.split(': ')[1] ?? []).at(-1);
 
 describe('the uniform foot', () => {
+  test('at rest no control in the foot has a fill, on any screen: only a pressed 👍 keeps its tint', () => {
+    // Every rule, media queries included (a computer-only fill once came back inside `(hover: hover) and (pointer: fine)`).
+    const restFill = (el: El, root: El) =>
+      rules.filter((r) => r.selectors.some((s) => s.includes('.ib-pfoot') && !reached(s) && !s.includes('::') && matches(s, el, root))).flatMap((r) => (decl(r, 'background') ?? decl(r, 'background-color'))?.split(': ')[1] ?? []).at(-1);
+    const controls = [h('button.ib-btn.ib-pri'), h('button.ib-btn[data-reply-button]'), h('button.ib-btn.ib-ack[aria-pressed=false]'), h('button.ib-btn.ib-oq-btn[data-open-questions]'), h('button.ib-btn.ib-oq-btn.ib-pc-chip'), h('button.ib-btn[data-ended-send]'), h('button.ib-btn.ib-st-line')];
+    const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footrow[data-foot-row]', h('div.ib-footbtns[data-foot-buttons]', ...controls))));
+    expect(controls.map((c) => restFill(c, root))).toEqual(controls.map(() => 'transparent'));
+  });
+
   test('reaching or opening any control in the foot changes paint only, so nothing in the row moves or resizes', () => {
     const reach = rules.filter((r) => r.selectors.some((s) => foot(s) && reached(s)));
     expect(reach.length).toBeGreaterThan(5);
@@ -165,44 +174,12 @@ describe('the uniform foot', () => {
     expect([decl(ring!, 'position'), decl(ring!, 'z-index')]).toEqual(['position: relative', 'z-index: 2']);
   });
 
-  test("the 👍's words are hidden from the eye only; nothing removes them from its name", () => {
-    const gone = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-ack-l')) && /display: none|visibility: hidden/.test(r.toString()));
-    expect(gone.map((r) => r.selector)).toEqual([]);
-  });
-
-  test("the 👍 sits centred in its pill: one padding both sides, its words take no width, and its glyph's empty right side is trimmed", () => {
-    const own = (part: string) => rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns') && s.endsWith(part)));
-    const pads = own('.ib-ack').flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && n.prop.startsWith('padding') ? [n.toString()] : [])));
-    expect(pads).toEqual(['padding-inline: 10px']);
-    expect(own('.ib-ack-l').map((r) => decl(r, 'position'))).toEqual(['position: absolute']);
-    // Apple's 👍 inks the left ~0.04em to ~0.98em of its 1.27em advance (measured in the window, 2026-12-14), on its
-    // physical right in either direction. Other emoji, and other platforms' 👍, fill their advance: no trim.
-    const emojiIn = (attrs: string) => {
-      const emoji = h(`span.ib-ack-emoji${attrs}`);
-      const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footbtns', h('span.ib-react', h('button.ib-btn.ib-ack', emoji)))));
-      const mine = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-pfoot') && s.includes('.ib-ack-emoji') && matches(s, emoji, root)));
-      return (prop: string) => mine.map((r) => decl(r, prop)).filter(Boolean);
-    };
-    expect(['margin-inline', 'margin-left', 'margin-right'].flatMap(emojiIn(''))).toEqual([]);
-    const thumbUp = emojiIn('[data-apple-thumb]');
-    expect(thumbUp('margin-inline')).toEqual([]);
-    const [left, right] = [thumbUp('margin-left'), thumbUp('margin-right')].map((d) => parseFloat(d.at(-1)!.split(': ')[1]!));
-    expect(left).toBeLessThan(0);
-    expect(right).toBeLessThan(left!);
-    // A whole-pixel size where the engine has `round()`; an older one keeps the plain 15 px rule.
-    const rounded = rules.filter((r) => /round\(/.test(decl(r, 'font-size') ?? ''));
-    expect(rounded.length).toBeGreaterThan(0);
-    for (const r of rounded) expect(r.parent?.type === 'atrule' && (r.parent as unknown as { name: string; params: string }).name === 'supports' && (r.parent as unknown as { params: string }).params.includes('round('), r.selector).toBe(true);
-  });
-
   test('a group starts further on than a control inside one, with a list open too; inside a group neighbours meet, 10 px in from the edge they share', () => {
-    // The row as the components render it: ReactionTray.tsx puts its live region (`.ib-sr`) after the 👍, StepsButton.tsx
-    // one inside `.ib-st-edge`; an open list puts Base UI's focus guards (and its portal) on both sides of its button.
+    // The row as the components render it: StepsButton.tsx puts its live region (`.ib-sr`) inside `.ib-st-edge`; an open list puts Base UI's focus guards (and its portal) on both sides of its button.
     const guard = () => h('span[data-base-ui-focus-guard]');
     const PARTS: Record<string, (open: boolean) => El[]> = {
       send: () => [h('button.ib-btn.ib-pri')],
       reply: () => [h('button.ib-btn[data-reply-button]')],
-      thumb: () => [h('span.ib-react', h('button.ib-btn.ib-ack[aria-pressed=false]')), h('span.ib-sr')],
       oq: (open) => (open ? [guard(), h('button.ib-btn.ib-oq-btn[data-open-questions]'), guard(), h('span'), guard()] : [h('button.ib-btn.ib-oq-btn[data-open-questions]')]),
       plan: () => [h('button.ib-btn.ib-oq-btn.ib-pc-chip')],
       ended: () => [h('div.ib-footended', h('button.ib-btn[data-ended-send]'), h('button.ib-btn[data-ended-archive]'))],
@@ -210,7 +187,7 @@ describe('the uniform foot', () => {
     };
     const GROUP = 'calc(var(--ib-foot-group) - var(--ib-foot-gap))';
     const MEET = 'calc(-1 * var(--ib-foot-gap))';
-    const LAYOUTS = [['reply', 'thumb', 'steps'], ['reply', 'thumb', 'oq', 'steps'], ['reply', 'thumb', 'ended', 'steps'], ['send', 'reply', 'oq', 'plan'], ['reply', 'oq', 'ended'], ['reply', 'plan', 'steps']];
+    const LAYOUTS = [['reply', 'steps'], ['reply', 'oq', 'steps'], ['reply', 'ended', 'steps'], ['send', 'reply', 'oq', 'plan'], ['reply', 'oq', 'ended'], ['reply', 'plan', 'steps']];
     for (const open of [false, true])
       for (const layout of LAYOUTS) {
         const parts = layout.map((k) => PARTS[k]!(open));

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_REOPENED_HEADING, INBOX_SET_ASIDE_HEADING, inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
-import type { InboxAuthor, InboxQuestion } from "@plannotator/core/inbox-types";
+import { type InboxAuthor, type InboxQuestion, inboxRowWaitsOnPerson } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
 
@@ -142,6 +142,18 @@ describe("Mark read", () => {
     expect(row.section).toBe("waiting");
     expect(row.questions.open).toBe(1);
     expect(store.questionsOf(asked.id).every((q) => q.state === "closed")).toBe(true);
+  });
+
+  test("an agent's read by command leaves the open questions open, so the thread keeps waiting on the person", () => {
+    const { store, asked } = setup();
+    const row = store.markRead(asked.id, true, false, false);
+    expect(row.read_at).not.toBeNull();
+    expect(row.questions.open).toBe(3);
+    expect(row.section).toBe("stopped");
+    expect(inboxRowWaitsOnPerson(row)).toBe(true);
+    expect(rowOf(store, asked.id).section).toBe("stopped");
+    // The person's own read still sets them aside and moves the thread to Quiet.
+    expect(store.markRead(asked.id, true).section).toBe("quiet");
   });
 
   test("a thread with only news goes to Quiet too, and the person's own reply ends the read", () => {
@@ -323,7 +335,8 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     const { store, asked, questions } = setup();
     expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: "all" })).toThrow(expect.objectContaining({ code: "validation_error" }));
     expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: [42] })).toThrow(expect.objectContaining({ code: "validation_error" }));
-    expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: ["q-00000000"] })).toThrow(expect.objectContaining({ code: "question_not_found" }));
+    // A key the message does not have is left out (a stale card's key never blocks a Send): nothing left to send.
+    expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: ["q-00000000"] })).toThrow(expect.objectContaining({ code: "nothing_to_send" }));
     expect(store.questionsOf(asked.id).map((q) => q.state)).toEqual(["open", "open", "open"]);
     expect(store.thread(asked.id)!.messages).toHaveLength(1);
     void questions;

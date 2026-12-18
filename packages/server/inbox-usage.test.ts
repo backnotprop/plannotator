@@ -10,14 +10,15 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
-import { buildUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
+import { parseUsageReport, USAGE_KEEPING_UP_FACTS, usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
+import { __setManagedSettingsPathForTest } from "@plannotator/shared/config";
+import { buildUsageReport, checkUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
 const SANDBOX = { PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_TELEMETRY_URL: "http://127.0.0.1:9" } as NodeJS.ProcessEnv;
 const SESSION = "sess-this-server";
 
-function make(facts: { store?: unknown; clock?: () => number } = {}) {
+function make(facts: { store?: unknown; clock?: () => number; env?: NodeJS.ProcessEnv; release?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "inbox-usage-routes-"));
   const config: Record<string, unknown> = {};
   const saved: unknown[] = [];
@@ -25,8 +26,8 @@ function make(facts: { store?: unknown; clock?: () => number } = {}) {
   const usage = createInboxUsage({
     dataDir,
     version: "0.29.0",
-    env: SANDBOX,
-    release: true,
+    env: facts.env ?? SANDBOX,
+    release: facts.release ?? true,
     serverSession: SESSION,
     loadConfig: () => config as any,
     saveConfig: (change) => {
@@ -107,6 +108,54 @@ describe("the window's writes", () => {
     expect(body.inbox.person).toEqual({ used: 0, sends: "6-20", threads_opened: "1" });
   });
 
+  test("a thread's earlier messages: the window's four counts reach the report, with the share of showings that looked back; every off switch counts and sends nothing", async () => {
+    const counts = { "inbox.earlier.opens": 40, "inbox.earlier.row_opened": 3, "inbox.earlier.show_pressed": 1, "inbox.earlier.opens_looked_back": 2 };
+    const worked = Object.fromEntries(USAGE_KEEPING_UP_FACTS.map((f) => [f.path, 0]));
+    const earlierOf = (c: Map<string, number>) => (buildUsageReport(daysBack(1), ["inbox"], c, worked) as { inbox: Record<string, unknown> }).inbox.earlier as Record<string, string>;
+    const yesterday = `@inbox\n${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join("\n")}\n`;
+    /** Yesterday's counts on disk, then the Inbox's check: the bodies it sent. */
+    const check = async (o: ReturnType<typeof make>, off: { env?: NodeJS.ProcessEnv; release?: boolean } = {}) => {
+      withDays(o.dataDir, yesterday, [1]);
+      const bodies: string[] = [];
+      const fetch = (async (_url: string, init: RequestInit) => (bodies.push(String(init.body)), new Response(null, { status: 204 }))) as unknown as typeof globalThis.fetch;
+      await checkUsageReport({ version: "0.29.0", env: off.env ?? SANDBOX, release: off.release ?? true, config: () => o.config, dataDir: o.dataDir, fetch, inboxFacts: () => worked });
+      return bodies;
+    };
+    const on = make();
+    expect((await send(on.usage, "/api/inbox/usage/count", { counts: { ...counts, "inbox.earlier.looked_back_share": 50 }, serverSession: SESSION }))!.status).toBe(204);
+    await flushUsage(on.dataDir);
+    const day = await readUsageDay(on.dataDir, today());
+    expect(Object.fromEntries(day.counts)).toEqual(counts);
+    expect(earlierOf(day.counts)).toEqual({ opens: "21+", row_opened: "2-5", show_pressed: "1", opens_looked_back: "2-5", looked_back_share: "5-15%" });
+    expect(earlierOf(new Map([["inbox.earlier.opens", 10]])).looked_back_share).toBe("0%");
+    expect(earlierOf(new Map([["inbox.earlier.opens", 9], ["inbox.earlier.opens_looked_back", 9]])).looked_back_share).toBe("few");
+    const sent = await check(on);
+    expect(sent.length).toBe(1);
+    const parsed = parseUsageReport(sent[0]!, today());
+    expect(parsed?.v).toBe(5);
+    expect(parsed?.facts.filter(([p]) => p.startsWith("inbox.earlier."))).toEqual([["inbox.earlier.opens", "21+"], ["inbox.earlier.row_opened", "2-5"], ["inbox.earlier.show_pressed", "1"], ["inbox.earlier.opens_looked_back", "2-5"], ["inbox.earlier.looked_back_share", "5-15%"]]);
+    for (const off of [{ env: { ...SANDBOX, NO_ANON_PING: "1" } }, { env: { ...SANDBOX, DO_NOT_TRACK: "1" } }, { env: { ...SANDBOX, CI: "1" } }, { env: { ...SANDBOX, PLANNOTATOR_TELEMETRY_URL: "https://ping.plannotator.ai" } }, { env: {}, release: false }, { setting: true }]) {
+      const o = make(off);
+      if ("setting" in off) o.config.usageMetrics = false;
+      await send(o.usage, "/api/inbox/usage/count", { counts, serverSession: SESSION });
+      await flushUsage(o.dataDir);
+      expect((await readUsageDay(o.dataDir, today())).counts.size).toBe(0);
+      expect(await check(o, off)).toEqual([]);
+    }
+    const managedPath = join(mkdtempSync(join(tmpdir(), "inbox-usage-managed-")), "managed-settings.json");
+    writeFileSync(managedPath, JSON.stringify({ telemetry: false }));
+    const previous = __setManagedSettingsPathForTest(managedPath);
+    try {
+      const o = make();
+      await send(o.usage, "/api/inbox/usage/count", { counts, serverSession: SESSION });
+      await flushUsage(o.dataDir);
+      expect((await readUsageDay(o.dataDir, today())).counts.size).toBe(0);
+      expect(await check(o)).toEqual([]);
+    } finally {
+      __setManagedSettingsPathForTest(previous);
+    }
+  });
+
   test("a body over the cap is never read whole, with no Content-Length too: nothing counts and nothing switches", async () => {
     const { usage, saved, dataDir } = make();
     for (const path of ["/api/inbox/usage/count", "/api/inbox/usage"]) {
@@ -173,5 +222,25 @@ describe("Settings → About → Privacy", () => {
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt") || f === "state.json")).toEqual([]);
     await flushUsage(dataDir);
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt"))).toEqual([]);
+  });
+});
+
+describe("an organization's managed settings", () => {
+  test("managed telemetry: false locks the switch: the window reads why, and turning it on is refused without saving", async () => {
+    const managedDir = mkdtempSync(join(tmpdir(), "inbox-usage-managed-"));
+    const managedPath = join(managedDir, "managed-settings.json");
+    writeFileSync(managedPath, JSON.stringify({ telemetry: false }));
+    const previous = __setManagedSettingsPathForTest(managedPath);
+    try {
+      const { usage, saved } = make();
+      const state = (await (await get(usage, "/api/inbox/usage"))!.json()) as { off: string };
+      expect(state.off).toBe("managed");
+      const refused = await send(usage, "/api/inbox/usage", { on: true, serverSession: SESSION });
+      expect(refused!.status).toBe(403);
+      expect(((await refused!.json()) as { code: string }).code).toBe("managed");
+      expect(saved).toEqual([]);
+    } finally {
+      __setManagedSettingsPathForTest(previous);
+    }
   });
 });

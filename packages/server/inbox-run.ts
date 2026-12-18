@@ -570,6 +570,22 @@ export function createInboxRuns(options: {
       run.timers.add(timer);
       return true;
     },
+    /**
+     * The person's answer to a run waiting for typing: one line to its stdin. A secret answer (it asked for a password
+     * or a token) is hidden in what it prints from here on, as a saved secret is; no answer is kept, logged or
+     * reported. False when it is not running here or cannot take typing (stdin closed: PowerShell).
+     */
+    input(messageId: string, key: string, text: string, secret: boolean): boolean {
+      const run = runs.get(id(messageId, key));
+      const stdin = run?.child?.stdin;
+      if (!run || run.ended || run.noPrompt || run.view.state !== "running" || !stdin || stdin.destroyed) return false;
+      if (secret && text !== "") run.redact = [...run.redact, text];
+      stdin.write(`${text}\n`);
+      run.view.waiting_for_input = false;
+      run.lastOutput = now();
+      changed(messageId);
+      return true;
+    },
     /** Stop on a lost run that still runs (looked at again first); its record when it was stopped. */
     stopLost: stopLeftRunning,
     /**

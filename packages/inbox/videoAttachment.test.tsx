@@ -3,7 +3,8 @@
  * "inbox-video"): the tile names it "MP4 video · 7:41 · 1920 × 1080 · …" with
  * Play; the pane plays it from its Range route in a native `<video controls>`;
  * the rail has a dot per comment that seeks; typing pauses the film and pins
- * the moment; Comment keeps the paused frame through the markups route and
+ * the moment; in comment mode (C, the button) a click pins and a drag draws on
+ * the frame; Comment keeps the paused frame through the markups route and
  * saves `blockId: "video"` with `inboxVideo.time`; the panel lists comments by
  * time, its time pill seeks; a film the browser cannot play shows Download.
  * And the feedback a Send carries (no DOM): comments by time, each with its
@@ -15,6 +16,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { attachmentFeedback, videoCommentAnnotation, videoLocationLine } from './attachments';
 import { PLAYBACK_RATE_KEY } from './components/PlaybackSpeed';
+import { INBOX_FILE_SOURCE } from './fileSource';
+import { sameRow } from './heldComments';
+import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -392,4 +396,122 @@ test('the feedback a Send carries: video comments by time, each with its moment 
   // Without a length (WebM), the line names the moment alone; an hour in reads h:mm:ss.
   expect(videoLocationLine(14)).toBe('At 0:14 (14 s)');
   expect(videoLocationLine(3725.55, 7_200_000)).toBe('At 1:02:05 (3725.6 s of 2:00:00)');
+});
+
+/** The film in the pane with a frame to grab: what was posted, and a 1000 × 500 frame for the pointer. */
+async function markable() {
+  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1000 });
+  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 500 });
+  stub(HTMLCanvasElement.prototype, 'getContext', { value: () => ({ drawImage: () => {} }), writable: true });
+  stub(HTMLCanvasElement.prototype, 'toBlob', { value: (cb: (blob: Blob) => void, type: string) => cb(new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type })), writable: true });
+  stub(URL, 'createObjectURL', { value: () => 'blob:frame', writable: true });
+  stub(URL, 'revokeObjectURL', { value: () => {}, writable: true });
+  stub(Element.prototype, 'getClientRects', { value: () => [new DOMRect(0, 0, 1000, 500)], writable: true });
+  stub(Element.prototype, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 1000, 500), writable: true });
+  const saved: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('/api/inbox/markups')) return Response.json({ path: FRAME, name: FRAME.split('/').pop(), url: '/api/inbox/markups/x.jpg' });
+    if (url === '/api/inbox/annotations') {
+      const body = JSON.parse(String(init?.body));
+      saved.push(body.annotation);
+      return Response.json({ annotation: record(body.annotation, body.annotation.id) });
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
+  await render(pane([]));
+  return saved;
+}
+
+const surface = () => host!.querySelector<HTMLElement>('[data-video-mark-surface]');
+const field = () => host!.querySelector<HTMLTextAreaElement>('[data-video-composer] textarea')!;
+async function key(target: Element, name: string, code: string) {
+  const event = new KeyboardEvent('keydown', { key: name, code, bubbles: true, cancelable: true });
+  await act(async () => void target.dispatchEvent(event));
+  await settle();
+  return event;
+}
+async function gesture(...at: [number, number][]) {
+  const fire = (type: string, [x, y]: [number, number]) => surface()!.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
+  await act(async () => void fire('pointerdown', at[0]!));
+  for (const point of at.slice(1)) await act(async () => void fire('pointermove', point));
+  await act(async () => void fire('pointerup', at.at(-1)!));
+  await settle();
+}
+async function write(words: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(field(), words);
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+}
+
+test.skipIf(!hasDom)('C turns comment mode on with a film open and keeps the key from New message; Escape with an empty box turns it off', async () => {
+  await markable();
+  expect(surface()).toBeNull();
+  const pressed = await key(document.body, 'c', 'KeyC');
+  expect(pressed.defaultPrevented).toBe(true);
+  expect(surface()).not.toBeNull();
+  await key(field(), 'Escape', 'Escape');
+  expect(surface()).toBeNull();
+  expect(host!.querySelector('[data-video-time]')!.hasAttribute('data-pinned')).toBe(false);
+});
+
+test.skipIf(!hasDom)('one mark a comment: a click pins at the moment shown, a drag replaces it with a line, and the comment carries it', async () => {
+  const saved = await markable();
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-mode]')!.click());
+  video.currentTime = 12;
+  await gesture([250, 100], [252, 101]);
+  expect(host!.querySelector('[data-video-mark-draft]')).not.toBeNull();
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:12');
+  await write('Move this.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  expect(saved[0]).toMatchObject({ inboxVideo: { time: 12, mark: { shape: 'pin', x: 0.25, y: 0.2 } }, images: [{ path: FRAME, name: 'launch-cut-v3 at 0:12, marked up' }] });
+  // Sending turns comment mode off.
+  expect(surface()).toBeNull();
+
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-mode]')!.click());
+  await gesture([250, 100]);
+  video.currentTime = 30;
+  // Past the frame's edge: clamped, or the Inbox would refuse the comment.
+  await gesture([500, 250], [800, 250], [1200, 400]);
+  await write('Circle of confusion.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  expect(saved[1]).toMatchObject({ inboxVideo: { time: 30, mark: { shape: 'path' } } });
+  const mark = (saved[1]!.inboxVideo as { mark: { points: number[] } }).mark;
+  expect(mark.points.slice(0, 2)).toEqual([0.5, 0.5]);
+  expect(mark.points.slice(-2)).toEqual([1, 0.8]);
+});
+
+test('the Send says where on the frame a mark points', () => {
+  const marked = record(videoCommentAnnotation({ id: 'ann-vid-m', name: film.name, time: 30, text: 'Move this.', mark: { shape: 'pin', x: 0.25, y: 0.2 } }), 'ann-vid-m');
+  expect(attachmentFeedback([marked], [film], new Map(), '/work/launch-site')).toContain('At 0:30 (30 s of 7:41), pinned 25% from the left, 20% from the top');
+});
+
+test("a frame of a linked computer's film is kept there, where its agent reads it", async () => {
+  const far = 'ibx_01K7FARFARFARFARFARFARFARF';
+  rememberMachine([film.id], far);
+  const posted: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    posted.push(url.split('?')[0]!);
+    return Response.json({ path: url.startsWith(`/api/inbox/m/${far}/`) ? '/far/markups/a.jpg' : '/here/markups/a.jpg', name: 'a.jpg' });
+  }) as unknown as typeof fetch;
+  try {
+    const kept = await INBOX_FILE_SOURCE.keepMarkup(new Blob(['x'], { type: 'image/jpeg' }), film);
+    expect(kept.path).toBe('/far/markups/a.jpg');
+    // A copy stays here too: it is how this window shows the frame back.
+    expect(posted).toEqual(['/api/inbox/markups', `/api/inbox/m/${far}/markups`]);
+  } finally {
+    resetMachineRoutes();
+  }
+});
+
+test('two comments that differ only in their mark are two writes, never one', () => {
+  const row = { text: 'Here.', markup: null, time: 4, files: [] };
+  expect(sameRow({ ...row, mark: { shape: 'pin', x: 0.2, y: 0.2 } }, { ...row, mark: { shape: 'pin', x: 0.8, y: 0.2 } })).toBe(false);
 });

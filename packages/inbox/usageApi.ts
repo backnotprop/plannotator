@@ -29,12 +29,16 @@ export type UsageWindowFact =
   | 'inbox.list.view_switched'
   | 'inbox.list.sort_recent'
   | 'inbox.list.sort_sent'
-  | 'inbox.person.used';
+  | 'inbox.person.used'
+  | 'inbox.earlier.opens'
+  | 'inbox.earlier.row_opened'
+  | 'inbox.earlier.show_pressed'
+  | 'inbox.earlier.opens_looked_back';
 
 export interface UsageState {
   /** The Settings switch (config.json `usageMetrics`). */
   on: boolean;
-  /** Why nothing is sent ("setting", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
+  /** Why nothing is sent ("setting", "managed", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
   off: string | null;
 }
 

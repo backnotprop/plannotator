@@ -34,6 +34,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   INBOX_AGENT_RULES,
+  INBOX_BODY_GUIDE,
   INBOX_ATTACHMENTS_PICTURES_LINE,
   INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE,
   INBOX_BRIEFING_FROM_NOW_ON,
@@ -51,6 +52,8 @@ import {
   INBOX_REMINDER_TEXT_NO_WAKE,
   INBOX_REPLY_TO_CHECK,
   INBOX_SCENARIO_TABLE_RULE,
+  INBOX_SCREEN_REMINDER_RULE,
+  INBOX_SCREEN_RULE,
   INBOX_SHOWS_CLAUSE,
   INBOX_SUBAGENT_RULE,
   INBOX_THREAD_RULE,
@@ -62,10 +65,13 @@ import {
 } from "../packages/shared/inbox/connection";
 import { inboxAgentTool as modAgentTool, inboxReminderText as modReminderText } from "../apps/hook/hooks/mod/inbox-contract";
 import { INBOX_DEFAULT_TOOLS } from "../apps/hook/hooks/mod/inbox-default-tools";
+import { QUESTION_AUTHORING_GUIDE } from "../packages/core/question-block";
 import { INBOX_MCP_INSTRUCTIONS } from "../packages/server/inbox-mcp";
 import { INBOX_NOTE_BODY } from "../packages/server/inbox-agent-notes";
 import { createAgentEnvironmentFor } from "../packages/server/inbox-agents";
 import { formatInboxHelp } from "../apps/hook/server/inbox-help";
+import { INBOX_QUESTIONS_HELP } from "../apps/hook/server/inbox-help-questions";
+import { inboxHelpTopic } from "../apps/hook/server/inbox-help-before-after";
 import { buildLlmsInbox } from "../apps/marketing/src/lib/llms";
 import { inboxCommandTurnText } from "../apps/opencode-plugin/cli-bridge";
 import { runDroidInboxCommand } from "./helpers/droid-inbox-command";
@@ -301,11 +307,15 @@ describe("Inbox guidance parity across harnesses", () => {
       "plannotator inbox --help": { body: SURFACES["plannotator inbox --help"]!, attachments: SURFACES["plannotator inbox --help"]! },
     };
     for (const [surface, { body, attachments }] of Object.entries(fields)) {
-      expect([surface, body.includes(INBOX_PICTURES_RULE)]).toEqual([surface, true]);
+      // The body says it in short (2026-12-17); the whole rule is in --help and its questions topic.
+      expect([surface, body.includes(INBOX_PICTURES_RULE) || body.includes("Pictures go in the block, not only in `attachments`.")]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PICTURES_LINE)]).toEqual([surface, true]);
-      // 2026-11-11 (the eval of picture choices): options another agent designs, and where an option's HTML mock goes.
-      expect([surface, body.includes(INBOX_DELEGATED_OPTIONS_RULE)]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE)]).toEqual([surface, true]);
+    }
+    // 2026-11-11 (the eval of picture choices): options another agent designs.
+    for (const text of [SURFACES["plannotator inbox --help"]!, INBOX_QUESTIONS_HELP]) {
+      expect(text).toContain(INBOX_PICTURES_RULE);
+      expect(text).toContain(INBOX_DELEGATED_OPTIONS_RULE);
     }
     // The skill has no body field: it carries the rule's sentence on looks (the rule's second) and the delegation line.
     const looks = INBOX_PICTURES_RULE.slice(INBOX_PICTURES_RULE.indexOf("When the person picks between looks"), INBOX_PICTURES_RULE.indexOf(" Above the question"));
@@ -323,9 +333,7 @@ describe("Inbox guidance parity across harnesses", () => {
     const toolBody = ((inboxAgentTool(INBOX_DEFAULT_TOOLS)!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
     const modBody = ((modAgentTool(INBOX_DEFAULT_TOOLS)!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
     const surfaces: Record<string, string> = {
-      "tool: Claude Code, Pi, OpenCode": toolBody,
-      "tool: the Claude Code mod": modBody,
-      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": mcpBody,
+      "plannotator inbox --help questions": INBOX_QUESTIONS_HELP,
       "plannotator inbox --help": SURFACES["plannotator inbox --help"]!,
       "plannotator skill": SURFACES["plannotator skill"]!,
       // The page as served, so the bullet itself is checked (an import line alone would not count).
@@ -334,8 +342,29 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const [surface, text] of Object.entries(surfaces)) {
       expect([surface, text.includes(INBOX_CHANGE_RULE)]).toEqual([surface, true]);
     }
-    // Right after the pictures rule on every body.
-    for (const body of [toolBody, modBody, mcpBody]) expect(body).toContain(`${INBOX_PICTURES_RULE}\n${INBOX_CHANGE_RULE}`);
+    // Every body is the one guide, which names the topic.
+    for (const body of [toolBody, modBody, mcpBody]) expect(body).toContain(INBOX_BODY_GUIDE.slice(INBOX_BODY_GUIDE.indexOf("\n\n")));
+  });
+
+  test("the screen rule: first on every body, before the first example; the question guide holds the same words; the reminder and the note say it in a line", () => {
+    const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
+    const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
+      ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
+    const bodies: Record<string, string> = {
+      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
+      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
+      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
+      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
+    };
+    // The body teaches looks as picture choices in its own words (2026-12-17); the whole rule is in the questions topic.
+    for (const [surface, body] of Object.entries(bodies)) {
+      expect([surface, body.includes("looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once")]).toEqual([surface, true]);
+    }
+    expect(INBOX_QUESTIONS_HELP.split(INBOX_SCREEN_RULE)).toHaveLength(2);
+    // core cannot import the constant, so its copy is held here; --help prints the guide.
+    expect(QUESTION_AUTHORING_GUIDE.split(INBOX_SCREEN_RULE)).toHaveLength(2);
+    expect(SURFACES["plannotator inbox --help"]!.split(INBOX_SCREEN_RULE)).toHaveLength(2);
+    for (const text of [INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_NOTE_BODY]) expect(text.split(INBOX_SCREEN_REMINDER_RULE)).toHaveLength(2);
   });
 
   test("the scenario table rule: every body description carries it once, right after the option lines", () => {
@@ -349,10 +378,10 @@ describe("Inbox guidance parity across harnesses", () => {
       "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
       "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
     };
-    for (const [surface, body] of Object.entries(bodies)) {
-      expect([surface, body.split(INBOX_SCENARIO_TABLE_RULE).length - 1]).toEqual([surface, 1]);
-      expect([surface, body.includes(`${INBOX_OPTION_LINES_RULE}\n${INBOX_SCENARIO_TABLE_RULE}`)]).toEqual([surface, true]);
-    }
+    // Moved to the questions topic (2026-12-17), right after the option lines; every body names the topic.
+    for (const [surface, body] of Object.entries(bodies)) expect([surface, body.includes("scenario tables")]).toEqual([surface, true]);
+    expect(INBOX_QUESTIONS_HELP.split(INBOX_SCENARIO_TABLE_RULE)).toHaveLength(2);
+    expect(INBOX_QUESTIONS_HELP).toContain(`${INBOX_OPTION_LINES_RULE}\n\n${INBOX_SCENARIO_TABLE_RULE}`);
   });
 
   test("Goal/Assumes, Details and several Shows (owner-approved 2026-12-09): every body and --help carry each once, Details right after Goal, no old one-picture or long-detail-in-the-file words", () => {
@@ -360,12 +389,14 @@ describe("Inbox guidance parity across harnesses", () => {
     const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
       ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
     const surfaces: Record<string, string> = {
-      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
-      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
-      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
-      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
+      "plannotator inbox --help questions": INBOX_QUESTIONS_HELP,
       "plannotator inbox --help": SURFACES["plannotator inbox --help"]!,
     };
+    for (const body of [bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)), bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)), bodyOf(send)]) {
+      expect(body).toContain("`plannotator inbox --help questions`");
+    }
+    // The topic the bodies name is one the CLI answers.
+    expect(inboxHelpTopic(["--help", "questions"])).toBe(INBOX_QUESTIONS_HELP);
     for (const [surface, text] of Object.entries(surfaces)) {
       for (const words of [INBOX_GOAL_ASSUMES_RULE, INBOX_DETAILS_RULE, INBOX_SHOWS_CLAUSE]) {
         expect([surface, words.slice(0, 40), text.split(words).length - 1]).toEqual([surface, words.slice(0, 40), 1]);

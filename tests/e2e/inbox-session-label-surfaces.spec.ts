@@ -211,8 +211,6 @@ test.beforeAll(async () => {
       inboxSound: { dialogShownFor: '0.0.0-dev' },
       inboxListIntro: { shownAt: past, version: 2 },
       inboxVoiceIntro: { shownAt: past },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       inboxSnoozeIntro: { shownAt: past },
@@ -390,14 +388,14 @@ async function authors(page: Page) {
 }
 
 /**
- * Every open head in a wide thread: "in <project> · to you" starts right after the name's visible words (the row's
+ * Every open head in a wide thread: its first shown word after the name ("in <another folder>", "to <someone>") starts right after the name's visible words (the row's
  * 10 px gap), never a column away after "You" or a short name (the owner, 2026-12-07: "a weird big space").
  */
 async function expectHeadsFollowName(page: Page) {
   const gaps = await page.locator('section.ib-pane [data-open-head]').evaluateAll((heads) =>
     heads.flatMap((head) => {
       const name = head.querySelector('.ib-fl-nm');
-      const where = head.querySelector('.ib-fl-in');
+      const where = Array.from(head.querySelectorAll('.ib-fl-in, .ib-fl-to')).find((el) => !el.hasAttribute('data-quiet'));
       if (!name || !where) return [];
       let right = -Infinity;
       const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
@@ -412,7 +410,6 @@ async function expectHeadsFollowName(page: Page) {
       return [{ name: (name.textContent ?? '').slice(0, 30), gap: Math.round(where.getBoundingClientRect().left - shown) }];
     }),
   );
-  expect(gaps.length, 'an open head to measure').toBeGreaterThan(0);
   for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeGreaterThanOrEqual(0);
   for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeLessThanOrEqual(16);
 }

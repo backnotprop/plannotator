@@ -38,6 +38,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
 import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
+import type { AccountTool } from "./inbox-account-folders";
 import { parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
 import { parsePeerOpenCodeUsage } from "./inbox-opencode-usage";
 import type { PlanUsageTool } from "./inbox-usage-reader";
@@ -55,7 +56,8 @@ import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
-import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
+import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
+import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
@@ -64,7 +66,7 @@ import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUT
 import { createMachineShips } from "./inbox-machine-ships";
 import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead } from "./inbox-machine-thread-reads";
 import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
-import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
+import { installCommandFor, isNewerStableVersion, isUpdatableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
 import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
 import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
@@ -157,6 +159,10 @@ export interface InboxMachineDoor {
 
 /** The id kinds a forwarded route names in its first segments. */
 export type HeldKind = "threads" | "messages" | "attachments" | "projects" | "annotations" | "cards";
+/** A project's own writes from a linked machine's window (mark `project-writes`). */
+const PROJECT_WRITE_ROUTE = /^projects\/[^/]+\/(?:name|combine|picture|delete)$/;
+/** Another agent's start or words by command (`messages`, `threads/:id/tell` with `by`). */
+const AGENT_WORDS_ROUTE = /^(?:messages|threads\/[^/]+\/tell)$/;
 const HELD_KINDS = new Set<string>(["threads", "messages", "attachments", "projects", "annotations", "cards"]);
 /** The body fields a forwarded write names an id in, and the kind each is. */
 const BODY_IDS = [
@@ -180,6 +186,8 @@ export interface InboxMachinesContext {
   /** The earlier runs of this Inbox's data folder (the health's `follows`): a far reply draft save from a page one served is taken. */
   follows?: readonly string[];
   computerName: () => string;
+  /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
+  ownStepsWatched?: () => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -188,6 +196,8 @@ export interface InboxMachinesContext {
    * whose thread, message, file, comment or project is this machine's: whatever a window believes, it never goes to a peer.
    */
   holds: (kind: HeldKind, id: string) => boolean;
+  /** Whether this Inbox has seen a session: a command's start or words sent on to a linked computer name only one of this computer's. */
+  knownSession?: (session: string) => boolean;
   /** This Inbox's own version and the newest release it knows of: the fallback when a machine knows of no update itself. */
   ownVersions?: () => { current: string; latest: string | null };
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
@@ -310,7 +320,8 @@ function pressView(
   }
   const candidates = [far?.version, own?.current, own?.latest].filter((v): v is string => !!v && !!normalizeStableVersion(v));
   const newest = candidates.reduce<string | null>((best, v) => (!best || isNewerStableVersion(v, best) ? v : best), null);
-  if (!version || !normalizeStableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
+  // A machine on a candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one; never a candidate.
+  if (!version || !isUpdatableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
   // This Inbox runs ahead of GitHub's latest, and that machine said so when pressed: Update would only say it again.
   // A release past that, or that machine's own answer, brings the word back.
   if (peer.saidUpToDate && far?.state !== "available" && !isNewerStableVersion(newest, peer.saidUpToDate)) return null;
@@ -418,6 +429,14 @@ export interface MachineRenameAnswer {
   held: string | null;
 }
 
+/** An agent's archive (or unarchive) of a linked machine's thread: its summary there, or `held`. */
+export interface MachineResolveAnswer {
+  machine: string;
+  name: string;
+  resolved_at: string | null;
+  held: string | null;
+}
+
 /** What a held write says, by its machine's state: the same words as the window's `heldWords` (packages/inbox/api.ts). A revoked machine is forgotten as it is revoked, so it never holds one here. */
 export function machineHeldWords(name: string, state: string | null): string {
   return state !== null && state !== "online" && state !== "connecting" ? `Waiting for ${name}: this applies when ${name} is back.` : `Sending to ${name}: this applies once ${name} confirms.`;
@@ -482,6 +501,7 @@ export const outboxView = (entry: OutboxEntry): OutboxView => ({
 
 const FORWARD = /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\/(.+)$/;
 const SNOOZE_ROUTE = /^threads\/[^/]+\/snooze$/;
+const THREAD_DELETE_ROUTE = /^threads\/([^/]+)\/delete$/;
 const REPLY_ROUTE = /^messages\/[^/]+\/reply$/;
 /** A drawing job's id, as that machine's canvas makes it (inbox-canvas.ts). */
 const CANVAS_JOB = /^job_[a-f0-9]{32}$/;
@@ -729,6 +749,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const farCoordinators = createFarCoordinators(() => peers.values(), () => emit({ event: "coordinators", data: {} }));
   /** Which linked machines' launches the windows here show, told to each (mark `run-steps`, inbox-machine-run-steps.ts). */
   const runStepWatch = createMachineRunSteps({
+    self: links.selfId,
+    ownChanged: () => context.ownStepsWatched?.(),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
@@ -1237,7 +1259,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // Accounts go by `accountsOf` alone: a forward would pass the far answer as it came, past the owner's check, and
     // would hold a write such as a switch on disk. Nothing under `accounts/` either: a linked machine's switch is its own step.
-    // Nor Add and Remove's own routes (`accounts-claude*`): `claudeAccountOf` alone, after this side's switch.
+    // Nor Add and Remove's own routes (`accounts-claude*`, `accounts-codex*`): `accountStepOf` and `codexAccountsOf` alone, after this side's switch.
     // `update` has its own route (`/api/inbox/machines/:id/update`), never a held forward.
     // A far tag's own writes (inbox-far-tags.ts) are this Inbox's, never a window's.
     if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!).startsWith("accounts") || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
@@ -1328,6 +1350,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const write = doorWrite(route);
     if (!write) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     const { kind, policy } = write;
+    // A project's Rename…, Combine, picture or Delete on a machine whose list says it is too old to take them: nothing held.
+    if (PROJECT_WRITE_ROUTE.test(route) && (peer.state === "needs_update" || (peer.list && !peer.list.marks.includes("project-writes")))) {
+      throw new InboxError("machine_needs_update", `Update Plannotator on ${links.get(machine)?.name ?? "that machine"}: it cannot change its projects from here yet. Nothing changed.`);
+    }
     if (kind === "file") {
       // A file (an upload, a drawing): never held. It goes now, or not at all.
       if (peer.state !== "online") return offline();
@@ -1368,7 +1394,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // write: it answers a permission prompt, or starts, stops or trusts an agent there, only for one (remote launch).
     // An agent's or a script's bare call is still the owner's for every other write, as before.
     const window = isWindowRequest(req, body, context.serverSession);
-    if (!window && startsAgentThere(route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // A command's Stop or Try again of an agent there, or a subagent's Stop (`commandSendsNow`), goes now, as the window's.
+    if (!window && startsAgentThere(route, body) && !commandSendsNow(req, route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // Another agent's start or words there (inbox-agent-command.ts): only to an Inbox that marks them as that agent's (an
+    // older one would store them as the person's), and in the name of one of this computer's own sessions.
+    if (AGENT_WORDS_ROUTE.test(route) && commandSendsNow(req, route, body)) {
+      if (!peer.list?.marks.includes("agent-command")) throw new InboxError("machine_needs_update", `Update Plannotator on ${links.get(machine)?.name ?? "that machine"}: it cannot take an agent's start or message from a command yet. Nothing was sent.`);
+      checkSenderKnown(agentCommandNote(body.by as Record<string, unknown>, "tell"), context.knownSession);
+    }
     // A reply draft's save or Discard: straight there while it can take it, else held here (inbox-machine-drafts.ts).
     if (kind === "draft") {
       if (!draftWrite) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
@@ -1379,12 +1412,13 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the
     // person comments on it (the window needs the attachment now); a Combine, or a Tidy with the person's words, which
     // held for days would act on threads nobody is looking at. A Tidy without words stays held like any append.
-    if (forwardsNow(route, body)) {
-      if (!window) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // A command's delete (`commandSendsNow`) goes now too; the window's own Delete of a thread is held as before.
+    if (forwardsNow(route, body) || commandSendsNow(req, route, body)) {
+      if (!window && !commandSendsNow(req, route, body)) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
       } catch {
         return offline();
       }
@@ -1442,6 +1476,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return offline();
       }
     }
+    // `/ship` on that machine's thread is a press, sent while that machine is there, as Ship it's route is (inbox-outbox.ts).
+    if (REPLY_ROUTE.test(route) && body.ship_it === true && peer.state !== "online") return offline();
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
@@ -1454,6 +1490,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // the answer to a second (another window, a later turn, a reload): a thread is nudged once while its computer is away.
     const nudge = body.nudge !== undefined && REPLY_ROUTE.test(route) ? gridNudgeHeld(outbox.list(machine, "pending"), String(body.idempotency_key ?? "")) : null;
     if (nudge?.held) return outboxAnswer(nudge.held, false);
+    // A thread's Delete records the thread's newest message time this Inbox knew at the press: held for a machine that
+    // is away, it keeps a thread written to since instead of erasing what came after (`deleteKeepsNewer`).
+    const deleted = THREAD_DELETE_ROUTE.exec(route)?.[1];
+    const knownNewest = deleted && body.newest_at === undefined ? peer.list?.rows.find((r) => r.thread_id === deleted)?.last_at : undefined;
+    if (typeof knownNewest === "string") body.newest_at = knownNewest;
     const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);
@@ -1588,6 +1629,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return { machine, name, thread_name: held ? null : text(body.thread_name), subject: held ? null : text(body.subject), changed: held ? false : body.changed !== false, held };
   };
 
+  /**
+   * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
+   * (`by`), so that machine writes it as the agent's archive. Null: no linked machine lists the thread.
+   */
+  const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null }): Promise<MachineResolveAnswer | null> => {
+    const owner = linkedThreadOwner(threadId);
+    if (!owner) return null;
+    const { machine, name } = owner;
+    const by = agent.session || agent.host ? { ...(agent.host ? { host: agent.host } : {}), ...(agent.session ? { session: agent.session } : {}) } : { name: "agent" };
+    const { body, held } = await agentWriteThere(machine, name, threadId, `messages/${encodeURIComponent(threadId)}/resolve`, { resolved, by });
+    const thread = body.thread as { resolved_at?: unknown } | undefined;
+    return { machine, name, resolved_at: held ? null : typeof thread?.resolved_at === "string" ? thread.resolved_at : null, held };
+  };
+
   // ── A linked machine's accounts (Settings → Accounts, the Usage peek) ──
 
   /**
@@ -1682,6 +1737,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       throw away(false);
     }
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
     let going: CommandGoing | null = null;
     if (body.op === "run" || (body.op === "command" && body.acts === true)) {
@@ -1692,6 +1748,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
@@ -1717,8 +1774,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
-    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
-    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator; a later one may lack the verb.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op" || answer?.field === "verb")) throw older();
+    // A read with --of has no pass. An older Inbox rejects the unknown verb.
+    if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
     // The build that only reads them this way.
     if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {
@@ -1732,7 +1791,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
-  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+  const closeAgent = async (machine: string, session: string, waiting: string | null = null): Promise<InboxAgentClosed> => {
     const name = links.get(machine)?.name ?? "the linked computer";
     const peer = peers.get(machine);
     if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
@@ -1746,7 +1805,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let status: number;
     let body: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...(waiting ? { waiting } : {}) }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, 64 * 1024);
       body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
@@ -1801,9 +1860,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return tool === "opencode" ? parsePeerOpenCodeUsage(answer.body.usage) : parsePeerAntigravityUsage(answer.body.usage);
   };
 
-  /** A linked machine's Codex account, asked the same way. */
+  /** A linked machine's Codex accounts (inbox-codex-accounts.ts there), asked the same way. */
   const codexAccountsOf = async (machine: string, signal: AbortSignal): Promise<InboxMachineCodexAccountsRead> => {
-    const answer = await askAccounts(machine, ["accounts-codex", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
+    const answer = await askAccounts(machine, ["accounts-codex", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: INBOX_MACHINE_ACCOUNTS_MAX_BYTES, signal });
     return "body" in answer ? parsePeerCodexAccounts(answer.body) : answer;
   };
 
@@ -1814,54 +1873,41 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
 
   /**
-   * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
-   * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
-   * without the route is an older Plannotator, or one whose `experimental.accounts` is off (`needs_update`). Only the
-   * named fields of its answer are passed on.
+   * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts and inbox-codex-accounts.ts there): the
+   * same steps as this computer's, through that machine's door. Not linked, asleep or a version apart answers as the
+   * read does; a door without the route is an older Plannotator
+   * (`needs_update`). Only the named fields of its answer are passed on.
    */
-  const claudeAccountOf = async (
+  const accountStepOf = async (
     machine: string,
+    tool: AccountTool,
     step: { op: "add"; name: string } | { op: "status"; id: string } | { op: "code"; id: string; code: string } | { op: "remove"; id: string },
   ): Promise<Record<string, unknown>> => {
-    const peer = peers.get(machine);
-    if (!peer) throw new InboxError("machine_not_linked", "That machine is not linked.");
-    if (peer.state === "needs_update") return { state: "needs_update" };
-    if (peer.state === "revoked") return { state: "unreachable" };
-    if (peer.state === "offline") {
-      peer.poke();
-      return { state: "offline" };
-    }
-    // A far sign-out may run to its hard limit: Remove waits past it, so a slow one is not reported as unreachable.
+    // Add waits for the far sign-in's link, as long as a far read may take. A far sign-out may run to its hard limit:
+    // Remove waits past it, so a slow one is not reported as unreachable.
     const waitMs = step.op === "remove" ? INBOX_ACCOUNTS_HARD_LIMIT_MS + 5_000 : (context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS);
-    const post = (body: Record<string, unknown>) => ({ method: "POST" as const, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const [route, search, init] =
-      step.op === "status"
-        ? (["accounts-claude", `?id=${encodeURIComponent(step.id)}`, { method: "GET" as const, headers: {} }] as const)
-        : step.op === "add"
-          ? (["accounts-claude-add", "", post({ name: step.name })] as const)
-          : step.op === "code"
-            ? (["accounts-claude-code", "", post({ id: step.id, code: step.code })] as const)
-            : (["accounts-claude-remove", "", post({ id: step.id })] as const);
-    try {
-      // Add waits for the far sign-in's link, Remove for its sign-out: as long as a far read may take.
-      const response = await peer.request(route, search, { ...init, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
-      const raw = await readCapped(response, 64 * 1024);
-      let body: unknown = null;
-      try {
-        body = raw === null ? null : JSON.parse(raw);
-      } catch {
-        // Not JSON: no answer, below.
-      }
-      if (response.status === 404 && (body as { code?: unknown } | null)?.code === "device_route_not_found") return { state: "needs_update" };
-      if (!response.ok || !body || typeof body !== "object") return { state: "unreachable" };
-      const answer = body as Record<string, unknown>;
-      const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
-      const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
-      const picked: Record<string, unknown> = { state: word(answer.state), id: word(answer.id), url, code: typeof answer.code === "boolean" ? answer.code : undefined, sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined, ok: typeof answer.ok === "boolean" ? answer.ok : undefined };
-      return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
-    } catch {
-      return { state: peer.state === "online" ? "unreachable" : "offline" };
-    }
+    const { op, ...fields } = step;
+    const answered = await askAccounts(
+      machine,
+      op === "status"
+        ? [tool === "codex" ? "accounts-codex-sign-in" : "accounts-claude", `?id=${encodeURIComponent(step.id)}`, { method: "GET", headers: {} }]
+        : [`accounts-${tool}-${op}`, "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) }],
+      { waitMs, maxBytes: 64 * 1024 },
+    );
+    if (!("body" in answered)) return answered;
+    const answer = answered.body;
+    const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
+    const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
+    const picked: Record<string, unknown> = {
+      state: word(answer.state),
+      id: word(answer.id),
+      url,
+      code: typeof answer.code === "boolean" ? answer.code : undefined,
+      userCode: word(answer.userCode),
+      sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined,
+      ok: typeof answer.ok === "boolean" ? answer.ok : undefined,
+    };
+    return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
   };
 
   // ── The window's routes and the CLI's ──
@@ -1887,7 +1933,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const owner = owners[0]?.peer.id;
       if (!owner) return null;
       // The door sees the same read as for a known owner. Only this Inbox can set the header (after passAnswer).
-      const answer = await forward(req, new URL(path, url), owner, `threads/${id}`, via);
+      const door = new URL(path, url);
+      if (url.searchParams.get("newest") === "24") door.searchParams.set("newest", "24");
+      const answer = await forward(req, door, owner, `threads/${id}`, via);
       answer.headers.set("X-Plannotator-Thread-Owner", owner);
       return answer;
     }
@@ -1914,7 +1962,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const items = Array.isArray(body.watch) ? body.watch : [];
       const watch = items.flatMap((item: unknown) => {
         const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
-        return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
+        // No machine: a thread of this Inbox's own, whose agent it did not start (inbox-outside-steps.ts).
+        const of = machine === null ? links.selfId : machine;
+        return typeof of === "string" && (of === links.selfId || peers.has(of)) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine: of, launch_id: launch_id as string }] : [];
       });
       context.windows?.said(windowId, at);
       runStepWatch.window(windowId, watch, at);
@@ -2201,6 +2251,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),
+    /** The threads of this Inbox's own the open windows show (inbox-outside-steps.ts). */
+    ownStepsShown: (): string[] => runStepWatch.own(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();
@@ -2247,6 +2299,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     farCard,
     snoozeThread,
     renameThread,
+    resolveThread,
     /**
      * A write this Inbox makes itself on a linked machine's thread (a Combine's archive there, and its Undo;
      * inbox-combine-far.ts): held in the outbox as the window's writes are, so one queue and one key per write, sent
@@ -2309,7 +2362,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     route,
     control,
     accountsOf,
-    claudeAccountOf,
+    accountStepOf,
     planUsageOf,
     codexAccountsOf,
     useCodexResetOf,

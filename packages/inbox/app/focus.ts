@@ -27,6 +27,8 @@ export function closeTo(route: Route): void {
   if (from.thread && from.thread === route.thread && (from.file || from.ref) && isCoordinatorChat(from.thread)) {
     // Closing the file tab leaves Threads (or the selected worker) in front.
     // On a phone it takes the file's entry, so Forward cannot reopen it.
+    // Full screen over the chat was an entry of its own: closing it is Back to the chat, on a phone too.
+    if ((!isPhone() || from.file?.view === 'full') && backTo(backHashOf(route), window.history, sameScreen)) return;
     if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
     return writeRoute(route, { replace: true, fullMark: null });
   }
@@ -141,7 +143,11 @@ export function platformOf(): ConnectContext['platform'] {
 
 /** A reply is being typed: the box holds unsent text, or a text field has focus. The sound dialog waits. */
 export function replyInProgress(): boolean {
-  if (unsentReply()) return true;
+  return unsentReply() !== null || textFieldFocused();
+}
+
+/** A text field has focus: the person may be typing. */
+export function textFieldFocused(): boolean {
   const active = document.activeElement as HTMLElement | null;
   return !!active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable);
 }
@@ -153,6 +159,11 @@ export function replyInProgress(): boolean {
  * being swiped or resting open on its action (rowSwipe.ts `rowSwipeInHand`: never a dialog under a finger).
  */
 export function listIntroHeldBack(): boolean {
-  if (modalOpen() || replyInProgress() || replyBeingWritten() || rowSwipeInHand()) return true;
+  return replyInProgress() || replyBeingWritten() || overPage();
+}
+
+/** Something is over the page or in hand: a dialog, a modal panel, an image full size, a pinned card, a row under a finger. */
+export function overPage(): boolean {
+  if (modalOpen() || rowSwipeInHand()) return true;
   return document.querySelector('[role="dialog"][aria-modal="true"], [data-image-lightbox], [data-ref-card-pinned]') !== null;
 }

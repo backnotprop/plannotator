@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useCallback, type RefObject } from 'react'
 import Highlighter from '@plannotator/web-highlighter';
 import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
-import { metaOutOfTablePopout } from '../components/blocks/tablePopoutMarks';
+import { metaOutOfTablePopout, tableRowLineRangeForMarks } from '../components/blocks/tablePopoutMarks';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
 import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
@@ -1135,6 +1135,11 @@ export function useAnnotationHighlighter({
   useHighlightCopy(
     toolbarState?.selectionText
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
+    // The pending highlight's marks: the copy shimmer plays over them.
+    () => {
+      const id = (toolbarState?.source ?? commentPopover?.source)?.id;
+      return id ? (highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
+    },
   );
 
   // Keep refs in sync
@@ -1432,6 +1437,7 @@ export function useAnnotationHighlighter({
     }
 
     const mathTargets = pendingMathTargetsRef.current;
+    const tableRowLineRange = type === AnnotationType.COMMENT ? tableRowLineRangeForMarks(doms, blockId) : undefined;
 
     const newAnnotation: Annotation = {
       id: source.id,
@@ -1446,6 +1452,7 @@ export function useAnnotationHighlighter({
       startMeta: source.startMeta,
       endMeta: source.endMeta,
       images,
+      ...(tableRowLineRange ? { tableRowLineRange } : {}),
       // Host capability: present only when a mentionSource was supplied AND a
       // token survived, so an annotation created without one is unchanged.
       ...(mentions && mentions.length > 0 ? { mentions } : {}),

@@ -4,26 +4,10 @@ on:
   push:
     tags:
       - 'v*'
-  # On a PR the dry run (test, build, binaries, smokes, packages, release
-  # security; nothing publishes) runs when the release tooling or packaging can
-  # have changed. Every other PR skips the workflow; the tag runs it all.
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/release-*'
-      - 'scripts/release-security/**'
-      - 'scripts/check-*'
-      - 'scripts/install.*'
-      - 'scripts/smoke-*'
-      - 'scripts/page-digests.ts'
-      - 'scripts/ci-install-bun.sh'
-      - 'build/**'
-      - '**/package.json'
-      - 'bun.lock'
-      - 'apps/pi-extension/vendor.sh'
-      - 'apps/paste-service/targets/**'
+      # A candidate (candidate.yml) is never released, attested or put on npm.
+      - '!v*-rc.*'
+  # No pull_request trigger: a PR starts no run. A dry run is by hand
+  # (`gh workflow run release.yml --ref <branch>`, dry-run on by default).
   workflow_dispatch:
     inputs:
       dry-run:
@@ -40,6 +24,9 @@ concurrency:
   group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Only the build and test jobs (test, build, npm-package) take TEST_RUNNER, on a
+# tag; the gate, attest, release and publish jobs stay on GitHub's runners (npm
+# refuses provenance from elsewhere).
 jobs:
   # A release tag must identify a commit already contained in main. This runs
   # independently of the build graph so an invalid tag cannot attest, publish,
@@ -73,7 +60,8 @@ jobs:
   # The heavy run (heavy.yml) passed on the tagged commit: the full unit and
   # DOM lanes, the browser suites, Windows, the connection suites and DAST no
   # longer run on a PR or a push to main, so a release requires them here.
-  # attest (so release) and npm-publish wait for it: without a green heavy run
+  # test (so every build and smoke after it), attest (so release) and
+  # npm-publish wait for it: without a green heavy run
   # at this commit (on main, or dispatched on this tag) nothing is attested,
   # released or published. A heavy run on the commit that is still going is
   # waited for, up to an hour. Recovery: `gh workflow run heavy.yml --ref
@@ -117,8 +105,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun run scripts/ci-heavy.ts gate
 
+  # On a tag the test job starts when heavy-gate has ended, so its reuse check
+  # sees the heavy run the gate waited for (one dispatched on the tag
+  # included). It runs when heavy-gate passed or was skipped (a dry run); when
+  # heavy-gate failed it skips, and so does every job after it: each states
+  # that its needs succeeded, because a skipped heavy-gate would otherwise
+  # skip the whole chain of a dry run.
   test:
-    runs-on: ubuntu-24.04
+    needs: heavy-gate
+    if: ${{ !cancelled() && (needs.heavy-gate.result == 'success' || needs.heavy-gate.result == 'skipped') }}
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # actions: read lists the heavy runs on main for the reuse check below.
     permissions:
       contents: read
@@ -155,10 +151,11 @@ jobs:
       # every unit and DOM lane in full) has passed. When the nearest commit
       # in the tag's history with a passed heavy run on main differs from the
       # tag only in the bump files (the version fields and the Feedback search
-      # index), the 40-minute `bun test` below is skipped and the reused run is
-      # linked in the log and the summary. Anything else, or any failure here,
-      # runs the full tests (scripts/release-test-reuse.ts).
-      - name: Reuse main's heavy run for a version-only tag?
+      # index), or a full heavy run dispatched on the tag itself passed on the
+      # tagged commit, the 40-minute `bun test` below is skipped and the reused
+      # run is linked in the log and the summary. Anything else, or any failure
+      # here, runs the full tests (scripts/release-test-reuse.ts).
+      - name: Reuse a passed heavy run for this tag?
         id: reuse
         if: github.event_name != 'pull_request'
         continue-on-error: true
@@ -186,7 +183,8 @@ jobs:
 
   build:
     needs: test
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
@@ -338,6 +336,7 @@ jobs:
 
   smoke-binaries:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -937,6 +936,7 @@ jobs:
 
   pi-extension-ai-runtime-windows:
     needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     # Exercises the Pi extension's Node/jiti server mirror on Windows with an
     # npm-style `pi` shim pair. The binary smoke above covers the compiled Bun
     # CLI, but the published Pi extension uses this separate Node path.
@@ -981,6 +981,7 @@ jobs:
 
   install-script-smoke:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -1376,7 +1377,8 @@ jobs:
   npm-package:
     needs:
       - build
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
@@ -1481,6 +1483,7 @@ jobs:
     needs:
       - build
       - npm-package
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.npm-package.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

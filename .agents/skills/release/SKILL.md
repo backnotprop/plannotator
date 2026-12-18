@@ -13,7 +13,7 @@ This is the most important phase. The release notes are the public face of each 
 
 ### Step 1: Determine scope
 
-1. Find the latest release tag: `git tag --sort=-v:refname | head -1`
+1. Find the latest release tag: `git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1` (a candidate tag vX.Y.Z-rc.N is never a release)
 2. Determine the new version number. Ask the user if unclear (patch, minor, or major).
 3. Gather all changes since the last tag:
    - `git log --oneline <last-tag>..HEAD` for commit history
@@ -214,13 +214,21 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
 
 ## Phase 4: Commit, Tag, and Release
 
+Before the bump, check that the release takes nothing back that the owner said yes to (`<last>` is the last release tag):
+
+```bash
+plannotator inbox approvals check --range <last>..HEAD
+```
+
+It reads the Inbox's own record. Exit 3 names the yes and the lines gone. If the owner asked for the new version, record it (`plannotator inbox approvals link <new> --replaces <old>`); otherwise put the screen back, or show the owner before tagging. Any other failure, or no Inbox, does not stop a release.
+
 1. **Commit the version bump:**
    ```
    chore: bump version to X.Y.Z
    ```
    Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
-2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
+2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
    ```bash
    git push origin main
    BUMP=$(git rev-parse HEAD)   # the bump commit you just pushed
@@ -241,7 +249,9 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    - **It failed, and the failure is flaky** (the job's log shows a known flaky spec, a runner or network error): rerun only the failed jobs with `gh run rerun <id> --failed`, then `gh run watch <id> --exit-status` again. A rerun that passes makes the run green on the same commit: `gh run view <id> --json headSha --jq .headSha` is `TAG_SHA`.
    - **It failed for real:** its summary names the first failing job. Merge the fix to main, dispatch `heavy.yml` on main again, find that run by the new head commit (the loop above, with `BUMP=$(git rev-parse origin/main)` after `git fetch origin main`), and when it has passed, the commit it ran on is `TAG_SHA`. It contains the bump, so the release's version checks still pass.
    - **It failed for real in one lane (exactly one failed job), and the fix changes only test files** (the owner, asked on 2026-12-14 "When a full run fails in one lane and the fix touches only test files, may I re-run just that lane and release?", answered "Yes"): re-run only that lane's suite, not the whole run. Merge the fix to main, check that nothing else landed since the red run (`git diff --name-only --no-renames <red run's headSha> origin/main` lists only `*.test.ts`, `*.test.tsx` or `*.spec.ts` files; nothing under `scripts/` or `.github/`, no manifest or lockfile; a file under `tests/` also needs the full heavy run today, because some code may load files there at run time), then run the loop above with `BUMP=$(git rev-parse origin/main)` and the dispatch line `gh workflow run heavy.yml --ref main -f lanes="<the failed job, as the run names it, e.g. Test / Unit tests (unit-4)>"`. That partial run runs the whole suite of the named job; its check is `Heavy CI (partial run)`. When it has passed, its commit is `TAG_SHA`. The `heavy-gate` job accepts it only when all of these hold. The nearest earlier commit with a finished full heavy run on main is the base commit, and the newest such run on it failed in exactly that one job (no other job failed, was cancelled or skipped). Every heavy run on any commit from the base commit to `TAG_SHA` counts, on any branch or tag, full or partial, however old. None of those runs was cancelled. None has a failed job other than that one job, and none on `TAG_SHA` has a failed job at all. If one of them is still going, the gate waits for it. Every change since the base commit is a test file that no product code imports. A heavy run on `TAG_SHA`, on main or on the tag, passed every job of that suite. Two or more failed jobs, even in one suite, need the full heavy run. A typo in `lanes` leaves a failed pick job on that commit, and then only a full heavy run helps. A scheduled full run may start on that commit meanwhile: the gate waits for it, and any failure in it refuses. An old cancelled or red run on one of those commits also refuses. If the gate refuses, its log says why: run the full heavy run on the tag.
-   - The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run passed on the tagged commit, or the test-only re-run above passed on it. It waits up to an hour for a heavy run on that commit that is still going (for the test-only re-run, on any commit from the base commit to it). If the tag is on a commit with no green heavy run and main has moved on, run the heavy run on the tag itself: `gh workflow run heavy.yml --ref vX.Y.Z`. When its `Heavy CI (all green)` check has passed, choose "Re-run failed jobs" on the release run.
+   - The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run passed on the tagged commit, or the test-only re-run above passed on it. It waits up to an hour for a heavy run on that commit that is still going (for the test-only re-run, on any commit from the base commit to it). If the tag is on a commit with no green heavy run and main has moved on, run the heavy run on the tag itself: `gh workflow run heavy.yml --ref vX.Y.Z`. When its `Heavy CI (all green)` check has passed, choose "Re-run failed jobs" on the release run. The release's `test` job starts only after `heavy-gate` has ended (and skips when it failed), and skips its own full `bun test` when that heavy run was on main with only bump files changed since, or was a full run dispatched on the tag for exactly the tagged commit (scripts/release-test-reuse.ts).
+
+   - **Have the relay proof run on `TAG_SHA`.** It checks the Apple push body byte for byte, the phone path end to end, the Muse page's steps and the Android push. It runs outside this repository, daily against main, so its daily run may not have seen `TAG_SHA`. The lead starts it by hand on `TAG_SHA`, and the tag waits until it is green.
 
 3. **Create and push the tag** on the commit the green heavy run ran on:
    ```bash
@@ -340,6 +350,7 @@ Before tagging, verify:
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed
+- [ ] `plannotator inbox approvals check --range <last>..HEAD` takes nothing back the owner did not ask for
 - [ ] The notes start with a `### TL;DR` of 3 to 5 labelled lines, directly under "What's New in vX.Y.Z"
 - [ ] `bun run build:review` succeeded
 - [ ] `bun run build:hook` succeeded

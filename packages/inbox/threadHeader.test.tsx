@@ -138,7 +138,7 @@ async function settle() {
   }
 }
 
-async function render(state: InboxListRow, phone = false, thread: InboxThread = THREAD, drawn: 'quiet' | 'new' = 'quiet', reviewView: ReviewView | null = null) {
+async function render(state: InboxListRow, phone = false, thread: InboxThread = THREAD, drawn: 'quiet' | 'new' = 'quiet', reviewView: ReviewView | null = null, over: Partial<Parameters<typeof ThreadPane>[0]> = {}) {
   const savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes('/attachments')) return Response.json({ serverSession: 's', attachments: ATTACHMENTS, annotations: [] });
@@ -175,6 +175,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
         onFull={() => {}}
         phone={phone}
         reviewView={reviewView}
+        {...over}
       />,
     );
   });
@@ -231,6 +232,19 @@ async function openMore() {
   return threadMenu()!;
 }
 
+test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked computer; an ordinary thread keeps it", async () => {
+  const pulls = row({ pulls: { count: 8, headline: { key: 'github.com/acme/harbor#7', state: 'merged' } } });
+  const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  for (const machine of [null, far]) {
+    for (const coordinatorChat of [false, true]) {
+      await render(pulls, false, THREAD, 'quiet', null, { machine, coordinatorChat });
+      expect(!!head().querySelector('[data-pr-button]')).toBe(!coordinatorChat);
+      act(() => root!.unmount());
+      host!.remove();
+    }
+  }
+});
+
 test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop and phone): the subject comes first, then Artifacts, Expand, ⋯ (and × off a phone)', async () => {
   for (const state of [OPENED, WAITING, MARKED]) {
     await render(state);
@@ -243,15 +257,15 @@ test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop an
   expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("a thread's pull requests button sits after its questions' switch, right before Artifacts (the owner, 2026-12-09), desktop and phone", async () => {
+test.skipIf(!hasDom)("a thread's questions switch sits after its pull requests button, right before Artifacts (the owner, 2026-12-17), desktop and phone", async () => {
   const withPull = { ...OPENED, pulls: { count: 1, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
   for (const phone of [false, true]) {
     await render(withPull, phone, askingThread());
     await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]'), 'the pull requests button and the questions switch');
     const buttons = [...head().querySelectorAll('button')];
     const artifacts = buttons.findIndex((el) => el.hasAttribute('data-artifacts-button'));
-    expect(buttons[artifacts - 1]!.hasAttribute('data-pr-button')).toBe(true);
-    expect(buttons[artifacts - 2]!.hasAttribute('data-questions-only-switch')).toBe(true);
+    expect(buttons[artifacts - 1]!.hasAttribute('data-questions-only-switch')).toBe(true);
+    expect(buttons[artifacts - 2]!.hasAttribute('data-pr-button')).toBe(true);
     act(() => root!.unmount());
     host!.remove();
   }
@@ -269,7 +283,7 @@ for (const phone of [false, true]) {
 
   test.skipIf(!hasDom)(`${where} leads with the read action, then Snooze, a divider, Pin, and the rest`, async () => {
     await render(OPENED, phone);
-    expect(menuItems(await openMore())).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', '—', 'Rename thread…', 'Copy thread', '—', 'Copy link', 'Copy thread ID', '—', 'Add a pull request…', '—', 'Request guided review', '—', 'Archive thread']);
+    expect(menuItems(await openMore())).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', '—', 'Rename thread…', 'Copy thread', '—', 'Copy link', 'Copy thread ID', '—', 'Add a pull request…', '—', 'Request guided review', '—', 'Details', '—', 'Archive thread']);
     await press(threadMenu()!.querySelector('[data-thread-unread-item]')!);
     expect(calls).toEqual(['mark unread']);
     act(() => root!.unmount());

@@ -221,7 +221,8 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
     "  plannotator inbox mcp [--t3]",
     "  plannotator inbox status [--json] | stop | restart",
-    "  plannotator inbox projects [combine <project id> --into <project id> | undo <project id>] [--json]",
+    "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
+    "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
     "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
@@ -375,8 +376,8 @@ const ROUTINE_CREATE_OPTIONS = [
   "                      folder. Never home, / or a hidden folder.",
   "  --scratch           A new empty folder, made at the first run, instead.",
   "  --agent <agent>     Who runs it: claude-code, codex, opencode, pi,",
-  "                      oh-my-pi or mistral-vibe. Default: the agent you are,",
-  "                      when the Inbox knows which one you are. If create",
+  "                      oh-my-pi, mistral-vibe or antigravity. Default: the agent",
+  "                      you are, when the Inbox knows which one you are. If create",
   "                      answers 'validation_error: agent: …', ask the person",
   "                      which agent runs it and pass that one. Never pick one",
   "                      yourself.",
@@ -710,18 +711,6 @@ export const SYSTEM_COMMAND_USAGE = [
   "<data dir> is what 'plannotator data-dir' prints (PLANNOTATOR_DATA_DIR when set).",
 ].join("\n");
 
-/** `plannotator inbox projects …` (inbox-projects-command.ts): list, combine and undo, on the person's request. */
-export const INBOX_PROJECTS_USAGE = [
-  "Usage:",
-  "  plannotator inbox projects [--json]",
-  "  plannotator inbox projects combine <project id> --into <project id> [--json]",
-  "  plannotator inbox projects undo <project id> [--json]",
-  "",
-  "Lists the Inbox's projects, combines one into another, and undoes a combine.",
-  "A combine applies right away, and an undo works at any time, from any session.",
-  "Run 'plannotator inbox --help' for when to use it.",
-].join("\n");
-
 /** What `plannotator inbox call` runs: the Inbox tool's actions. */
 export const INBOX_CALL_ACTIONS: readonly string[] = INBOX_TOOL_ACTIONS;
 
@@ -744,7 +733,7 @@ export const INBOX_PAIRED_CALL_USAGE = [
   "answer only while the person has them on in their Inbox.",
   "",
   "  plannotator inbox call whoami        check the setup: who you are, or exactly what is wrong",
-  "  plannotator inbox call read_thread '{\"thread_id\":\"thr_1\"}'",
+  "  plannotator inbox call read_thread '{\"thread_id\":\"msg_1\"}'",
   "  plannotator inbox call send_message '{\"project\":\"api\",\"subject\":\"Release\",\"body\":\"Ready to tag?\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Done: the tests pass.\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"The screenshot is below.\",\"attachments\":[\"shot.png\"]}'",
@@ -807,13 +796,13 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox restart [--tailscale]",
   "  plannotator inbox off | on [--session <host>:<id>]",
   "  plannotator inbox cloudflare-access setup --email <addr> | teardown | status",
-  "  plannotator inbox projects [--json]",
-  "  plannotator inbox projects combine <project id> --into <project id> [--json]",
-  "  plannotator inbox projects undo <project id> [--json]",
+  "  plannotator inbox projects list|show|rename|archive|unarchive|read|unread|combine|separate|delete [<project>] [--computer <name>] [--json]",
+  "  plannotator inbox threads list|show|rename|archive|unarchive|read|unread|pin|unpin|snooze|unsnooze|priority|tag|untag|remove-agent|delete [<thread>] [--computer <name>] [--json]",
   INBOX_ROWS_USAGE_LINE,
   "  plannotator inbox icon set <file> --request <id> [--json]",
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox capability [<capability> on|off] [--thread <id>]",
+  "  plannotator inbox later list|reply|new|at|edit|send-now|cancel [<id>] [--at <time>] [--words <text>]",
   "  plannotator inbox pulls ls|add|rm [--session <id>] <thread> [<ref>... | --all]",
   "  plannotator inbox export-decisions --thread <id> [--format md|html] [--out <file>] [--pr <ref>]",
   "  plannotator inbox link --offer [--tailscale] | link <code> | link --list",
@@ -860,8 +849,10 @@ export const INBOX_COMMAND_USAGE = [
   "                                  --tailscale is published again.",
   "  plannotator inbox off | on      Turn the Inbox off for this agent session, or back on",
   "                                  (Codex, Qwen Code, T3 Code).",
-  "  plannotator inbox projects      List the projects, combine one into another, undo a",
-  "                                  combine: when the person asks to clean them up.",
+  "  plannotator inbox projects      List, rename, combine, archive or delete projects,",
+  "                                  when asked: 'plannotator inbox projects --help'.",
+  "  plannotator inbox threads       List, show, rename, archive, read, pin, snooze, tag or",
+  "                                  delete threads: 'plannotator inbox threads --help'.",
   "  plannotator inbox icon set      Hand back an animated agent icon, only when an Inbox",
   "                                  message asked you to (its request id starts ia_).",
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
@@ -1161,6 +1152,9 @@ export const THEME_COMMAND_USAGE = [
 export const UPDATE_COMMAND_USAGE = [
   "Usage:",
   "  plannotator update [--check]",
+  "  plannotator update --candidate [<tag>]",
+  "  plannotator update --release",
+  "  plannotator update --restore [<backup>]",
   "",
   "Install the newest Plannotator release now, the way the install script does,",
   "with the choices from your last install (install-flags.json). Open reviews keep",
@@ -1168,6 +1162,24 @@ export const UPDATE_COMMAND_USAGE = [
   "",
   "Options:",
   "  --check       Only ask GitHub whether a newer release exists; install nothing",
+  "  --candidate   Try a release candidate (a GitHub pre-release vX.Y.Z-rc.N newer",
+  "                than this version; the newest when no tag is given). Swaps only",
+  "                the binary: skills and plugins stay on the release. Stops the",
+  "                Inbox, copies its data (inbox/, config.json, state.json) to",
+  "                <data dir>/backups/<time>-<the version that wrote it>, swaps,",
+  "                and starts the Inbox again on it.",
+  "                If it does not start, the old binary and data are put back",
+  "  --release     Back to the latest release's binary, the same way. Its data stays",
+  "                as the candidate left it; --restore puts back the data as the",
+  "                release left it before the candidate",
+  "  --restore     Put the data back from a backup: by default the newest one a",
+  "                release wrote. The data it replaces becomes a backup too",
+  "                (<time>-<version>-replaced). Agents' accounts and sessions are",
+  "                never backed up nor put back. The newest 3 backups of each kind",
+  "                are kept, and always the newest a release wrote",
+  "",
+  "On a candidate, updates offer X.Y.Z or newer once it ships. Candidates work on",
+  "macOS and Linux, for the copy the install script installed.",
   "",
   "Asks GitHub even when automatic update checks are off (PLANNOTATOR_UPDATE_CHECK=0",
   "or { \"updateCheck\": false }), because you asked. Exit codes: 0 up to date or",
@@ -1403,13 +1415,15 @@ export const SUBCOMMAND_HELP_ALIASES: Record<string, string> = {
  * invocation for a user-facing subcommand, or null otherwise. Lets the CLI
  * print usage and exit before a subcommand branch can launch the UI.
  */
+const INBOX_OWN_HELP = new Set(["projects", "threads", "questions", "plans", "agents", "subagents", "pulls", "cards", "rules", "settings", "files", "machines", "computers", "phones", "tags", "capability", "rows", "export", "icon", "connection"]);
+
 export function isSubcommandHelpInvocation(args: string[]): string | null {
   const sub = args[0];
   if (!sub) return null;
   const canonical = SUBCOMMAND_HELP_ALIASES[sub] ?? sub;
   if (!(canonical in SUBCOMMAND_HELP)) return null;
-  // `inbox projects --help` (and rows, export, icon) is that command's own usage, not the whole guide.
-  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
+  // `inbox projects --help` (and every command with its own usage) is that command's usage, not the whole guide.
+  if (canonical === "inbox" && INBOX_OWN_HELP.has(args[1] ?? "")) return null;
   return hasHelpFlag(args.slice(1)) ? canonical : null;
 }
 

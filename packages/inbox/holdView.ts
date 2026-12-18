@@ -143,3 +143,68 @@ export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope:
     };
   }, [body, scope]);
 }
+
+/**
+ * Opening a thread beside the list, or going Back, changes the column's width, and every row then takes the other
+ * shape (three lines beside a thread, InboxList `twoLine`). The rows above the view take new heights while the
+ * scrollTop stays, so the opened row slid hundreds of rows away and Back landed short. When the row of the thread
+ * being opened (or closed) shows, it stays where it was in the list's box: noted as the commit that changes the
+ * width renders, put back on the next two frames (rows brought into view take their real heights a frame later). Any input
+ * of the person's ends the hold; a row out of view is left where the list puts it. A computer's list only.
+ */
+export function useBesideHold(body: RefObject<HTMLElement | null>, selected: string | null, beside: boolean, on: boolean): void {
+  const previous = useRef({ selected, beside });
+  // Read before the commit: the list can change the rows in view in the same commit as the width (narrower.ts).
+  const noted = useRef<{ beside: boolean; top: number | null } | null>(null);
+  if (on && beside !== previous.current.beside && noted.current?.beside !== beside) {
+    noted.current = { beside, top: placeIn(body.current, beside ? selected : previous.current.selected) };
+  }
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { selected, beside };
+    const at = noted.current;
+    noted.current = null;
+    const list = body.current;
+    const id = beside ? selected : before.selected;
+    if (!on || !list || !id || beside === before.beside || typeof requestAnimationFrame === 'undefined') return;
+    const row = list.querySelector<HTMLElement>(`.ib-rw[data-row="${CSS.escape(id)}"]`);
+    const top = at?.beside === beside ? at.top : placeIn(list, id);
+    if (!row || top === null) return;
+    const atStart = list.scrollTop === 0;
+    const mark = inputMark();
+    let moved = false;
+    const input = () => void (moved = true);
+    const events = ['wheel', 'touchstart'] as const;
+    for (const event of events) list.addEventListener(event, input, { capture: true, passive: true });
+    const hold = () => {
+      if (moved || actedSince(mark) || !list.contains(row) || !row.getClientRects().length) return;
+      const rect = row.getBoundingClientRect();
+      const now = rect.top - list.getBoundingClientRect().top;
+      // A list at its top with the row whole in view stays at its top.
+      if (atStart && now >= 0 && now + rect.height <= list.clientHeight) return;
+      const shift = now - Math.max(0, Math.min(top, list.clientHeight - rect.height));
+      if (Math.abs(shift) >= 1) list.scrollTop += shift;
+    };
+    let frame = requestAnimationFrame(() => {
+      hold();
+      frame = requestAnimationFrame(() => {
+        hold();
+        stop();
+      });
+    });
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      for (const event of events) list.removeEventListener(event, input, { capture: true });
+    };
+    return stop;
+  }, [body, selected, beside, on]);
+}
+
+/** Where the row of `id` is in the list's box, or null when it is out of view. */
+function placeIn(list: HTMLElement | null, id: string | null): number | null {
+  const row = id ? list?.querySelector<HTMLElement>(`.ib-rw[data-row="${CSS.escape(id)}"]`) : null;
+  if (!list || !row) return null;
+  const box = list.getBoundingClientRect();
+  const was = row.getBoundingClientRect();
+  return !was.height || was.bottom <= box.top || was.top >= box.bottom ? null : was.top - box.top;
+}

@@ -41,6 +41,7 @@ export interface ThreadSlotHost {
   rowsPending: boolean;
   /** The full-window coordinator owns the view, including while its first read is in flight. */
   chatPage?: boolean;
+  review?: Pick<import('../decisions/DecisionMode').DecisionModeProps, 'rows' | 'subscribeQuestions'> & { summary?: readonly { thread: { id: string } }[] };
   outbox: ReadonlyMap<string, OutboxView>;
   dismissOutbox: (key: string) => void;
   /** Each pane's reads, its load, what it opened with and its look (panes/paneReads.ts). */
@@ -74,7 +75,7 @@ export interface ThreadSlotHost {
   backToCard: () => void;
   openThreadRow: InboxListRow | null;
   snoozeBack: { until: string } | null;
-  refreshThread: (threadId: string, given?: ThreadModel) => Promise<InboxThread | null>;
+  refreshThread: (threadId: string, given?: ThreadModel, reason?: 'history') => Promise<InboxThread | null>;
   refreshList: (adopt: boolean) => Promise<unknown>;
   shown: InboxListSection[] | null;
   markRead: (threadId: string, read: boolean) => Promise<unknown>;

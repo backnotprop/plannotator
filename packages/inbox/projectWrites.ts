@@ -1,5 +1,5 @@
 import type { InboxAgent } from '@plannotator/core/inbox-types';
-import { apiPost, inboxApi } from './api';
+import { apiPost, inboxApi, InboxHeldError } from './api';
 import { saveAgentName } from './agents/saveAgentName';
 import { formatCount } from './format';
 import { projectUrl } from './inboxUrl';
@@ -22,7 +22,8 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
       await inboxApi.renameProject(projectId, name);
     } catch (cause) {
       showToast(errorToast(cause, 'The name did not change.'));
-      return false;
+      // Held for a linked machine that is away: it is sent when that machine is back, so the field closes (as a thread's).
+      return cause instanceof InboxHeldError;
     }
     await refreshList(false);
     const now = latestRef.current?.projects.find((p) => p.id === projectId)?.name;

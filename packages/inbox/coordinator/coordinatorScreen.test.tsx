@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
 import { panelGroups } from './useCoordinatorLines';
-import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
+import { coordinatorPlaceOf, type CoordinatorGroupIn } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
@@ -50,19 +50,19 @@ async function render(node: ReactNode) {
 }
 const rerender = (node: ReactNode) => act(async () => root!.render(provide(node)));
 
-function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}): CoordinatorLine {
+function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}, stuck?: CoordinatorGroupIn['stuck']): CoordinatorLine {
   const thread: GridThreadIn = {
     id, name, machine: null, agent: { key: `a_${id}`, name: 'Claude Code', host: 'claude-code' }, agentState: 'working', agentHere: true, agentEndedAt: null,
     terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
     open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
   };
   const row = { thread_id: id, thread_name: name, subject: name, last_at: iso(MIN), project: { id: 'prj_fern', name: 'fern-api' }, project_id: 'prj_fern', questions: { open: 0 } } as unknown as InboxListRow;
-  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW), entry: { thread_id: id, how: 'started', from_message_id: 'msg_say', added_at: iso(60 * MIN), ...entry } };
+  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW, { stuck }), entry: { thread_id: id, how: 'started', from_message_id: 'msg_say', added_at: iso(60 * MIN), ...entry } };
 }
 
 const LINES = [
   line('msg_retry', 'Retry policy for the API client', { open: 1, prompt: 'Retry on 429, or return the error?' }, { status_line: { text: 'waiting on you 2 h', at: iso(MIN) } }),
-  line('msg_ledger', 'Ledger rounding bug', { pulls: [{ key: 'gh:o/r#9', label: '#9', state: 'open', added_at: iso(30 * MIN), read_at: null, checks: 'failing', review: null }] }, { status_line: { text: 'tests red since 08:50', at: iso(MIN) } }),
+  line('msg_ledger', 'Ledger rounding bug', { pulls: [{ key: 'gh:o/r#9', label: '#9', state: 'open', added_at: iso(30 * MIN), read_at: null, checks: 'failing', review: null }] }, { status_line: { text: 'tests red since 08:50', at: iso(MIN) } }, { why: 'Failed' }),
   line('msg_export', 'Export times out', { running: true, steps: { done: 2, total: 6, doing: null, at: iso(MIN) } }),
   line('msg_flaky', 'Flaky checkout test', { agentState: 'ended', pulls: [{ key: 'gh:o/r#3', label: '#3', state: 'merged', added_at: iso(50 * MIN), read_at: iso(10 * MIN), checks: 'passing', review: null }] }),
   line('msg_page', 'Pagination', { agentState: 'idle', last_agent_at: iso(30 * MIN) }),
@@ -95,27 +95,27 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
     lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
   await render(show());
-  expect(document.querySelector('[aria-label="Goals"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Goals & asks"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
     { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_01KC00000000000000000000A2' },
   ];
   await rerender(show(asks));
-  const panel = document.querySelector('[aria-label="Goals"]')!;
+  const panel = document.querySelector('[aria-label="Goals & asks"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
-  // Unfinished on top, done under it, though its message is newer; one message's requests keep log order.
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  // The person's order: not started, then in progress, shipped under them though its message is newer.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'test', 'verify']);
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
-  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Not started', ', In progress', ', Shipped']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
-  expect(fold.textContent).toBe('Goals 1 of 3 done');
+  expect(fold.textContent).toBe('Goals & asks 1/3 done');
   expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   expect(fold.getAttribute('aria-expanded')).toBe('true');
   await act(async () => fold.click());
@@ -131,9 +131,9 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
 });
 
-test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and filters only when every known worker is stuck', async () => {
+test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
-  const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) });
+  const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) }, {}, { why: null });
   // A linked computer on an older version may omit the worker's pull requests.
   const linked = { ...LINES[1]!, machine: 'Studio', machineId: 'ibx_studio', thread: { ...LINES[1]!.thread } };
   Reflect.deleteProperty(linked.thread, 'pulls');
@@ -147,22 +147,19 @@ test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and 
   ] });
   const show = (other: CoordinatorLine) => <CoordinatorList coordinator={c} lines={linesOf([stale, other, live])} onOpen={() => {}} onJumpToAsk={() => {}} />;
   await render(show(linked));
-  const rows = () => [...host!.querySelectorAll<HTMLButtonElement>('[data-co-ask]')];
-  const filter = host!.querySelector<HTMLButtonElement>('[data-co-stuck-asks]')!;
-  const time = (key: string) => host!.querySelector<HTMLTimeElement>(`[data-co-ask="${key}"] time`)?.getAttribute('datetime');
-  expect(time('blocked')).toBe(linked.thread.last_agent_at!);
-  expect(time('partial')).toBe(live.thread.steps!.at);
-  expect(time('unknown')).toBeUndefined();
-  await act(async () => filter.click());
-  expect(rows().map(row => row.dataset.coAsk)).toEqual(['blocked']);
-  // Recovery on the other computer updates the filter without a change to the coordinator record.
+  const stuck = () => [...host!.querySelectorAll<HTMLElement>('[data-co-ask]:has(.ib-co-ask-stuck)')].map(row => row.dataset.coAsk);
+  expect(stuck()).toEqual(['blocked']);
+  // One in Quiet counts nowhere, so it no longer makes its goal stuck.
+  await rerender(show({ ...linked, entry: { ...linked.entry, quiet_at: iso(MIN) } }));
+  expect(stuck()).toEqual([]);
+  await rerender(show(linked));
+  expect(stuck()).toEqual(['blocked']);
+  // Recovery on the other computer clears it without a change to the coordinator record.
   await rerender(show(line(linked.id, 'Fixed', { running: true })));
-  expect(rows()).toHaveLength(0);
-  await act(async () => filter.click());
-  expect(rows()).toHaveLength(5);
+  expect(stuck()).toEqual([]);
 });
 
-test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {
+test.skipIf(!hasDom)('an ask names its workers, and pointing at or focusing an ask or a worker changes no other row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
   const merged = LINES[3]!;
@@ -177,29 +174,21 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   const side = document.querySelector<HTMLElement>('[data-coordinator-list]')!;
   const row = (id: string) => side.querySelector<HTMLButtonElement>(`[data-co-row="${id}"]`)!;
   const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
-  const lit = () => [...side.querySelectorAll('[data-co-linked]')].map((el) => el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask'));
-  expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
-  // A screen reader hears which asks are on a worker, not only how many.
-  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Goals: Reply box on the phone, Add account works', ', Goals: Add account works']);
+  /** The panel itself and every row but this one, as drawn; a goal's own tip may still be closing. */
+  const others = (el: HTMLElement) => [side.cloneNode(false) as HTMLElement, ...side.querySelectorAll<HTMLElement>('[data-co-row], [data-co-ask]')].filter((one) => one !== el).map((one) => one.outerHTML.replace(' data-popup-open=""', ''));
   expect(await tooltipOf(ask('both'))).toContain('Add account works · Reply box, Threads panel');
   unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
-  // A worker under focus (the pointer does the same) lights its asks; the others step back.
-  await act(async () => row('msg_one').focus());
-  expect(lit()).toEqual(['box', 'both']);
-  expect(side.hasAttribute('data-co-thread-links')).toBe(true);
-  await act(async () => row('msg_idle').focus());
-  expect([lit(), side.hasAttribute('data-co-thread-links')]).toEqual([[], false]);
-  // An ask lights the threads working on it, and only an ask with threads steps the other workers back.
-  await act(async () => ask('both').focus());
-  expect(lit()).toEqual(['msg_one', 'msg_two']);
-  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
-  await act(async () => ask('icon').focus());
-  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
-  // Its thread folded away under Done: nothing to light, so nothing steps back.
-  await act(async () => ask('flaky').focus());
-  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
-  await act(async () => ask('flaky').blur());
+  // The person, 2026-12-15: "the whole hover interaction needs to go"; nothing stays lit once the mouse is gone.
+  for (const el of [row('msg_one'), row('msg_idle'), ask('both'), ask('icon'), ask('flaky')]) {
+    const before = others(el);
+    await act(async () => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(others(el)).toEqual(before);
+    await act(async () => el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+    await act(async () => el.focus());
+    expect(others(el)).toEqual(before);
+    await act(async () => el.blur());
+  }
 });
 
 test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: read once, again when they change, and a read that failed again at the next look", async () => {
@@ -238,7 +227,7 @@ test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: rea
   expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
   expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
   // The row itself says only what it said: no words of the details, no mark.
-  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+  expect(ask('mac').textContent).toBe('Clean Mac install, Not started');
 
   unhover(ask('mac'));
   await act(async () => ask('mac').focus());
@@ -309,12 +298,12 @@ test.skipIf(!hasDom)('the list: groups in order with counts; reasons in the acce
   expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['done', 'Done 1']]);
   const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
   expect(row('msg_retry').querySelector(':scope > .ib-sr')?.textContent).toBe('Retry on 429, or return the error?');
-  expect(row('msg_ledger').querySelector(':scope > .ib-sr')?.textContent).toBe('tests failing');
+  expect(row('msg_ledger').querySelector(':scope > .ib-sr')?.textContent).toBe('Failed');
   expect(row('msg_export').querySelector(':scope > .ib-sr')).toBeNull();
   expect(document.querySelector('.ib-co-reason')).toBeNull();
   await act(async () => (row('msg_ledger') as HTMLButtonElement).click());
-  expect(document.querySelector('.ib-co-reason')?.textContent).toBe('tests failing');
-  expect(row('msg_ledger').textContent).toContain('tests failing');
+  expect(document.querySelector('.ib-co-reason')?.textContent).toBe('Failed');
+  expect(row('msg_ledger').textContent).toContain('Failed');
   expect(row('msg_export').querySelector('.ib-co-steps')?.textContent).toBe('2/6');
   expect(row('msg_retry').querySelector('.ib-co-status')?.textContent).toBe('waiting on you 2 h');
   // Needs you wears the Inbox's animated question bubble; working its live ring.
@@ -358,7 +347,7 @@ test.skipIf(!hasDom)('the list holding no thread says what will show there; one 
   expect(document.querySelector('[data-co-row="msg_adopt"]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its row in the list, and the other way', async () => {
+test.skipIf(!hasDom)('a thread\'s line in the chat and its row in the list: pointing at or focusing one leaves the other as it is', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const { CoordinatorUnder } = await import('./CoordinatorChat');
   const pane = document.createElement('section');
@@ -381,17 +370,16 @@ test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its
   expect(chatLine).not.toBeNull();
   // The linked row already carries the count. Leave space for the name and state in chat.
   expect(pane.querySelector('[data-co-line="msg_export"]')?.textContent).not.toContain(listRowSteps()!);
-  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(listRow.hasAttribute('data-co-hover')).toBe(true);
-  expect(document.querySelector('[data-co-row="msg_retry"]')!.hasAttribute('data-co-hover')).toBe(false);
-  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
-  expect(listRow.hasAttribute('data-co-hover')).toBe(false);
-  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(chatLine.hasAttribute('data-co-hover')).toBe(true);
-  // Keyboard focus links the same way.
-  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
-  await act(async () => document.querySelector<HTMLElement>('[data-co-row="msg_export"]')!.focus());
-  expect(pane.querySelector('[data-co-line="msg_export"]')!.hasAttribute('data-co-hover')).toBe(true);
+  // Neither side changes the other, under the pointer or under keyboard focus.
+  for (const [from, to] of [[chatLine, listRow], [listRow, chatLine]] as const) {
+    const before = to.outerHTML;
+    await act(async () => from.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(to.outerHTML).toBe(before);
+    await act(async () => from.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+    await act(async () => from.focus());
+    expect(to.outerHTML).toBe(before);
+    await act(async () => from.blur());
+  }
 });
 
 test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus there; Save sends them and focus comes back to Edit; Cancel keeps the old words', async () => {
@@ -509,13 +497,18 @@ for (const phone of [false, true]) {
       setCoordinatorsForTest(true, [c]);
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
-      else expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+      else {
+        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+        // A computer's header has no Threads button: the list always stands beside the chat, nothing can put it away.
+        expect(host!.querySelector('.ib-co-show')).toBeNull();
+        expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(false);
+      }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
-      await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-jump-asks]')!.click());
-      await frame();
-      expectFocusOn(fold, 'Asks reopens directly from the Threads toolbar');
+      // The bar above the threads offers neither Goals nor Full screen (the person, 2026-12-15); the list folds by its own heading.
+      expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
+      await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
       await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
@@ -600,7 +593,10 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
+      // The viewer is a part of its own: drawn once it has loaded.
+      const viewer = () => host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview');
+      for (let i = 0; i < 100 && !viewer(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(viewer()).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
@@ -621,7 +617,7 @@ for (const phone of [false, true]) {
 test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
-  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  // Off (the switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
   for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
     setCloudAgentsSwitch(on);
     const asked: string[] = [];
@@ -727,41 +723,6 @@ test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any sessi
   expectFocusOn(document.querySelector<HTMLElement>('[data-co-back]')!, 'Back, after the last rule went');
 });
 
-test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  const worker = line('msg_flaky', 'Flaky checkout test', { running: true });
-  const other = line('msg_other', 'Other work', {});
-  const record = coordinator({ managed: [worker.entry, other.entry], asks: [
-    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'in-progress', threads: [worker.id] },
-  ] });
-  const show = (current: CoordinatorLine) => <CoordinatorList coordinator={record} lines={linesOf([current, other])}
-    onOpen={() => {}} onJumpToAsk={() => {}} />;
-  await render(show(worker));
-  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask="fix"]')!;
-  await act(async () => ask.focus());
-  expect(document.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
-  // A list refresh reports the PR merged, without a change to the coordinator record.
-  await rerender(show(LINES[3]!));
-  expectFocusOn(ask);
-  expect(document.querySelector('[data-co-row="msg_flaky"]')).toBeNull();
-  expect(document.querySelector('[data-co-ask-links]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-focused ask link', async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  const worker = line('msg_worker', 'Checkout', {});
-  await render(<CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks: [
-    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'open', threads: [worker.id] },
-  ] })} lines={linesOf([worker])} onOpen={() => {}} onJumpToAsk={() => {}} />);
-  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask]')!;
-  const side = document.querySelector('[data-coordinator-list]')!;
-  await act(async () => ask.focus());
-  await act(async () => side.querySelector('h2')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
-  expectFocusOn(ask);
-  expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
-});
-
 test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates normally after release', async () => {
   const { withCoordinator } = await import('./CoordinatorScreen');
   const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
@@ -805,39 +766,52 @@ test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates n
   }
 });
 
-test.skipIf(!hasDom)('welcome: an older coordinator opens the saved instructions from setup without a greeting or a wake', async () => {
-  const { ChatWelcome } = await import('./ChatWelcome');
-  const old = coordinator({ instructions: { text: 'Ask before spending.', at: iso(MIN) } });
-  const sent = answerWrites(() => old);
-  const view = (setup: boolean) => <ChatWelcome coordinator={old} host="pi" setup={setup} />;
-  await render(view(false));
-  expect(document.querySelector('[data-welcome-open], .ib-wc')).toBeNull();
-  await rerender(view(true));
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
-  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
-  expect(sent).toEqual([]);
-  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-begin')!.click());
-  expect(sent).toHaveLength(1);
-  expect(sent[0]!.body.settings).toEqual({});
-  expect(sent[0]!.body.welcome).toBeUndefined();
+const typeRules = (words: string) => act(async () => {
+  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+  text.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-test.skipIf(!hasDom)('welcome: editing a promoted chat and sending directly commits just those choices before the reply', async () => {
-  const { ChatWelcome } = await import('./ChatWelcome');
+test.skipIf(!hasDom)('first message: untouched it gives Send nothing to save; changed, it saves just that, and is kept when the chat is left', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
   const { pendingWelcome } = await import('./welcomeValue');
   const c = coordinator({ welcome: 'pending' });
-  const sent = answerWrites(() => c);
-  await render(<ChatWelcome coordinator={c} host="pi" />);
-  expect(pendingWelcome.has(c.thread_id)).toBe(false);
-  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Write in German.');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () => { await pendingWelcome.get(c.thread_id)!(); });
+  const sent = answerWrites(() => ({ ...c, welcome: 'done' }));
+  const view = (key: string) => <WelcomeMessage key={key} coordinator={c} host="pi" name="Harbor" goal="sent" />;
+  await render(view('first'));
+  // A chat on a computer that is away: an untouched card must not stand in the way of a reply.
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+  await typeRules('Write in German.');
+  await rerender(<i />);
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+  await rerender(view('again'));
+  expect(pendingWelcome.get(c.thread_id)?.words).toBe('Write in German.');
+  await act(async () => { await pendingWelcome.get(c.thread_id)!.save(); });
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', instructions: 'Write in German.' });
-  expect(pendingWelcome.has(c.thread_id)).toBe(false);
+  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', with_message: true, instructions: 'Write in German.' });
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('first message: answered, it is one line whose Change opens it again', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
+  const { pendingWelcome } = await import('./welcomeValue');
+  const c = coordinator({ welcome: 'done', instructions: { text: 'Ask before spending.', at: iso(MIN) } });
+  answerWrites(() => c);
+  await render(<WelcomeMessage coordinator={c} host="pi" name="Harbor" goal="sent" />);
+  expect(document.querySelector('.ib-wc-instructions')).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
+  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
+  await typeRules('');
+  expect(pendingWelcome.get(c.thread_id)?.words).toBeTruthy();
+});
+
+test('first message: every change on the card has words to send, and no change has none', async () => {
+  const { welcomeWords } = await import('./welcomeValue');
+  const worker = (agent: string, name: string, machine: string, computer: string) => ({ agent, name, machine, computer });
+  const ready = [worker('pi', 'Pi', 'studio', 'Studio'), worker('pi', 'Pi', 'laptop', 'Laptop'), worker('codex', 'Codex', 'studio', 'Studio')];
+  expect(welcomeWords({}, { workers: ready.map(({ agent, machine }) => ({ agent, machine })) }, ready)).toBeNull();
+  expect(welcomeWords({}, { workers: [{ agent: 'pi', machine: 'laptop' }, { agent: 'codex', machine: 'studio' }] }, ready)).toBe('Use Pi on Laptop and Codex.');
+  for (const next of [{ workers: [] }, { cloud: { providers: [], rule: '' } }, { cloud: { providers: ['boat' as const], rule: 'Long tests only.' } }]) expect(welcomeWords({}, next, ready)).toBeTruthy();
 });
 
 test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, with individual choices by computer and a fix for sign-in', async () => {
@@ -847,15 +821,14 @@ test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, wit
   const there = { ...here, name: 'Laptop', machine: 'laptop' };
   let value: import('./welcomeValue').WelcomeValue = {};
   const view = (computers: import('./coordinatorComputers').Computers) => (
-    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} />
   );
   await render(view([{ ...here, workers: [] }]));
   expect(document.querySelector('[data-connect-prompt]')).not.toBeNull();
-  expect(document.querySelector('.ib-wc-begin:disabled')).toBeNull();
   await rerender(view([{ ...here, workers: [...agents.slice(0, 4), { agent: 'muse', name: 'Muse', code: 'signed_out' }] }]));
   const group = () => document.querySelector<HTMLButtonElement>('.ib-wc-group [role=checkbox]')!;
   expect(group().getAttribute('aria-checked')).toBe('true');
-  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-fix')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-group .ib-wc-link')!.click());
   expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(4);
   expect(document.querySelector('.ib-wc-problem .ib-wc-hint')?.textContent).toContain('Studio');
   await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
@@ -879,12 +852,11 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
   let linked: { provider: string }[] = [];
   let requests = 0;
-  let opened = false;
   globalThis.fetch = Object.assign(async () => { requests++; return Response.json({ linked }); }, { preconnect: realFetch.preconnect });
   let value: import('./welcomeValue').WelcomeValue = {};
   const view = (key: string) => (
     <CoordinatorWelcome key={key} computers={[{ name: 'Studio', machine: 'studio', home: null, workers: [], projects: [] }]}
-      onOpenCloud={() => { opened = true; }} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+      value={value} onChange={(next) => { value = next; }} />
   );
   try {
     setCloudAgentsSwitch(false);
@@ -892,8 +864,7 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
     expect(requests).toBe(0);
     expect(document.querySelector('.ib-wc')?.textContent).not.toContain('boat');
     await act(async () => setCloudAgentsSwitch(true));
-    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-hint .ib-wc-link')!.click());
-    expect(opened).toBe(true);
+    expect(document.querySelector('.ib-wc-hint .ib-wc-link')!.getAttribute('href')).toBe('#settings/cloud-agents');
     linked = [{ provider: 'boat' }, { provider: 'conductor' }];
     await rerender(view('linked'));
     expect(document.querySelectorAll('.ib-wc-providers [aria-checked=true]')).toHaveLength(2);
@@ -910,4 +881,84 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   } finally {
     setCloudAgentsSwitch(false);
   }
+});
+
+test.skipIf(!hasDom)("a waiting thread's card in the chat says its question, opens Decide on it, and is the next one once that is answered", async () => {
+  const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const { PassedUpAnswersProvider } = await import('./passedUpAnswers');
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  pane.setAttribute('data-thread-id', 'msg_chat');
+  pane.innerHTML = '<article data-message-article="msg_say"></article>';
+  document.body.appendChild(pane);
+  const holds = { message_id: 'msg_ask', key: 'q-1', position: 0, prompt: 'May it go on staging tonight?', stopped: null, holds_up: ['the demo', 'release notes'] };
+  const stops = { message_id: 'msg_ask', key: 'q-2', position: 1, prompt: 'Which account pays for it?', stopped: 'I cannot sign in', holds_up: [] };
+  const worker = (waits: (typeof holds | typeof stops)[], section: string) => {
+    const l = line('msg_worker', 'Staging', { open: waits.length, prompt: waits[0]?.prompt ?? null, section });
+    return { ...l, row: { ...l.row, section, questions: { open: waits.length, holds_up: [] }, waits } as unknown as InboxListRow };
+  };
+  const decided: [string, string, boolean][] = [];
+  const opened: string[] = [];
+  const decide = (available: boolean) => ({ watch: () => () => {}, available: () => available, open: (thread: string, id: string, opener: HTMLElement) => void decided.push([thread, id, opener.isConnected]) });
+  const draw = (l: CoordinatorLine, available = true, passed: string[] = []) => {
+    const entry = { ...l.entry, passed_up: passed.map((id) => ({ id, kind: 'question', prompt: 'x', why: 'y', from_message_id: 'msg_say', at: iso(MIN), now: { state: 'waiting' } })) } as unknown as InboxCoordinatorThread;
+    return (
+      <PassedUpAnswersProvider value={{ stays: () => false, saving: () => false } as never}>
+        <CoordinatorUnder coordinator={coordinator({ managed: [entry] })} lines={linesOf([{ ...l, entry }])} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} decide={decide(available)} />
+      </PassedUpAnswersProvider>
+    );
+  };
+  const cards = () => [...pane.querySelectorAll<HTMLButtonElement>('[data-co-wait]')];
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+  // Two wait: one card, for the one that stops the agent.
+  await render(draw(worker([holds, stops], 'stopped')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-2', 'stop']]);
+  expect(cards()[0]!.textContent).toContain(stops.prompt);
+  await act(async () => cards()[0]!.click());
+  expect(decided).toEqual([['msg_worker', 'msg_ask/q-2', true]]);
+  // Answered: the other one's, then none.
+  await rerender(draw(worker([holds], 'holding')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-1', 'hold']]);
+  expect(cards()[0]!.textContent).toContain('The demo, Release notes');
+  // Nothing to decide here (Decision mode off, an older linked Inbox): the press opens the thread.
+  await rerender(draw(worker([holds], 'holding'), false));
+  await act(async () => cards()[0]!.click());
+  expect(opened).toEqual(['msg_worker']);
+  expect(decided).toHaveLength(1);
+  // Its whole card is under the same message: no second one.
+  await rerender(draw(worker([holds], 'holding'), true, ['msg_ask/q-1']));
+  expect(cards()).toHaveLength(0);
+  await rerender(draw(worker([], 'quiet')));
+  expect(cards()).toHaveLength(0);
+});
+
+test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
+  const { ReviewItem } = await import('./ReviewItem');
+  const { useState } = await import('react');
+  const pictures = ['Before', 'After'].map(label => ({
+    label, file: { id: label, kind: 'video', name: label } as import('@plannotator/core/inbox-types').InboxAttachmentState,
+  }));
+  let sent = '';
+  function Example() {
+    const [draft, set] = useState<import('./ReviewItem').ReviewDraft>({ words: '', marks: [] });
+    return <ReviewItem item={{ id: 'new', title: 'A wider card', status: 'Ready', words: 'Use the width', summary: '', pictures, start: 1, waiting: true, ships: true }}
+      draft={draft} change={patch => set(old => ({ ...old, ...patch }))} pending={false} thread={() => {}} send={() => { sent = draft.words; }} />;
+  }
+  await render(<Example />);
+  const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
+  expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-controls button.ib-co-btn:not([aria-pressed])')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.disabled).toBe(true);
+  expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
+  expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
+  expect(host!.querySelector('.ib-look-status .ib-look-go')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.click());
+  expect(sent).toBe('Keep the margin');
 });

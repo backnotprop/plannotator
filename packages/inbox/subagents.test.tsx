@@ -1,6 +1,6 @@
 /**
- * A thread's Claude Code subagents on screen (parts/Subagents.tsx, data/subagents.ts): nothing asked while the switch is
- * off; one line that opens to rows; a row's steps read only while it is open; a frame for another thread reads nothing.
+ * A thread's Claude Code subagents on screen (parts/Subagents.tsx, data/subagents.ts): with the switch off a
+ * coordinator's are not asked for, an ordinary thread's are; one line that opens to rows; a row's steps read only while it is open; a frame for another thread reads nothing.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -11,6 +11,7 @@ import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
 import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
 import { activities, newestAction } from './parts/sharedActivity';
 import type { CoordinatorLine } from './coordinator/useCoordinatorLines';
+import { setLinkedMachines } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { Subagents, nestedSubagents, handoffs } = (hasDom ? await import('./parts/Subagents') : {}) as typeof import('./parts/Subagents');
@@ -31,9 +32,13 @@ let openStep: object = {};
 /** Finished ones the Inbox names only when asked for every one. */
 let older: InboxSubagentView[] = [];
 let work: object | null = null;
+/** A linked machine that places them on evidence, and one from before (v0.29.42: mark `subagents` only). */
+const BOAT = `ibx_${'1'.repeat(26)}`;
+const OLD = `ibx_${'2'.repeat(26)}`;
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
+  setLinkedMachines([{ id: BOAT, name: 'Laptop', marks: ['subagents', 'subagents-placed'] }, { id: OLD, name: 'Studio', marks: ['subagents'] }]);
   answer = [];
   older = [];
   work = null;
@@ -44,7 +49,7 @@ beforeEach(() => {
     const { searchParams } = new URL(url, 'http://inbox');
     const open = searchParams.get('open');
     const every = searchParams.has('every');
-    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
+    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, placed: true, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -56,8 +61,8 @@ afterEach(() => {
 });
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
-function Summary() {
-  const held = useThreadSubagents('msg_A', null, { rows: false, every: true, open: null });
+function Summary({ ordinary = false }: { ordinary?: boolean }) {
+  const held = useThreadSubagents('msg_A', null, { rows: false, every: true, open: null, ordinary });
   return held?.subagents.length ? <Subagents threadId="msg_A" all={held.subagents} onJump={id => jumped.push(id)} /> : null;
 }
 async function show() {
@@ -74,10 +79,14 @@ const press = async (el: Element) => {
   await settle();
 };
 
-test.if(hasDom)('off, nothing is asked and nothing is drawn', async () => {
+test.if(hasDom)('off, a coordinator\'s are neither asked for nor drawn; an ordinary thread\'s are', async () => {
   answer = [one('a1', 'working')];
   const el = await show();
   expect([asked.length, el.childElementCount]).toEqual([0, 0]);
+  act(() => root!.render(<Summary ordinary />));
+  await settle();
+  expect(asked.length).toBe(1);
+  expect(el.querySelector('.ib-sub-sum')).not.toBeNull();
 });
 
 test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s frame reads nothing', async () => {
@@ -95,7 +104,9 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   expect(asked.some((url) => url.includes('open='))).toBe(false);
   await press(el.querySelector('[data-subagent="a1"] .ib-co-row')!);
   expect(asked.at(-1)).toContain('open=s1.a1');
-  expect(el.querySelector('[data-subagent="a1"] .ib-sub-now')!.textContent).toContain('Ran bun test · 12 pass');
+  expect(el.querySelector('[data-subagent="a1"] .ib-sub-now')!.textContent).toMatch(/^Subagent · working for \d+ (s|min)$/);
+  // What it was asked, its name, is said once: on its line, not again in what it opens to.
+  expect(el.querySelector('[data-subagent="a1"]')!.textContent!.split('Job a1')).toHaveLength(2);
   expect(el.querySelector('[data-subagent="a1"] .ib-rsl-list')!.textContent).toContain('Read sync.ts');
 
   const before = asked.length;
@@ -142,7 +153,7 @@ test.if(hasDom)('a paused one’s last step reads as cut off, not as going on no
   await press(el.querySelector('.ib-sub-sum')!);
   await press(el.querySelector('.ib-co-row')!);
   expect(el.querySelector('.ib-rsl-list')!.textContent).toBe('Ran bun test1 s');
-  expect(el.querySelector('.ib-sub-now')!.textContent).toBe('Paused');
+  expect(el.querySelector('.ib-sub-now')!.textContent).toBe('Subagent · paused');
 });
 
 test.if(hasDom)('its own checklist, question and files on its row; a question keeps a finished one in sight and goes to its message', async () => {
@@ -240,19 +251,30 @@ test.if(hasDom)('starts in the same message gap share a receipt that opens to th
   expect(gaps.get(2)!.get('s1')!.map(row => row.id)).toEqual(['c']);
   work = { checklist: [], sent: [], report: 'Both links work.' };
   const el = await show();
-  act(() => root!.render(<Subagents marker machine="ibx_boat" threadId="msg_R" all={together} onJump={() => {}} />));
+  act(() => root!.render(<Subagents marker machine={BOAT} threadId="msg_R" all={together} onJump={() => {}} />));
   const receipt = el.querySelector('.ib-sub-receipt')!;
   expect(receipt.textContent).toContain('2 subagents finished · 4 min');
   await press(receipt);
   expect(el.querySelector('[data-subagent="c"]')).toBeNull();
   await press(el.querySelector('[data-subagent="a"] .ib-co-row')!);
-  expect(asked.at(-1)).toContain('/m/ibx_boat/threads/msg_R/subagents?open=s1.a');
+  expect(asked.at(-1)).toContain(`/m/${BOAT}/threads/msg_R/subagents?open=s1.a`);
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Both links work.');
   work = { checklist: [], sent: [], report: 'Second result.' };
   act(() => (el.querySelector('[data-subagent="b"] .ib-co-row') as HTMLElement).click());
   expect(el.textContent).not.toContain('Both links work.');
   await settle();
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Second result.');
+});
+
+test.if(hasDom)('an older linked Inbox, which does not place them by evidence, is asked nothing and shows none; this one still does', async () => {
+  setSubagentsSwitch(true);
+  answer = [one('a', 'working')];
+  const Count = ({ machine }: { machine: string | null }) => <i data-machine={machine ?? 'here'}>{useThreadSubagents('msg_A', machine, { rows: false, every: false, open: null })?.subagents.length ?? '-'}</i>;
+  const el = await show();
+  act(() => root!.render(<><Count machine={OLD} /><Count machine={null} /></>));
+  await settle();
+  expect([el.querySelector(`[data-machine="${OLD}"]`)?.textContent, el.querySelector('[data-machine="here"]')?.textContent]).toEqual(['-', '1']);
+  expect(asked.filter((url) => url.includes(OLD))).toEqual([]);
 });
 
 test.if(hasDom)('a terminal session without launch steps names the worker and holds just the newest action of a burst', async () => {

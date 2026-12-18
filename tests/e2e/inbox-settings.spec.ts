@@ -111,7 +111,8 @@ test('phone opens a thread while the other pages are in flight, then draws warm 
     await expect(page.locator('section.ib-pane [data-reply-button]')).toBeVisible();
     const loaded = page.waitForEvent('requestfinished', (r) => r.url().includes('/assets/secondaryPages-'));
     release();
-    await loaded;
+    // Downloaded is not yet run: the same module asked for again answers once the page has it.
+    await page.evaluate((url) => import(url), (await loaded).url());
     await page.goBack();
     await expect(row).toBeVisible();
     await page.evaluate(() => {
@@ -149,7 +150,7 @@ test('desktop: a focused page with a section nav; addresses, keyboard, focus, Ba
   await expect.poll(() => sidebarState(page)).toBe('collapsed');
   expect(await sidebarCookie(context)).toBe(cookieBefore);
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
+  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Cloud agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
   await shot(page, 'general');
 
@@ -214,7 +215,7 @@ test('iPhone (WebKit): the list of sections, a section with ‹ Settings, and Pa
     await page.goto(`${world.url}#settings`);
     const list = page.locator('[data-settings-list]');
     await expect(list.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    await expect(list.getByRole('link')).toHaveCount(14);
+    await expect(list.getByRole('link')).toHaveCount(15);
     await expect(page.locator('.ib-snav')).toHaveCount(0);
     await shot(page, 'phone-1-list');
 

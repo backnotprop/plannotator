@@ -806,6 +806,11 @@ export function AgentsSettings({
                 {notOrcaNames.length > 0 ? `; ${listWords(notOrcaNames)} always ${notOrcaNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
               </span>
             )}
+            {offersBoat && !inRex && !inT3 && !inOrca && (
+              <span className="block" data-launch-start-in-boat="">
+                On boat, each new agent runs on a machine of its own on your boat account. {listWords((launchState.boat_agents ?? []).map(hostLabel))} can start there; the others start in the background.
+              </span>
+            )}
           </>
         }
         // Orca's states to act on: each its own warning line (closed, not on this computer, too old).

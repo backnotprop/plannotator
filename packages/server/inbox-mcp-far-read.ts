@@ -56,7 +56,7 @@ function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
 }
 
 /** The far read, or null when it is not one (the caller reads here, and says "No thread …" as before). */
-export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk): Promise<ToolResult | null> {
+export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer): Promise<ToolResult | null> {
   if (!context.readOnMachine || !farCandidate(context.store, input)) return null;
   const far = await context.readOnMachine(input);
   if (!far) return null;
@@ -80,5 +80,7 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     );
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
-  return okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) });
+  // What it showed whole, as its computer says (one that predates it says nothing: none).
+  const whole = Array.isArray(answer.whole) ? answer.whole.filter((id): id is string => typeof id === "string") : [];
+  return wholeTo(whole, okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
 }

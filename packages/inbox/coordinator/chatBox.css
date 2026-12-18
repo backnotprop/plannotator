@@ -1,49 +1,54 @@
-/* One line until the message needs more room. The compact column stays measurable
-   across both layouts, and the field, primary action and mic keep their DOM nodes. */
+/* Closed, the box is one slim pill: the plus, the field, the mic and Send in a row (the person, 2026-12-17: "the input box
+   should be closed unless I start typing in it"). With words or a file in it, it opens as drawn in "A · Line above": the
+   field takes a row of its own over the controls, and grows with the words. */
 .pn-inbox .ib-rrow.ib-chatbar {
   --chat-size: 34px;
   --chat-gap: 4px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   gap: 0 var(--chat-gap);
-  padding: 8px;
+  padding: 9px;
   align-items: center;
 }
 .pn-inbox .ib-rrow.ib-chatbar[data-touch] { --chat-size: 36px; --chat-gap: 8px; }
-.ib-chatbar .ib-rplus { grid-area: 2 / 1; }
-.ib-chat-tools { grid-area: 2 / 3; display: flex; align-items: center; gap: 4px; }
+.ib-chatbar .ib-rplus { grid-area: 1 / 1; }
+/* The controls take the room left over, so the row is never wider than the box: the step line gives way first. */
+.ib-chat-tools { grid-area: 1 / 3; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+/* At its usual 9rem, never wider (more room would spell out the step), and narrower when the row is full. */
+.pn-inbox .ib-chat-tools .ib-st-edge { flex: 0 1 calc(9rem - var(--ib-st-room, 0px)); min-width: 0; justify-content: flex-end; }
+/* Where the line shows "Step n of m", what would wrap out of sight is not laid out, so no blank stands after it. Where
+   there is no room for a name (a phone with several answers waiting), its mark stands alone, never half a word. */
+.ib-chat-tools .ib-st-words:has(> .ib-st-at) > :is(.ib-st-lead, .ib-st-trail) { display: none; }
+.ib-chat-tools .ib-st-edge { container: chat-step / inline-size; }
+@container chat-step (max-width: 5.5rem) {
+  .ib-chat-tools .ib-st-words > :is(.ib-st-lead, .ib-st-trail, .ib-st-more) { display: none; }
+}
 .ib-chat-tools:empty { display: none; }
 .pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
 .ib-chat-tools .ib-oq-chev { display: none; }
 .ib-chat-tools .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pn-inbox .ib-chat-tools .ib-ack { width: var(--chat-size); justify-content: center; }
-.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn) { position: relative; }
-.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn)::after { content: ''; position: absolute; inset: -4px; }
-.ib-chatbar .ib-vmic { grid-area: 2 / 4; }
-.ib-chatbar .ib-chat-action { grid-area: 2 / 5; }
-.ib-chatbar .ib-rscroll, .ib-chat-fit { grid-area: 2 / 2; min-width: 0; }
-.ib-chat-fit { visibility: hidden; overflow: hidden; height: 1lh; pointer-events: none; }
-.ib-chat-fit > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
-  padding: 0 4px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
+.ib-chatbar[data-touch] .ib-chat-tools .ib-oq-btn { position: relative; }
+.ib-chatbar[data-touch] .ib-chat-tools .ib-oq-btn::after { content: ''; position: absolute; inset: -4px; }
+.ib-chatbar .ib-vmic { grid-area: 1 / 4; }
+.ib-chatbar .ib-chat-action { grid-area: 1 / 5; }
+.ib-chatbar .ib-rscroll { grid-area: 1 / 2; min-width: 0; }
+.pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
+  padding: 6px 8px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
-.ib-chatbar[data-touch] .ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
-/* field-sizing:content also measures the placeholder. A long recipient
-   must never make an empty input taller than a single line. */
-.pn-inbox .ib-pfoot .ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rscroll .ib-rtext:placeholder-shown {
-  height: 1lh; overflow: hidden;
-}
-/* Textareas clip a long placeholder mid-letter. Keep its accessible text
-   on the field and ellipsize the visible copy in the compact column. */
-.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; white-space: nowrap; }
-.ib-chatbar[data-prompt]:not(:has(.ib-vnote)):has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after {
-  content: attr(data-prompt); grid-area: 2 / 2; min-width: 0; padding: 0 4px;
-  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
-  font-size: var(--ib-fs-15, 15px); color: color-mix(in oklab, var(--muted-foreground) 80%, var(--card)); line-height: 1.5;
-}
-.ib-chatbar[data-prompt][data-touch]:not(:has(.ib-vnote))::after { font-size: 16px; }
-.ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; margin-block: 5px 8px; }
-.pn-inbox .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: 8px; }
+.pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
+/* A long placeholder ends in dots; on a second line it would be cut. */
+.ib-chatbar .ib-rtext:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Open: there are words or a file. The field takes the first row; the plus, the step, the open count, the mic and Send the
+   second, where they were. */
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rplus { grid-area: 2 / 1; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-tools { grid-area: 2 / 2 / 3 / 4; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-vmic { grid-area: 2 / 4; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+/* The step and the open count show only with the box open, so a closed box holds neither. One whose list is open stays. */
+.ib-chatbar:not(:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles)) .ib-chat-tools
+  :is(.ib-st-edge:not(:has([aria-expanded="true"])), [data-open-questions]:not([aria-expanded="true"])) { display: none; }
 
 .pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
@@ -57,7 +62,7 @@
 }
 .pn-inbox .ib-chatbar .ib-vmic[data-state="live"] { background: none; color: var(--primary); }
 
-/* The same right edge and centre point, even as the message wraps. */
+/* The same right edge and centre point, however the message grows. */
 .ib-chat-action { display: inline-grid; place-items: center; width: var(--chat-size, 34px); height: var(--chat-size, 34px); }
 .pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main, .ib-rstop > .ib-tipwrap) {
   display: inline-flex; align-items: center; justify-content: center; position: relative;
@@ -78,7 +83,109 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-chat-action button::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 }
-.ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px 0; }
-.ib-chat-context .ib-rsum { flex: 1 1 auto; }
+.ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.ib-chat-context .ib-rsum { flex: 1 1 100%; }
+.ib-chat-context .ib-rsum .ib-fsum-w { flex: 1 1 auto; }
+/* The comments line is one row like the others, its arrow at the right end (the person's rule). Its pill reaches 8 px
+   past the words, so they stand on the box's edge. */
+.pn-inbox .ib-chat-context .ib-fsum { width: calc(100% + 16px); max-width: none; min-height: 26px; margin: 0 -8px; padding: 0 8px; }
+.ib-chat-context .ib-fsum > .ib-ic:last-child { margin-left: auto; }
+/* Who gets the reply (a chat with more than one agent): its words on the box's edge, its pill 7 px past them. */
+.pn-inbox [data-co-chat] .ib-chat-context [data-recipient] { margin-left: -7px; }
+/* What goes with the reply: one short row each over the field. Its heading is still read out, not drawn: an icon column
+   would push the rows off the box's edge. */
+.ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ib-chat-context .ib-ranswers-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No message headings in the box: each row names its question. Rows from several messages drop the number too, which
+   would read Q1 twice. */
+.ib-chat-context .ib-ranswers-g { display: none; }
+.ib-chat-context .ib-ranswers-l:has(> .ib-ranswers-g) .ib-ranswer-n { display: none; }
+.ib-chat-context .ib-ranswers-l[hidden] { display: none; }
+/* A phone's one line for two or more rows: the comments line's look, its arrow at the right end. */
+.pn-inbox .ib-chat-context .ib-ranswers-line {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px);
+  font-weight: 550; text-align: start; cursor: pointer;
+}
+.ib-chat-context .ib-ranswers-line > .ib-ic { margin-left: auto; }
+/* Four rows of 26 px stand whole; past them the half row says the list scrolls. */
+.ib-chat-context .ib-ranswers-l { margin: 0 -8px; max-height: 117px; }
+.ib-chat-context :is(.ib-ranswer, .ib-ranswers-g) { padding-inline: 8px; }
+.ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
+/* On a phone a row is 44 px to press: the comments line too, and the opened list shows three and a half. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-chat-context .ib-fsum { min-height: 44px; }
+  .ib-chat-context .ib-ranswers-l { max-height: 154px; }
+}
+
+/* A phone's reply box stands 8 px from the sides (phoneComposer.css). This one keeps to the messages' column. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+}
+@media (max-width: 767px) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: 14px; }
+}
+
+/* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box
+   keeps a little room round its edge. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot { padding-block: 2px 6px; }
+}
+
+/* A coordinator's box (the person's pick "A · Line above", 2026-12-15): one calm raised surface. Its face comes from the
+   card: `--secondary` is a bright accent in some themes (plannotator, soft-pop). Words, pictures, answers and the plus
+   share one left edge, 20 px in. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --chat-edge: 20px; border-radius: 26px; }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: var(--card); }
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) {
+  border: 0; background: var(--chat-face); transition: box-shadow 140ms ease-out;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 9%, transparent), 0 10px 30px -8px rgb(0 0 0 / .34), 0 2px 6px rgb(0 0 0 / .12);
+}
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent), 0 10px 30px -8px rgb(0 0 0 / .34), 0 2px 6px rgb(0 0 0 / .12); }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] .ib-rscroll .ib-vnote { background: var(--chat-face); }
+/* Every row starts on the box's edge. The first row's words sit the same way down whatever it is. */
+.pn-inbox [data-co-chat] .ib-chat-context { padding: 14px var(--chat-edge) 0; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rquote { padding-inline: var(--chat-edge); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] :is(.ib-rnote, .ib-rscroll .ib-vnote) { padding-inline: var(--chat-edge); }
+.pn-inbox [data-co-chat] .ib-rmid.ib-chat-voice { margin-inline: var(--chat-edge); }
+[data-co-chat] .ib-chatbar .ib-rscroll { display: flex; flex-direction: column; }
+[data-co-chat] .ib-chatbar .ib-rscroll > * { flex: none; }
+/* Open, the words stand on the box's edge, under its own top room. */
+[data-co-chat] .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { margin: -9px -9px 9px; padding-top: 16px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding: 0 var(--chat-edge); }
+/* With rows over it that room is theirs: one even step between a row and the words. */
+[data-co-chat] .ib-chat-context ~ .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { padding-top: 12px; }
+[data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll > .ib-rfiles { padding-top: 0; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
+/* Pictures stand whole, in their own shape, over the words. Their name is for a screen reader. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll > .ib-rfiles { order: -1; padding: 4px var(--chat-edge) 14px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-files { gap: 12px; align-items: flex-start; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file { flex: 0 1 auto; min-width: 196px; max-width: min(320px, 100%); min-height: 60px; padding: 10px 16px 10px 14px; border-radius: 12px; border-color: transparent; background: color-mix(in oklab, var(--foreground) 6%, transparent); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file.ib-refused { border-color: color-mix(in oklch, var(--destructive) 55%, var(--border)); }
+[data-co-chat] .ib-chatbar .ib-cp-file > .ib-fi:not(.ib-thumb) { display: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file .ib-nm { font-size: var(--ib-fs-13-5, 13.5px); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file .ib-kd { font-size: var(--ib-fs-12-5, 12.5px); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file[data-compose-file-picture] { display: block; min-width: 0; min-height: 0; max-width: 100%; padding: 0; border: 0; background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 14%, transparent); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file[data-compose-file-picture] > .ib-thumb { display: block; width: auto; height: auto; border-radius: 12px; background: none; }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-thumb img { display: block; width: auto; height: auto; min-width: 56px; min-height: 48px; max-height: 104px; max-width: min(420px, 100%); object-fit: cover; object-position: left top; }
+[data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-att-text { position: absolute; inset: auto 8px 8px; }
+[data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-att-text > :not(.ib-cp-prog) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in oklab, var(--foreground) 24%, var(--card)); color: var(--foreground); box-shadow: 0 0 0 2px var(--chat-face); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx:hover { background: color-mix(in oklab, var(--foreground) 38%, var(--card)); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { content: ''; position: absolute; inset: -6px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
+  .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; row-gap: 0; }
+  [data-co-chat] .ib-chat-context ~ .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { padding-top: 10px; }
+  /* The + glyph on the same edge as the words. */
+  .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rplus { margin-left: -4px; }
+  /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
+     edge and drops its soft shadow, and the row held at the bottom takes the box's own face and corners. */
+  :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
+  :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rrow.ib-chatbar { background: var(--chat-face); border-radius: inherit; }
+  .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { inset: -11px; }
+}

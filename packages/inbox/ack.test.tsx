@@ -4,8 +4,8 @@
  * the whole window (InboxApp) over a REAL Inbox in a temp data dir (its own
  * process, tests/helpers/inbox-dom-server.ts with its plain agent news, and
  * an Undo window of a few seconds). What is proved: the thread's foot is
- * Reply and Looks good side by side, with no New message button; Looks good
- * is hidden while a question waits; a click presses the button, draws the
+ * Reply alone (the 👍 lives on the message: the owner's pick "A · On the message", 2026-12-18), with no New
+ * message button; the message offers no plain 👍 while a question waits; its face's 👍 draws the
  * pill under the message ("goes to … in a few seconds"), shows no toast
  * (approval "inbox-reaction-tray"), and the row reads "👍 Looks good" in place of "Read" once the
  * list settles; Z takes it back. Once the window passes the line says it is
@@ -173,39 +173,44 @@ async function renderApp(hash = '') {
 
 const footButtons = (el: HTMLElement) =>
   [...el.querySelectorAll('section.ib-pane .ib-pfoot > .ib-acts button')].map((b) => b.textContent?.replace(/\s+/g, ' ').trim());
-const ackButton = (el: HTMLElement) => el.querySelector('section.ib-pane [data-ack]') as HTMLButtonElement | null;
+const face = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`section.ib-pane [data-react-face="${id}"]`);
+/** The message's face, then its 👍 (a second time takes it back). */
+async function looksGood(el: HTMLElement, id: string) {
+  await until(() => face(el, id) !== null, 'the message face');
+  await act(async () => face(el, id)!.click());
+  await until(() => document.querySelector(`[data-react-strip="${id}"]`) !== null, 'the opened face');
+  await act(async () => document.querySelector<HTMLElement>(`[data-react-strip="${id}"] button`)!.click());
+}
 const press = (key: string) =>
   act(() => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   });
 
-test.skipIf(!hasDom)('the foot is Reply, Looks good and Ship it side by side; there is no New message button', async () => {
+test.skipIf(!hasDom)('the foot is Reply alone, with no 👍, Ship it or New message button; the newest message\'s face is named React', async () => {
   const thread = world.news[0]!;
   const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
-  expect(footButtons(el)).toEqual(['Reply', '👍Looks good', 'Ship it']);
+  await until(() => face(el, thread) !== null, 'the message face');
+  expect(footButtons(el)).toEqual(['Reply']);
+  expect(el.querySelector('section.ib-pane [data-ack]')).toBeNull();
   expect(el.querySelector('[data-new-message]')).toBeNull();
-  expect(ackButton(el)!.getAttribute('aria-pressed')).toBe('false');
-  // No native title, and no tooltip with a mouse: resting on it opens its reaction tray (approval "inbox-reaction-tray").
-  expect(ackButton(el)!.hasAttribute('title')).toBe(false);
-  expect(el.querySelector('section.ib-pane .ib-pfoot [data-react-more]')?.getAttribute('aria-label')).toBe("More reactions for Claude Code's message");
+  expect(face(el, thread)!.getAttribute('aria-label')).toBe('React');
 });
 
-test.skipIf(!hasDom)('hidden while a question waits: the foot is Reply and the open question (Re-ask is in its list)', async () => {
+test.skipIf(!hasDom)('no plain 👍 while a question waits: the foot is Reply and the open question (Re-ask is in its list)', async () => {
   const el = await renderApp(`#thread=${world.waiting}`);
   await until(() => el.querySelector('section.ib-pane .ib-pfoot') !== null, 'the thread');
   await settle();
-  expect(ackButton(el)).toBeNull();
+  expect(el.querySelector('section.ib-pane [data-react-face]')).toBeNull();
   expect(footButtons(el)).toEqual(['Reply', '1 open question']);
 });
 
-test.skipIf(!hasDom)('a click presses the button and the pill shows, with no toast; the row says Looks good; Z takes it back', async () => {
+test.skipIf(!hasDom)('the message\'s 👍 draws the pill, with no toast; the row moves to Quiet; Z takes it back', async () => {
   const thread = world.news[1]!;
   const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
+  await until(() => face(el, thread) !== null, 'the message face');
   const before = (await serverMessages(thread)).length;
-  act(() => ackButton(el)!.click());
-  await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'true', 'the pressed button');
+  await looksGood(el, thread);
+  await until(() => el.querySelector('[data-ack-pill]') !== null, 'the line under the message');
   expect(posted.filter((p) => p.path.endsWith('/ack'))).toEqual([{ path: `/api/inbox/messages/${thread}/ack`, body: expect.objectContaining({ ack: true }) }]);
   // The thread holds the same messages, the last one acknowledged; inside the Undo window it is not sent yet.
   const messages = await serverMessages(thread);
@@ -218,13 +223,13 @@ test.skipIf(!hasDom)('a click presses the button and the pill shows, with no toa
   expect(el.querySelector('.ib-toast')).toBeNull();
   expect((await serverRow(thread)).section).toBe('quiet');
 
-  // Leave the thread: the row settles in Quiet and says Looks good in place of Read.
+  // Leave the thread: the row settles in Quiet, with no words for the 👍 (the owner, 2026-12-16).
   act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-section-id="quiet"] .ib-band') !== null, 'the Quiet band');
   // Quiet is folded: open it.
   act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
   await until(() => el.querySelector(`[data-section-id="quiet"] [data-row="${thread}"]`) !== null, 'the row in Quiet');
-  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).toContain('👍 Looks good');
+  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).not.toContain('Looks good');
 
   // Z inside the Undo window (the toast is kept unseen): the ack and its Mark read are gone.
   press('z');
@@ -233,34 +238,10 @@ test.skipIf(!hasDom)('a click presses the button and the pill shows, with no toa
   expect(posted.filter((p) => p.path.endsWith('/ack')).at(-1)!.body).toMatchObject({ ack: false });
 }, 30_000);
 
-test.skipIf(!hasDom)('after the person replies, Looks good is gone: the reply is the answer', async () => {
-  const thread = world.news[0]!;
-  const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
-  const reply = [...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
-  act(() => reply.click());
-  await settle();
-  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-  act(() => {
-    setter.call(text, 'Thanks, carry on.');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  const send = [...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement;
-  act(() => send.click());
-  await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
-  await settle();
-  expect(ackButton(el)).toBeNull();
-  expect(footButtons(el)).toEqual(['Reply', 'Ship it']);
-  expect((await serverRow(thread)).section).toBe('sent');
-}, 30_000);
-
 test.skipIf(!hasDom)('Mark unread in ⋯ on the read a 👍 made brings the thread back and keeps the 👍', async () => {
   const thread = world.news[1]!;
   const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
-  act(() => ackButton(el)!.click());
-  await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'true', 'the pressed button');
+  await looksGood(el, thread);
   await until(async () => ((await serverRow(thread)).read_at ?? null) !== null, 'the read the 👍 made');
   await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
   await until(() => document.querySelector('[data-thread-menu] [data-thread-unread-item]') !== null, 'Mark unread in ⋯');
@@ -270,19 +251,18 @@ test.skipIf(!hasDom)('Mark unread in ⋯ on the read a 👍 made brings the thre
   await act(async () => document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-unread-item]')!.click());
   await until(async () => ((await serverRow(thread)).read_at ?? null) === null, 'the read ended');
   expect((await serverRow(thread)).unread).toBe(true);
-  // The person did not take the 👍 back: it stays (clicking it again, or its Undo, is how it goes).
+  // The person did not take the 👍 back: it stays (pressing it again on the message, or its Undo, is how it goes).
   expect((await serverMessages(thread)).at(-1)!.ack).not.toBeNull();
 }, 30_000);
 
-test.skipIf(!hasDom)('the pressed button takes it back; the line says each state on its way to the agent', async () => {
+test.skipIf(!hasDom)('the message\'s 👍 pressed again takes it back; the line says each state on its way to the agent', async () => {
   const thread = world.news[2]!;
   const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
-  act(() => ackButton(el)!.click());
-  await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'true', 'the pressed button');
-  act(() => ackButton(el)!.click());
-  await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'false', 'the button released');
-  expect(el.querySelector('[data-ack-pill]')).toBeNull();
+  await looksGood(el, thread);
+  await until(() => el.querySelector('[data-ack-pill]') !== null, 'the line under the message');
+  await looksGood(el, thread);
+  await until(() => el.querySelector('[data-ack-pill]') === null, 'the reaction taken back');
+  expect(posted.filter((p) => p.path.endsWith('/ack')).at(-1)!.body).toMatchObject({ ack: false });
 
   const at = '2026-10-15T10:59:00.000Z';
   const base = { label: 'Looks good', at, read_seq: 4 };
@@ -321,8 +301,7 @@ test.skipIf(!hasDom)('the pressed button takes it back; the line says each state
 test.skipIf(!hasDom)('after the Undo window the 👍 is sent: saved for the agent, then "Delivered to Claude Code" once its session took it', async () => {
   const thread = world.news[0]!;
   const el = await renderApp(`#thread=${thread}`);
-  await until(() => ackButton(el) !== null, 'the Looks good button');
-  act(() => ackButton(el)!.click());
+  await looksGood(el, thread);
   await until(() => el.querySelector('[data-ack-pill]')?.getAttribute('data-ack-pill') === 'pending', 'the pending line');
   await until(async () => (await serverMessages(thread)).at(-1)!.ack?.settled_seq != null, 'the Undo window to pass');
   // The window reads the thread again (this test's EventSource is a stand-in): the 👍 waits for the agent.
@@ -332,8 +311,7 @@ test.skipIf(!hasDom)('after the Undo window the 👍 is sent: saved for the agen
   await until(() => again.querySelector('[data-ack-pill]')?.getAttribute('data-ack-pill') === 'saved', 'the saved line');
   // Sent: the reaction control leaves the message (no button, no tray to reach by keyboard); the line under it stays
   // (owner, 2026-11-07, approval "inbox-reaction-tray"). The store refuses a change too (store-ack-delivery.test.ts).
-  expect(ackButton(again)).toBeNull();
-  expect(again.querySelector('section.ib-pane [data-react-more]')).toBeNull();
+  expect(face(again, thread)).toBeNull();
   expect(again.querySelector('[data-ack-pill]')!.textContent).toMatch(/^👍 Looks good/);
   // Its session's connection takes it, as the bridge's `delivered` records.
   const session = (await serverMessages(thread)).at(-1)!.author as { session: string };

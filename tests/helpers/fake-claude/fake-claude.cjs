@@ -313,7 +313,7 @@ function main() {
         // A prompt the session plays lists what it waits for, as Claude Code does ("permission prompt").
         return a.status === "waiting" && a.waitingFor ? { ...out, waitingFor: a.waitingFor } : out;
       });
-    process.stdout.write(`${JSON.stringify(list)}\n`);
+    setTimeout(() => process.stdout.write(`${JSON.stringify(list)}\n`), cfg.agentsDelayMs || 0);
     return;
   }
   const agent = ref ? findAgent(ref) : null;
@@ -562,7 +562,7 @@ async function session(sessionId) {
     // `body`: the whole answer, in words (a screenshot's realistic reply); otherwise the line tests read.
     const body = config().body || `${config().answer || "Done"}: ${first} (${env.PLANNOTATOR_LAUNCH || "no launch"})${tools}`;
     if (fs.existsSync(transcript)) entry({ type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: body }] } });
-    await fetch(`${base}/mcp`, {
+    if (!config().silent) await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({

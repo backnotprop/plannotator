@@ -77,7 +77,7 @@ describe("the seven, on hand-built stores", () => {
     const w = world();
     expect(w.k()).toEqual({ open: 0, idle7d: 0, waiting: 0, answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 }, how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 }, withdrawn: 0, agentMessages: 0, askNothing: 0, answerHours: 0 });
     const body = buildUsageReport(DAY, ["inbox"], new Map(), keepingUpFacts(w.k())) as any;
-    expect(body.v).toBe(4);
+    expect(body.v).toBe(5);
     expect(body.inbox.threads.open).toBe("0");
     expect(body.inbox.threads.waiting).toBe("0");
     expect(body.inbox.messages.ask_nothing).toBe("few");
@@ -290,12 +290,12 @@ function busyWorld() {
 const factsDeps = (w: ReturnType<typeof world>, extra: Record<string, unknown> = {}) => ({ store: storeOf(w), config: () => ({}), links: () => [], devices: () => [], ...extra });
 
 describe("in the report", () => {
-  test("inboxUsageFacts adds the keeping-up facts; the report is version 4 and holds no word of the store", () => {
+  test("inboxUsageFacts adds the keeping-up facts; the report is version 5 and holds no word of the store", () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
     for (const f of USAGE_KEEPING_UP_FACTS) expect(typeof facts[f.path]).toBe("number");
     const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
     const parsed = parseUsageReport(body, "2026-12-01");
-    expect(parsed?.v).toBe(4);
+    expect(parsed?.v).toBe(5);
     expect(parsed?.facts).toContainEqual(["inbox.threads.open", "1-5"]);
     expect(parsed?.facts).toContainEqual(["inbox.threads.waiting", "0"]);
     expect(parsed?.facts).toContainEqual(["inbox.answer_time.under_5m", "1"]);
@@ -342,7 +342,7 @@ describe("in the report", () => {
     }
   });
 
-  test("a Worker that does not know version 4 yet (it answers 400): the version-3 report goes in its place, once, and counts; a new Worker gets version 4; a Worker that takes neither keeps the report for the next day", async () => {
+  test("a Worker that does not know version 5 yet (it answers 400): the version-4 report goes in its place, once, and counts; a new Worker gets version 5; a Worker that takes neither keeps the report for the next day", async () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
     const run = async (knows: number[], dataDir = mkdtempSync(join(tmpdir(), "usage-keeping-up-")), now = NOW) => {
       noteUsageGroup("inbox", base(dataDir, { now: Date.parse(`${DAY}T10:00:00Z`) }));
@@ -351,19 +351,19 @@ describe("in the report", () => {
       const fetch = (async (_url: string, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
         sent.push(body.v);
-        // A Worker answers 400 to a version it does not know, and the version-3 body must be what it does know.
+        // A Worker answers 400 to a version it does not know, and the version-4 body must be what it does know.
         return new Response(null, { status: knows.includes(body.v) && parseUsageReport(String(init.body), "2026-12-01") ? 204 : 400 });
       }) as unknown as typeof globalThis.fetch;
       const result = await checkUsageReport(base(dataDir, { inboxFacts: () => facts, fetch, now }));
       const state = JSON.parse(readFileSync(join(dataDir, "usage", "state.json"), "utf-8"));
       return { result, sent, done: (state.sent[DAY] ?? []).includes("inbox"), dataDir };
     };
-    expect(await run([1, 2, 3])).toMatchObject({ result: "sent", sent: [4, 3], done: true });
-    expect(await run([1, 2, 3, 4])).toMatchObject({ result: "sent", sent: [4], done: true });
+    expect(await run([1, 2, 3, 4])).toMatchObject({ result: "sent", sent: [5, 4], done: true });
+    expect(await run([1, 2, 3, 4, 5])).toMatchObject({ result: "sent", sent: [5], done: true });
     // Neither version taken (a 400 for another reason): kept, tried again at the next day's check.
     const first = await run([]);
-    expect(first).toMatchObject({ result: "failed", sent: [4, 3], done: false });
-    expect(await run([1, 2, 3, 4], first.dataDir, NOW + 86_400_000)).toMatchObject({ result: "sent", sent: [4], done: true });
+    expect(first).toMatchObject({ result: "failed", sent: [5, 4], done: false });
+    expect(await run([1, 2, 3, 4, 5], first.dataDir, NOW + 86_400_000)).toMatchObject({ result: "sent", sent: [5], done: true });
   });
 });
 

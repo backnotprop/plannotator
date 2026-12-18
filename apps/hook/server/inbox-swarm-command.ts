@@ -119,7 +119,7 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
   if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
-  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["thread"], say: ["to", "thread"], doing: ["thread"], status: ["thread"], leave: ["thread"] };
+  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
   if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
   const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
@@ -153,7 +153,7 @@ export interface SwarmCommandDeps {
   err?: (text: string) => void;
   timeoutMs?: number;
   fetchRoute?: InboxRouteFetch;
-  /** The experimental Swarm switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
+  /** The Swarm switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
   swarmOn?: () => boolean;
 }
 
@@ -169,8 +169,8 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
   };
   const help = hasHelpFlag([...argv]) || argv.length === 0;
   const parsed = help ? null : parseSwarmCommand(argv);
-  // Hidden while off: what is answered here without the Inbox (the usage, bad usage, the task list) says only that it
-  // is off, as the Inbox's own refusal of a subcommand does. The switch as `plannotator inbox --help` reads it, from
+  // Off: what is answered here without the Inbox (the usage, bad usage, the task list) says only that it is off and
+  // how to turn it on, as the Inbox's own refusal of a subcommand does. The switch as `plannotator inbox --help` reads it, from
   // this computer's config and env, so asking for help never starts an Inbox.
   if ((help || !parsed?.ok) && !(deps.swarmOn ?? swarmOnHere)()) return refused("swarm_off", SWARM_WORDS.off);
   if (!parsed) {

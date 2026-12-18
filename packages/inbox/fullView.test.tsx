@@ -922,6 +922,17 @@ test.skipIf(!hasDom)('an image: Escape leaves its comment row with the words kep
   expect(locked.closed).toBe(1);
 });
 
+test.skipIf(!hasDom)('an image with nothing typed in its comment row: one Escape leaves full screen', async () => {
+  stubViews();
+  const harness = harnessOf();
+  await render(<Pane start={shot} harness={harness} />);
+  const row = host!.querySelector<HTMLTextAreaElement>('[data-image-composer] textarea')!;
+  await typeInto(row, '');
+  row.focus();
+  await escapeOn(row);
+  expect(harness.toggles).toBe(1);
+});
+
 test.skipIf(!hasDom)('Escape is not the ladder’s under a dialog, while a selection toolbar closes itself, or in a text field', async () => {
   stubViews();
   const harness = harnessOf();
