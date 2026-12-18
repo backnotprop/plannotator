@@ -53,7 +53,7 @@ export function WallTileMore({ row, name }: { row: InboxArtifactRow; name: strin
       <DropdownMenuTrigger render={<button type="button" className="ib-wall-more" aria-label={`More: ${name}`} data-wall-tile-more={row.key} />}>
         <Icon name="dots" size={16} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={4} className="min-w-[12rem]">
+      <DropdownMenuContent align="start" sideOffset={4} className="min-w-[12rem]" data-wall-tile-menu="">
         <ArtifactPinMenuItem threadId={row.thread_id} artifactKey={row.key} name={name} separator={false} />
         {row.attachment && <TrashMenuItem threadId={row.thread_id} artifactKey={row.key} name={name} trashed={!!row.mark?.trashed_at} />}
       </DropdownMenuContent>

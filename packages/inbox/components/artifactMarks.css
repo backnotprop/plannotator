@@ -43,6 +43,7 @@
   .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty, .pn-inbox .ib-wall-restore { min-height: 44px; }
   .ib-wall-trashb { display: none; }
   .pn-inbox .ib-wall-more { display: grid; }
+  [data-wall-tile-menu] [role="menuitem"] { min-height: 44px; font-size: var(--ib-fs-14, 14px); }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-wall-trashbar, .ib-wall-all-h { padding: 0 12px; }
