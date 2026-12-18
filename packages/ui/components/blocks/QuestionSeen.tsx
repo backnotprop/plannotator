@@ -85,7 +85,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
       <div className={`min-w-0 ${one ? '@min-[520px]/qcard:w-[var(--q-seen-w)]' : ''}`}>{frame}</div>
       {one ? <div className="@min-[520px]/qcard:w-[var(--q-seen-w)]">{caption(items[0]!)}</div> : (
         <div className="relative min-h-0 min-w-0">
-          <ul aria-labelledby={labelledBy} className="m-0 flex max-h-[13.75rem] min-w-0 list-none flex-col gap-0.5 overflow-y-auto overscroll-contain p-0 @min-[520px]/qcard:absolute @min-[520px]/qcard:inset-0 @min-[520px]/qcard:max-h-none" data-question-seen-list="">
+          <ul aria-labelledby={labelledBy} className="m-0 flex max-h-[13.75rem] min-w-0 list-none flex-col gap-0.5 overflow-y-auto p-0 @min-[520px]/qcard:overscroll-contain @min-[520px]/qcard:absolute @min-[520px]/qcard:inset-0 @min-[520px]/qcard:max-h-none" data-question-seen-list="">
             {items.map((item) => (
               <li key={item.index} className="min-w-0">
                 <button type="button" onClick={() => press(item.index)} aria-current={item.index === wanted ? 'true' : undefined} data-question-seen-pick=""
