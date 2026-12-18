@@ -214,10 +214,10 @@ test.skipIf(!hasDom)("the folded lines say the picked labels' words, never their
 test.skipIf(!hasDom)('the answers a sent reply carried, opened: the labels as words', async () => {
   const el = await render(sample());
   act(() => article(el, R1).querySelector<HTMLButtonElement>('[data-fold-head]')!.click());
-  await until(() => article(el, R1).querySelectorAll('[data-sent-answer]').length === 2, 'the sent answers');
-  const rows = [...article(el, R1).querySelectorAll('[data-sent-answer]')];
+  await until(() => article(el, R1).querySelectorAll('[data-sent-group^="q:"] [data-sent-row]').length === 2, 'the sent answers');
+  const rows = [...article(el, R1).querySelectorAll('[data-sent-group^="q:"] [data-sent-row]')];
   expect(rows.map(text)).toEqual(['Q1 Which discount should the promo run? 15% off', 'Q2 Which channels announce it? Email, push notification, In-app banner']);
-  expect(rows[0]!.getAttribute('aria-label')).toBe('Q1, Which discount should the promo run?: 15% off. Show the question.');
+  expect(rows[0]!.tagName).toBe('BUTTON');
   // The reply's own body (the agent's copy) is not drawn: its markdown never shows.
   expect(article(el, R1).textContent).not.toContain('](');
 });

@@ -229,6 +229,8 @@ for (const vp of VIEWPORTS) {
       // A phone: what happened first, the name last, so the "…" that cuts the line only ever cuts the name.
       await expect(toast.locator('.ib-tdetail')).toHaveText(vp.phone ? `Stopped · ${AGENT_SHORT}` : `${AGENT_SHORT} was stopped`);
       await expectFits(page, toast, 'stopped Mark read');
+      // Show keys on buttons is off by default: no Z keycap on Undo; Undo still names Z.
+      await expect(toast.locator('.ib-tundo kbd')).toHaveCount(0);
       if (vp.phone) expect(await newsShows(toast.locator('.ib-tdetail'), 'Stopped'), 'stopped Mark read: the news').toBe('shows');
       // The Inbox stores the name whole: the thread shows it, the toast shortens it, and the live region says the
       // whole sentence with the whole name, whatever the toast's line cuts.
@@ -240,14 +242,16 @@ for (const vp of VIEWPORTS) {
         expect(await overlapsToast(page, 'section.ib-pane .ib-pfoot')).toEqual([]);
       }
       await toast.getByRole('button', { name: /Undo/ }).click();
-      await expect(pane(page).locator('[data-read-line]')).toHaveCount(0);
+      await expect(page.locator('[data-inbox-live]')).toHaveText('Moved back.');
 
       if (!vp.phone) {
         // A row's Mark read while another thread is open names the row's thread: its 120 characters held to two lines.
         await openThread(page, world.threads.merged, /Merged the payouts table/);
+        // The stopped thread was opened above, so its hover action is Mark unread (the owner, 2026-11-25): its row
+        // menu's Mark read.
         const row = page.locator(`.ib-lbody [data-row="${world.threads.stopped}"]`);
-        await row.hover();
-        await row.locator('[data-row-mark-read]').click();
+        await row.locator('[data-thread-id]').click({ button: 'right' });
+        await page.locator(`[data-row-menu="${world.threads.stopped}"] [data-row-action="read"]`).click();
         await expect(toast.locator('.ib-tdetail')).toContainText('Fix flaky tests');
         await expectFits(page, toast, 'row Mark read');
         // Two lines are as tall as before (54 px).
@@ -263,13 +267,17 @@ for (const vp of VIEWPORTS) {
 
       // Looks good draws no toast (approval "inbox-reaction-tray": the line under the message says it); the live region does.
       await openThread(page, world.threads.merged, /Merged the payouts table/);
-      const ack = pane(page).locator('[data-ack]');
-      await ack.click();
-      await expect(ack).toHaveAttribute('aria-pressed', 'true');
+      // The 👍 on the newest message, from its ⋯ (a computer's menu, a phone's sheet); the same press takes it back.
+      const looksGood = async () => {
+        await pane(page).locator('[data-message-more]').last().click();
+        await page.locator('[data-menu-reaction="👍"]').first().click();
+      };
+      await looksGood();
+      await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(1);
       await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds and moves to Quiet.`);
       await expect(toast).toHaveCount(0);
-      await ack.click();
-      await expect(ack).toHaveAttribute('aria-pressed', 'false');
+      await looksGood();
+      await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(0);
 
       // Draft saved: the Reopen chip on screen beside the words.
       await page.goto(world.url);
@@ -343,6 +351,8 @@ test('a phone: a toast keeps above a full-screen file\'s bar and its name chip (
 test('a touch tablet (768, coarse pointer): the desktop toast, no key hint, 44 px targets for Undo and the × (break 14)', async ({ browser }) => {
   const page = await open(browser, { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
+    // Show keys on buttons on (off by default), so the tablet's own rule is what hides the hint.
+    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(true);
     await pane(page).locator('[data-thread-more]').tap();
@@ -371,6 +381,8 @@ test('a touch tablet (768, coarse pointer): the desktop toast, no key hint, 44 p
 test('a narrow desktop window (the phone layout, a mouse and keys) keeps Reply and Undo\'s Z, and says "Press Z to undo" (break 15)', async ({ browser }) => {
   const page = await open(browser, { viewport: { width: 600, height: 800 } });
   try {
+    // Show keys on buttons on (off by default): this checks the Z hint is kept in the phone layout.
+    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(false);
     await pressMarkRead(page, true);
@@ -384,7 +396,7 @@ test('a narrow desktop window (the phone layout, a mouse and keys) keeps Reply a
     await page.screenshot({ path: join(proofDir, '600-narrow-window.png') });
     // Z undoes, as the hint says.
     await page.keyboard.press('z');
-    await expect(pane(page).locator('[data-read-line]')).toHaveCount(0);
+    await expect(page.locator('[data-inbox-live]')).toHaveText('Moved back.');
     await expect(toast).toHaveCount(0);
   } finally {
     await page.context().close();

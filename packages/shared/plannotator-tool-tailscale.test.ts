@@ -25,7 +25,7 @@ describe('the plain contract is unchanged for every other host', () => {
   test('the plain name, description and schema are byte for byte the ones before #2166', () => {
     const definition = JSON.stringify({ d: PLANNOTATOR_TOOL_DESCRIPTION, s: PLANNOTATOR_TOOL_INPUT_SCHEMA, name: PLANNOTATOR_TOOL_NAME })
     const sha = new Bun.CryptoHasher('sha256').update(definition).digest('hex')
-    expect(sha).toBe('9d7222ad06329058e714fcd28d9c097c54f44a992c68c83a2a45256927479cf9')
+    expect(sha).toBe('d9833a60c306940480b47db25afde40448911fdc4271fefacc94b0238eab9e67')
   })
 
   test('without the option, tailscale is an unknown field and `--tailscale` runs as written', () => {

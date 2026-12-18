@@ -25,24 +25,19 @@ import {
   INBOX_REVEALS,
   REVEAL_RETIRE_MS,
   REVEAL_SPACING_MS,
-  revealAgainAt,
   revealAgentNoteAgents,
   revealAgentNoteNew,
-  revealAhead,
-  revealAsideNow,
   revealHeavyUse,
   revealLineFree,
-  revealMayClaim,
-  revealNext,
-  revealNotNowAllowed,
   revealStamp,
   revealStampNotNow,
-  revealWaitStarts,
+  revealsWithCodeReviewOffer,
   type RevealEntry,
   type RevealId,
   type RevealState,
   type RevealsSaved,
 } from "./reveals";
+import { AS_BEFORE, revealAgainAt, revealAhead, revealAsideNow, revealMayClaim, revealNext, revealNotNowAllowed, revealWaitStarts } from "./reveals-as-before.fixtures";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -53,11 +48,16 @@ const at = (day: number, hour: number) => new Date(2026, 10, 2 + day, hour, 0, 0
 const BRO: RevealId = "bro";
 const VIEW_CHOICE: RevealId = "view_choice";
 const GRILL_ME: RevealId = "grill_me_tip";
-const TABLE: readonly RevealEntry[] = INBOX_REVEALS;
+/** The queue with the Board's, Routines' and Bro mode's offers shown, as before 2026-12-08: the examples these days of use run. */
+const TABLE: readonly RevealEntry[] = AS_BEFORE;
+/** The queue with Code review's offer shown, whichever way the release has it (`CODE_REVIEW_OFFER.enabled`). */
+const OFFER_ON = revealsWithCodeReviewOffer(true, AS_BEFORE);
+/** The queue with it off, as from 0.29.6. */
+const OFFER_OFF = revealsWithCodeReviewOffer(false, AS_BEFORE);
 
-test("Bro mode is registered in the real queue as the owner's order places it (2026-11-10): right after the Checklist, an offer for heavy use, never on day 0 or 1", () => {
-  const after = INBOX_REVEALS.findIndex((entry) => entry.id === "steps") + 1;
-  expect(INBOX_REVEALS[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
+test("Bro mode is registered in the queue as the owner's order places it (2026-11-10): right after Routines (the Checklist's retired place), an offer for heavy use, never on day 0 or 1 (shown as before; off since 2026-12-08, reveals-off.test.ts)", () => {
+  const after = AS_BEFORE.findIndex((entry) => entry.id === "routines") + 1;
+  expect(AS_BEFORE[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
 });
 
 test("the view choice is registered in the real queue in List view's old place (the owner's order, 2026-11-10): right after the themes dialog, no tenure, five threads, an offer, ahead at its moment; List view's own entry is retired", () => {
@@ -78,13 +78,13 @@ test("the grill-me tip is registered beside the line, waiting for every other ca
   expect(INBOX_REVEALS[after]).toEqual({ id: GRILL_ME, kind: "offer", tenureMs: 0, minThreads: 0, aside: true, lastResort: true, enabled: true });
 });
 
-test("the same-day group, in the owner's order (2026-11-10): the tab icon, themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
-  const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review").map((entry) => entry.id);
-  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "list_intro", "sound", "voice", "snooze", "personal_agents", "priority", "board", "routines", "steps", BRO, AGENT_RULES]);
+test("the same-day group, in the owner's order (2026-11-10; the tab icon dialog retired 2026-12-16): themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
+  const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review" && entry.id !== "review_welcome").map((entry) => entry.id);
+  expect(ids).toEqual(["theme_chooser", VIEW_CHOICE, "simple_intro", "smart_suggest", "deep_inbox", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
   const tenure = (id: RevealId) => INBOX_REVEALS.find((entry) => entry.id === id)!.tenureMs;
-  expect(ids.slice(0, 6).map(tenure)).toEqual([0, 0, 0, 0, 0, 0]);
-  expect(ids.slice(6).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 3 * DAY, 2 * DAY, 5 * DAY, 2 * DAY, 2 * DAY]);
-  expect(INBOX_REVEALS.find((entry) => entry.id === "tab_icon")).toEqual({ id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true });
+  expect(ids.slice(0, 9).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(ids.slice(9).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
+  expect(INBOX_REVEALS.some((entry) => (entry.id as string) === "tab_icon")).toBe(false);
 });
 
 type Dialog = RevealId | "agent_note";
@@ -106,7 +106,11 @@ interface User {
   moment: (id: RevealId, day: number) => boolean;
   /** The dialogs this person closes with Not now. */
   notNow?: readonly RevealId[];
-  /** Code review was never decided (config.json `inboxCodeReview` unset) and its offer is shown at all (`CODE_REVIEW_OFFER_SHOWN`, false for now): its offer is open. */
+  /**
+   * Code review was never decided (config.json `inboxCodeReview` unset) and its offer is shown at all
+   * (`CODE_REVIEW_OFFER_SHOWN`): its offer is open, for someone who used an earlier Inbox only (`update`; the server's
+   * mark at a release start, packages/server/inbox-code-review-offer.ts). A new user never gets it.
+   */
   codeReviewOff?: boolean;
   /** The day the person's third question card is answered (grill-me-tip.ts `revealGrillMeGap`): from then the tip is open. Absent: never. */
   grillMeGap?: number;
@@ -119,6 +123,8 @@ interface User {
   neverPriority?: boolean;
   /** The day the person's third good day of sends ends (shared/inbox/routines-intro.ts): from then Routines' intro is open. Absent: never. */
   goodDays?: number;
+  /** Never set the Work and decisions switch (reveals.ts `thread_pane`): its offer is open. Absent: they set it. */
+  paneUndecided?: boolean;
 }
 
 interface Shown {
@@ -127,8 +133,8 @@ interface Shown {
   at: Date;
 }
 
-/** 30 days of one person: every dialog shown, in order. */
-function simulate(user: User, days = 30): Shown[] {
+/** 30 days of one person: every dialog shown, in order. `table`: the queue (the real one by default). */
+function simulate(user: User, days = 30, table: readonly RevealEntry[] = TABLE): Shown[] {
   let saved: RevealsSaved = user.update ? { lastShownAt: at(-20, 10).toISOString() } : {};
   const firstUseAt = at(-user.usedSinceDays, user.loads(0)[0] ?? 9).toISOString();
   const shown: Shown[] = [];
@@ -152,9 +158,11 @@ function simulate(user: User, days = 30): Shown[] {
         heavy: revealHeavyUse(reads, now),
         threads: user.threads(day),
         open: Object.fromEntries(
-          TABLE.map((entry) => [
+          table.map((entry) => [
             entry.id,
-            !done.has(entry.id) && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.kind === "offer" || user.update),
+            // The code-review-only welcome: open only in that mode (docs/agent-guides/inbox-review-only.md), which no one here is in.
+            // Simple list's two dialogs (`simple_intro`, `deep_inbox`): who they are for is the page's (a browser's view, the list's count); none of these people.
+            !done.has(entry.id) && entry.id !== "review_welcome" && entry.id !== "simple_intro" && entry.id !== "smart_suggest" && entry.id !== "deep_inbox" && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true && user.update : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.id === "thread_pane" ? user.paneUndecided === true : entry.kind === "offer" || user.update),
           ]),
         ),
         waitingSince: saved.waitingSince,
@@ -169,17 +177,17 @@ function simulate(user: User, days = 30): Shown[] {
       // The page: the sound first (it opens at load), then the agent note (an agent with no note: on day 0 for
       // everyone, after the tour screen), then an `ahead` offer whose moment has come (the view choice), then whatever the
       // line has next, at its moment.
-      const next = revealNext(state(), now, TABLE);
-      const ahead = revealAhead(state(), now, TABLE);
+      const next = revealNext(state(), now, table);
+      const ahead = revealAhead(state(), now, table);
       // The server keeps when `next` and each `ahead` offer first waited (patience, retirement).
-      for (const id of revealWaitStarts(state(), now, TABLE)) saved = { ...saved, waitingSince: { ...saved.waitingSince, [id]: now.toISOString() } };
+      for (const id of revealWaitStarts(state(), now, table)) saved = { ...saved, waitingSince: { ...saved.waitingSince, [id]: now.toISOString() } };
       if (next === "sound") {
         show("sound", true);
         continue;
       }
       // Code review's day-0 offer: at once, once the tour screen is gone and before the agent note, which waits for it
       // (codeReviewOffer.ts `settled`).
-      if (next === CODE_REVIEW_OFFER.id && revealMayClaim(next, state(), now, TABLE)) {
+      if (next === CODE_REVIEW_OFFER.id && revealMayClaim(next, state(), now, table)) {
         show(next, true);
         continue;
       }
@@ -187,17 +195,17 @@ function simulate(user: User, days = 30): Shown[] {
         show("agent_note", false);
         continue;
       }
-      const early = ahead.find((id) => user.moment(id, day) && revealMayClaim(id, state(), now, TABLE));
+      const early = ahead.find((id) => user.moment(id, day) && revealMayClaim(id, state(), now, table));
       if (early) {
         show(early, true);
         continue;
       }
-      if (next && user.moment(next, day) && revealMayClaim(next, state(), now, TABLE)) {
+      if (next && user.moment(next, day) && revealMayClaim(next, state(), now, table)) {
         show(next, true);
         continue;
       }
       // An `aside` entry (the star ask) at a calm moment the line left free: it stamps nothing of the line.
-      const aside = revealAsideNow(state(), now, TABLE).find((id) => user.moment(id, day));
+      const aside = revealAsideNow(state(), now, table).find((id) => user.moment(id, day));
       if (aside) {
         done.add(aside);
         shown.push({ id: aside, day, at: now });
@@ -229,16 +237,15 @@ const LIGHT: User = {
   threads: (day) => 1 + Math.floor(day / 2),
   readsPerLoad: 1,
   moment: (id, day) => {
-    // Two threads left waiting a day: about day 7. A long agent run: only late. One project: never the Board's.
+    // Two threads left waiting a day: about day 7. One project: never the Board's.
     if (id === "snooze") return day >= 7;
-    if (id === "steps") return day >= 20;
     if (id === "board") return false;
     return true;
   },
 };
 
-/** Someone who used the Inbox for weeks updates on day 0 (a Codex user): Snooze, the Board and the Checklist seen. */
-const UPGRADER: User = { ...HEAVY, usedSinceDays: 40, update: true, seen: ["snooze", "board", "steps"] };
+/** Someone who used the Inbox for weeks updates on day 0 (a Codex user): Snooze and the Board seen. */
+const UPGRADER: User = { ...HEAVY, usedSinceDays: 40, update: true, seen: ["snooze", "board"] };
 
 /** Never two dialogs within the gap (these people load every two hours at most, so: never on the same load). */
 function expectSpaced(shown: Shown[]) {
@@ -249,7 +256,7 @@ function expectSpaced(shown: Shown[]) {
 const when = (shown: Shown[]) => shown.map((s) => [s.id, s.day, s.at.getHours()]);
 
 describe("30 days of a heavy user", () => {
-  test("setup on day 0 and the view choice on the next load (no tenure, five threads), the star ask on day 1 (aside: it moves no one), then no waiting for tomorrow nor for another load: Snooze and Bro mode on day 2, one load after the other, the Board when its 3 days are up, the Checklist when its 5 are", () => {
+  test("setup on day 0 and the view choice on the next load (no tenure, five threads), the star ask on day 1 (aside: it moves no one), then no waiting for tomorrow nor for another load: Snooze and Bro mode on day 2, one load after the other, the Board when its 3 days are up", () => {
     const shown = simulate(HEAVY);
     expect(when(shown)).toEqual([
       ["agent_note", 0, 9],
@@ -259,7 +266,6 @@ describe("30 days of a heavy user", () => {
       // 11:00 is the very next load, two hours on: the gap is over, so it goes.
       [BRO, 2, 11],
       ["board", 3, 9],
-      ["steps", 5, 9],
     ]);
     expectSpaced(shown);
   });
@@ -315,8 +321,8 @@ describe("30 days of a heavy user", () => {
     const stuck = (id: RevealId, day: number) => id !== VIEW_CHOICE && id !== "voice" && UPGRADER.moment(id, day);
     const shown = simulate({ ...UPGRADER, grillMeGap: 0, moment: stuck }, 40);
     expect(shown.some((s) => s.id === VIEW_CHOICE || s.id === "voice")).toBe(false);
-    // First armed ahead on day 0 (beside Rows, at 13:00): 14 days on, at the first load after that hour.
-    expect(shown.filter((s) => s.id === GRILL_ME).map((s) => [s.day, s.at.getHours()])).toEqual([[14, 13]]);
+    // First armed ahead on day 0 (at its first load, 9:00): 14 days on, at the first load after that hour.
+    expect(shown.filter((s) => s.id === GRILL_ME).map((s) => [s.day, s.at.getHours()])).toEqual([[14, 9]]);
     expect(when(shown.filter((s) => s.id !== GRILL_ME))).toEqual(when(simulate({ ...UPGRADER, moment: stuck }, 40)));
     expectSpaced(shown);
   });
@@ -331,7 +337,6 @@ describe("30 days of a heavy user", () => {
       [BRO, 2, 11],
       // Three days after 11:00 on day 2.
       ["board", 5, 11],
-      ["steps", 5, 13],
     ]);
   });
 });
@@ -342,11 +347,12 @@ describe("the grill-me tip (the owner: \"Sooner: after 3 answered questions, wha
   // for (no card next within its patience, none ahead, the star ask settled and not that day).
   const SCENARIOS: readonly (readonly [string, User, Readonly<Record<number, number>>])[] = [
     // gap day -> tip day
-    // The view choice on day 0, then the Board's three days and the Checklist's five leave the line empty late on day 2: the tip goes then.
+    // The view choice on day 0, then the Board's three days leave the line empty late on day 2: the tip goes then.
     ["a heavy user", HEAVY, { 0: 2, 3: 3, 8: 8, 12: 12 }],
     ["a heavy user who said Not now to Bro mode", { ...HEAVY, notNow: [BRO] }, { 0: 5, 3: 5, 8: 8, 12: 12 }],
     ["a new user with Code review off", { ...HEAVY, codeReviewOff: true }, { 0: 2, 8: 8, 12: 12 }],
-    ["a light user (Snooze on 7, the Checklist on 23, the Board never)", LIGHT, { 0: 18, 3: 18, 8: 18 }],
+    // The Board is next from day 9 and never finds its moment: the tip goes once its patience lets others pass.
+    ["a light user (Snooze on 7, the Board never)", LIGHT, { 0: 14, 3: 14, 8: 14 }],
     // The update day's dialogs on day 0, voice, Bro mode and the star ask on day 1: the line is empty from day 2.
     ["someone updating on day 0", UPGRADER, { 0: 2, 3: 3, 8: 8 }],
   ];
@@ -365,7 +371,7 @@ describe("the grill-me tip (the owner: \"Sooner: after 3 answered questions, wha
   }
 
   test("no tenure: the line empty from day 0 (every card seen, Code review decided, the star ask settled), the tip on day 0 too, on the load after the agent note's", () => {
-    const user: User = { ...HEAVY, seen: ["snooze", BRO, "board", "steps", VIEW_CHOICE, "star"], grillMeGap: 0 };
+    const user: User = { ...HEAVY, seen: ["snooze", BRO, "board", VIEW_CHOICE, "star"], grillMeGap: 0 };
     expect(when(simulate(user))).toEqual([
       ["agent_note", 0, 9],
       [GRILL_ME, 0, 11],
@@ -414,54 +420,83 @@ describe("the grill-me tip (the owner: \"Sooner: after 3 answered questions, wha
   });
 });
 
-// Its slot, kept for the day `CODE_REVIEW_OFFER_SHOWN` is true again: for now the server never opens it (the owner chose
-// the switch without the offer, 2026-11-17; packages/server/inbox-reveal.test.ts proves it is never next).
+// Its slot (`CODE_REVIEW_OFFER`), shown while `CODE_REVIEW_OFFER.enabled` (off since 0.29.6): these cases run the
+// queue with it shown (`OFFER_ON`), whichever way the release has it. packages/server/inbox-reveal.test.ts proves the
+// server opens it only for someone who used an earlier Inbox, while Code review was never decided.
 describe("Code review's offer (approval \"code-review-offer-card\": show up about immediately)", () => {
-  test("a new user with Code review off: the offer on day 0, before the agent note, which follows on the next load the same day; the offers keep their slots", () => {
-    const shown = simulate({ ...HEAVY, codeReviewOff: true });
-    expect(when(shown)).toEqual([
-      ["code_review", 0, 9],
-      ["agent_note", 0, 11],
-      [VIEW_CHOICE, 0, 13],
-      // The star ask (aside) from the second day, and it moves no one.
-      ["star", 1, 9],
-      ["snooze", 2, 9],
-      [BRO, 2, 11],
-      ["board", 3, 9],
-      ["steps", 5, 9],
-    ]);
-    // The first load of day 0 shows it: about immediately.
-    expect(shown[0]!.at).toEqual(at(0, HEAVY.loads(0)[0]!));
-    expectSpaced(shown);
+  test("a new user with Code review never decided: never offered, and every other dialog keeps its day and hour", () => {
+    const shown = simulate({ ...HEAVY, codeReviewOff: true }, 30, OFFER_ON);
+    expect(shown.some((s) => s.id === "code_review")).toBe(false);
+    expect(when(shown)).toEqual(when(simulate(HEAVY, 30, OFFER_ON)));
   });
 
   test("Not now on it is final, and the next offer waits three days", () => {
-    const shown = simulate({ ...HEAVY, codeReviewOff: true, notNow: ["code_review"] });
+    const shown = simulate({ ...UPGRADER, codeReviewOff: true, notNow: ["code_review"] }, 30, OFFER_ON);
     expect(shown.filter((s) => s.id === "code_review")).toHaveLength(1);
-    // The agent note is setup: it does not wait for the Not now. The first offer does.
-    expect(days(shown)).toMatchObject({ code_review: 0, agent_note: 0, snooze: 3 });
+    // The agent note is setup: it does not wait for the Not now. The next dialog of the line (the view choice) does.
+    expect(days(shown)).toMatchObject({ code_review: 0, agent_note: 0, [VIEW_CHOICE]: 3 });
   });
 
-  test("an update day with Code review off: the offer first, then the same-day group in its order, one on each load after it", () => {
-    const shown = simulate({ ...UPGRADER, codeReviewOff: true });
+  test("an update day with Code review off: the offer first, on the first load, then the same-day group in its order, one on each load after it", () => {
+    const shown = simulate({ ...UPGRADER, codeReviewOff: true }, 30, OFFER_ON);
     expect(when(shown.slice(0, 6))).toEqual([
       ["code_review", 0, 9],
       ["agent_note", 0, 11],
-      ["tab_icon", 0, 13],
-      [VIEW_CHOICE, 0, 15],
-      ["list_intro", 0, 17],
-      ["sound", 1, 9],
+      [VIEW_CHOICE, 0, 13],
+      ["list_intro", 0, 15],
+      ["sound", 0, 17],
+      ["voice", 1, 9],
     ]);
+    // The first load of day 0 shows it: about immediately.
+    expect(shown[0]!.at).toEqual(at(0, UPGRADER.loads(0)[0]!));
     expectSpaced(shown);
   });
 
   test("Code review decided (on, or switched off by the person) or the offer not shown: never offered", () => {
-    expect(simulate(HEAVY).some((s) => s.id === "code_review")).toBe(false);
+    expect(simulate(HEAVY, 30, OFFER_ON).some((s) => s.id === "code_review")).toBe(false);
+    expect(simulate(UPGRADER, 30, OFFER_ON).some((s) => s.id === "code_review")).toBe(false);
+  });
+});
+
+// Off since 0.29.6 (the owner: "I will eventually, just not yet"): `CODE_REVIEW_OFFER.enabled` false. What regresses:
+// the offer shown to someone it was due for, or the line waiting on an offer that never comes (every other dialog must
+// keep the day and hour it has for someone who answered the offer long ago), or a dialog stacking where the offer was.
+describe("Code review's offer switched off (as from 0.29.6)", () => {
+  test("someone who already uses the Inbox, Code review never decided: never offered, and every other dialog goes as for someone who answered it long ago", () => {
+    for (const user of [{ ...UPGRADER, codeReviewOff: true }, { ...HEAVY, codeReviewOff: true }]) {
+      const shown = simulate(user, 30, OFFER_OFF);
+      expect(shown.some((s) => s.id === "code_review")).toBe(false);
+      const answered = simulate({ ...user, seen: [...(user.seen ?? []), "code_review"] }, 30, OFFER_ON);
+      expect(when(shown)).toEqual(when(answered));
+      expectSpaced(shown);
+    }
+  });
+
+  test("the update day starts at once with the next dialog in line: the agent note on the first load, then the same-day group, one on each load", () => {
+    const shown = simulate({ ...UPGRADER, codeReviewOff: true }, 30, OFFER_OFF);
+    expect(when(shown.slice(0, 5))).toEqual([
+      ["agent_note", 0, 9],
+      [VIEW_CHOICE, 0, 11],
+      ["list_intro", 0, 13],
+      ["sound", 0, 15],
+      ["voice", 0, 17],
+    ]);
+  });
+
+  test("never next and never claimable, even when open; what was next behind it is next at once", () => {
+    const state: RevealState = { release: true, firstUseAt: null, threads: 0, open: { code_review: true, sound: true } };
+    expect(revealNext(state, at(0, 9), OFFER_OFF)).toBe("sound");
+    expect(revealMayClaim("code_review", state, at(0, 9), OFFER_OFF)).toBe(false);
+    expect(revealWaitStarts(state, at(0, 9), OFFER_OFF)).toEqual(["sound"]);
+    // It adds no moment of its own for a loaded page to wake at.
+    expect(revealAgainAt({ ...state, open: { code_review: true } }, at(0, 9), OFFER_OFF)).toBeNull();
+    // On, the same state has it next: the switch alone decides.
+    expect(revealNext(state, at(0, 9), OFFER_ON)).toBe("code_review");
   });
 });
 
 describe("30 days of a light user", () => {
-  test("setup on day 0, Snooze about day 7, the view choice once five threads are there, the Checklist late; never Bro mode or the Board", () => {
+  test("setup on day 0, Snooze about day 7, the view choice once five threads are there; never Bro mode or the Board", () => {
     const shown = simulate(LIGHT);
     const got = days(shown);
     expect(got.agent_note).toBe(0);
@@ -469,7 +504,6 @@ describe("30 days of a light user", () => {
     // The star ask on day 2: their first load on a later day than the first, beside Snooze waiting for its moment,
     // and Snooze's day unmoved.
     expect(got.star).toBe(2);
-    expect(got.steps).toBeGreaterThanOrEqual(20);
     // Five threads on day 8: the view choice at their next load.
     expect(got[VIEW_CHOICE]).toBe(9);
     for (const never of [BRO, "board"]) expect(got[never]).toBeUndefined();
@@ -483,31 +517,30 @@ describe("30 days of a light user", () => {
 });
 
 describe("an update day", () => {
-  test("the agent note, the tab icon, the view choice, Rows and the sound on the update day, in the owner's order (2026-11-10), one on each load two hours apart, voice the next morning, and no later offer ahead of them", () => {
+  test("the agent note, the view choice, Rows, the sound and voice on the update day, in the owner's order (2026-11-10), one on each load two hours apart, and no later offer ahead of them", () => {
     const shown = simulate(UPGRADER);
     expect(when(shown)).toEqual([
       ["agent_note", 0, 9],
-      ["tab_icon", 0, 11],
-      // Ahead of Rows (an update-day dialog after it in the order), never of the tab icon dialog.
-      [VIEW_CHOICE, 0, 13],
-      ["list_intro", 0, 15],
-      ["sound", 0, 17],
-      ["voice", 1, 9],
-      [BRO, 1, 11],
-      ["star", 1, 13],
+      // Ahead of Rows (an update-day dialog after it in the order).
+      [VIEW_CHOICE, 0, 11],
+      ["list_intro", 0, 13],
+      ["sound", 0, 15],
+      ["voice", 0, 17],
+      [BRO, 1, 9],
+      ["star", 1, 11],
     ]);
     expectSpaced(shown);
   });
 
-  test("someone on the default theme: themes right after the tab icon dialog, the same day, the line's gap apart, ahead of Rows; a new person gets it on day 0", () => {
+  test("someone on the default theme: themes first of the same-day group, the same day, the line's gap apart, ahead of Rows; a new person gets it on day 0", () => {
     const updated = simulate({ ...UPGRADER, defaultTheme: true });
     expect(when(updated).slice(0, 6)).toEqual([
       ["agent_note", 0, 9],
-      ["tab_icon", 0, 11],
-      ["theme_chooser", 0, 13],
-      [VIEW_CHOICE, 0, 15],
-      ["list_intro", 0, 17],
-      ["sound", 1, 9],
+      ["theme_chooser", 0, 11],
+      [VIEW_CHOICE, 0, 13],
+      ["list_intro", 0, 15],
+      ["sound", 0, 17],
+      ["voice", 1, 9],
     ]);
     expectSpaced(updated);
     // No tab icon dialog for a fresh install: themes is the first of the line, on the first day.
@@ -525,7 +558,7 @@ describe("the line's rules", () => {
     firstUseAt: at(0, 9).toISOString(),
     lastShownAt: null,
     threads: 30,
-    open: { board: true, steps: true },
+    open: { board: true, agent_rules: true },
     waitingSince: {},
     ...over,
   });
@@ -550,13 +583,13 @@ describe("the line's rules", () => {
 
   test("the gap after Not now: three days, where it is 40 minutes otherwise (the owner, 2026-11-06 and 2026-11-09)", () => {
     const shownAt = at(6, 12).toISOString();
-    const after = (ms: number, notNow: boolean) => revealNext(base({ lastShownAt: shownAt, dayShownAt: shownAt, notNowAt: notNow ? shownAt : null, open: { steps: true } }), new Date(Date.parse(shownAt) + ms));
+    const after = (ms: number, notNow: boolean) => revealNext(base({ lastShownAt: shownAt, dayShownAt: shownAt, notNowAt: notNow ? shownAt : null, open: { agent_rules: true } }), new Date(Date.parse(shownAt) + ms));
     expect(after(40 * MINUTE - 1, false)).toBeNull();
-    expect(after(40 * MINUTE, false)).toBe("steps");
+    expect(after(40 * MINUTE, false)).toBe("agent_rules");
     expect(after(40 * MINUTE, true)).toBeNull();
     expect(after(DAY, true)).toBeNull();
     expect(after(3 * DAY - 1, true)).toBeNull();
-    expect(after(3 * DAY, true)).toBe("steps");
+    expect(after(3 * DAY, true)).toBe("agent_rules");
   });
 
   test("an offer whose moment never comes retires after 14 days, and the one behind it goes", () => {
@@ -566,13 +599,13 @@ describe("the line's rules", () => {
     // ...then retires without a word, and it can no longer be claimed.
     expect(revealNext(base({ open: { board: true }, waitingSince: since(REVEAL_RETIRE_MS) }), NOW)).toBeNull();
     expect(revealMayClaim("board", base({ open: { board: true }, waitingSince: since(REVEAL_RETIRE_MS) }), NOW)).toBe(false);
-    // With the Checklist behind it, the Checklist goes.
-    expect(revealNext(base({ waitingSince: since(REVEAL_RETIRE_MS) }), NOW)).toBe("steps");
+    // With "Set the rules" behind it, that one goes.
+    expect(revealNext(base({ waitingSince: since(REVEAL_RETIRE_MS) }), NOW)).toBe("agent_rules");
   });
 
   test("day 0 is setup only: no offer on the first day, the agent note may", () => {
     const morning = at(0, 9);
-    const day0 = base({ firstUseAt: morning.toISOString(), open: { snooze: true, board: true, steps: true } });
+    const day0 = base({ firstUseAt: morning.toISOString(), open: { snooze: true, board: true, agent_rules: true } });
     expect(revealNext(day0, at(0, 20))).toBeNull();
     expect(revealLineFree("setup", day0, at(0, 20))).toBe(true);
   });
@@ -584,8 +617,8 @@ describe("the line's rules", () => {
 
   test("Code review's offer is next on day 0, with first use not known yet, ahead of the sound; its Not now is an offer's", () => {
     const fresh = base({ firstUseAt: null, threads: 0, open: { code_review: true, sound: true, snooze: true } });
-    expect(revealNext(fresh, at(0, 9))).toBe("code_review");
-    expect(revealMayClaim("code_review", fresh, at(0, 9))).toBe(true);
+    expect(revealNext(fresh, at(0, 9), OFFER_ON)).toBe("code_review");
+    expect(revealMayClaim("code_review", fresh, at(0, 9), OFFER_ON)).toBe(true);
     // Shown: the agent note and the sound wait out the gap, then go the same day.
     const after = base({ ...fresh, lastShownAt: at(0, 9).toISOString(), dayShownAt: at(0, 9).toISOString(), open: { sound: true } });
     const later = (ms: number) => new Date(at(0, 9).getTime() + ms);
@@ -625,10 +658,10 @@ describe("the line's rules", () => {
     // After a Not now: the gap's end first, then the three days' end.
     expect(inMs(base({ lastShownAt: ago(10 * MINUTE), notNowAt: ago(10 * MINUTE) }))).toBe(30 * MINUTE);
     expect(inMs(base({ lastShownAt: ago(DAY), notNowAt: ago(DAY) }))).toBe(2 * DAY);
-    // An open entry's tenure still ahead: the Checklist's five days for someone on day 4; one already decided adds none.
-    const day4 = { firstUseAt: ago(4 * DAY) };
-    expect(inMs(base({ ...day4, open: { steps: true } }))).toBe(DAY);
-    expect(inMs(base({ ...day4, open: { steps: false } }))).toBeNull();
+    // An open entry's tenure still ahead: the Board's three days for someone on day 2; one already decided adds none.
+    const day2 = { firstUseAt: ago(2 * DAY) };
+    expect(inMs(base({ ...day2, open: { board: true } }))).toBe(DAY);
+    expect(inMs(base({ ...day2, open: { board: false } }))).toBeNull();
     // An entry waiting for its moment: when its patience ends, the line lets the next one pass; then its 14 days.
     expect(inMs(base({ open: { board: true }, waitingSince: { board: ago(DAY) } }))).toBe(2 * DAY);
     expect(inMs(base({ open: { board: true }, waitingSince: { board: ago(4 * DAY) } }))).toBe(10 * DAY);
@@ -656,8 +689,8 @@ describe("the line's rules", () => {
       expect(revealAhead(both, NOW, TABLE)).toEqual([VIEW_CHOICE]);
       expect(revealMayClaim(VIEW_CHOICE, both, NOW, TABLE)).toBe(true);
     }
-    // The tab icon or the themes dialog is next: they come before it, so it waits.
-    for (const before of ["tab_icon", "theme_chooser"] as const) {
+    // The themes dialog is next: it comes before it, so it waits.
+    for (const before of ["theme_chooser"] as const) {
       const both = state({ open: { [before]: true, [VIEW_CHOICE]: true } });
       expect(revealNext(both, NOW, TABLE)).toBe(before);
       expect(revealAhead(both, NOW, TABLE)).toEqual([]);
@@ -676,8 +709,9 @@ describe("the line's rules", () => {
   });
 
   test("Not now waits four days only after an offer: an update-day dialog's Not now is refused", () => {
-    for (const offer of ["snooze", "board", "steps"]) expect(revealNotNowAllowed(offer)).toBe(true);
-    for (const update of ["sound", "list_intro", "voice", "agent_note", "bogus", 7]) expect(revealNotNowAllowed(update)).toBe(false);
+    for (const offer of ["snooze", "board", "bro"]) expect(revealNotNowAllowed(offer)).toBe(true);
+    // The Checklist's retired dialog ("steps") is no offer any more: an older page's Not now for it is refused.
+    for (const update of ["sound", "list_intro", "voice", "agent_note", "steps", "bogus", 7]) expect(revealNotNowAllowed(update)).toBe(false);
   });
 
   test("an update-day dialog never retires: voice waiting 30 days for a long reply is still in line (patience lets others pass)", () => {
@@ -708,11 +742,11 @@ describe("the line's rules", () => {
 });
 
 describe("Routines: three good days, then only the line's gap", () => {
-  test("registered after the Board and before the Checklist: an offer, two days' tenure, no thread minimum, no day of its own", () => {
+  test("registered after the Board and before Bro mode: an offer, two days' tenure, no thread minimum, no day of its own (off since 2026-12-08)", () => {
     const place = INBOX_REVEALS.findIndex((entry) => entry.id === "routines");
     expect(INBOX_REVEALS[place - 1]!.id).toBe("board");
-    expect(INBOX_REVEALS[place + 1]!.id).toBe("steps");
-    expect(INBOX_REVEALS[place]).toEqual({ id: "routines", kind: "offer", tenureMs: 2 * DAY, minThreads: 0, enabled: true });
+    expect(INBOX_REVEALS[place + 1]!.id).toBe(BRO);
+    expect(INBOX_REVEALS[place]).toEqual({ id: "routines", kind: "offer", tenureMs: 2 * DAY, minThreads: 0, enabled: false });
   });
 
   // The owner, 2026-11-17, on the day of its own it first had: "Feel like this shouldn't be huge blocker, just separate
@@ -730,9 +764,9 @@ describe("Routines: three good days, then only the line's gap", () => {
     expectSpaced(shown);
   });
 
-  test("someone already here when it ships (three good days in their history) updates on day 0: the update day's dialogs take every load and the first of day 1, Routines the next, Bro mode after it, once", () => {
+  test("someone already here when it ships (three good days in their history) updates on day 0: the update day's dialogs take every load of day 0, Routines the first of day 1, Bro mode after it, once", () => {
     const shown = simulate({ ...UPGRADER, goodDays: 0 });
-    expect(when(shown).filter(([, day]) => day === 1).slice(0, 3)).toEqual([["voice", 1, 9], ["routines", 1, 11], ["bro", 1, 13]]);
+    expect(when(shown).filter(([, day]) => day === 1).slice(0, 3)).toEqual([["routines", 1, 9], ["bro", 1, 11], ["star", 1, 13]]);
     expect(shown.filter((s) => s.id === "routines")).toHaveLength(1);
     expectSpaced(shown);
   });

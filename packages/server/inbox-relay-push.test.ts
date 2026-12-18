@@ -40,7 +40,7 @@ const PHONE = "dev_01M4H6G73M9H3Z32T859E72DPY";
  * `topic`: the phone's app registered its topic through relay 1.1 (the new app), as the relay's `hello` says;
  * false is a phone in use before (the app in the field today, which names none).
  */
-async function world(options: { topic?: boolean } = {}) {
+async function world(options: { topic?: boolean; now?: () => Date } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-relay-push-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const pushes: { collapse_id: string; ciphertext: string }[] = [];
@@ -73,7 +73,7 @@ async function world(options: { topic?: boolean } = {}) {
     },
   });
   cleanup.push(() => relay.stop(true));
-  const store = InboxStore.open(dataDir);
+  const store = InboxStore.open(dataDir, options.now ? { now: options.now } : {});
   const devices = InboxDevices.open(dataDir);
   const secret = randomBytes(32).toString("base64url");
   const device = devices.add({ id: PHONE, name: "Phone", platform: "ios", token: "tok_x", secret, at: new Date().toISOString() });
@@ -127,15 +127,27 @@ async function world(options: { topic?: boolean } = {}) {
     await Bun.sleep(150);
     return pushes.length;
   };
-  return { store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
+  return { client, store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
 }
+
+test("pushes() says what the phone gets: a question pushes; a plain follow-up and a snoozed thread's question do not", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  expect(w.client.pushes(asked.id)).toBe(true);
+  const note = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "A plain note.", reply_to: asked.id }).message;
+  expect(w.client.pushes(note.id)).toBe(false);
+  w.store.setSnooze(asked.thread_id, new Date(Date.now() + 3_600_000).toISOString());
+  const snoozed = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("And a 429?"), reply_to: asked.id }).message;
+  expect(w.client.pushes(snoozed.id)).toBe(false);
+});
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
 const PERMISSION = [
+  "```", "rm -rf build", "```", "",
   "in `/work/billing-svc`",
   "",
   ":::question",
-  "Claude Code wants to run `rm -rf build`",
+  "Claude Code wants to run a command",
   "",
   "- [ ] Allow once",
   "- [ ] Deny",
@@ -163,12 +175,11 @@ test("push 2: to a phone whose app registered its topic, a new thread that asks 
   expect(asked.summary.kind).toBe("permission");
   expect(asked.summary.message_id).toBe(perm.id);
   expect(asked.summary.time_sensitive).toBe(true);
-  // Only what one tap can answer: no mode switch (Full asks to confirm first), no hand-off to Terminal.
-  expect(asked.summary.question.choices.map((c: { label: string }) => c.label)).toEqual(["Allow once", "Deny"]);
-  expect(asked.summary.actions).toEqual([
-    { id: "choice.0", label: "Allow once" },
-    { id: "choice.1", label: "Deny" },
-  ]);
+  expect(asked.summary.subject).toContain("rm -rf build");
+  expect(asked.summary.subject).toContain("/work/billing-svc");
+  expect(asked.summary.thread_id).toBe(root.id);
+  expect(asked.summary.question).toBeNull();
+  expect(asked.summary.actions).toBeUndefined();
   expect(asked.collapse_id).toBe(w.collapseOf(root.id));
 });
 
@@ -279,7 +290,9 @@ test("a phone in use before relay 1.1 (no topic) gets exactly the pushes it had:
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?"), reply_to: root.id });
   expect((await w.nextPush(0)).summary.kind).toBe("question");
   w.store.sendMessage({ project_id: w.project.id, author: PERM_AUTHOR, permission: true, body: PERMISSION, reply_to: root.id });
-  expect((await w.nextPush(1)).summary.kind).toBe("permission");
+  const permission = (await w.nextPush(1)).summary;
+  expect(permission).toMatchObject({ kind: "permission", thread_id: root.id, question: null });
+  expect(permission.actions).toBeUndefined();
   const withdrawn = w.store.sendMessage({ project_id: w.project.id, author: AGENT, subject: "Second", body: QUESTION("Bump the SDK?") }).message;
   await w.nextPush(2);
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "No longer needed.", reply_to: withdrawn.id, supersedes: [withdrawn.id] });
@@ -364,6 +377,26 @@ test("a replacement pushes the new open question on the same collapse id", async
   expect(replaced.summary.subject).toBe("How many retries before dead-letter?");
 });
 
+// A message is pushed once, on its first line. A later line for the same
+// message (a look, here) written within the same millisecond carries the same
+// timestamp as the message's creation, and must not push it again.
+test("one push per message, even when the person sees it in the same millisecond; a new message in that millisecond still pushes", async () => {
+  let clock = Date.parse("2026-11-30T09:00:00.000Z");
+  const w = await world({ now: () => new Date(clock) });
+  const first = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  w.store.markSeen(first.thread_id);
+  expect(w.store.message(first.id)!.person_seen_seq).not.toBeNull();
+  expect((await w.nextPush(0)).summary.message_id).toBe(first.id);
+  expect(await w.settled()).toBe(1);
+  // A genuinely new message in that same millisecond pushes.
+  const second = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Bump the SDK?") }).message;
+  expect((await w.nextPush(1)).summary.message_id).toBe(second.id);
+  // A look at a later time does not push it again either.
+  clock += 5_000;
+  w.store.markSeen(second.thread_id);
+  expect(await w.settled()).toBe(2);
+});
+
 // A thread that came back from the archive: the agent's reply_to after the
 // archive line asks a question the person can answer without unarchiving, so
 // the push offers it on the lock screen; the archive-closed question never is.
@@ -382,4 +415,27 @@ test("a question asked after the archive line is pushed answerable; the archive-
   expect(w.store.questionsOf(later.id)[0]!.state).toBe("picked");
   expect(w.store.questionsOf(first.id)[0]!.state).toBe("closed");
   expect(w.store.message(first.id)!.resolved_at).not.toBeNull();
+});
+
+/** Its agent could settle it, so its alert waits (shared/inbox/do-it.ts). */
+const COULD = [":::question", "Archive the old customers?", "", "- [ ] Keep", "- [ ] Archive", "", "Recommended: Archive", ":::"].join("\n");
+
+test("a question whose alert waits pushes nothing until it is let go, then once", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, alert_hold_ms: 60_000 }).message;
+  expect(await w.settled()).toBe(0);
+  w.store.releaseAlert(asked.id);
+  expect((await w.nextPush(0)).summary.question?.prompt).toBe("Archive the old customers?");
+  expect(await w.settled()).toBe(1);
+});
+
+test("one taken back while its alert waited leaves the phone alone: no push to replace one it never got", async () => {
+  const w = await world();
+  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  await w.nextPush(0);
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, reply_to: root.id, alert_hold_ms: 60_000 }).message;
+  const key = `${asked.id}/${w.store.questionsOf(asked.id)[0]!.key}`;
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "I archived them.", reply_to: root.id, supersedes: [key] });
+  w.store.releaseAlert(asked.id);
+  expect(await w.settled()).toBe(1);
 });

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { GuideOverview as GuideOverviewData } from '@plannotator/core/guide';
 import { useGuideHost } from './host';
+import { GuideProse } from './GuideProse';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
 
@@ -25,7 +26,9 @@ export const GuideOverview: React.FC<{
   return (
     <section data-guide-overview aria-label="Overview" className={plain ? 'gv-overview' : 'mt-6'}>
       {!plain && <h2 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/70">Overview</h2>}
-      <div className={plain ? 'gv-prose' : 'mt-2 max-w-[72ch] space-y-2.5'}>{renderMarkdownProse(overview.text, { renderLink })}</div>
+      <GuideProse where={{ kind: 'overview' }}>
+        <div className={plain ? 'gv-prose' : 'mt-2 max-w-[72ch] space-y-2.5'}>{renderMarkdownProse(overview.text, { renderLink })}</div>
+      </GuideProse>
       {diagram && (
         <div data-guide-overview-diagram={diagram.kind} className="mt-4">
           {drawn ??

@@ -12,7 +12,8 @@
  * AND instead of OR, a Tag pick that ignores the other groups, a row's tags read past the window's rule (an older
  * linked machine's), a tag's list that still applies Tag picks, a pick whose tag moved to another machine's id or was
  * deleted. Routines: a Routine pick that keeps a linked machine's thread of the same id, applies while Routines are
- * off, counts in the badge while off, or a cookie that keeps a pick it does not know.
+ * off, counts in the badge while off, or a cookie that keeps a pick it does not know. Swarm threads: a thread with no
+ * swarm kept, a linked computer's swarm thread dropped, a Clear that leaves the list narrowed, a pick lost on reload.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { inboxThreadPullsSummary, type InboxListRow, type InboxListSection, type InboxThreadPull, type InboxThreadPullState } from '@plannotator/core/inbox-types';
@@ -29,6 +30,7 @@ import {
   rowPullMatches,
   rowPullStates,
   rowNotSeen,
+  routineSuperPick,
   settledHeldRead,
   writeListFilter,
   type ListFilter,
@@ -37,7 +39,9 @@ import { toggledTagPick, withLiveTagPicks } from './listFilterTags';
 import { routineHold, routineThreadTest, routineThreadsState } from './listFilterRoutines';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { clearedFrom } from './components/ListFilter';
+import { menuCounts } from './listFilterCounts';
 import { setStorageBackend, resetStorageBackend, getItem } from '@plannotator/ui/utils/storage';
+import { resetUsageCountsForTests } from './usageApi';
 
 /** Local times, so the spans read the window's own days. */
 const at = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).toISOString();
@@ -228,10 +232,12 @@ describe('remembered per browser', () => {
   afterEach(() => {
     resetStorageBackend();
     resetListFilterForTests();
+    // A written filter counts its kinds (usageApi.ts): the batch must not go out later, into another file's fake fetch.
+    resetUsageCountsForTests();
   });
 
   test('picks are written, read back, and removed when cleared', () => {
-    const filter: ListFilter = { projects: ['prj_web'], updated: { from: '2026-10-20', to: '2026-11-01' }, agents: ['Codex'], pulls: ['merged', 'none'], notSeen: true, tags: ['ini_release'], routines: ['other'] };
+    const filter: ListFilter = { projects: ['prj_web'], updated: { from: '2026-10-20', to: '2026-11-01' }, agents: ['Codex'], pulls: ['merged', 'none'], notSeen: true, tags: ['ini_release'], routines: ['other'], swarm: true };
     writeListFilter(filter);
     expect(parseListFilter(getItem(LIST_FILTER_COOKIE))).toEqual(filter);
     writeListFilter(NO_LIST_FILTER);
@@ -254,6 +260,9 @@ describe('remembered per browser', () => {
     ['unknown Routine picks are dropped', JSON.stringify({ routines: ['routine', 'cron', 1] }), { ...NO_LIST_FILTER, routines: ['routine'] }],
     ['a cookie from before Routines loads with no Routine pick', JSON.stringify({ pulls: ['open'], tags: ['ini_release'] }), { ...NO_LIST_FILTER, pulls: ['open'], tags: ['ini_release'] }],
     ['a cookie from before tags loads with no Tag pick', JSON.stringify({ agents: ['Pi'], notSeen: true }), { ...NO_LIST_FILTER, agents: ['Pi'], notSeen: true }],
+    // Recent activity was a pick once (0.29's cookie): now a view kept nowhere, so a saved `recent: true` opens no one's Inbox in it.
+    ['a saved Recent activity pick is ignored', JSON.stringify({ recent: true }), NO_LIST_FILTER],
+    ['a saved Recent activity pick beside real picks keeps only those', JSON.stringify({ recent: true, notSeen: true, pulls: ['open'] }), { ...NO_LIST_FILTER, notSeen: true, pulls: ['open'] }],
     ['a range with a bad day is dropped', JSON.stringify({ updated: { from: '2026-13', to: '2026-11-01' } }), NO_LIST_FILTER],
   ];
   for (const [name, raw, want] of junk) test(name, () => expect(parseListFilter(raw)).toEqual(want));
@@ -347,10 +356,16 @@ describe('Routine picks (Routine threads, Other threads)', () => {
     ]);
   });
 
-  test('only this computer\'s routines: a linked machine\'s row with the same thread id is an ordinary thread', () => {
+  test('a linked computer\'s routine thread is a routine thread too (the merged read lists its routines)', () => {
     expect(isRoutine(ROWS.billingToday)).toBe(true);
-    expect(isRoutine({ ...ROWS.billingToday, machine: OTHER } as InboxListRow)).toBe(false);
+    expect(isRoutine({ ...ROWS.billingToday, machine: OTHER } as InboxListRow)).toBe(true);
+    expect(isRoutine({ ...ROWS.webLateYesterday, machine: OTHER } as InboxListRow)).toBe(false);
     expect(routineThreadTest(null)).toBeNull();
+  });
+
+  test('Routines off here and on a linked computer: the group still applies; off everywhere: it steps aside', () => {
+    expect(routineThreadsState({ on: false, rows: [routine('mixed')], error: null, computers: [{ id: OTHER, on: true, launch_on: true, away: false }] })).toBe('ready');
+    expect(routineThreadsState({ on: false, rows: null, error: null, computers: [{ id: OTHER, on: false, launch_on: true, away: false }] })).toBe('off');
   });
 
   test('a deleted routine leaves the routines list: its thread stays and counts as Other', () => {
@@ -380,4 +395,36 @@ describe('Routine picks (Routine threads, Other threads)', () => {
     expect(pickCount(appliedFilter(filter, false, false, true))).toBe(2);
     expect(clearedFrom(filter, false)).toEqual(NO_LIST_FILTER);
   });
+
+  test('a routine picked in the Super threads group: held until Routines are read, then it applies, or steps aside when absent or Routines are off', () => {
+    const triage = routineSuperPick('sch_triage');
+    const filter: ListFilter = { ...NO_LIST_FILTER, supers: ['sch_super', triage] };
+    const isRoutine = routineThreadTest([{ id: 'sch_triage', thread_id: 'billingToday' } as InboxScheduledRow])!;
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: [triage] })).toBe(true);
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: ['sch_super'] })).toBe(false);
+    // Read and there: the pick applies, and keeps only its routine's thread (never every routine thread).
+    expect(appliedFilter(filter, false, false, true, true, new Set(['sch_triage']))).toBe(filter);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: [triage] }, NOW, undefined, undefined, isRoutine)).map((r) => r.thread_id)).toEqual(['billingToday']);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: ['sch_other'] }, NOW, undefined, undefined, isRoutine))).toEqual([]);
+    // Read without it, or Routines off: it steps aside and the super thread pick stays; alone, the list is whole.
+    expect(appliedFilter(filter, false, false, true, true, new Set())).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(appliedFilter(filter, false, false, false, true)).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(pickCount(appliedFilter({ ...NO_LIST_FILTER, supers: [triage] }, false, false, false, true))).toBe(0);
+    // Not read yet: kept (the list is held meanwhile).
+    expect(appliedFilter(filter, false, false, true, true, null)).toBe(filter);
+  });
+});
+
+test('Swarm threads keeps exactly the threads with a swarm, a linked computer\'s too; Clear filters brings every thread back', () => {
+  const swarm = (r: InboxListRow, machine?: string) => ({ ...r, swarm: true, ...(machine ? { machine } : {}) }) as InboxListRow;
+  const far = (r: InboxListRow) => ({ ...r, machine: 'mch_laptop' }) as InboxListRow;
+  const rows = [swarm(row('here', { host: 'pi' })), row('plain'), swarm(row('farSwarm', { host: 'codex' }), 'mch_laptop'), far(row('farPlain', { host: 'codex' }))];
+  const sections = [{ id: 'new', label: 'New since you looked', threads: rows }] as InboxListSection[];
+  const picked: ListFilter = { ...NO_LIST_FILTER, swarm: true };
+  const ids = (out: InboxListSection[]) => out.flatMap((s) => s.threads.map((r) => r.thread_id));
+  expect(ids(filterListSections(sections, picked, NOW))).toEqual(['here', 'farSwarm']);
+  expect(pickCount(picked)).toBe(1);
+  expect(menuCounts(rows, picked, NOW, null).swarm).toBe(2);
+  expect(ids(filterListSections(sections, { ...picked, agents: ['Codex'] }, NOW))).toEqual(['farSwarm']);
+  expect(ids(filterListSections(sections, clearedFrom(picked, false), NOW))).toEqual(['here', 'plain', 'farSwarm', 'farPlain']);
 });

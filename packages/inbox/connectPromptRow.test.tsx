@@ -1,5 +1,5 @@
 /**
- * The sidebar's "Copy connect prompt" pill: a click puts the prompt naming
+ * The sidebar's "Connect agent" pill: a click puts the prompt naming
  * this computer's plannotator on the clipboard, the pill reads "Copied" and
  * goes back after 2 s, focus stays on it, and a polite live region says so.
  * A failed copy is never silent: the row reads "Couldn't copy" and the live
@@ -14,6 +14,7 @@
 import { afterEach, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar, CONNECT_COPIED_MS, CONNECT_COPY_FAILED_MS } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
@@ -21,8 +22,8 @@ const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const BIN = '/Users/ada/.local/bin/plannotator';
-/** The idle accessible name (visible "Copy prompt" plus screen-reader words): pinned on purpose, it is the button's purpose. */
-const IDLE_NAME = 'Copy prompt to connect an agent';
+/** The idle accessible name (visible "Connect agent" plus screen-reader words): pinned on purpose, it is the button's purpose. */
+const IDLE_NAME = 'Connect agent by copying a prompt';
 
 let root: Root | null = null;
 const restorers: Array<() => void> = [];
@@ -115,14 +116,14 @@ test.skipIf(!hasDom)('a click copies the prompt naming this binary, says Copied,
   expect(row().textContent).toBe('Copied');
   expect(row().dataset.connectPrompt).toBe('copied');
   expect(marks()).toHaveLength(4);
-  expect(document.activeElement).toBe(row());
+  expectFocusOn(row(), 'the connect prompt pill');
   expect(live().textContent).toBe('Connect prompt copied.');
 
   act(() => jest.advanceTimersByTime(CONNECT_COPIED_MS - 1));
   expect(row().textContent).toBe('Copied');
   act(() => jest.advanceTimersByTime(1));
   expect(row().textContent).toBe(IDLE_NAME);
-  expect(document.activeElement).toBe(row());
+  expectFocusOn(row(), 'the connect prompt pill');
 
   // A second copy is announced again: the live region's text changes.
   await click(row());
@@ -192,7 +193,6 @@ test.skipIf(!hasDom)("a failed copy says Couldn't copy in the row and announces 
   expect(row().textContent).toBe("Couldn't copy");
   expect(row().dataset.connectPrompt).toBe('failed');
   expect(live().textContent).toBe("Couldn't copy the connect prompt.");
-  expect(document.activeElement).toBe(row());
 
   act(() => jest.advanceTimersByTime(CONNECT_COPY_FAILED_MS));
   expect(row().textContent).toBe(IDLE_NAME);

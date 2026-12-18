@@ -115,6 +115,8 @@ export interface InboxProjectRoot {
    * folder as its `base_path`.
    */
   worktree: string | null;
+  /** `worktree` is a linked git worktree of the repository at `root` (rule 3), not a folder rule 4 folded. Absent: not. */
+  linked?: true;
   /**
    * Every git this answer needed answered. False when one ran past the time
    * limit (or could not start for a reason other than git being absent):
@@ -330,6 +332,7 @@ function realFolder(path: string): string | null {
 type Resolved = {
   root: string;
   worktree: string | null;
+  linked?: true;
   settled: boolean;
   /** Rule 4's answer read from disk because the checkout's git did not answer in time: fine to file into, never to fold by. */
   fromDisk?: true;
@@ -624,7 +627,7 @@ async function resolveWorkTree(folder: string, git: InboxGitRunner, home: string
   const main = await mainWorktreeOf(git, commonDir);
   // A linked worktree of a dotfiles home (or of a repository at `/`) keeps its own toplevel: home is no repository's project.
   if (!main.root || main.root === toplevel || isHomeOrRootFolder(main.root, home, { shape: false })) return { root: toplevel, worktree: null, settled: main.settled };
-  return { root: main.root, worktree: toplevel, settled: true };
+  return { root: main.root, worktree: toplevel, linked: true, settled: true };
 }
 
 /**
@@ -656,7 +659,7 @@ function rootFor(folder: string, resolved: Resolved): InboxProjectRoot {
   // A checkout in a `worktrees` folder is named for its repository (`labelPath`, the rule the names follow): `appnotes`, not `main`.
   const named = labelPath(root);
   const by = named.checkout !== null ? named.parts.join("/") : root;
-  return { root, name: extractRepoName(by) ?? extractDirName(by) ?? "project", folder, worktree, settled };
+  return { root, name: extractRepoName(by) ?? extractDirName(by) ?? "project", folder, worktree, ...(resolved.linked ? { linked: true as const } : {}), settled };
 }
 
 /**

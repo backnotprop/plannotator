@@ -3,8 +3,11 @@
  * I skip a message but add a note, that note needs to go to the reply"). The
  * person writes the note and presses Send right away, before the window's
  * copy of the thread has caught up with the saved picks: the reply must still
- * carry the note under "Answers to your questions". Cases: Skip plus a note;
- * a note alone with the default (Keep open, approval "inbox-explicit-skip");
+ * carry the note under "Answers to your questions". Skip on a card closes the
+ * question at once and wakes no one; a note, before or after, makes it a draft
+ * the Send carries. A Stopped question goes as a reply of its own, note and
+ * all. Cases: a note with Skip, on a Stopped card and on another; a note alone
+ * with the default (Keep open, approval "inbox-explicit-skip");
  * a note alone with Skip them. The window
  * over a REAL Inbox (tests/helpers/inbox-dom-server.ts).
  *
@@ -54,7 +57,7 @@ type ThreadModel = {
 };
 const readThread = async (id: string) => JSON.parse((await loopback(`/api/inbox/threads/${id}`)).text) as ThreadModel;
 
-const TESTS = 5;
+const TESTS = 9;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -221,19 +224,83 @@ async function sentReply() {
 let current: HTMLElement | null = null;
 const el = () => current!;
 
-test.skipIf(!hasDom)('Skip and a note on a card, Send pressed while the note is still saving: the reply carries the skip and the note', async () => {
+/** A card its Skip closed takes no more words: no Add note, and the note it carried is read-only. */
+async function closedWithNote(card: () => HTMLElement, words: string) {
+  await until(() => ![...card().querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Add note'), 'the card closed');
+  const text = card().querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  expect(text.value).toBe(words);
+  expect(text.disabled).toBe(true);
+}
+
+test.skipIf(!hasDom)('a note, then Skip on a Stopped card while the note is still saving: one reply carries the skip and the note', async () => {
   current = await openStopped();
-  act(() => button(cards(el())[0]!, 'Skip').click());
-  // The skip saved: the foot offers Send.
-  await until(() => [...el().querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Send'), 'the foot Send');
   note(cards(el())[0]!, 'Ask me after the design review');
-  act(() => sendButton(el()).click());
+  // Skip on a card closes it at once; a Stopped question goes as a reply of its own, so its agent is not left waiting.
+  act(() => button(cards(el())[0]!, 'Skip').click());
   const body = await sentReply();
   expect(body).toContain('### Q1. Which layout should the invoice list use? (line 4)\nSkipped\nNote: Ask me after the design review');
   const qs = (await readThread(world.stopped)).thread.messages[0]!.questions!;
   // The card's own Skip is the person's; the other question stays open (a Send never skips on its own).
   expect(qs.map((q) => q.state)).toEqual(['sent', 'open']);
   expect(qs[0]!.answer).toMatchObject({ skipped: true, note: 'Ask me after the design review' });
+  await closedWithNote(() => cards(el())[0]!, 'Ask me after the design review');
+}, 20_000);
+
+const asked = async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
+const mine = async () => (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
+async function openWaiting() {
+  current = await renderApp(`#thread=${world.waiting}`);
+  await until(() => cards(el()).length === 1, 'the question');
+}
+
+test.skipIf(!hasDom)('a note, then Skip on a card while the note is still saving: both wait for the Send, and go with it', async () => {
+  await openWaiting();
+  note(cards(el())[0]!, 'Ask me next week');
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).answer?.skipped === true, 'the skip saved');
+  expect(await asked()).toMatchObject({ state: 'picked', answer: { skipped: true, note: 'Ask me next week' } });
+  expect(await mine()).toHaveLength(0);
+  act(() => sendButton(el()).click());
+  await until(async () => (await mine()).length === 1, 'the reply');
+  expect((await mine())[0]!.body).toContain('Skipped\nNote: Ask me next week');
+}, 20_000);
+
+test.skipIf(!hasDom)('Skip, then Add note on the same card: no one is woken by the Skip, and the Send carries the skip and the note', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  expect(await mine()).toHaveLength(0);
+  note(cards(el())[0]!, 'Ask me next week');
+  await until(async () => (await asked()).answer?.note === 'Ask me next week', 'the note saved');
+  expect(await asked()).toMatchObject({ state: 'picked', answer: { skipped: true } });
+  // Until its Send it reads as skipped, never as a pick: on its card and in the draft's line.
+  await until(() => /^Skipped .* · in your draft$/.test(el().querySelector('[data-question-host-footer]')?.textContent ?? ''), 'the card says Skipped');
+  await until(() => el().querySelector('[data-draft-words]')?.textContent === '1 skipped', 'the draft says 1 skipped');
+  act(() => sendButton(el()).click());
+  await until(async () => (await mine()).length === 1, 'the reply');
+  expect((await mine())[0]!.body).toContain('Skipped\nNote: Ask me next week');
+  expect(await asked()).toMatchObject({ state: 'sent', answer: { skipped: true, note: 'Ask me next week' } });
+}, 20_000);
+
+test.skipIf(!hasDom)('Skip, then a choice on the same card: the pick takes its place', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  act(() => (cards(el())[0]!.querySelector('[data-question-option] input') as HTMLInputElement).click());
+  await until(async () => (await asked()).state === 'picked', 'the pick saved');
+  expect((await asked()).answer?.skipped).toBeUndefined();
+}, 20_000);
+
+test.skipIf(!hasDom)('Skip and Unskip: the question is open again, with the note written before', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  act(() => button(cards(el())[0]!, 'Unskip').click());
+  await until(async () => (await asked()).state === 'open', 'the skip taken back');
+  note(cards(el())[0]!, 'Ask me next week');
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  act(() => button(cards(el())[0]!, 'Unskip').click());
+  await until(async () => { const q = await asked(); return !q.answer?.skipped && q.answer?.note === 'Ask me next week'; }, 'the note kept');
 }, 20_000);
 
 test.skipIf(!hasDom)('a note alone in the reply box flow, the default (Keep open): the note goes with the Send, the other question stays open', async () => {
@@ -271,17 +338,17 @@ test.skipIf(!hasDom)('a note alone, then Skip them: the note goes, the other que
   expect(qs[1]!.answer).toMatchObject({ skipped: true, by_reply: true });
 }, 20_000);
 
-test.skipIf(!hasDom)('a pick, then Skip and a note, Send at once: the skip and the note go, not the dropped pick', async () => {
+test.skipIf(!hasDom)('a pick, then a note and Skip at once: the skip and the note go, not the dropped pick', async () => {
   current = await openStopped();
   act(() => (cards(el())[0]!.querySelector('[data-question-option] input') as HTMLInputElement).click());
   await until(async () => (await readThread(world.stopped)).thread.messages[0]!.questions![0]!.state === 'picked', 'the pick saved');
   await settle();
-  act(() => button(cards(el())[0]!, 'Skip').click());
   note(cards(el())[0]!, 'Not this sprint');
-  act(() => sendButton(el()).click());
+  act(() => button(cards(el())[0]!, 'Skip').click());
   const body = await sentReply();
   expect(body).toContain('Skipped\nNote: Not this sprint');
   expect(body).not.toContain('Cards');
+  expect((await readThread(world.stopped)).thread.messages[0]!.questions![0]!.answer).toMatchObject({ skipped: true, selected: [], note: 'Not this sprint' });
 }, 20_000);
 
 test.skipIf(!hasDom)('Re-ask pressed while a pick and a note are still saving: the picks go as a reply with the note, no error', async () => {

@@ -1,0 +1,4 @@
+/* One icon weight (1.5) where strays were left, and Storage's Delete at AA and 24 px tall. */
+.pn-inbox [data-settings-section] .ib-del-l { display: inline-flex; align-items: center; min-height: 24px; color: color-mix(in oklab, var(--destructive) 72%, var(--foreground)); }
+.ib-sb-trigger svg, .ib-sb-trigger svg * { stroke-width: 1.5; }
+.ib-pc-menu.ib-lflt-menu .ib-pmi > .ib-ic { width: 15px; height: 15px; stroke-width: 1.5; }

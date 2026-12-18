@@ -18,11 +18,13 @@
  * (sessionTitles.ts). The poll's label is kept, so Reset name shows it as it is then.
  */
 import { useSyncExternalStore } from 'react';
-import { graphemesOf } from '@plannotator/core/inbox-format';
+import { labelOf, type SessionLabels } from '@plannotator/ui/components/inbox-thread/reply';
 import { agentNamesNow, onAgentNames } from './agents/agentNames';
 import { onSessionTitles, sessionTitlesNow } from './sessionTitles';
 
-export type SessionLabels = Readonly<Record<string, string>>;
+/** The labels' type, `labelOf` and `shortLabel` are in ui with the recipient chip (inbox-thread/reply/recipients/sessionLabel.ts). */
+export type { SessionLabels } from '@plannotator/ui/components/inbox-thread/reply';
+export { labelOf, shortLabel } from '@plannotator/ui/components/inbox-thread/reply';
 
 const EMPTY: SessionLabels = Object.freeze(Object.create(null) as Record<string, string>);
 /** What the list read brought. */
@@ -79,29 +81,14 @@ export function sessionLabelsNow(): SessionLabels {
   return current;
 }
 
+/** How many draws watch the labels (a list watches once, not once per row: RowSlot.tsx, RowAgents.tsx). */
+export function sessionLabelsWatchersForTests(): number {
+  return listeners.size;
+}
+
 /** The labels now, redrawn when a list read or a given name changes them. */
 export function useSessionLabels(): SessionLabels {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
-}
-
-/** One session's label, or null (no session, or none). Own keys only: "constructor" or "toString" is no label. */
-export function labelOf(labels: SessionLabels, session: string | null | undefined): string | null {
-  if (!session || !Object.hasOwn(labels, session)) return null;
-  const label = labels[session];
-  return typeof label === 'string' ? label : null;
-}
-
-/**
- * A label cut to `max` characters (user-perceived ones, `graphemesOf`, so a family emoji or a flag is never split)
- * for words that cannot be cut by CSS (a tooltip, a spoken name): the start and the end kept with "…" between, so
- * "Fix login redirect for SSO users" stays told apart from "Fix login redirect for the admin".
- */
-export function shortLabel(label: string, max = 32): string {
-  const chars = graphemesOf(label);
-  if (chars.length <= max) return label;
-  const head = Math.ceil((max - 1) / 2);
-  const tail = max - 1 - head;
-  return `${chars.slice(0, head).join('').trimEnd()}…${chars.slice(chars.length - tail).join('').trimStart()}`;
 }
 
 /**

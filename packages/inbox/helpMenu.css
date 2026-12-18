@@ -1,0 +1,34 @@
+/* The sidebar's "?" and its Help menu (components/HelpMenu.tsx). The button keeps the keyboard button's place and
+   look (`.ib-keys-tg`, inbox.css); the menu is the Inbox's own (`.ib-pm`), a bottom sheet on a phone. */
+.ib-help-menu { min-width: 200px; }
+.ib-help-ver { padding: 4px 8px 3px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; cursor: default; }
+/* On a computer the menu is roomier than the Inbox's other menus (the owner, 2026-11-30: "it should be bigger"): 320 px
+   wide (never wider than the window less its 8 px gaps), 36 px rows, each size one step up the menu scale. It opens
+   above "?" and out to its right (HelpMenu.tsx). A phone's sheet keeps its own sizes (inbox.css, `[data-phone]`). */
+.ib-pm-pos:not([data-phone]) .ib-help-menu { width: 320px; max-width: calc(100vw - 16px); padding: 6px; font-size: var(--ib-fs-14, 14px); }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi { height: 36px; padding: 0 10px; gap: 10px; font-size: var(--ib-fs-14, 14px); }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi .ib-ic { width: 16px; height: 16px; }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pm-sep { margin: 6px 4px; }
+.ib-pm-pos:not([data-phone]) .ib-help-ver { padding: 6px 10px 4px; font-size: var(--ib-fs-13, 13px); }
+/* The Connect agent row (parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`), a plain row led by the pill's four marks at
+   their 16 px (`.ib-cpill-ags`, inbox.css) where the other rows' icon starts: its check after a copy in `--success`, as
+   the sidebar's pill draws it (inbox.css `.ib-cpill[data-connect-prompt="copied"]`). */
+.ib-pmi[data-connect-prompt="copied"] .ib-ic { color: var(--success); }
+/* Unread release notes: the sidebar toggle's 7 px dot (inbox.css `.ib-sb-trigger-dot`), on "?" and on the What's new row. */
+.pn-inbox .ib-help-tg { overflow: visible; }
+.ib-help-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1.5px var(--ib-ground, var(--background)); pointer-events: none; }
+.pn-inbox .ib-help-tg:hover .ib-help-dot, .pn-inbox .ib-help-tg[data-popup-open] .ib-help-dot { box-shadow: 0 0 0 1.5px var(--ib-side-menu-s, var(--muted)); }
+.ib-help-rowdot { flex: none; width: 7px; height: 7px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+.pn-inbox .ib-help-tg[data-popup-open] { background: var(--ib-side-menu-s, var(--muted)); color: var(--foreground); }
+@media (forced-colors: active) {
+  .ib-help-dot, .ib-help-rowdot { forced-color-adjust: none; background: CanvasText; box-shadow: 0 0 0 1.5px Canvas; }
+  .pn-inbox .ib-help-tg:hover .ib-help-dot { box-shadow: 0 0 0 1.5px Canvas; }
+}
+/* A phone's sheet: Settings, "?" and light/dark in one row of 44 px targets, the two buttons at the right. */
+.pn-inbox .ib-sb-sheet-in .ib-setrow .ib-help-tg { position: relative; top: auto; right: auto; transform: none; flex: none; width: 44px; height: 44px; margin-left: auto; border-radius: 10px; }
+.pn-inbox .ib-sb-sheet-in .ib-setrow .ib-help-tg ~ .ib-theme-tg { margin-left: 0; }
+.pn-inbox .ib-sb-sheet-in .ib-help-tg .ib-ic { width: 20px; height: 20px; }
+.pn-inbox .ib-sb-sheet-in .ib-help-dot { top: 9px; right: 9px; }
+.ib-pm-pos[data-phone] .ib-help-menu { min-width: 0; }
+.ib-pm-pos[data-phone] .ib-help-ver { padding: 8px 12px 6px; font-size: var(--ib-fs-14, 14px); }
+.ib-pm-pos[data-phone] .ib-help-menu .ib-pmi-n { font-size: var(--ib-fs-14, 14px); }

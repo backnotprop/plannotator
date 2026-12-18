@@ -20,12 +20,17 @@
  * "Goes to <agent> in a few seconds" line and Undo.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxQuestion } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
+import { CodeBlockFrameContext } from '@plannotator/ui/components/blocks/CodeBlockFrame';
+import { ActionCommandRun, actionRunLineCommand, useActionCommandFrame } from '../parts/RunBlocks/ActionCommandRun';
+import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxAuthor, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { CROSS_REPO_REF_PATTERN } from '@plannotator/core/forge-refs';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { ContextMarkdown } from './ContextMarkdown';
+import { useMentionLink, type MentionLink } from '../mentionLinks';
 import { actionCardState, type ActionCardState } from '../actions';
 import { clockTime } from '../format';
 import { Icon } from '../icons';
@@ -33,6 +38,7 @@ import { registerActionFlush, trackActionSave } from '../actionSaves';
 import { registerReloadFlush } from '../stalePage';
 import { inboxApi } from '../api';
 import { useLineToggle } from './actionLineToggle';
+import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** A Done, Can't do it or Skip as the window marks it: always into the reply draft (`staged` on the wire). */
 export interface ActionMark {
@@ -49,6 +55,8 @@ export interface ActionChecklistProps {
   agent: string;
   /** The thread's repo: refs in an item's why link into it. Never in the task (a click on it opens the row): its refs stay plain. */
   refRepo?: { display: string; host?: string } | null;
+  /** Who wrote the message: a bare `@name` in a why links by its rule (`useMentionLink`). None: the repo's user page. */
+  author?: InboxAuthor | null;
   /** No Done (the thread is archived, a test). */
   readOnly?: boolean;
   /** Done or Can't do it into the reply draft (`mark`), or taking it back (`null`). Resolves false when it was refused. */
@@ -84,7 +92,7 @@ const CROSS_REPO_REF_GLOBAL = new RegExp(CROSS_REPO_REF_PATTERN.source, 'g');
  * The task, on its row's toggle line (a click on it opens the row): inline
  * markdown as a question's prompt draws it (bold, `code`), but never a link,
  * which would fight that click: `[label](url)` keeps its label, and a bare or `<…>` URL reads as
- * code. An `owner/repo#123` ref stays plain text (its `#` escaped). The row's
+ * code. An `owner/repo#123` or `group/project!45` ref stays plain text (its `#` or `!` escaped). The row's
  * Open button carries a `Where:` link.
  */
 export function taskMarkdown(prompt: string): string {
@@ -94,7 +102,7 @@ export function taskMarkdown(prompt: string): string {
     .replace(/(^|[^`\w])(https?:\/\/[^\s`]+)/g, '$1`$2`')
     // Outside code spans only (an escape inside one would show).
     .split(/(`[^`]*`)/)
-    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace('#', '\\#'))))
+    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace(/[#!](?=\d+$)/, '\\$&'))))
     .join('');
 }
 
@@ -110,7 +118,11 @@ function nextOpen(actions: readonly InboxQuestion[], key: string): string | null
   return order.find((a) => a.key !== key && actionCardState(a) === 'open')?.key ?? null;
 }
 
-export function ActionChecklist({ actions, agent, refRepo = null, readOnly = false, onMark }: ActionChecklistProps) {
+const PERSON: InboxAuthor = { kind: 'person' };
+
+export function ActionChecklist({ actions, agent, refRepo = null, author = null, readOnly = false, onMark }: ActionChecklistProps) {
+  const mentionLink = useMentionLink(author ?? PERSON, refRepo);
+  const refUserLink = author ? mentionLink : null;
   const states = actions.map((a) => actionCardState(a));
   // Replaced items keep their rows (with a "Replaced" chip) but are counted apart, so the header never
   // contradicts the rows: "3 things only you can do · 1 of 3 done · 1 replaced", or, all replaced,
@@ -191,6 +203,7 @@ export function ActionChecklist({ actions, agent, refRepo = null, readOnly = fal
             key={action.key}
             action={action}
             refRepo={refRepo}
+            refUserLink={refUserLink}
             state={states[i]!}
             agent={agent}
             readOnly={readOnly}
@@ -229,6 +242,7 @@ interface ActionRowProps {
   state: ActionCardState;
   agent: string;
   refRepo: { display: string; host?: string } | null;
+  refUserLink: MentionLink | null;
   readOnly: boolean;
   open: boolean;
   onToggle: () => void;
@@ -236,7 +250,7 @@ interface ActionRowProps {
   onMark: (mark: ActionMark | null, from: 'tick' | 'panel') => Promise<boolean>;
 }
 
-function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
+function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
   const facts = action.action ?? { where: null, where_url: null, run: null, watching: null };
   const result = action.action_result ?? null;
   const live = state === 'open';
@@ -251,6 +265,8 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const FieldTools = useContext(QuestionOtherToolsContext);
+  const [dictating, setDictating] = useState(false);
   const cantRef = useRef<HTMLButtonElement>(null);
   /** The note was put away by Escape or Cancel: focus goes back to "Can't do it…", the button that opened it, never the page. */
   const refocusCant = useRef(false);
@@ -265,6 +281,11 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
   const taskId = useId();
   const chipId = useId();
   const { onLinePress, onLineClick } = useLineToggle(onToggle);
+  // Commands the person runs from here: each in the why, and the one `Run:` line (parts/RunBlocks/ActionCommandRun.tsx).
+  // Run only while the item is open and its message is not read-only (an archived thread): else copy-only.
+  const runnable = live && !readOnly;
+  const commandFrame = useActionCommandFrame(action, agent, runnable);
+  const runLine = useMemo(() => actionRunLineCommand(action, facts.run), [action.key, action.context, facts.run]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (composing) areaRef.current?.focus();
     else if (refocusCant.current) {
@@ -402,7 +423,7 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
         {tick}
         {/* The task and its chip sit beside the toggle, not in it: text inside a button cannot be selected. The
             button fills the line under them (inbox.css), so its focus ring and its name are the row's as before. */}
-        <div className="ib-chk-toggle" onPointerDown={onLinePress} onClick={onLineClick} data-action-line="">
+        <div className="ib-chk-toggle" onPointerDown={onLinePress} onClick={onLineClick} data-fold-row="" data-action-line="">
           <button
             type="button"
             className="ib-chk-hit"
@@ -416,12 +437,12 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
           <span className="ib-chk-do" id={taskId} aria-hidden="true" data-action-task="">
             <InlineMarkdown text={taskMarkdown(action.prompt)} />
           </span>
+          <FoldChev open={open} />
           {chip && (
             <span className={chip.className} id={chipId} aria-hidden="true">
               {chip.label}
             </span>
           )}
-          <Icon name={open ? 'chevD' : 'chevR'} />
         </div>
       </div>
       {underLine && (
@@ -447,7 +468,12 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
         />
       )}
       <div className="ib-chk-panel" id={panelId} hidden={!open} data-action-panel="">
-        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} />}
+        {action.context && (
+          // A command in the why gets Run beside its Copy (parts/RunBlocks/ActionCommandRun.tsx).
+          <CodeBlockFrameContext.Provider value={commandFrame}>
+            <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} refUserLink={refUserLink} />
+          </CodeBlockFrameContext.Provider>
+        )}
         {live && action.stopped !== null && (
           <p className="ib-chk-holds" data-action-stopped="">
             <b>Stopped</b>
@@ -471,26 +497,31 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
             <Icon name="external" />
           </a>
         )}
-        {live && facts.run && (
-          <div className="ib-chk-run" data-action-run="">
-            <div className="ib-chk-run-top">
-              <span className="ib-chk-run-l">Command</span>
-              <button type="button" className="ib-btn ib-sm" data-action-copy="" onClick={() => void copy()}>
-                <Icon name={copied === 'ok' ? 'check' : 'copy'} />
-                {copied === 'ok' ? 'Copied' : copied === 'failed' ? "Couldn't copy" : 'Copy'}
-              </button>
-              <span className="ib-chk-sr" role="status" data-action-copy-status="">
-                {copied === 'ok' ? 'Command copied.' : copied === 'failed' ? "Couldn't copy the command." : ''}
-              </span>
+        {live && facts.run && (() => {
+          const box = (tools: ReactNode) => (
+            <div className="ib-chk-run" data-action-run="">
+              <div className="ib-chk-run-top">
+                <span className="ib-chk-run-l">Command</span>
+                {tools}
+                <button type="button" className="ib-btn ib-sm" data-action-copy="" onClick={() => void copy()}>
+                  <Icon name={copied === 'ok' ? 'check' : 'copy'} />
+                  {copied === 'ok' ? 'Copied' : copied === 'failed' ? "Couldn't copy" : 'Copy'}
+                </button>
+                <span className="ib-chk-sr" role="status" data-action-copy-status="">
+                  {copied === 'ok' ? 'Command copied.' : copied === 'failed' ? "Couldn't copy the command." : ''}
+                </span>
+              </div>
+              <code className="ib-chk-cmd" data-action-cmd="">
+                <span className="ib-chk-ps" aria-hidden="true">
+                  ${' '}
+                </span>
+                {facts.run}
+              </code>
             </div>
-            <code className="ib-chk-cmd" data-action-cmd="">
-              <span className="ib-chk-ps" aria-hidden="true">
-                ${' '}
-              </span>
-              {facts.run}
-            </code>
-          </div>
-        )}
+          );
+          // Its one `Run:` command gets Run beside Copy too.
+          return runLine ? <ActionCommandRun messageId={action.message_id} command={runLine} prompt={action.prompt} agent={agent} open={runnable} renderBlock={box} /> : box(null);
+        })()}
         {settled && (
           <p className="ib-chk-settled" data-action-settled="">
             {settled}
@@ -499,31 +530,35 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
         {live && !readOnly && (composing ? (
           <div className="ib-chk-compose">
             <label htmlFor={noteId}>{`Why can't you? ${agent} gets this word for word.`}</label>
-            <textarea
-              id={noteId}
-              ref={areaRef}
-              className="ib-chk-note"
-              value={text}
-              rows={2}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  closeNote();
-                } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                  // The reason counts only once "Can't do it" is pressed: a thread-wide Send from here would go with the
-                  // pick and leave the reason behind. The key stands down (the default is taken, so the thread's Send passes).
-                  event.preventDefault();
-                }
-              }}
-            />
+            <div className="ib-field-box">
+              <textarea
+                id={noteId}
+                ref={areaRef}
+                className="ib-chk-note"
+                value={text}
+                rows={2}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (holdsImeEscape(event)) return;
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeNote();
+                  } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    // The reason counts only once "Can't do it" is pressed: a thread-wide Send from here would go with the
+                    // pick and leave the reason behind. The key stands down (the default is taken, so the thread's Send passes).
+                    event.preventDefault();
+                  }
+                }}
+              />
+              {FieldTools && <FieldTools textareaRef={areaRef} onBusyChange={setDictating} />}
+            </div>
             <div className="ib-chk-acts">
               <button
                 type="button"
                 className="ib-btn ib-sm ib-pri"
                 data-action-cant-send=""
-                disabled={busy || text.trim() === ''}
+                disabled={busy || dictating || text.trim() === ''}
                 onClick={() => void mark({ outcome: 'cant', note: text.trim() }, 'panel')}
               >
                 Can't do it
@@ -585,6 +620,7 @@ function DraftNote({
   /** The words as typed, for a flush (before a Send, or as the row goes away) that runs outside a render. */
   const typed = useRef(text);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const FieldTools = useContext(QuestionOtherToolsContext);
   const noteId = useId();
   const cant = mark.outcome === 'cant';
   /** What saving `value` sends, now counted as saved; undefined when there is nothing to save. */
@@ -641,31 +677,34 @@ function DraftNote({
       <label className="ib-chk-sr" htmlFor={noteId}>
         {cant ? `Why you can't, for ${agent}` : `A note for ${agent}`}
       </label>
-      <textarea
-        id={noteId}
-        ref={areaRef}
-        className="ib-chk-dnote"
-        data-action-draft-note=""
-        rows={1}
-        value={text}
-        readOnly={readOnly}
-        placeholder={`Add a note for ${agent}`}
-        onChange={(event) => {
-          const value = event.target.value;
-          typed.current = value;
-          setText(value);
-          if (timer.current !== null) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => save(value), 600);
-        }}
-        onBlur={() => {
-          save(text);
-          // An emptied reason is not saved: the field shows again the one that goes.
-          if (cant && text.trim() === '') {
-            typed.current = saved.current;
-            setText(saved.current);
-          }
-        }}
-      />
+      <div className="ib-field-box">
+        <textarea
+          id={noteId}
+          ref={areaRef}
+          className="ib-chk-dnote"
+          data-action-draft-note=""
+          rows={1}
+          value={text}
+          readOnly={readOnly}
+          placeholder={`Add a note for ${agent}`}
+          onChange={(event) => {
+            const value = event.target.value;
+            typed.current = value;
+            setText(value);
+            if (timer.current !== null) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => save(value), 600);
+          }}
+          onBlur={() => {
+            save(text);
+            // An emptied reason is not saved: the field shows again the one that goes.
+            if (cant && text.trim() === '') {
+              typed.current = saved.current;
+              setText(saved.current);
+            }
+          }}
+        />
+        {FieldTools && !readOnly && <FieldTools textareaRef={areaRef} />}
+      </div>
       <p className="ib-chk-dline" data-action-draft-line="">
         {seen ? (cant ? 'Your reason' : 'Your note') : cant ? "Can't do it" : 'Done'}
         {seen ? '' : ` ${clockTime(mark.at)}`} · in your draft

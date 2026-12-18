@@ -4,6 +4,8 @@
  * opens a thread; Enter does. Tab order is unchanged (no roving tabindex: the
  * rows keep their own actions, design "Tab stays").
  */
+import { drawListRows, runEndPast } from './components/phoneRowMount';
+
 export type ListMove = 'next' | 'previous' | 'first' | 'last';
 
 /** The stop a move lands on, from `index` among `count` stops (-1: none focused). Null: nowhere to go. */
@@ -41,6 +43,22 @@ export function listStops(body: ParentNode): HTMLElement[] {
  * and End fall back to the headers.
  */
 export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {
+  const to = keyStop(body, from, key);
+  // A phone's list grows as it is scrolled (components/phoneRowMount.tsx), a computer's draws its rest just after it
+  // opens. ↑ and K onto the last row drawn of a group drawn only in part go to that group's last row, drawn first.
+  const id = (key === 'up' || key === 'k') && to?.matches(LIST_ROWS) ? to.getAttribute('data-thread-id') : null;
+  const end = id ? runEndPast(body, id) : null;
+  if (!end) return to;
+  drawListRows(body, [end]);
+  // A phone's row, or a computer's in its box (rowParts.tsx `.ib-rw`), whose list draws its rest in the first moments.
+  const at = CSS.escape(end);
+  return body.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${at}"], .ib-group > [data-row="${at}"] [data-thread-id="${at}"]`) ?? to;
+}
+
+function keyStop(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {
+  // The rows past this one are drawn first (a phone's list).
+  const id = (key === 'down' || key === 'j') && from?.getAttribute('data-thread-id');
+  if (id) drawListRows(body, [id]);
   const all = listStops(body);
   const rows = all.filter((el) => el.matches(LIST_ROWS));
   if (key === 'down' || key === 'up') {

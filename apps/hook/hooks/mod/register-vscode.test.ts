@@ -21,7 +21,7 @@ import { removeStubbedHtml, stubHookDistHtml } from '../../../../tests/helpers/h
 import { NO_BROWSER } from '../../../../tests/helpers/no-browser'
 import { inboxRegistryPathOf, inboxSessionDirOf, INBOX_OWNER_WAIT_MS, INBOX_TICK_MS } from './inbox'
 import { BRIDGE_EVENT_PATH, BRIDGE_POLL_PATH } from './bridge'
-import { inboxAskBridgeBase, INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from './inbox-contract'
+import { inboxAskBridgeBase, INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_STEPS_EVENT, INBOX_STEPS_WANTED_FIELD } from './inbox-contract'
 import { MOD_HEAL_EVERY_MS } from './self-heal'
 
 type Hook = ($: unknown, e: unknown, next: (e: unknown) => unknown) => unknown
@@ -77,6 +77,10 @@ function machine() {
     delivered: [] as string[],
     /** The person's reply waits in the Inbox: every poll hands it out until it is delivered. */
     replyWaiting: true,
+    /** The reply as the poll hands it (a launched session's first message says `launched`). */
+    reply: REPLY as typeof REPLY & { launched?: true },
+    /** The Inbox's poll answers after this many real milliseconds. */
+    pollDelayMs: 0,
   }
 }
 
@@ -90,6 +94,8 @@ function engine(
     toolList?: 'missing' | 'hangs'
     /** An Inbox Ask AI question waiting on this session: the poll says `ask_waits`, and its bridge hands it out once. */
     ask?: { askId: string; text: string }
+    /** The Inbox started this session: every poll answer asks for its steps (the rolling lines). */
+    stepsWanted?: boolean
   } = {},
 ) {
   const shared = options.shared ?? machine()
@@ -198,7 +204,8 @@ function engine(
           world.fetches.push({ path, body })
           const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
           if (path === INBOX_BRIDGE_POLL_PATH) {
-            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [REPLY] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}) })
+            if (shared.pollDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, shared.pollDelayMs))
+            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [shared.reply] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}), ...(options.stepsWanted ? { [INBOX_STEPS_WANTED_FIELD]: true } : {}) })
           }
           if (options.ask && path === `${inboxAskBridgeBase(sessionId)}${BRIDGE_POLL_PATH}`) {
             // A few real milliseconds, as the Inbox's poll waits: the client polls again at once.
@@ -295,6 +302,149 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     expect(world.toolLists).toBe(0)
   })
 
+  // Orca puts the chat's Claude to sleep between turns (#3869): the Inbox wakes the chat through Orca by the id the
+  // poll names. Only Orca's own chat session says it; VS Code's panel or a nested run that inherited it never does.
+  test("Orca's chat: every poll names the chat (ORCA_AGENT_SESSION_ID); VS Code's panel and a nested run with the same variable name none", async () => {
+    const chat = '3540ecf3-47c3-4876-b825-81bf5d6b3595'
+    const { world } = await started('orca-chat-id', { ...ORCA, ORCA_AGENT_SESSION_ID: chat })
+    await world.ticks(3)
+    expect(polls(world).length).toBeGreaterThan(0)
+    expect(polls(world).every((f) => f.body.orca_chat === chat)).toBe(true)
+
+    for (const [name, env] of [
+      ['orca-chat-vscode', { ...PANEL, ORCA_AGENT_SESSION_ID: chat }],
+      ['orca-chat-nested', { ...ORCA, ORCA_AGENT_SESSION_ID: chat, PLANNOTATOR_SESSION_TAG: 'claude-code:other' }],
+      ['orca-chat-none', ORCA],
+    ] as const) {
+      const other = (await started(name, env)).world
+      await other.ticks(3)
+      expect(polls(other).some((f) => 'orca_chat' in f.body)).toBe(false)
+    }
+  })
+
+  // The Orca doorbell (#3869): the Inbox's mail woke the sleeping chat. The turn the chat got on a real Orca 1.4.282
+  // (`orca agent read` in the probe): Orca's banner, the body, and its reply line, which drew a Bash permission there.
+  const CHAT = '3540ecf3-47c3-4876-b825-81bf5d6b3595'
+  const DOORBELL_TURN = [
+    '──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────',
+    'Subject: Plannotator Inbox',
+    'Wake signal from the Plannotator Inbox. No reply needed.',
+    `[Reply: orca orchestration reply --id msg_c4911a551158 --from orca_session_id:${CHAT} --body "..."]`,
+    '─'.repeat(60),
+  ].join('\n')
+  /** The note the doorbell's turn goes in with (the owner's approved words). */
+  const NOTE = 'The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.'
+  const NOTE_MARK = 'It needs no reply through Orca.'
+  /** The doorbell through the registered prompt.submit, as the chat's first event: the context the turn went in with. */
+  async function ringDoorbell(name: string, env: Record<string, string>, shared = machine()) {
+    const { hook, world } = await started(name, env, { shared })
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    await settle()
+    return { world, context }
+  }
+
+  test("Orca's doorbell: the waiting reply goes into the mail's own turn, once, with the note that the mail needs no answer through Orca", async () => {
+    const { world, context } = await ringDoorbell('orca-doorbell', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    // Last, after the conversation's first-prompt reminder.
+    const said = context.at(-1) ?? ''
+    expect(said.startsWith(`${NOTE}\n\n`)).toBe(true)
+    expect(said).toContain(`Plannotator Inbox: ${REPLY.subject} (${REPLY.id})`)
+    expect(said).toContain(REPLY.body)
+    expect(said).not.toContain('End this turn now.')
+    expect(world.delivered).toEqual([REPLY.id])
+    // Never a second time as a turn of its own once the session idles.
+    await world.ticks(8)
+    expect(world.submits).toEqual([])
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  test("Orca's doorbell with nothing waiting any more (the person took it back): the note alone ends the turn, and nothing is delivered", async () => {
+    const shared = machine()
+    shared.replyWaiting = false
+    const { world, context } = await ringDoorbell('orca-doorbell-empty', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, shared)
+    expect(context.at(-1)).toBe(`${NOTE} End this turn now.`)
+    expect(context.filter((text) => text.includes(NOTE_MARK))).toHaveLength(1)
+    await world.ticks(8)
+    expect(world.submits).toEqual([])
+    expect(world.delivered).toEqual([])
+  })
+
+  test("Orca's doorbell the engine does not take in: the reply is given back and goes in as a turn of its own, once", async () => {
+    const { hook, world } = await started('orca-doorbell-dropped', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async () => ({ drop: 'the host has ended its input' }))
+    await settle()
+    expect(world.delivered).toEqual([])
+    await world.ticks(6)
+    expect(world.submits).toHaveLength(1)
+    expect(world.submits[0]).toContain(REPLY.body)
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  // A launched chat whose first turn is the doorbell (the launch's message did not go in): the conversation's
+  // first-prompt reminder rode on the doorbell's prompt and, before, on the reply it carried too.
+  test("a launched chat's doorbell carries the Inbox reminder once", async () => {
+    const shared = machine()
+    shared.reply = { ...REPLY, launched: true }
+    const { world, context } = await ringDoorbell('orca-doorbell-launched', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, shared)
+    expect(world.delivered).toEqual([REPLY.id])
+    const reminder = context[0] ?? ''
+    expect(reminder).not.toContain(NOTE_MARK)
+    expect(reminder.length).toBeGreaterThan(40)
+    expect(context.join('\n').split(reminder).length - 1).toBe(1)
+  })
+
+  // A cold-woken chat: the Inbox answers after the doorbell's wait. The take that lands late is given back, so the
+  // reply goes in as a turn of its own, once, and never into a later turn unannounced.
+  test("Orca's doorbell whose reply comes in too late: the note ends the turn, the late take is given back, and the reply goes in once by itself", async () => {
+    const shared = machine()
+    const { hook, world } = await started('orca-doorbell-late', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, { shared })
+    shared.pollDelayMs = 60
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    expect(context.at(-1)).toBe(`${NOTE} End this turn now.`)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await settle()
+    expect(world.delivered).toEqual([])
+    shared.pollDelayMs = 0
+    await world.ticks(6)
+    expect(world.submits).toHaveLength(1)
+    expect(world.submits[0]).toContain(REPLY.body)
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  // A person's prompt that quotes the doorbell (a pasted Orca transcript) is theirs, not the doorbell.
+  test("a prompt that quotes Orca's doorbell among other words is a plain prompt: no note, nothing taken", async () => {
+    const { hook, world } = await started('orca-doorbell-quoted', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: `Orca showed me this, what is it?\n${DOORBELL_TURN}`, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    await settle()
+    expect(context.some((text) => text.includes(NOTE_MARK) || text.includes(REPLY.body))).toBe(false)
+    expect(world.delivered).toEqual([])
+  })
+
+  test('the same text outside an Orca chat (VS Code, no chat id) is a plain prompt: no note, and the reply goes in as a turn of its own', async () => {
+    for (const [name, env] of [
+      ['orca-doorbell-vscode', { ...PANEL, ORCA_AGENT_SESSION_ID: CHAT }],
+      ['orca-doorbell-no-chat', ORCA],
+    ] as const) {
+      const { world, context } = await ringDoorbell(name, env)
+      expect(context.some((text) => text.includes(NOTE_MARK) || text.includes(REPLY.body))).toBe(false)
+      await world.ticks(6)
+      expect(world.submits).toHaveLength(1)
+      expect(world.delivered).toEqual([REPLY.id])
+    }
+  })
+
   // The refusals the docs list for `$.prompt.submit` in an Agent SDK session, each resolved as `{ drop }`.
   for (const reason of [
     'the host has ended its input',
@@ -355,7 +505,7 @@ describe('ExitPlanMode in a panel host', () => {
     // Sorted headless (an inherited tag, a nested run), still under Orca's card.
     ['Orca started from a Claude Code shell (another session\'s tag)', { ...ORCA, PLANNOTATOR_SESSION_TAG: 'claude-code:other' }, '0', OWN_MARK, {}, false],
     ['claude -p from Claude\'s Bash in an Orca session', { ...ORCA, CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1' }, '0', OWN_MARK, {}, false],
-    ['a T3 thread', T3, undefined, undefined, { listed: T3_OWN_TOOLS }, false],
+    ['a T3 thread', T3, '0', OWN_MARK, { listed: T3_OWN_TOOLS }, false],
     ['the VS Code panel', PANEL, undefined, undefined, {}, false],
     // The Code tab keeps the classic plan hook as before #3239: nothing turns it off.
     ["the desktop app's Code tab", DESKTOP, undefined, undefined, {}, false],
@@ -1026,8 +1176,11 @@ describe("the plugin's classic plan hook, in the environment the mod leaves the 
     return { stdout, stderr, code, sessions: existsSync(sessions) ? readdirSync(sessions) : [] }
   }
 
-  test("Orca: it opens nothing and exits 0 with no decision, so Orca's own plan card decides", async () => {
-    const { world } = await started('classic-plan-orca', ORCA)
+  test.each<[string, Record<string, string>, { listed?: string[] }]>([
+    ['Orca', ORCA, {}],
+    ['a T3 thread', T3, { listed: T3_OWN_TOOLS }],
+  ])("%s: it opens nothing and exits 0 with no decision, so the host's own plan card decides", async (name, sessionEnv, options) => {
+    const { world } = await started(`classic-plan-${name.replace(/[^a-z0-9]+/gi, '-')}`, sessionEnv, options)
     const run = await classicPlanHook(world.env, 20_000)
     expect(run.code).toBe(0)
     expect(run.stdout).toBe('')
@@ -1060,4 +1213,57 @@ describe("the plugin's classic plan hook, in the environment the mod leaves the 
     expect(run.stdout).toBe('')
     expect(run.stderr).toContain('http://')
   }, 30_000)
+})
+
+// The rolling lines (inbox-launch.md, "The rolling lines"): a session the Inbox started sends what its main loop does
+// through the real hooks; a subagent's steps and a session the Inbox did not start send nothing.
+describe('the rolling lines from a Claude Code session the Inbox started', () => {
+  const run = async (name: string, stepsWanted: boolean) => {
+    const shared = { ...machine(), replyWaiting: false }
+    const { hook, world } = await started(name, {}, { shared, stepsWanted }, TERMINAL_START)
+    await world.ticks(3)
+    const stream = (chunks: object[]) =>
+      async function* () {
+        yield* chunks
+      }
+    const drain = async (gen: unknown) => {
+      for await (const _chunk of gen as AsyncGenerator<unknown>) void _chunk
+    }
+    await hook('turn.start')(world.$, { turnId: 'turn-1', text: 'Fix the sync.' }, pass)
+    await drain(hook('turn.step')(world.$, { turnId: 'turn-1', index: 0 }, stream([
+      { kind: 'thinking', text: 'Run the tests first.' },
+      { kind: 'tool', index: 1, id: 'toolu_1', name: 'Bash' },
+      { kind: 'input', index: 1, json: '{"command":"bun test"}' },
+      { kind: 'stop', stopReason: 'tool_use' },
+    ])))
+    // A subagent's own request and call: not the session's steps.
+    await drain(hook('turn.step')(world.$, { turnId: 'sub-1', index: 0, agentId: 'agent-1' }, stream([{ kind: 'tool', index: 1, id: 'toolu_sub', name: 'Read' }])))
+    await hook('tool.call')(world.$, { tool: 'Read', tool_use_id: 'toolu_sub', agentId: 'agent-1', file_path: '/w/a.ts' }, async () => ({ result: {} }))
+    // As the engine answers an errored call: what the model read in `text`, the error text in `result`.
+    const answer = await hook('tool.call')(world.$, { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' }, async () => ({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true }))
+    await hook('turn.complete')(world.$, { turnId: 'turn-1', answer: 'Done.' }, pass)
+    await world.ticks(1)
+    await settle()
+    const sent = world.fetches.filter((f) => f.path === INBOX_BRIDGE_EVENT_PATH && f.body?.type === INBOX_BRIDGE_STEPS_EVENT).flatMap((f) => f.body.events)
+    await hook('session.end')(world.$, { sessionId: SESSION }, pass)
+    return { sent, answer }
+  }
+
+  test('its turn, words, tool with its input and the tool’s end go to the Inbox, and the call’s result is untouched', async () => {
+    const { sent, answer } = await run('rolling-lines', true)
+    expect(answer).toEqual({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true })
+    expect(sent).toEqual([
+      { kind: 'turn_start' },
+      { kind: 'words', as: 'thinking', text: 'Run the tests first.' },
+      { kind: 'tool', id: 'toolu_1', name: 'Bash' },
+      { kind: 'tool', id: 'toolu_1', name: 'Bash', input: { command: 'bun test' } },
+      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: '1 fail' },
+      { kind: 'turn_end' },
+    ])
+  })
+
+  test('a session the Inbox did not start sends none', async () => {
+    const { sent } = await run('rolling-lines-off', false)
+    expect(sent).toEqual([])
+  })
 })

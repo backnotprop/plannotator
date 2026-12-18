@@ -12,6 +12,7 @@
 import type { ChatMessage, ChatTextPart } from '@plannotator/ui/components/chat';
 import { inboxReviewLines } from '@plannotator/core/inbox-review';
 import type { InboxAskChat, InboxAskConversationWire, InboxAskTurnWire } from '../api';
+import { monthDay } from '../format';
 
 export const ASK_RECENT_MAX = 20;
 const ASK_TOP_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +50,7 @@ export function askChatTime(iso: string, now: number): string {
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days} days ago`;
   if (days < 14) return 'last week';
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return monthDay(iso);
 }
 
 export const askChatName = (subject: string | null): string => subject ?? '(no subject)';
@@ -62,9 +63,10 @@ export interface AskLiveText {
 }
 
 /**
- * A turn's question as the person reads it. A Show me (code review) sent the
- * agent its request for a Shape; the person sees what they asked: "Show me on
- * retry-worker.ts lines 16–18", and their words.
+ * A turn's question as the person reads it. An older Inbox's Show me (kept in
+ * old conversations; nothing asks one now) sent the agent a long request; the
+ * person sees what they asked: "Show me on retry-worker.ts lines 16–18", and
+ * their words.
  */
 export function askShownQuestion(turn: Pick<InboxAskTurnWire, 'question' | 'kind' | 'show_me'>): string {
   if (turn.kind !== 'show_me' || !turn.show_me) return turn.question;

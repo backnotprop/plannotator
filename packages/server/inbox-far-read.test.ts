@@ -265,6 +265,42 @@ describe("read_thread of a thread on a linked machine", () => {
     expect(files).toEqual([expect.objectContaining({ file: att.id, fetch: `plannotator inbox call fetch_file '${JSON.stringify({ message_id: root.id, file: att.id })}'` })]);
   });
 
+  test("what a far read showed whole reaches the reading computer's Codex wake, both ways; an older owner says nothing, so nothing goes", async () => {
+    const CODEX = "019a2b3c-4d5e-7f00-8a9b-0c1d2e3f4a5b";
+    const ctx = { mcpReq: { _meta: { threadId: CODEX, callId: "call_far" } } };
+    const studio = machine("Studio");
+    const mini = machine("Mini");
+    const onMini = await thread(mini);
+    const onStudio = await thread(studio);
+    const replyOf = (m: Machine, id: string) => m.store.agentThread(id, null)!.messages.at(-1)!.id;
+    const toMini = linkTo(mini, { rows: [onMini] });
+    const toStudio = linkTo(studio, { rows: [onStudio] });
+    for (const [here, link, owner, id] of [
+      [studio, toMini, mini, onMini],
+      [mini, toStudio, studio, onStudio],
+    ] as const) {
+      const noted: { meta: unknown; session: string; ids: readonly string[] }[] = [];
+      here.context.readWhole = (meta, session, ids) => noted.push({ meta, session, ids });
+      const { tools } = readerTools(here, [link], { [link.id]: owner.name });
+      const far = await tools.read_thread!.handler({ thread_id: id, agent_session: CODEX }, ctx);
+      expect(far.isError).toBeUndefined();
+      expect(noted).toEqual([{ meta: ctx.mcpReq._meta, session: CODEX, ids: expect.arrayContaining([replyOf(owner, id)]) }]);
+      // An owner from before `whole`: its answer names none, and the reading computer takes nothing out.
+      noted.length = 0;
+      const older = linkTo(owner, {
+        rows: [id],
+        request: async (route: string, search: string) => {
+          const answer = (await agentReadDoorAnswer({ store: owner.store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/${route}${search}`)).json()) as Record<string, unknown>;
+          delete answer.whole;
+          return Response.json(answer);
+        },
+      });
+      const second = readerTools(here, [older], { [older.id]: owner.name });
+      expect((await second.tools.read_thread!.handler({ thread_id: id, agent_session: CODEX }, ctx)).isError).toBeUndefined();
+      expect(noted).toEqual([]);
+    }
+  });
+
   test("an older linked machine is named with what to do; an id nobody holds reads as before", async () => {
     const studio = machine("Studio");
     const mini = machine("Mini");
@@ -369,22 +405,22 @@ describe("where the person wrote it, as the reading agent's computer sees it", (
 
   test("MacBook's own agent reads the same thread exactly as before", async () => {
     const { macbook, id, ids, studio, link } = await answered();
-    const before = await macbook.tools().read_thread!.handler({ thread_id: id }, {});
+    const before = await macbook.tools().read_thread!.handler({ thread_id: id, limit: 10 }, {});
     const shown = linesOf(before.structuredContent!.thread.messages);
     expect(shown[ids.studio]).toBe(line({ kind: "machine", name: "Studio" }));
     expect(shown[ids.studioPhone]).toBe(line({ kind: "machine", name: "Studio", via: "phone" }));
     expect(shown[ids.macbook]).toBeNull();
     expect(shown[ids.old]).toBeNull();
     // A far read in between changes nothing in MacBook's own read (its own first read moved the cursor: read it again).
-    const again = (await macbook.tools().read_thread!.handler({ thread_id: id }, {})).content[0]!.text;
-    await readerTools(studio, [link], { [link.id]: "Work MacBook" }).tools.read_thread!.handler({ thread_id: id }, {});
-    expect((await macbook.tools().read_thread!.handler({ thread_id: id }, {})).content[0]!.text).toBe(again);
+    const again = (await macbook.tools().read_thread!.handler({ thread_id: id, limit: 10 }, {})).content[0]!.text;
+    await readerTools(studio, [link], { [link.id]: "Work MacBook" }).tools.read_thread!.handler({ thread_id: id, limit: 10 }, {});
+    expect((await macbook.tools().read_thread!.handler({ thread_id: id, limit: 10 }, {})).content[0]!.text).toBe(again);
   });
 
   test("another computer's token, an older reader, a name two linked computers share, and a name with a backtick", async () => {
     const { macbook, id, ids } = await answered();
     const ask = (reader: string, shownAs?: string) =>
-      agentReadDoorAnswer({ store: macbook.store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/agent-read?thread_id=${id}${shownAs === undefined ? "" : `&shown_as=${encodeURIComponent(shownAs)}`}`), reader).json() as Promise<any>;
+      agentReadDoorAnswer({ store: macbook.store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/agent-read?thread_id=${id}&limit=10${shownAs === undefined ? "" : `&shown_as=${encodeURIComponent(shownAs)}`}`), reader).json() as Promise<any>;
     // Mini reads: Studio's word is Studio's, Mini's own is none.
     const mini = linesOf((await ask("Mini", "MacBook")).result.thread.messages);
     expect(mini[ids.studio]).toBe(line({ kind: "machine", name: "Studio" }));

@@ -149,9 +149,10 @@ test('desktop: tiles pick, zoom is separate, the contract lines show, and the ag
   await expect(card).toBeVisible();
 
   await expect(card.locator('[data-question-part="stakes"]')).toHaveText('ships to all of checkout on Thursday; changing it later costs a week of QA.');
-  await expect(card.locator('[data-question-irreversible]')).toContainText('Can’t be undone');
+  // Can't be undone ends the Stakes line (the grouped card); Why stays under picture tiles, naming the choice.
+  await expect(card.locator('[data-question-row="stakes"] [data-question-irreversible]')).toContainText('Can’t be undone');
   await expect(card.locator('[data-question-part="why"]')).toHaveText('Why B · Total pinned with Pay: on a 320 px screen only B keeps the total next to the button.');
-  await expect(card.locator('[data-question-shows-open]')).toContainText('Both drawers side by side');
+  await expect(card.locator('[data-question-group="based-on"] [data-question-look="picture"]')).toContainText('Both drawers side by side');
   await expect(card).not.toContainText('![');
 
   const tiles = card.locator('[data-question-tile]');
@@ -162,9 +163,10 @@ test('desktop: tiles pick, zoom is separate, the contract lines show, and the ag
   }
   await shot(page, 'desktop-card', card);
 
-  // Zoom opens the thread's viewer and does not pick.
+  // Zoom opens the thread's viewer (as in v0.29.37) and does not pick.
   await tiles.nth(0).locator('[data-question-zoom]').click();
   await expect(page.locator('.ib-view')).toBeVisible();
+  await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await shot(page, 'desktop-zoom');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
@@ -277,7 +279,8 @@ async function expectQuiet(page: Page, messageId: string): Promise<void> {
   expect(broken).toEqual([]);
   for (const text of ['Hidden screenshot', 'Missing screenshot', 'Raw HTML screenshot']) await expect(body.locator('[data-image-unavailable]', { hasText: text })).toBeVisible();
   const card = body.locator('fieldset.question-block');
-  await expect(card.locator('[data-question-shows]')).toContainText('Both drawers');
+  // A held picture keeps its chip; one that fails to load is its preview row's kind tile, both under "Based on".
+  await expect(card.locator('[data-question-group="based-on"] :is([data-question-shows], [data-question-look])').first()).toContainText('Both drawers');
   await expect(card.locator('[data-question-tile]')).toHaveCount(0);
   await expect(card.locator('label[data-question-option]')).toHaveCount(2);
 }

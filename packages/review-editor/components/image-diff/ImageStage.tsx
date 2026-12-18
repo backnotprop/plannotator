@@ -134,11 +134,15 @@ function Viewport({ layout, maxHeight, children, onScrollPosition, scrollTo }: {
   }, [scrollTo]);
   const nudge = useDevicePixelNudge(ref);
   const scrolls = layout.stage.height > maxHeight;
+  // Sideways containment only: a picture box with nothing left to scroll
+  // vertically hands the wheel to the list (full containment kept it in the box
+  // in Chromium, so the list stopped under the pointer), while panning a zoomed
+  // picture to its side edge never chains to the page (a back swipe in a tab).
   return (
     <div
       ref={ref}
       data-image-viewport=""
-      className="relative max-w-full overflow-auto overscroll-contain"
+      className="relative max-w-full overflow-auto overscroll-x-contain"
       style={{ maxHeight: scrolls ? maxHeight : undefined, paddingLeft: layout.offsetX + nudge.x, paddingTop: nudge.y }}
       onScroll={onScrollPosition ? (event) => onScrollPosition(event.currentTarget.scrollLeft, event.currentTarget.scrollTop) : undefined}
     >
@@ -187,6 +191,8 @@ export function StackedStage(props: {
   mask?: DifferenceMask | null;
   maskColor: string;
   labelsAbove?: boolean;
+  /** False: the host names the two sides itself. */
+  labels?: boolean;
 }) {
   const { layout, mode } = props;
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -199,7 +205,7 @@ export function StackedStage(props: {
     props.onPosition(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)));
   };
   const swipe = mode === 'swipe';
-  const overlayLabels = swipe && !props.labelsAbove;
+  const overlayLabels = swipe && !props.labelsAbove && props.labels !== false;
   return (
     <>
     {swipe && props.labelsAbove && <StageLabelRow left="Before" right="After" width={layout.stage.width} offset={layout.offsetX} />}

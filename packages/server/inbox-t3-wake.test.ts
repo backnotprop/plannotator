@@ -15,7 +15,7 @@ import type { InboxThread } from "@plannotator/core/inbox-types";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
-import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT } from "./inbox-mcp";
+import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT, inboxSubagentThreadText } from "./inbox-mcp";
 import { t3CeilingOfScope, t3GrantModeOf } from "./inbox-t3-wake";
 import { type FakeT3, startFakeT3, type T3Access, type T3RuntimeMode, T3_THREAD_ID_FORMS, t3ScopeOf } from "../../tests/helpers/fake-t3";
 
@@ -317,7 +317,7 @@ describe("a reply to a T3 thread whose Claude runs the Claude Code mod: one owne
   test("only a T3 thread the mod wakes, with no grant, gets the while-running line: every other sender's line is unchanged", async () => {
     const ARRIVES = "The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn, or go on with other work.";
     const LOOK = "If it has not arrived when you next work, call read_thread with this thread_id.";
-    const LATER = "The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+    const LATER = "The person's reply won't arrive in this session by itself. If the person is in this chat, tell them in your reply now: that you put this in their Plannotator Inbox, this link, what you are waiting for, and to tell you here when they have answered. When they next write here, call read_thread with this thread_id before you answer. With no one in the chat, go on with your work and call read_thread with this thread_id later.";
     for (const grant of [false, true]) {
       const w = await world({ grant });
       // `wakes`: the sender's own connection says it wakes the session, as the Claude Code mod and the plugins do.
@@ -327,9 +327,14 @@ describe("a reply to a T3 thread whose Claude runs the Claude Code mod: one owne
           arguments: { body: "Which queue?", project_path: "/tmp", agent_session: session, ...(host ? { agent_host: host } : {}) },
           ...(wakes ? { _meta: { [INBOX_WAKES_META_KEY]: true } } : {}),
         });
-        return (result.content as { text: string }[])[0]!.text.split("\n")[0]!;
+        // A Claude Code sender is also asked to name the thread to its subagents: that sentence is Claude Code's alone
+        // and comes off here. The thread's link ends the first line; the reply line is the second.
+        const text = (result.content as { text: string }[])[0]!.text;
+        const own = inboxSubagentThreadText(String((result.structuredContent as { thread_id: string }).thread_id));
+        expect(text.includes(own)).toBe(host === "claude-code");
+        return text.replace(own, "").split("\n")[1]!;
       };
-      const ends = (text: string, line: string) => expect(text.endsWith(` ${line}`)).toBe(true);
+      const ends = (text: string, line: string) => expect(text === line || text.endsWith(` ${line}`)).toBe(true);
       // An interactive Claude Code session, Pi and OpenCode 2, each woken by its own connection.
       for (const host of ["claude-code", "pi", "opencode"]) ends(await send(host, `ses_${host}`, true), ARRIVES);
       // `claude -p` or another SDK session not under T3: the mod sends without the wake. An MCP-over-HTTP agent.

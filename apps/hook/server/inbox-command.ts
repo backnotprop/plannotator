@@ -6,6 +6,8 @@
  *   plannotator inbox --background  start it detached (no browser), print the
  *                                   URL, exit 0; what agents and the shim run
  *   plannotator inbox --no-open     run here without opening a browser
+ *   plannotator inbox --no-connect  with any of the person's runs: connect no
+ *                                   agent (Plannotator Desktop's start)
  *   plannotator inbox --open        open it in the browser, starting it
  *                                   detached first when it is not running;
  *                                   print the URL, exit 0 (never blocks: what
@@ -14,6 +16,9 @@
  *                                   show that thread in the Inbox window open
  *                                   on this computer (the one used last), or
  *                                   open one at it; print its URL, exit 0
+ *   plannotator inbox --review      open it on Reviews, Code review on; where the Inbox
+ *                                   was never on, the Inbox for code review only
+ *                                   (inbox-review-command.ts)
  *   plannotator inbox --tailscale   also publish it over the tailnet for this
  *                                   run (with any of the above; a running
  *                                   Inbox is asked to publish), for the
@@ -27,7 +32,7 @@
  *                                   the URL
  *   plannotator inbox link …        link this Inbox with another machine's,
  *   plannotator inbox unlink …      or remove the link (inbox-link-command.ts)
- *   plannotator inbox projects …    list, combine and undo (inbox-projects-command.ts)
+ *   plannotator inbox projects …    list, show, rename, archive, combine, delete … (inbox-projects-command.ts)
  *   plannotator inbox icon set …    hand an animated icon back ("Animate it"; inbox-icon-command.ts)
  *
  * The status, stop and restart commands follow rmohta's port
@@ -41,6 +46,7 @@
 
 import { runInboxRowsCommand } from "./inbox-rows-command";
 import { runInboxIconCommand } from "./inbox-icon-command";
+import { INBOX_HELP_TOPIC_NAMES, inboxHelpText } from "./inbox-help-text";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT, LIVE_BRIDGE_BOOTSTRAP } from "@plannotator/ui/components/html-viewer/bridge-script";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -50,7 +56,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { isAskAiChild } from "@plannotator/shared/child-env";
 import { isNewerStableVersion } from "@plannotator/shared/update-check";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { INBOX_OFF_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, INBOX_START_ENV, inboxOffArgument, inboxStartsOff } from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn, markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import {
   acquireInboxStartLock,
@@ -60,9 +66,12 @@ import {
   INBOX_START_LOCK,
   INBOX_START_LOCK_STALE_MS,
   inboxRegistryPath,
+  holdsInboxStartLock,
+  isPidAlive,
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
+  inboxPortMovedLine,
   readInboxRegistry,
   stopInbox,
   waitForInbox,
@@ -80,20 +89,31 @@ import { assertTestHome } from "@plannotator/server/test-home-guard";
 import { agentSpec, createAgentEnvironment, formatConnectReport, inboxConnectDisabled } from "@plannotator/server/inbox-agents";
 import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
-import { addInboxNote, INBOX_NOTE_BODY, inboxNotesDisabled, markNotesAsked } from "@plannotator/server/inbox-agent-notes";
-import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
+import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, INBOX_T3_THREAD_ENV, isT3ThreadId, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { t3UsableCommandOf } from "@plannotator/server/inbox-t3-local";
+import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
-import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
+import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { openInboxWindowOnce } from "./inbox-mcp-first-window";
 import { runPermissionHook } from "./inbox-permission-hook";
+import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
-import { runInboxProjectsCommand } from "./inbox-projects-command";
+import { runInboxTableCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxPairedRouteFetch } from "./inbox-call-command";
+import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
+import { runInboxReviewCommand } from "./inbox-review-command";
+import { detachedInboxArgv } from "./inbox-own-scope";
+import { emptyOwnTrashLater, settleUnfinishedRestore, StartLockLost } from "./update-channel-data";
+import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
+import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
 export const INBOX_LOG_FILE = "inbox.log";
 /** Set by a starter that holds the start lock for the detached Inbox it spawns. */
@@ -121,13 +141,17 @@ export function selfCommand(): string[] {
   return [process.execPath];
 }
 
-/** Spawn `plannotator inbox --no-open` in its own session, output to inbox/inbox.log. Answers its pid. */
-function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undefined {
+/**
+ * Spawn `plannotator inbox --no-open` in its own session (on Linux outside a
+ * login session, its own systemd scope too: inbox-own-scope.ts), output to
+ * inbox/inbox.log. Answers the pid it spawned.
+ */
+function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] = selfCommand()): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
-  const [command, ...rest] = selfCommand();
-  const child = spawn(command!, [...rest, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], {
+  const [command, ...args] = detachedInboxArgv([...self, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
+  const child = spawn(command!, args, {
     detached: true,
     // Never the starter's folder: a long-lived process would hold the agent's
     // project as its working directory (on Windows that blocks deleting or
@@ -149,6 +173,12 @@ function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undef
  * that came with it. The Inbox outlives the agent, and its restarts, "Open
  * in" terminals and Codex wakes would otherwise hand them to the person's
  * real sessions. Without the marker, both switches pass through as before.
+ *
+ * Never the address for agents' links (`PLANNOTATOR_INBOX_PUBLIC_URL`): an
+ * agent's command can start this Inbox, and its environment (a project's
+ * agent settings) must not choose the host every agent then hands the person.
+ * config.json `inboxPublicUrl`, or the variable of an Inbox the person runs in
+ * the foreground, sets it.
  */
 export function detachedInboxEnv(env: Readonly<Record<string, string | undefined>>, dataDir: string): Record<string, string | undefined> {
   // Not the Rex pane it was started from (`withoutRexPane`): the Inbox outlives it, and its agents are not in it.
@@ -157,6 +187,7 @@ export function detachedInboxEnv(env: Readonly<Record<string, string | undefined
   // the Inbox's own name: only a socket on this computer, and never the pane's ids.
   const rexServer = inboxRexServerSocket(env.REX_SERVER);
   if (rexServer && !out[INBOX_REX_SERVER_ENV]) out[INBOX_REX_SERVER_ENV] = rexServer;
+  delete out.PLANNOTATOR_INBOX_PUBLIC_URL;
   if (isAskAiChild(env)) {
     delete out.PLANNOTATOR_ASK_AI_CHILD;
     delete out.PLANNOTATOR_INBOX_TOOL;
@@ -234,15 +265,18 @@ async function outOfReach(status: InboxStatus): Promise<{ pid: number; error: In
 
 /**
  * The one detached start: with the start lock (`release`, which this
- * releases) spawn the Inbox and wait for it; without it (another starter
- * holds it) only wait for what that starter starts.
+ * releases) start the Inbox and wait for it; without it (another starter
+ * holds it) only wait for what that starter starts. A detached child of this
+ * process.
  */
-async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean): Promise<InboxRegistryEntry> {
+async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean, own: { command?: string[]; stopIfNotUp?: boolean } = {}): Promise<InboxRegistryEntry> {
   const trace = inboxStartTrace(dataDir, "starter");
   trace.step(release ? "lock_taken" : "lock_wait");
+  let child: number | undefined;
   if (release) {
     try {
-      trace.step("spawned", { child: spawnDetachedInbox(dataDir, tailscale) });
+      const pid = (child = spawnDetachedInbox(dataDir, tailscale, own.command));
+      trace.step("spawned", pid !== undefined ? { child: pid } : {});
     } catch (error) {
       release();
       throw error;
@@ -251,12 +285,27 @@ async function startDetachedInbox(dataDir: string, release: (() => void) | null,
   try {
     const running = await waitUntilRunning(dataDir);
     if (!running) {
+      // A switch puts the old binary and data back next: an Inbox still booting must not come up on them.
+      if (own.stopIfNotUp && child !== undefined) await stopPid(child);
       const words = existsSync(join(inboxDir(dataDir), INBOX_DB_FILE)) ? `${inboxReturnFailedWords(dataDir)} Details: ` : "The Plannotator Inbox did not start; see ";
       throw new Error(`${words}${join(inboxDir(dataDir), INBOX_LOG_FILE)}.`);
     }
     return running;
   } finally {
     release?.();
+  }
+}
+
+/** SIGTERM, then SIGKILL after 5 s: the process is gone when this answers. */
+async function stopPid(pid: number): Promise<void> {
+  for (const [signal, waitMs] of [["SIGTERM", 5_000], ["SIGKILL", 5_000]] as const) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      return;
+    }
+    for (const until = Date.now() + waitMs; Date.now() < until && isPidAlive(pid); ) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!isPidAlive(pid)) return;
   }
 }
 
@@ -321,6 +370,8 @@ async function publishRunningInbox(entry: InboxRegistryEntry): Promise<void> {
   }
 }
 
+const INBOX_OPEN_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 /**
  * The thread `--open` names: a thread or message id (`msg_…`), or a link
  * with `#thread=` (the Inbox's own, or the one the agent tools hand out).
@@ -330,7 +381,9 @@ export function inboxThreadRef(arg: string): string | null {
   const value = arg.trim();
   const hash = value.indexOf("#");
   const id = hash === -1 ? value : new URLSearchParams(value.slice(hash + 1)).get("thread");
-  return id && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
+  // A link copied with the punctuation of the sentence it sat in (`…#thread=msg_…).`): no id ends with it.
+  const kept = id ? withoutLinkTail(id, INBOX_OPEN_ID) : null;
+  return kept && INBOX_OPEN_ID.test(kept) ? kept : null;
 }
 
 /**
@@ -439,6 +492,15 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${unreachable.error.message}\n`);
       process.exit(1);
     }
+    // A restore killed partway is undone first, so this Inbox never opens half old, half restored data.
+    try {
+      const settled = settleUnfinishedRestore(dataDir);
+      if (settled) process.stderr.write(`${settled}\n`);
+    } catch (error) {
+      release?.();
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    }
     inbox = await startInboxServer({
       dataDir,
       version: getCliVersion() ?? "dev",
@@ -447,6 +509,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       liveBridge: { bridgeScript: BRIDGE_SCRIPT, bridgeBootstrap: LIVE_BRIDGE_BOOTSTRAP, annotationCss: ANNOTATION_HIGHLIGHT_CSS },
       semDiff: loadEmbeddedSemDiff,
       selfCommand: selfCommand(),
+      // The MCP `inbox_help` tool: what `plannotator inbox --help` prints, from the same function (inbox-help-text.ts).
+      inboxHelp: { text: (topic) => inboxHelpText(selfCommand(), topic, { quiet: true }), topics: INBOX_HELP_TOPIC_NAMES },
       publishTailnet: tailscale,
       // Testing knob: how long a reply waits on a busy agent before it goes in by itself (default 5 minutes).
       ...autoSendAfterMsFromEnv(),
@@ -475,7 +539,11 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
   } finally {
     release?.();
   }
+  // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
+  keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
+  // What the settle above moved to the trash goes now, the start lock released, without holding the server up.
+  void emptyOwnTrashLater(dataDir);
   const shutdown = (code: number) => {
     inbox.stop();
     process.exit(code);
@@ -525,7 +593,8 @@ async function writeNotes(dataDir: string, list: string): Promise<number> {
     }
     if (id === "cursor") {
       // Cursor keeps its rules in the app: nothing is written; the note (without the markers) goes to stdout to copy.
-      process.stdout.write(`${INBOX_NOTE_BODY}\n\n`);
+      // With the person's rules for all agents after it, as the other notes carry them (a copy: changed rules need a new copy).
+      process.stdout.write(`${inboxNoteBodyWith(sharedNoteRules(noteRulesConfig(dataDir, loadConfig())))}\n\n`);
       process.stderr.write("Cursor: nothing written. Cursor keeps its rules in the app: copy the note above into Customize → Rules in Cursor. Plannotator can't see, update or remove that copy.\n");
       added.push(id);
       continue;
@@ -752,6 +821,79 @@ async function restartCommand(dataDir: string, tailscale: boolean): Promise<numb
   }
 }
 
+/** What `whileInboxStopped` did: refused (the Inbox could not be stopped for sure), or ran `work` and started the Inbox again when asked. */
+export type InboxStoppedRun<T> =
+  | { ok: false; line: string }
+  | { ok: true; value: T; wasRunning: boolean; tailscale: boolean; started: InboxRegistryEntry | null; startError: string | null };
+
+/**
+ * `plannotator update --candidate/--release/--restore`: stop this data dir's Inbox as `restart` does (the start
+ * lock held from before the stop, so an agent that finds it stopped waits for this start instead of starting one),
+ * run `work` only once nothing of this data dir runs, then start it as `restart` does (a run published only by
+ * `--tailscale` is published again) when it was running or `options.start` says so. The lock is kept fresh while
+ * `work` runs. `work` must not throw; it answers what it did.
+ */
+export async function whileInboxStopped<T>(
+  dataDir: string,
+  work: (keepFresh: (beforeRename?: boolean) => void) => Promise<T> | T,
+  options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] } = {},
+): Promise<InboxStoppedRun<T>> {
+  const unreachable = await outOfReach(await inboxStatus(dataDir));
+  if (unreachable) return { ok: false, line: unreachable.error.message };
+  const taken = await takeStartLock(dataDir);
+  if (!taken) return { ok: false, line: `Another Plannotator Inbox start holds the start lock (${join(inboxDir(dataDir), INBOX_START_LOCK)}) and did not finish; nothing was changed. Try again in a minute.` };
+  const owned = () => holdsInboxStartLock(dataDir);
+  // Never another start's lock: one that took it over (it went stale) releases its own.
+  const release = () => {
+    if (owned()) taken();
+  };
+  const lock = join(inboxDir(dataDir), INBOX_START_LOCK);
+  let touched = 0;
+  const touch = () => {
+    touched = Date.now();
+    try {
+      const now = new Date();
+      utimesSync(lock, now, now);
+    } catch {
+      // Best effort.
+    }
+  };
+  // Called by the timer while this waits, and by `work` itself (every file it copies, and before every rename,
+  // when it also checks this process still holds the lock), which runs without yielding.
+  const keepFresh = (beforeRename = false) => {
+    if (beforeRename && !owned()) throw new StartLockLost(`another Inbox start took over the start lock (${lock}), so this stopped and changed nothing more`);
+    if (Date.now() - touched >= 2_000) touch();
+  };
+  const fresh = setInterval(touch, 5_000);
+  let handedOver = false;
+  try {
+    const hadRecord = readInboxRegistry(dataDir) !== null;
+    const stopped = await stopInbox(dataDir, { escalate: true });
+    const report = stopReport(stopped, hadRecord);
+    if (!report.ok) return { ok: false, line: report.line };
+    if (stopped.state === "not_running" && stopped.stale?.reason === "not_ours") return { ok: false, line: `${report.line} Nothing was changed.` };
+    const wasRunning = stopped.state === "stopped";
+    const tailscale = options.tailscale ?? (stopped.state === "stopped" && stopped.tailscaleRunOnly);
+    const value = await work(keepFresh);
+    clearInterval(fresh);
+    // Lost: the start that took the lock over settles the data and starts the Inbox; this starts nothing.
+    if (!owned()) return { ok: true, value, wasRunning, tailscale, started: null, startError: "another Inbox start took over the start lock and starts the Inbox" };
+    const start = (options.start ?? wasRunning) && (options.startIf ? options.startIf(value) : true) && isInboxTurnedOn(dataDir);
+    if (!start) return { ok: true, value, wasRunning, tailscale, started: null, startError: null };
+    touch();
+    handedOver = true;
+    try {
+      const started = await startDetachedInbox(dataDir, release, tailscale, { command: options.command, stopIfNotUp: true });
+      return { ok: true, value, wasRunning, tailscale, started, startError: null };
+    } catch (error) {
+      return { ok: true, value, wasRunning, tailscale, started: null, startError: error instanceof Error ? error.message : String(error) };
+    }
+  } finally {
+    clearInterval(fresh);
+    if (!handedOver) release();
+  }
+}
+
 function usageError(message: string): never {
   process.stderr.write(`${message}\nRun 'plannotator inbox --help' for usage.\n`);
   process.exit(1);
@@ -767,12 +909,27 @@ export interface InboxCommandAssets {
   json?: boolean;
 }
 
+const OPEN_FLAGS = new Set(["--background", "--no-open", "--no-connect", "--tailscale", "--notes"]);
+
+export function inboxOpenTarget(words: readonly string[]): { off: "off" | "on" } | { thread: string } | null {
+  const first = words.join(" ").trim().split(/\s+/)[0] ?? "";
+  const off = inboxOffArgument(first);
+  if (off) return { off };
+  const thread = first ? inboxThreadRef(first) : null;
+  return thread?.startsWith("msg_") ? { thread } : null;
+}
+
 export async function runInboxCommand(args: readonly string[], assets: InboxCommandAssets = {}): Promise<never> {
   const dataDir = getPlannotatorDataDir();
   // A launched Claude Code session's PermissionRequest hook (inbox-permission-hook.ts): never starts or connects anything.
   if (args[0] === "permission-hook") {
     if (args.length > 1) usageError(`Unknown inbox permission-hook option: ${args[1]}`);
     return runPermissionHook(dataDir);
+  }
+  // Its Stop hook (inbox-waiting-hook.ts), the same way.
+  if (args[0] === "waiting-hook") {
+    if (args.length > 1) usageError(`Unknown inbox waiting-hook option: ${args[1]}`);
+    return runWaitingHook(dataDir);
   }
   // Only a person's `plannotator inbox` connects agents, never a detached start.
   // An Inbox older than DETACHED_ENV (0.28.17 and before) spawns its detached
@@ -781,24 +938,33 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   // first Inbox and a person's run never does; so it counts as detached too.
   const detached = process.env[DETACHED_ENV] === "1" || process.env[LOCK_HELD_ENV] === "1";
   delete process.env[DETACHED_ENV];
-  // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started.
-  const connect = !detached && !inboxConnectDisabled(process.env);
+  // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started; --no-connect skips it
+  // for this run only (Plannotator Desktop: agents connect one at a time, when the person asks).
+  const connect = !detached && !args.includes("--no-connect") && !inboxConnectDisabled(process.env);
 
   if (args[0] === "mcp") {
     // `--t3`: the entry the T3 Code setup adds (`plannotator t3 --help`). It lists its tools only inside a T3 thread.
     const unknown = args.slice(1).find((arg) => arg !== "--t3");
     if (unknown !== undefined) usageError(`Unknown inbox mcp option: ${unknown}`);
     assertTestHome();
+    const hostSession = inboxHostSessionFromEnv(process.env);
     await runInboxMcpShim({
       dataDir,
       cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
       ensureRunning: () => ensureInboxRunning(dataDir),
-      hostSession: inboxHostSessionFromEnv(process.env),
+      hostSession,
+      antigravityStarted: inboxAntigravityStarted(hostSession, process.env),
       claude: inboxClaudeMcpSessionFromEnv(process.env),
       sessionProject: inboxSessionProjectFromEnv(process.env),
       qwen: inboxQwenShimContext(process.env, homedir(), process.cwd(), process.ppid),
+      piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      // Only inside a T3 thread: files and PATH, nothing run.
+      t3Here: isT3ThreadId(process.env[INBOX_T3_THREAD_ENV]) ? t3UsableCommandOf(createAgentEnvironment()) !== null : true,
+      startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
+      agyPrint: () => agyPrintRunAbove(process.ppid),
+      chatAppStarted: (entry) => openInboxWindowOnce({ dataDir, url: entry.url, open: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }) }),
     });
     process.exit(0);
   }
@@ -836,15 +1002,18 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
 
   // A paired cloud agent's machine (PLANNOTATOR_PAIRING) has no Inbox of its own: these reach the person's Inbox
   // through the agent door instead, and work as they do on that computer (inbox-call-command.ts `inboxPairedRouteFetch`).
-  const pairedRoute = (args[0] === "projects" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
+  const pairedRoute = (args[0] === "projects" || args[0] === "threads" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
   if (pairedRoute && "code" in pairedRoute) {
     process.stderr.write(`${pairedRoute.code}: ${pairedRoute.message}\n`);
     process.exit(1);
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects") {
-    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
+  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans" || args[0] === "agents" || args[0] === "subagents" || args[0] === "pulls" || args[0] === "cards" || args[0] === "rules" || args[0] === "settings" || args[0] === "files" || args[0] === "machines" || args[0] === "computers" || args[0] === "phones" || args[0] === "tags" || args[0] === "messages" || args[0] === "artifacts" || args[0] === "storage" || args[0] === "decided" || args[0] === "initiatives" || args[0] === "routines" || args[0] === "cloud-agents") {
+    // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
+    // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
+    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env));
+    process.exit(await runInboxTableCommand(args[0] === "computers" ? "machines" : args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 
   if (args[0] === "rows") {
@@ -870,6 +1039,27 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     process.exit(await writeNotes(dataDir, args[1]!));
   }
 
+  // `--review`: the Inbox for code review (inbox-review-command.ts). Alone: it starts detached and opens Reviews itself.
+  if (args[0] === "--review") {
+    if (args.length > 1) usageError("--review takes no other option: plannotator inbox --review");
+    process.exit(
+      await runInboxReviewCommand({
+        firstRun: !isInboxTurnedOn(dataDir),
+        markOn: () => markInboxTurnedOn(dataDir),
+        load: () => loadConfig({ quiet: true }),
+        save: (patch) => saveConfig(patch),
+        runningInbox: async () => {
+          const status = await inboxStatus(dataDir);
+          return status.state === "running" ? status.entry : null;
+        },
+        ensureInbox: () => ensureInboxRunning(dataDir),
+        openUrl: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }),
+        remoteHint: inboxRemoteOpenHint,
+        ...(connect ? { connect: (entry: InboxRegistryEntry) => connectRunningInbox(entry, OPEN_DONE_WITHIN_MS) } : {}),
+      }),
+    );
+  }
+
   let background = false;
   let noOpen = false;
   let open = false;
@@ -882,14 +1072,19 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--no-open") noOpen = true;
     else if (arg === "--open") {
       open = true;
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        thread = inboxThreadRef(next);
-        if (!thread) usageError(`--open takes a thread id, a message id or a #thread= link, not ${next}`);
-        i++;
+      const words: string[] = [];
+      if (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) {
+        while (args[i + 1] !== undefined && !OPEN_FLAGS.has(args[i + 1]!)) words.push(args[++i]!);
       }
+      const target = inboxOpenTarget(words);
+      if (target && "off" in target) {
+        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+        process.exit(await runInboxOffCommand(target.off, [], inboxOffDeps()));
+      }
+      if (target) thread = target.thread;
     }
     else if (arg === "--tailscale") tailscale = true;
+    else if (arg === "--no-connect") continue;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");
     else usageError(`Unknown inbox option: ${arg}`);
   }
@@ -901,8 +1096,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   // A person's run (bare, --no-open, --open) turns the Inbox on here; Plannotator's own
   // starts (--background, a detached start) never do, and start nothing until the person
   // has (turned-on.ts). Where it is on already (every existing install) a run does what it
-  // did before the mark. The start at login runs --no-open, as before: a login item exists
-  // only where the Inbox ran, so it is on there.
+  // did before the mark.
   const personRun = !detached && !background;
   const turnsOnNow = !isInboxTurnedOn(dataDir);
   if (turnsOnNow && !personRun) {
@@ -921,6 +1115,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       // Stdout stays the local URL alone (agents read it); the tailnet goes to stderr.
       if (tailscale && (before.state === "running" || before.state === "busy")) await publishRunningInbox(entry);
       else reportTailnet(readInboxRegistry(dataDir)?.tailscale ?? entry.tailscale, tailscale);
+      const moved = inboxPortMovedLine(entry);
+      if (moved) process.stderr.write(`${moved}\n`);
       // --open <thread>: the window open on this computer shows the thread; with none open, a new one opens at it.
       let url = entry.url;
       let opened = false;

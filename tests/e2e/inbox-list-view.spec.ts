@@ -27,6 +27,7 @@ import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { expectWordsColumnsPlain } from './row-words-plain';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -243,9 +244,13 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   expect(grouped.has(world.threads.quiet1)).toBe(true);
   expect(grouped.has(world.threads.sent)).toBe(true);
   await quiet.click();
+  await expectWordsColumnsPlain(page, 'in Smart groups');
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
-  await expect(radios).toHaveText(['Smart groups', 'Simple list', 'Agents']);
+  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Smart groups', 'Simple list', 'Agents']);
+  // Smart groups carries the Experimental tag, the other two none.
+  await expect(radios.nth(0).locator('[data-list-view-experimental]')).toHaveText('Experimental');
+  await expect(page.locator('[data-tidy-menu-popup] [data-list-view-experimental]')).toHaveCount(1);
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.mouse.move(1300, 400);
   await page.waitForTimeout(200);
@@ -256,6 +261,7 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   await closeMenu(page);
   const listed = await shownIds(page);
   expect(new Set(listed)).toEqual(grouped);
+  await expectWordsColumnsPlain(page, 'in Simple list');
   expect(listed.length).toBe(grouped.size);
   // No bands but the folded Snoozed one; the snoozed thread stays in it.
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
@@ -364,17 +370,19 @@ test('grouped: with a read waiting in place, a snooze made elsewhere moves only 
   await expect(waiting).toBeVisible();
 });
 
-test('grouped: an Archive waits in place, faded; after the list settles without it, its Undo brings the row back (review N1)', async () => {
+test('grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)', async () => {
   const { page, threads } = world;
+  // Its own view: the quarantined test above, which chose Grouped, may be left out.
+  await chooseView(page, 'grouped');
   const id = threads.new2;
   const wrap = page.locator(`.ib-listcol .ib-lbody .ib-rw[data-row="${id}"]`);
   await page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).click({ button: 'right', timeout: 10_000 });
   await page.locator('[data-row-action="archive"]').click({ timeout: 10_000 });
-  await expect(wrap).toHaveAttribute('data-archived', '');
-  await expect(wrap).toContainText('Archived');
+  // The row leaves at once (the owner, 2026-11-29): never drawn faded in place.
+  await expect(wrap).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Archived');
-  // The list's title tidies it: the row leaves.
+  // The list's title tidies it: the row stays out.
   await page.locator('[data-list-refresh]').click();
   await expect(wrap).toHaveCount(0);
   await toast.getByRole('button', { name: /Undo/ }).click({ timeout: 5_000 });

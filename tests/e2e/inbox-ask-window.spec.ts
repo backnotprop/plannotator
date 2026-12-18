@@ -420,10 +420,11 @@ test('minimized, a chat is a circle in the window corner: a 44 px target that op
   expect(await circle.boundingBox()).toEqual({ x: 1396, y: 856, width: 44, height: 44 });
   await expect(page.locator('section.ib-pane[data-side-scoop]')).toHaveCount(1);
   const hitAt = (x: number, y: number) => page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('[data-side-chat-corner]') !== null, [x, y]);
-  // The circle's centre, the window's corner, the ground along each edge out to 44 px: the circle's.
-  for (const [x, y] of [[1421, 881], [1439, 899], [1398, 898], [1438, 858]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(true);
-  // The pane outside the pocket, inside the 44 px box: never the circle's.
-  for (const [x, y] of [[1400, 860], [1400, 886], [1426, 860]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(false);
+  // The circle's centre, the window's corner, the cut along the bottom and the right edge (the pane runs flush to both,
+  // so no ground lies along them), the pocket where it meets the right edge: the circle's.
+  for (const [x, y] of [[1421, 881], [1439, 899], [1424, 899], [1439, 884], [1439, 879]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(true);
+  // The pane outside the cut, inside the 44 px box, its right and bottom edges included: never the circle's.
+  for (const [x, y] of [[1400, 860], [1400, 886], [1426, 860], [1438, 858], [1398, 898]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(false);
 
   // A press brings the chat back; its header has the chevron and no ×; the chevron puts it back, focus on the circle.
   await circle.click();
@@ -548,6 +549,44 @@ test("with Float reply drafts on, a thread's Artifacts view shows both: the circ
   await page.reload();
   await expect(page.locator('section.ib-pane .ib-phead')).toBeVisible();
   await expect(page.locator('[data-rf-corner]')).toHaveCount(0);
+});
+
+test('/side in the reply asks in the side chat: the answer stays picked, nothing is posted, and a refused question waits in the chat box', async () => {
+  const { page, url, projects, send } = world;
+  const id = await send(projects.web, 'ses-keys', 'claude-code', 'Claude Code', 'Release order', ':::question\nShip it this week?\n- Yes\n- Next week\n:::');
+  await page.goto(`${url}#thread=${id}`);
+  await expect(page.locator('section.ib-pane .ib-phead')).toBeVisible();
+  const yes = page.locator('section.ib-pane').getByRole('radio', { name: /^Yes/ });
+  await yes.click();
+  await expect(yes).toBeChecked();
+  const reply = page.locator('section.ib-pane .ib-rbox:not(.ib-askbox) textarea');
+  // With a pick in the draft the foot's button is Edit draft: the same button.
+  await page.locator('section.ib-pane [data-reply-button]').click();
+  await reply.fill('/side why?');
+  await page.locator('section.ib-pane [data-reply-send]').click();
+  await expect(frame()).toContainText('why?');
+  await expect(reply).toHaveValue('');
+  await expect(yes).toBeChecked();
+  const messages = async () => ((await (await fetch(new URL(`/api/inbox/threads/${id}`, url))).json()) as { thread: { messages: unknown[] } }).thread.messages.length;
+  expect(await messages()).toBe(1);
+
+  // The Inbox refuses the next question; the chat closes before it is back: the words wait in its box.
+  await page.route(`**/api/inbox/threads/${id}/ask`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ status: 500, json: { error: 'Refused for the test.' } });
+  });
+  await reply.fill('/side and why not next week?');
+  await page.locator('section.ib-pane [data-reply-send]').click();
+  await frame().getByRole('button', { name: /Minimize/ }).click();
+  await page.waitForTimeout(800);
+  await page.unroute(`**/api/inbox/threads/${id}/ask`);
+  await page.reload();
+  await expect(page.locator('section.ib-pane .ib-phead')).toBeVisible();
+  // The thread's chat is the circle in the corner now (it has a question): it opens with the words in its box.
+  await page.locator('[data-side-chat-corner]').click();
+  await expect(box()).toHaveValue('and why not next week?');
+  expect(await messages()).toBe(1);
 });
 
 test('no page error, and the agent got the surface from the thread', async () => {

@@ -15,13 +15,14 @@
  * refused here, as the other read routes do).
  */
 
+import { commandAsk, commandByOf } from "./inbox-command-by";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inboxId, inboxTidyWords, isInboxId, type InboxSteps, type InboxTidyCombine, type InboxTidyPlan, type InboxTidyReach, type InboxTidyRun } from "@plannotator/core/inbox-types";
+import { inboxId, inboxTidyWords, isInboxId, type InboxAgentRuntime, type InboxSteps, type InboxTidyAgent, type InboxTidyCombine, type InboxTidyPlan, type InboxTidyReach, type InboxTidyRun } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { inboxTidyBody, inboxTidyPlan, inboxTidyRun, inboxTidyWakeThread, type InboxTidySurface } from "@plannotator/shared/inbox/tidy";
+import { inboxTidyBody, inboxTidyPlan, inboxTidyRun, inboxTidyWakeThread, type InboxTidyPlanAgent, type InboxTidySurface } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
 
@@ -44,6 +45,10 @@ export interface InboxTidyDeps {
   combineSuggestions?: () => InboxTidyCombine[];
   /** Whether repositories are still being read, so `combineSuggestions` may be short of a pair. */
   combineLoading?: () => boolean;
+  /** A session's title, as Combine's (the sidebar's Agents name). */
+  titleOf?: (session: string) => string | null;
+  /** The app a session runs in when not its host's own (Oh My Pi): its agent is named after it. */
+  runtimeOf?: (session: string) => InboxAgentRuntime | undefined;
 }
 
 /** The person's Tidy instructions on disk (Recent, and each run's "You added"), outside the event log. */
@@ -126,13 +131,20 @@ export function createInboxTidy(deps: InboxTidyDeps) {
   const surfaceOf = (value: unknown): InboxTidySurface => (value === "board" ? "board" : "list");
 
   const runNow = (reachOf: (session: string) => InboxTidyReach | null): InboxTidyRun | null => {
-    const run = inboxTidyRun(store, { now: now(), idleSince: deps.idleSince, reachOf });
+    const run = inboxTidyRun(store, { now: now(), idleSince: deps.idleSince, reachOf, runtimeOf: deps.runtimeOf });
     const words = run ? readTidyWords(store.dir).find((entry) => entry.run === run.id)?.words : undefined;
     return run && words ? { ...run, words } : run;
   };
 
   const planFor = (projectId: string | null, surface: InboxTidySurface, reachOf: (session: string) => InboxTidyReach | null, threadIds: ReadonlySet<string> | null = null) =>
-    inboxTidyPlan(store, { projectId, surface, now: now(), reachOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
+    inboxTidyPlan(store, { projectId, surface, now: now(), reachOf, runtimeOf: deps.runtimeOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
+
+  /** What names an agent in the picker beside its host (`inboxCombineAgentLabel`). */
+  const labelParts = (agent: InboxTidyPlanAgent): Pick<InboxTidyAgent, "title" | "thread" | "project"> => {
+    const title = deps.titleOf?.(agent.session);
+    const first = agent.items[0];
+    return { ...(title ? { title } : {}), ...(first ? { thread: first.subject, ...(first.project.name ? { project: first.project.name } : {}) } : {}) };
+  };
 
   const plan = (projectId: string | null, surface: InboxTidySurface, threadIds: ReadonlySet<string> | null = null): InboxTidyPlan => {
     const reachOf = reachFor();
@@ -152,6 +164,7 @@ export function createInboxTidy(deps: InboxTidyDeps) {
         session: agent.session,
         host: agent.host,
         name: agent.name,
+        ...labelParts(agent),
         reach: agent.reach,
         items: agent.items.map((item) => ({ thread_id: item.thread_id, subject: item.subject, project: item.project, reasons: item.reasons })),
       })),
@@ -175,6 +188,7 @@ export function createInboxTidy(deps: InboxTidyDeps) {
     const wanted = new Set(body.sessions as string[]);
     const threadIds = pickedOf(body.thread_ids);
     const words = inboxTidyWords(body.words);
+    const by = commandByOf(body);
     const found = planFor(scopeOf(body.project), surfaceOf(body.surface), reachOf, threadIds);
     const run = inboxId("tdy");
     const asked: string[] = [];
@@ -183,11 +197,14 @@ export function createInboxTidy(deps: InboxTidyDeps) {
       const wake = inboxTidyWakeThread(store, agent);
       if (!wake) continue;
       const threads = [wake, ...agent.items.flatMap((item) => (item.thread_id ? [item.thread_id] : []))];
-      store.sendTidy({ run, to: { host: agent.host ?? "agent", session: agent.session }, threadIds: threads, body: inboxTidyBody(agent, { picked: threadIds !== null, words }), idempotency_key: key });
+      // Asked by command: said as that agent's, never as the person's (inbox-command-by.ts).
+      const text = inboxTidyBody(agent, { picked: threadIds !== null, words });
+      store.sendTidy({ run, to: { host: agent.host ?? "agent", session: agent.session }, threadIds: threads, body: by ? commandAsk(text, by) : text, idempotency_key: key });
       asked.push(agent.session);
     }
     if (asked.length === 0) throw new InboxError("nothing_to_tidy", "None of those sessions has anything to tidy now.");
-    if (words) writeTidyWords(store.dir, [...readTidyWords(store.dir), { run, words, at: new Date(now()).toISOString() }].slice(-TIDY_WORDS_KEPT));
+    // Recent keeps the person's own words, never a command's.
+    if (words && !by) writeTidyWords(store.dir, [...readTidyWords(store.dir), { run, words, at: new Date(now()).toISOString() }].slice(-TIDY_WORDS_KEPT));
     return { run: runNow(reachOf), asked };
   };
 

@@ -30,7 +30,25 @@
  *
  * Only then do writes carry the new session. A write refused meanwhile says
  * so as it always did; nothing is sent twice.
+ *
+ * The same release with a line of runs that does not name the page's
+ * (`not-followed`) is a store the page never read: `plannotator update
+ * --restore` drops the line (update-channel-data.ts `breakLineage`). What the
+ * page shows (the list, an open thread, the Board) may hold records the restore
+ * rolled back, so the page reloads onto it (`storeReplaced`), saving first as
+ * the notice's Reload does.
  */
+
+/** Told on every (re)connect of the page's stream, once the page has decided on a restarted Inbox's session. */
+const reconnectListeners = new Set<() => void>();
+export function onInboxReconnected(listener: () => void): () => void {
+  reconnectListeners.add(listener);
+  return () => void reconnectListeners.delete(listener);
+}
+/** The stream (re)connected: what did not reach the Inbox while it was away (a reply draft's save) goes again. */
+export function inboxReconnected(): void {
+  for (const listener of [...reconnectListeners]) listener();
+}
 
 export interface RestartHello {
   serverSession: string;
@@ -98,4 +116,9 @@ export async function adoptRestartedInbox(hello: RestartHello, deps: SessionAdop
   if (deps.pageSession() !== mine) return refused('moved-on');
   deps.adopt(hello.serverSession);
   return { state: 'adopted' };
+}
+
+/** The Inbox answering is the same release on a store the page never read (a restore): the page reloads onto it. */
+export function storeReplaced(result: SessionAdoptResult): boolean {
+  return result.state === 'refused' && result.why === 'not-followed';
 }

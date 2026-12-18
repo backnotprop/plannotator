@@ -1,30 +1,44 @@
 /**
- * Settings → Accounts' read (inbox-accounts.ts) against a real Inbox with a
- * fake `cswap` (tests/helpers/fake-cswap.ts). The Inbox's whole PATH is the
- * fake's folder, so no test here can reach a real claude-swap: that one reads
- * and writes the Keychain. The fixtures are fake output of the real tool.
+ * The Accounts read against real Inboxes, this computer's and a linked one's through its door, with a fake `claude`
+ * (tests/helpers/fake-claude-usage.ts): each Inbox's whole PATH is the fake's folder, so no test here can reach the
+ * real Claude Code or a login. The read itself is inbox-claude-usage.test.ts's; this file is who may read it, and
+ * what crosses between machines. Every world has Main and two added accounts, "Work" and "Spare".
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { INBOX_ACCOUNT_SWITCHING, type InboxAccountsRead, type InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
+import type { InboxAccountsRead, InboxCodexAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createInboxAccounts, createInboxAccountsFor, INBOX_ACCOUNTS_TIMEOUT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS } from "./inbox-accounts";
-import { createAgentEnvironmentFor, liveAgentRunCount } from "./inbox-agents";
+import { accountsTestOptions, INBOX_ACCOUNTS_TIMEOUT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS } from "./inbox-accounts";
+import { createClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usage";
+import { parsePeerCodexAccounts } from "./inbox-codex-account";
+import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
-import { fakeCswapCalls, fakeCswapEvents, fakeCswapFinished, fakeCswapSwitched, fakeCswapTicks, writeFakeCswap, type FakeCswapAnswer, type FakeCswapSwitch } from "../../tests/helpers/fake-cswap";
+import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
+import { installFakeCodexAccounts } from "../../tests/helpers/fake-codex-accounts";
+import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
+import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
-
-const FIXTURES = resolve(import.meta.dir, "../../tests/fixtures/cswap");
-const LIST = readFileSync(join(FIXTURES, "list.json"), "utf8");
-const STALE = readFileSync(join(FIXTURES, "stale.json"), "utf8");
-const WINDOWS = JSON.parse(readFileSync(join(FIXTURES, "usage-windows.json"), "utf8")) as Record<string, unknown>;
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
 const OWNER = "ramos@example.com";
 const FAR = "ibx_01K00000000000000000000002";
+
+const soon = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const ADDED = [
+  { id: "work", name: "Work" },
+  { id: "spare", name: "Spare" },
+];
+const ANSWERS: Record<string, FakeClaudeAnswer> = {
+  main: { signedIn: { fiveHour: { pct: 41, resetsAt: soon(2) }, sevenDay: { pct: 12, resetsAt: soon(60) } } },
+  work: { signedIn: { plan: "pro", fiveHour: { pct: 92, resetsAt: soon(1) }, sevenDay: { pct: 70, resetsAt: soon(30) } } },
+  spare: { apiKey: true },
+};
+/** One read runs Claude Code once per account. */
+const RUNS = ADDED.length + 1;
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -39,10 +53,8 @@ afterEach(() => {
 });
 
 interface WorldOptions {
-  /** Null: no `cswap` at all. */
-  cswap?: FakeCswapAnswer | null;
-  /** What `cswap switch` answers; without it a switch answers as `cswap` does. */
-  cswapSwitch?: FakeCswapSwitch;
+  /** Each account's answer (`main`, `work`, `spare`); null: no `claude` at all. */
+  claude?: Record<string, FakeClaudeAnswer> | null;
   timeoutMs?: number;
   hardLimitMs?: number;
   /** 0 unless a test is about the kept answer: the others change the fake between reads. */
@@ -53,11 +65,15 @@ interface WorldOptions {
   requestMs?: number;
   /** How long a read of a linked machine waits. */
   accountsMs?: number;
+  /** A sign-in an earlier Inbox left (folder `left`), which a start clears by starting Claude Code. */
+  leftover?: boolean;
   /** A stand-in for another Inbox's door, linked here. */
   linkedTo?: string;
+  /** The folder of this machine's fake `codex` (tests/helpers/fake-codex-accounts.ts). Default: none. */
+  codexBin?: string;
 }
 
-async function world({ cswap = { stdout: LIST }, cswapSwitch, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, linkedTo }: WorldOptions = {}) {
+async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo, codexBin }: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -67,10 +83,14 @@ async function world({ cswap = { stdout: LIST }, cswapSwitch, timeoutMs, hardLim
   mkdirSync(home);
   mkdirSync(bin);
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
-  if (cswap) writeFakeCswap(bin, cswap, cswapSwitch);
+  if (claude) writeFakeClaude(bin, claude);
+  writeAccountFolders(dataDir, ADDED);
+  if (leftover) {
+    mkdirSync(join(dataDir, "accounts", "claude", "left"));
+    utimesSync(join(dataDir, "accounts", "claude", "left"), new Date(0), new Date(0));
+  }
   if (linkedTo) {
     const link = { id: FAR, name: "Mini", token: "tok_x", transport: { kind: "tailnet", url: linkedTo }, device_id: null, linked_at: "2026-11-01T00:00:00Z" };
-    mkdirSync(join(dataDir, "inbox"));
     writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000001" }, links: [link] }), { mode: 0o600 });
   }
   const serve = new Map<number, string>();
@@ -93,7 +113,7 @@ async function world({ cswap = { stdout: LIST }, cswapSwitch, timeoutMs, hardLim
     version: "dev",
     // The fake's folder and nothing else.
     agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
-    accounts: { timeoutMs, hardLimitMs, cacheMs },
+    accounts: { timeoutMs, hardLimitMs, cacheMs, ...(codexBin ? { codexEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: `${codexBin}:/usr/bin:/bin` } }) } : {}) },
     machineLinkTimings: { ...(requestMs ? { requestMs } : {}), ...(accountsMs ? { accountsMs } : {}) },
     // Linked or not, nothing here may run the real `tailscale`.
     tailscale: run,
@@ -111,27 +131,25 @@ async function world({ cswap = { stdout: LIST }, cswapSwitch, timeoutMs, hardLim
     fetch(`http://127.0.0.1:${server.tailscale.listenerPort()!}${path}`, {
       headers: { Host: `${MAGIC}:${server.port}`, "Tailscale-User-Login": login, Origin: `https://${MAGIC}:${server.port}` },
     });
-  /** A switch, as the window asks for it, or over the tailnet as `login`; `path` for another route. */
-  const switchTo = (body: unknown, init: { login?: string; headers?: Record<string, string>; method?: string; path?: string } = {}) => {
-    const path = init.path ?? "/api/inbox/accounts/switch";
-    const method = init.method ?? "POST";
-    const sent = method === "GET" ? {} : { body: JSON.stringify(body) };
-    return init.login
-      ? fetch(`http://127.0.0.1:${server.tailscale.listenerPort()!}${path}`, {
-          method,
-          headers: { Host: `${MAGIC}:${server.port}`, "Tailscale-User-Login": init.login, Origin: `https://${MAGIC}:${server.port}`, "Content-Type": "application/json" },
-          ...sent,
-        })
-      : fetch(`${base}${path}`, { method, headers: { "Content-Type": "application/json", ...init.headers }, ...sent });
-  };
-  const settings = async () => (await (await fetch(`${base}/api/inbox/settings`)).json()) as { cswap: boolean };
   /** A linked machine's read, as the window asks for it. */
   const readOf = async (machine: string, query = "") => {
     const answer = await fetch(`${base}/api/inbox/accounts/${machine}${query}`);
     expect(answer.status).toBe(200);
     return (await answer.json()) as InboxMachineAccountsRead;
   };
-  return { root, bin, dataDir, base, read, readOf, accounts, through, settings, switchTo };
+  /** What `plannotator inbox coordinator usage` answers a coordinator here. */
+  const coordinatorUsage = async () => {
+    const folder = join(root, "ledger");
+    mkdirSync(folder);
+    const launch = { id: "lch_usage", agent: "claude-code" as const, session_ref: null, folder, scratch: false, started_at: new Date().toISOString() };
+    const chat = server.store.startPersonThread({ project_id: server.store.ensureProject({ name: "ledger", root: folder }).id, body: "Keep it moving.", to: { host: "claude-code", session: "launch:lch_usage" }, idempotency_key: "accounts-usage-1", launch }).message;
+    const post = (path: string, body: unknown) => fetch(`${base}/api/inbox/${path}`, { method: "POST", headers: { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post("coordinators", { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(200);
+    const asked = await post("coordinator", { verb: "usage", by: { host: "claude-code", session: server.store.threadOwner(chat.thread_id)!.session } });
+    expect(asked.status).toBe(200);
+    return ((await asked.json()) as { json: unknown }).json;
+  };
+  return { root, bin, dataDir, base, read, readOf, accounts, through, coordinatorUsage };
 }
 
 /** `from` links one way to `to` over its door, as `plannotator inbox link --one-way` does. Answers `to`'s id. */
@@ -176,9 +194,6 @@ function listed(read: InboxAccountsRead) {
   return read.accounts;
 }
 
-/** `list --json` holding one account with this `usage`. */
-const withUsage = (usage: unknown) => JSON.stringify({ schemaVersion: 1, activeAccountNumber: 1, accounts: [{ number: 1, email: "a@fake.test", active: true, usageStatus: "ok", usage }] });
-
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -186,444 +201,100 @@ function filesUnder(dir: string): string[] {
   });
 }
 
-test.skipIf(process.platform === "win32")("no cswap on PATH reads as not installed", async () => {
-  const w = await world({ cswap: null });
+test.skipIf(process.platform === "win32")("no claude on PATH reads as not installed, and runs nothing", async () => {
+  const w = await world({ claude: null });
   expect(readdirSync(w.bin)).toEqual([]);
-  expect(await w.read()).toEqual({ state: "not_installed" });
+  expect(await w.read()).toEqual({ state: "not_installed", tool: "claude" });
 });
 
-describe.skipIf(process.platform === "win32")("the sample output", () => {
-  test("runs `cswap list --json` and answers the named fields of each account", async () => {
-    const w = await world();
-    const read = await w.read();
-    expect(fakeCswapCalls(w.bin)).toEqual(["list --json"]);
-    expect(read).toEqual({
-      state: "accounts",
-      accounts: [
-        {
-          number: 1,
-          alias: "personal",
-          email: "a@fake.test",
-          organizationName: "Fake a@fake.test",
-          isOrganization: true,
-          active: false,
-          usageStatus: "unavailable",
-          usageError: "network",
-          usageRetryAt: "2026-11-01T12:48:33Z",
-          usage: null,
-          usageAgeSeconds: null,
-        },
-        {
-          number: 2,
-          alias: null,
-          email: "b@fake.test",
-          organizationName: "Fake b@fake.test",
-          isOrganization: true,
-          active: true,
-          usageStatus: "unavailable",
-          usageError: "network",
-          usageRetryAt: "2026-11-01T12:48:33Z",
-          usage: null,
-          usageAgeSeconds: null,
-        },
-        // An API-key row never carries its placeholder address.
-        { number: 3, alias: null, email: null, organizationName: null, isOrganization: false, active: false, usageStatus: "api_key", usageError: null, usageRetryAt: null, usage: null, usageAgeSeconds: null },
-      ],
-    });
-  });
-
-  test("a placeholder address is dropped whatever the row's status says", async () => {
-    const stdout = JSON.stringify({ schemaVersion: 1, accounts: [{ number: 3, email: "api-key-3@token.local", usageStatus: "unavailable", usage: null }] });
-    const w = await world({ cswap: { stdout } });
-    expect(listed(await w.read())[0]!.email).toBeNull();
-  });
-
-  test("each usage shape keeps only the windows it reports; a missing one is null, never 0", async () => {
-    const w = await world();
-    const usageOf = async (shape: string) => {
-      writeFakeCswap(w.bin, { stdout: withUsage(WINDOWS[shape]) });
-      return listed(await w.read())[0]!.usage!;
-    };
-    const proMax = await usageOf("pro_max");
-    expect(proMax.fiveHour).toEqual({ pct: 41, resetsAt: "2099-11-05T12:00:00+00:00", countdown: "3d 23h", clock: "Nov 5 12:00" });
-    expect(proMax.sevenDay?.pct).toBe(58);
-    expect(proMax.scoped).toEqual([]);
-
-    const ultra = await usageOf("ultra_five_hour_null");
-    expect(ultra.fiveHour).toBeNull();
-    expect(ultra.scoped.map((window) => [window.name, window.pct])).toEqual([["Fable", 22]]);
-
-    expect((await usageOf("ultra_five_hour_absent")).fiveHour).toBeNull();
-
-    // The decided difference from the mock: 0% with no reset time is shown as reported.
-    expect((await usageOf("hollow_five_hour")).fiveHour).toEqual({ pct: 0, resetsAt: null, countdown: null, clock: null });
-  });
-
-  test("a usage with no usable window is no reading", async () => {
-    const w = await world({ cswap: { stdout: withUsage({ fiveHour: { pct: "41" }, sevenDay: {}, scoped: [{ pct: 12 }] }) } });
-    expect(listed(await w.read())[0]!.usage).toBeNull();
-  });
-
-  test("an old reading: its age passes by name, and a window past its reset reads as not reported", async () => {
-    const w = await world({ cswap: { stdout: STALE } });
-    const [old, fresh] = listed(await w.read());
-    expect(old!.usageAgeSeconds).toBe(7320);
-    expect(old!.usage!.fiveHour).toBeNull();
-    expect(old!.usage!.sevenDay?.pct).toBe(92);
-    expect(fresh!.usageAgeSeconds).toBe(120);
-    expect(fresh!.usage!.fiveHour?.pct).toBe(94);
-    expect(JSON.stringify(old)).not.toContain("usageFetchedAt");
-  });
-
-  test("every window past its reset is no reading; a reset time that isn't one keeps its window", async () => {
-    const gone = { pct: 80, resetsAt: "2020-01-01T00:00:00Z" };
-    const w = await world({ cswap: { stdout: withUsage({ fiveHour: gone, sevenDay: gone, scoped: [{ ...gone, name: "Fable" }] }) } });
-    expect(listed(await w.read())[0]!.usage).toBeNull();
-    writeFakeCswap(w.bin, { stdout: withUsage({ fiveHour: { pct: 80, resetsAt: "soon" } }) });
-    expect(listed(await w.read())[0]!.usage!.fiveHour?.pct).toBe(80);
-  });
-
-  test.each([["a word", "old"], ["below zero", -1]])("an age that is not one is no age (%s)", async (_, usageAgeSeconds) => {
-    const stdout = JSON.stringify({ schemaVersion: 1, accounts: [{ number: 1, usageStatus: "ok", usage: null, usageAgeSeconds }] });
-    const w = await world({ cswap: { stdout } });
-    expect(listed(await w.read())[0]!.usageAgeSeconds).toBeNull();
-  });
-});
-
-describe.skipIf(process.platform === "win32")("a failed read answers a fixed reason", () => {
-  test("exit 1 with {error}: never its error text or stderr", async () => {
-    const w = await world({
-      cswap: { stdout: JSON.stringify({ schemaVersion: 1, error: { type: "CswapError", message: "stdout-words-of-cswap" } }), stderr: "stderr-words-of-cswap", exit: 1 },
-    });
-    const answer = await w.accounts();
-    const text = await answer.text();
-    expect(JSON.parse(text)).toEqual({ state: "failed", reason: "run_failed" });
-    expect(text).not.toContain("words-of-cswap");
-  });
-
-  test("exit 127 is the shell's command not found: a shim whose tool is gone reads as not installed", async () => {
-    const w = await world({ cswap: { stderr: "bad interpreter", exit: 127 } });
-    expect(await w.read()).toEqual({ state: "not_installed" });
-  });
-
-  test.each([
-    ["not JSON", "Traceback (most recent call last):"],
-    ["cut off", LIST.slice(0, 80)],
-    ["JSON that is not the list", '["a"]'],
-    ["no schema version", JSON.stringify({ accounts: [] })],
-    ["no accounts", JSON.stringify({ schemaVersion: 1 })],
-    ["a row with no number", JSON.stringify({ schemaVersion: 1, accounts: [{ email: "a@fake.test" }] })],
-  ])("garbage on stdout (%s)", async (_, stdout) => {
-    const w = await world({ cswap: { stdout } });
-    expect(await w.read()).toEqual({ state: "failed", reason: "bad_output" });
-  });
-
-  test("a schemaVersion this build doesn't know, however readable the rest", async () => {
-    const stdout = JSON.stringify({ ...JSON.parse(LIST), schemaVersion: 2 });
-    const w = await world({ cswap: { stdout } });
-    expect(await w.read()).toEqual({ state: "failed", reason: "unknown_schema" });
-  });
-
-  test("output over the 64 KiB cap is cut, and cut JSON reads as bad output", async () => {
-    const stdout = JSON.stringify({ schemaVersion: 1, accounts: [{ number: 1, usageStatus: "ok", usage: null, extra: "x".repeat(70 * 1024) }] });
-    const w = await world({ cswap: { stdout } });
-    expect(await w.read()).toEqual({ state: "failed", reason: "bad_output" });
-  });
-});
-
-/**
- * `cswap list --json` can spend a one-time refresh token and write the new one
- * back, so a run killed partway can lose a login. The limits here are short;
- * the shipped ones are 20 s to answer and 2 minutes to kill.
- */
-describe.skipIf(process.platform === "win32")("a cswap run is never stopped for being slow", () => {
-  const untilFinished = async (bin: string, runs: number) => {
-    for (let i = 0; i < 200 && fakeCswapFinished(bin) < runs; i++) await Bun.sleep(20);
-    return fakeCswapFinished(bin);
-  };
-
-  test("a slow run answers timed_out at the limit, goes on to finish, and a Refresh joins it instead of starting another", async () => {
-    const w = await world({ cswap: { stdout: LIST, delay: 1.4 }, timeoutMs: 1_000 });
-    expect(await w.read()).toEqual({ state: "failed", reason: "timed_out" });
-    // Still running: not finished, and only the one run.
-    expect(fakeCswapFinished(w.bin)).toBe(0);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    // The Refresh gets the answer of the run already going.
-    expect(listed(await w.read())).toHaveLength(3);
-    expect(fakeCswapFinished(w.bin)).toBe(1);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    // Only once it has really ended does a read run it again.
-    writeFakeCswap(w.bin, { stdout: LIST });
-    await w.read();
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("a run truly stuck is killed only at the hard limit, its children too, and until then nothing starts", async () => {
-    const started = Date.now();
-    const w = await world({ cswap: { hang: true }, timeoutMs: 100, hardLimitMs: 1_500 });
-    expect(await w.read()).toEqual({ state: "failed", reason: "timed_out" });
-    // Answered, and still alive: it keeps ticking.
-    for (let i = 0; i < 100 && fakeCswapTicks(w.bin) === 0; i++) await Bun.sleep(20);
-    const ticking = fakeCswapTicks(w.bin);
-    expect(ticking).toBeGreaterThan(0);
-    await Bun.sleep(150);
-    expect(fakeCswapTicks(w.bin)).toBeGreaterThan(ticking);
-    expect(await w.read()).toEqual({ state: "failed", reason: "timed_out" });
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    // Past the hard limit: killed, so it stops ticking, and a read may run again.
-    await Bun.sleep(Math.max(0, 2_000 - (Date.now() - started)));
-    const last = fakeCswapTicks(w.bin);
-    await Bun.sleep(200);
-    expect(fakeCswapTicks(w.bin)).toBe(last);
-    writeFakeCswap(w.bin, { stdout: LIST });
-    await w.read();
-    expect(await untilFinished(w.bin, 1)).toBe(1);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("the Inbox stopping leaves a run to finish", async () => {
-    const w = await world({ cswap: { stdout: LIST, delay: 0.5 } });
-    const reading = w.read();
-    for (let i = 0; i < 100 && fakeCswapCalls(w.bin).length === 0; i++) await Bun.sleep(20);
-    expect(liveAgentRunCount()).toBe(0);
-    servers.splice(0)[0]!.stop();
-    await reading.catch(() => {});
-    expect(await untilFinished(w.bin, 1)).toBe(1);
-  });
-
-  test("a process with a run going ends by itself, and the run still finishes", async () => {
-    const w = await world({ cswap: { stdout: LIST, delay: 1 } });
-    const agents = resolve(import.meta.dir, "inbox-agents.ts");
-    // Nothing here calls exit: this process ends once the run has started, or the check below that the run is unfinished fails.
-    const script = `import { existsSync } from "node:fs";
-import { runUntilExit } from ${JSON.stringify(agents)};
-void runUntilExit([${JSON.stringify(join(w.bin, "cswap"))}, "list", "--json"], {}, 60000);
-const started = setInterval(() => { if (existsSync(${JSON.stringify(join(w.bin, "calls.log"))})) clearInterval(started); }, 10);`;
-    const exited = await Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "ignore", env: { ...process.env, PATH: w.bin } }).exited;
-    expect(exited).toBe(0);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    expect(fakeCswapFinished(w.bin)).toBe(0);
-    expect(await untilFinished(w.bin, 1)).toBe(1);
-  });
-});
-
-describe.skipIf(process.platform === "win32")("one read at a time", () => {
-  test("two reads at once run cswap once and get the same answer; the next read runs it again", async () => {
-    const w = await world({ cswap: { stdout: LIST, delay: 0.3 } });
-    const [first, second] = await Promise.all([w.read(), w.read()]);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    expect(second).toEqual(first);
-    expect(listed(first)).toHaveLength(3);
-    await w.read();
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("an answer serves every read inside its time, a Refresh's too, so cswap never starts twice in it", async () => {
-    const w = await world({ cacheMs: 1_000 });
-    const first = await w.read();
-    writeFakeCswap(w.bin, { stdout: withUsage({ fiveHour: { pct: 12 } }) });
-    for (const query of ["", "?fresh=1", "", "?fresh=1", "?fresh=1"]) expect(await w.read(query)).toEqual(first);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    await Bun.sleep(1_050);
-    expect(await w.read("?fresh=1")).not.toEqual(first);
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("a good answer stops serving when its time is up", async () => {
-    const w = await world({ cacheMs: 50 });
-    await w.read();
-    await Bun.sleep(80);
-    await w.read();
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("a failure serves as long as an answer, so a broken cswap runs once however often a window opens; the next good run replaces it", async () => {
-    const w = await world({ cacheMs: 1_000, cswap: { stdout: "Traceback" } });
-    for (const query of ["", "", "?fresh=1", "", "?fresh=1"]) expect(await w.read(query)).toEqual({ state: "failed", reason: "bad_output" });
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-    writeFakeCswap(w.bin, { stdout: JSON.stringify({ schemaVersion: 1, error: { type: "CswapError", message: "no" } }), exit: 1 });
-    await Bun.sleep(1_050);
-    for (const query of ["", "?fresh=1", ""]) expect(await w.read(query)).toEqual({ state: "failed", reason: "run_failed" });
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-    writeFakeCswap(w.bin, { stdout: LIST });
-    await Bun.sleep(1_050);
-    expect(listed(await w.read())).toHaveLength(3);
-  });
-
-  test("Refresh counts from the last run's start: a slow run does not push the next one back by its length", async () => {
-    const w = await world({ cacheMs: 600, cswap: { stdout: LIST, delay: 0.4 } });
-    await w.read();
-    await Bun.sleep(300);
-    await w.read("?fresh=1");
-    expect(fakeCswapCalls(w.bin)).toHaveLength(2);
-  });
-
-  test("cswap gone shows at once, over whatever is kept: finding that out runs nothing", async () => {
-    const w = await world({ cacheMs: 60_000 });
-    await w.read();
-    rmSync(join(w.bin, "cswap"));
-    expect(await w.read()).toEqual({ state: "not_installed" });
-    expect(await w.read("?fresh=1")).toEqual({ state: "not_installed" });
-    expect(fakeCswapCalls(w.bin)).toHaveLength(1);
-  });
-
-  test("settings say whether cswap is on PATH and run nothing, so opening an Inbox does not", async () => {
-    const w = await world();
-    expect((await w.settings()).cswap).toBe(true);
-    await Bun.sleep(100);
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-    rmSync(join(w.bin, "cswap"));
-    expect((await w.settings()).cswap).toBe(false);
-  });
-});
-
-describe.skipIf(process.platform === "win32")("who may read", () => {
-  test("the owner reads over the tailnet", async () => {
-    const w = await world({ tailnet: true });
-    const owner = await w.through(OWNER);
-    expect(owner.status).toBe(200);
-    expect(listed((await owner.json()) as InboxAccountsRead)).toHaveLength(3);
-  });
-
-  test("another site gets nothing and starts nothing", async () => {
-    const w = await world();
-    for (const headers of [{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }] as Record<string, string>[]) {
-      const refused = await w.accounts({ headers });
-      expect(refused.status).toBe(403);
-      expect(((await refused.json()) as { code: string }).code).toBe("cross_origin");
-    }
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("only GET", async () => {
-    const w = await world();
-    expect((await w.accounts({ method: "POST", body: "{}" })).status).toBe(405);
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("a phone's token doesn't reach it: on the door it is a machine's read alone (the relay's half: inbox-devices.test.ts)", async () => {
-    const w = await world({ phones: true });
-    const made = (await (await fetch(`${w.base}/api/inbox/pairing`, { method: "POST", body: "{}" })).json()) as { offer: { code: string } };
-    const paired = await fetch(`${w.base}/api/inbox/device/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: made.offer.code, name: "iPhone", platform: "ios" }) });
-    const { token } = (await paired.json()) as { token: string };
-    const refused = await fetch(`${w.base}/api/inbox/device/accounts`, { headers: { Authorization: `Bearer ${token}` } });
-    expect(refused.status).toBe(404);
-    expect(((await refused.json()) as { code: string }).code).toBe("device_route_not_found");
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("the owner's phone browser reads what the desktop reads, this machine and a linked one", async () => {
-    const far = await world();
-    const near = await world({ tailnet: true });
-    const machine = await link(near, far);
-    await onlineMachine(near);
-    for (const path of ["/api/inbox/accounts", `/api/inbox/accounts/${machine}`]) {
-      const desktop = (await (await fetch(`${near.base}${path}`)).json()) as InboxAccountsRead;
-      const phone = await near.through(OWNER, path);
-      expect(phone.status).toBe(200);
-      expect(listed(desktop)).toHaveLength(3);
-      expect((await phone.json()) as InboxAccountsRead).toEqual(desktop);
-    }
-  });
-});
-
-test.skipIf(process.platform === "win32")("the test folder for cswap and the test cache are heard only in a sandbox, so no release can be pointed at another cswap", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
-  roots.push(root);
-  const onPath = join(root, "path");
-  const named = join(root, "named");
-  mkdirSync(onPath);
-  mkdirSync(named);
-  writeFakeCswap(onPath, { stdout: LIST });
-  writeFakeCswap(named, { stdout: LIST });
-  const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: onPath } });
-  const knobs = { PLANNOTATOR_TEST_CSWAP_DIR: named, PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: "0" };
-  const threeReads = async (env: Record<string, string | undefined>) => {
-    const accounts = createInboxAccountsFor(environment, {}, env);
-    for (let i = 0; i < 3; i++) await accounts.read();
-  };
-
-  await threeReads(knobs);
-  await threeReads({ ...knobs, PLANNOTATOR_TEST_SANDBOX: "" });
-  expect(fakeCswapCalls(onPath)).toHaveLength(2);
-  expect(fakeCswapCalls(named)).toEqual([]);
-
-  await threeReads({ ...knobs, PLANNOTATOR_TEST_SANDBOX: root });
-  expect(fakeCswapCalls(named)).toHaveLength(3);
-  expect(fakeCswapCalls(onPath)).toHaveLength(2);
+test.skipIf(process.platform === "win32")("a linked machine on an older version, its Claude read off, reads as off here: nothing to show, no failure", async () => {
+  const near = await world({ linkedTo: standInDoor(() => Response.json({ state: "off" })) });
+  await onlineMachine(near);
+  expect(await near.readOf(FAR)).toEqual({ state: "off" });
 });
 
 test.skipIf(process.platform === "win32")("a clock set back does not hold up a read: a kept answer from the future is no answer", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
   roots.push(root);
-  writeFakeCswap(root, { stdout: LIST });
-  const accounts = createInboxAccounts({ environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: root } }) });
+  writeFakeClaude(root, { main: ANSWERS.main! });
+  const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: root } });
+  const usage = createClaudeUsage({ on: () => true, environment, dataDir: join(root, "data") });
   const realNow = Date.now;
   let hoursBack = 0;
   Date.now = () => realNow() - hoursBack * 3_600_000;
   try {
-    await accounts.read();
-    expect(fakeCswapCalls(root)).toHaveLength(1);
+    await usage.read();
+    expect(fakeClaudeCalls(root)).toHaveLength(1);
     hoursBack = 1;
-    await accounts.read({ fresh: true });
-    expect(fakeCswapCalls(root)).toHaveLength(2);
+    await usage.read({ fresh: true });
+    expect(fakeClaudeCalls(root)).toHaveLength(2);
     hoursBack = 2;
-    await accounts.read();
-    expect(fakeCswapCalls(root)).toHaveLength(3);
+    await usage.read();
+    expect(fakeClaudeCalls(root)).toHaveLength(3);
     // The floor holds on the new time.
-    await accounts.read({ fresh: true });
-    expect(fakeCswapCalls(root)).toHaveLength(3);
+    await usage.read({ fresh: true });
+    expect(fakeClaudeCalls(root)).toHaveLength(3);
   } finally {
     Date.now = realNow;
   }
 });
 
 describe.skipIf(process.platform === "win32")("a linked machine's accounts, through its door", () => {
-  test("its read, its one run and its kept answer, whatever a far caller sends; what `cswap` adds never crosses", async () => {
-    const list = JSON.parse(LIST) as { accounts: Record<string, unknown>[] };
-    list.accounts[0]!.accessToken = "sk-ant-oat01-never-shown-4f2a";
-    const far = await world({ cswap: { stdout: JSON.stringify(list) }, cacheMs: 60_000 });
-    const near = await world({ cswap: null });
+  test("its read, its one run per account and its kept answer, whatever a far caller sends; what Claude Code adds never crosses", async () => {
+    const far = await world({ cacheMs: 60_000, claude: { ...ANSWERS, main: { stdout: fakeClaudeStdout(ANSWERS.main as never).replace('"tokenSource":"claude.ai"', '"tokenSource":"claude.ai","email":"a@fake.test","accessToken":"sk-ant-oat01-never-shown-4f2a"') } } });
+    const near = await world({ claude: null });
     const machine = await link(near, far);
     const read = await near.readOf(machine);
-    expect(listed(read as InboxAccountsRead).map((account) => account.email)).toEqual(["a@fake.test", "b@fake.test", null]);
+    expect(listed(read as InboxAccountsRead).map((account) => account.alias)).toEqual(["Main", "Work", "Spare"]);
     expect(JSON.stringify(read)).not.toContain("sk-ant");
-    expect(fakeCswapCalls(far.bin)).toEqual(["list --json"]);
+    expect(JSON.stringify(read)).not.toContain("@fake.test");
+    expect(fakeClaudeCalls(far.bin).sort()).toEqual(["main", "spare", "work"]);
     for (const query of ["", "?fresh=1", "?fresh=1", "?fresh=1&fresh=1"]) await near.readOf(machine, query);
     const headers = { Authorization: `Bearer ${machineToken(near)}` };
     expect((await fetch(`${far.base}/api/inbox/device/accounts?fresh=1`, { headers })).status).toBe(200);
-    expect(fakeCswapCalls(far.bin)).toHaveLength(1);
+    expect(fakeClaudeCalls(far.bin)).toHaveLength(RUNS);
   });
 
-  test("a far run slower than the far limit comes back as its own timed_out, past the link's usual limit; the next read gets its answer", async () => {
+  test("a far run slower than the far limit comes back as its own timeout, past the link's usual limit; the next read gets its answer", async () => {
     // The limits below are this test's: these are the ones that ship.
     expect(INBOX_MACHINE_ACCOUNTS_WAIT_MS).toBeGreaterThan(INBOX_ACCOUNTS_TIMEOUT_MS);
-    const far = await world({ cswap: { stdout: LIST, delay: 1.2 }, timeoutMs: 600, cacheMs: 60_000 });
-    const near = await world({ cswap: null, requestMs: 300, accountsMs: 1_500 });
+    const far = await world({ claude: { main: { ...ANSWERS.main!, delay: 1.2 } as FakeClaudeAnswer }, timeoutMs: 600, cacheMs: 60_000 });
+    const near = await world({ claude: null, requestMs: 300, accountsMs: 1_500 });
     const machine = await link(near, far);
     await onlineMachine(near);
-    expect(await near.readOf(machine)).toEqual({ state: "failed", reason: "timed_out" });
-    await waitFor("the far run to end", () => fakeCswapFinished(far.bin) === 1);
-    expect(listed((await near.readOf(machine)) as InboxAccountsRead)).toHaveLength(3);
-    expect(fakeCswapCalls(far.bin)).toHaveLength(1);
+    const late = listed((await near.readOf(machine)) as InboxAccountsRead);
+    expect(late[0]).toMatchObject({ alias: "Main", usage: null, usageError: "timeout" });
+    await Bun.sleep(1_000);
+    const [main] = listed((await near.readOf(machine)) as InboxAccountsRead);
+    expect(main!.usage!.fiveHour!.pct).toBe(41);
+    expect(fakeClaudeCalls(far.bin).filter((call) => call === "main")).toHaveLength(1);
   });
 
-  test("no address reaches either machine's disk, and nothing is polled", async () => {
-    const far = await world();
-    const near = await world({ cswap: null });
+  test("no reading reaches either machine's disk, and nothing is polled", async () => {
+    const far = await world({ claude: { ...ANSWERS, main: { signedIn: { plan: "plan-4f2a", fiveHour: { pct: 41, resetsAt: soon(2) } } } } });
+    const near = await world({ claude: null });
     const machine = await link(near, far);
     await onlineMachine(near);
-    expect(fakeCswapCalls(far.bin)).toEqual([]);
-    expect(JSON.stringify(await near.readOf(machine))).toContain("a@fake.test");
-    for (const file of [...filesUnder(near.dataDir), ...filesUnder(far.dataDir)]) expect(readFileSync(file, "utf8")).not.toContain("@fake.test");
+    expect(fakeClaudeCalls(far.bin)).toEqual([]);
+    expect(JSON.stringify(await near.readOf(machine))).toContain("plan-4f2a");
+    for (const file of [...filesUnder(near.dataDir), ...filesUnder(far.dataDir)]) expect(readFileSync(file, "utf8")).not.toContain("plan-4f2a");
     await Bun.sleep(300);
-    expect(fakeCswapCalls(far.bin)).toHaveLength(1);
+    expect(fakeClaudeCalls(far.bin)).toHaveLength(RUNS);
   });
 
-  test("a machine without cswap says so, as this one would", async () => {
-    const far = await world({ cswap: null });
+  test("a machine without Claude Code says so, as this one would", async () => {
+    const far = await world({ claude: null });
     const near = await world();
-    expect(await near.readOf(await link(near, far))).toEqual({ state: "not_installed" });
+    expect(await near.readOf(await link(near, far))).toEqual({ state: "not_installed", tool: "claude" });
+  });
+
+  test("an older machine, which still reads through claude-swap, needs an update when it has none or its read fails: not Claude Code", async () => {
+    let sends: () => Response = () => Response.json({ state: "not_installed" });
+    const near = await world({ linkedTo: standInDoor(() => sends()) });
+    await onlineMachine(near);
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
+    sends = () => Response.json({ state: "failed", reason: "timed_out" });
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
   });
 
   test("a machine that is gone is offline, at once, and this machine's read goes on", async () => {
@@ -720,7 +391,8 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
   });
 
   test("a real answer's size is well inside the cap, and a field no real answer has is dropped by name", async () => {
-    expect(LIST.length * 50).toBeLessThan(INBOX_MACHINE_ACCOUNTS_MAX_BYTES);
+    const real = await world();
+    expect(JSON.stringify(await real.read()).length * 50).toBeLessThan(INBOX_MACHINE_ACCOUNTS_MAX_BYTES);
     const near = await world({ linkedTo: standInDoor(() => Response.json({ state: "accounts", accounts: [{ number: 1, alias: "x".repeat(5_000), email: "a@fake.test", usageStatus: "ok", active: true }] })) });
     await onlineMachine(near);
     const [row] = listed((await near.readOf(FAR)) as InboxAccountsRead);
@@ -761,14 +433,16 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
       Response.json({
         state: "accounts",
         raw: "kept out",
-        accounts: [{ number: 1, email: "a@fake.test", active: true, usageStatus: "ok", accessToken: "sk-ant-x", usage: { accessToken: "sk-ant-x", fiveHour: { pct: 92, accessToken: "sk-ant-x" } } }],
+        accounts: [{ number: 2, login: "0123456789abcdef", usageStatus: "ok" }, { number: 3, login: "a sentence, or an address", usageStatus: "ok" }, { number: 1, email: "a@fake.test", active: true, usageStatus: "ok", accessToken: "sk-ant-x", usage: { accessToken: "sk-ant-x", fiveHour: { pct: 92, accessToken: "sk-ant-x" } } }],
       });
     const read = await near.readOf(FAR);
-    expect(listed(read as InboxAccountsRead)[0]!.usage!.fiveHour!.pct).toBe(92);
-    expect(JSON.stringify(read)).not.toMatch(/sk-ant|kept out/);
+    const rows = listed(read as InboxAccountsRead);
+    expect(rows[2]!.usage!.fiveHour!.pct).toBe(92);
+    expect(rows.map((row) => row.login)).toEqual(["0123456789abcdef", undefined, undefined]);
+    expect(JSON.stringify(read)).not.toMatch(/sk-ant|kept out|sentence/);
 
     sends = () => Response.json({ state: "failed", reason: "a sentence from the other side" });
-    expect(await near.readOf(FAR)).toEqual({ state: "failed", reason: "run_failed" });
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
 
     // A machine that answers is awake. A shape this build can't read is a version apart, however the rows came.
     for (const answer of [() => Response.json({ state: "accounts", accounts: [{ number: 1 }, { number: "one" }] }), () => Response.json({ state: "a newer state" })]) {
@@ -791,16 +465,16 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
 
   test("the forward is no way to a linked machine's accounts; the owner reads them from a phone's browser", async () => {
     const far = await world();
-    const near = await world({ tailnet: true, cswap: null });
+    const near = await world({ tailnet: true, claude: null });
     const machine = await link(near, far);
     await onlineMachine(near);
     // The forward passes whatever the far door allows: that way there is no route at all.
     for (const route of ["accounts", "accounts?fresh=1", "acc%6Funts", "%61ccounts"]) {
       const forwarded = await near.through(OWNER, `/api/inbox/m/${machine}/${route}`);
       expect(forwarded.status).toBe(404);
-      expect(await forwarded.text()).not.toContain("@fake.test");
+      expect(await forwarded.text()).not.toContain('"alias":"Work"');
     }
-    expect(fakeCswapCalls(far.bin)).toEqual([]);
+    expect(fakeClaudeCalls(far.bin)).toEqual([]);
 
     const owner = await near.through(OWNER, `/api/inbox/accounts/${machine}`);
     expect(owner.status).toBe(200);
@@ -809,38 +483,36 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
 
   test("another site gets nothing of a linked machine, and only GET", async () => {
     const far = await world();
-    const near = await world({ cswap: null });
+    const near = await world({ claude: null });
     const machine = await link(near, far);
     await onlineMachine(near);
     const refused = await fetch(`${near.base}/api/inbox/accounts/${machine}`, { headers: { "Sec-Fetch-Site": "cross-site" } });
     expect(refused.status).toBe(403);
     expect((await fetch(`${near.base}/api/inbox/accounts/${machine}`, { method: "POST", body: "{}" })).status).toBe(405);
-    expect(fakeCswapCalls(far.bin)).toEqual([]);
+    expect(fakeClaudeCalls(far.bin)).toEqual([]);
   });
 
   test("a machine's token reads that machine's own accounts only, never a third's", async () => {
     const third = await world();
     const middle = await world();
-    const near = await world({ cswap: null });
+    const near = await world({ claude: null });
     const thirdId = await link(middle, third);
     await link(near, middle);
     const headers = { Authorization: `Bearer ${machineToken(near)}` };
     const own = await fetch(`${middle.base}/api/inbox/device/accounts?machine=${thirdId}`, { headers });
     expect(own.status).toBe(200);
-    expect(fakeCswapCalls(middle.bin)).toHaveLength(1);
+    expect(fakeClaudeCalls(middle.bin)).toHaveLength(RUNS);
     expect((await fetch(`${middle.base}/api/inbox/device/accounts/${thirdId}`, { headers })).status).toBe(404);
     expect((await fetch(`${middle.base}/api/inbox/device/m/${thirdId}/accounts`, { headers })).status).toBe(404);
-    expect(fakeCswapCalls(third.bin)).toEqual([]);
+    expect(fakeClaudeCalls(third.bin)).toEqual([]);
   });
 });
-
-test.skipIf(process.platform === "win32")("a field cswap adds never leaves it: not in the answer, the logs or the data dir", async () => {
+test.skipIf(process.platform === "win32")("a field Claude Code adds never leaves it: not in the answer, the logs or the data dir", async () => {
   const TOKEN = "sk-ant-oat01-never-shown-4f2a";
-  const list = JSON.parse(LIST) as { accounts: Record<string, unknown>[] };
-  const row = list.accounts[0]!;
-  row.accessToken = TOKEN;
-  row.usage = { ...(WINDOWS.pro_max as object), accessToken: TOKEN, fiveHour: { pct: 41, accessToken: TOKEN }, scoped: [{ name: "Fable", pct: 22, accessToken: TOKEN }] };
-  const stdout = JSON.stringify({ ...list, accessToken: TOKEN });
+  const stdout = fakeClaudeStdout(ANSWERS.main as never)
+    .replace('"tokenSource":"claude.ai"', `"tokenSource":"claude.ai","accessToken":"${TOKEN}","organizationUuid":"org-4f2a","email":"a@fake.test"`)
+    .replace('"subscription_type":"max"', `"subscription_type":"max","refreshToken":"${TOKEN}"`)
+    .replace('"utilization":41', `"utilization":41,"accessToken":"${TOKEN}"`);
 
   const logged: string[] = [];
   const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug, out: process.stdout.write, err: process.stderr.write };
@@ -855,12 +527,13 @@ test.skipIf(process.platform === "win32")("a field cswap adds never leaves it: n
   process.stdout.write = captureStream as typeof process.stdout.write;
   process.stderr.write = captureStream as typeof process.stderr.write;
   try {
-    const w = await world({ cswap: { stdout, stderr: `token ${TOKEN}` } });
+    const w = await world({ claude: { ...ANSWERS, main: { stdout } } });
     const text = await (await w.accounts()).text();
     expect(listed(JSON.parse(text) as InboxAccountsRead)).toHaveLength(3);
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain("accessToken");
     expect(text).not.toContain("organizationUuid");
+    expect(text).not.toContain("@fake.test");
     const files = filesUnder(w.dataDir);
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter((file) => readFileSync(file, "latin1").includes(TOKEN))).toEqual([]);
@@ -872,312 +545,249 @@ test.skipIf(process.platform === "win32")("a field cswap adds never leaves it: n
   expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
 });
 
-// ── Switch (step 3): this computer only ──
-
-const SWITCH_OK = readFileSync(join(FIXTURES, "switch-ok.json"), "utf8");
-const SWITCH_ERROR = readFileSync(join(FIXTURES, "switch-error.json"), "utf8");
-/** The sample list after `cswap switch 1`: account 1 in use. */
-const LIST_AFTER = (() => {
-  const list = JSON.parse(LIST) as { activeAccountNumber: number; accounts: { number: number; active: boolean }[] };
-  return JSON.stringify({ ...list, activeAccountNumber: 1, accounts: list.accounts.map((row) => ({ ...row, active: row.number === 1 })) });
-})();
-/** Account 1 of the sample, as the window showed it. */
-const PERSONAL = { number: 1, email: "a@fake.test", organizationName: "Fake a@fake.test", alias: "personal" };
-/** The sample's API key, as the window showed it: no address, no alias. */
-const KEY = { number: 3, email: null, organizationName: null, alias: null };
-/** The sample list as `cswap swap 1 3` in a terminal leaves it: the API key under #1, `personal` under #3. */
-const SWAPPED = (() => {
-  const list = JSON.parse(LIST) as { accounts: { number: number }[] };
-  const moved = list.accounts.map((row) => ({ ...row, number: row.number === 1 ? 3 : row.number === 3 ? 1 : row.number }));
-  return JSON.stringify({ ...list, accounts: moved.sort((a, b) => a.number - b.number) });
-})();
-const inUse = (read: InboxAccountsRead) => listed(read).find((account) => account.active)?.number;
-const switchCalls = (bin: string) => fakeCswapCalls(bin).filter((call) => call.startsWith("switch"));
-
-/** The switch's own tests run while switching is on (INBOX_ACCOUNT_SWITCHING); while it is off the route is not there. */
-const withSwitching = process.platform === "win32" || !INBOX_ACCOUNT_SWITCHING;
-
-describe.skipIf(process.platform === "win32" || INBOX_ACCOUNT_SWITCHING)("switching off", () => {
-  test("the Inbox has no switch route: 404 not_found for any method, a refusal over the tailnet, and nothing runs", async () => {
-    const w = await world({ tailnet: true, cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER } });
-    for (const init of [{}, { method: "GET" }, { method: "PUT" }]) {
-      const refused = await w.switchTo(PERSONAL, init);
-      expect(refused.status).toBe(404);
-      expect(((await refused.json()) as { code: string }).code).toBe("not_found");
-    }
-    expect((await w.switchTo(PERSONAL, { login: OWNER })).ok).toBe(false);
-    expect(switchCalls(w.bin)).toEqual([]);
-    expect(inUse(await w.read())).toBe(2);
-  });
-});
-
-describe.skipIf(withSwitching)("switch", () => {
-  test("runs `cswap switch <n> --json`, answers the number alone, and the next read runs again and shows it in use, inside the kept answer's time", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER }, cacheMs: 30_000 });
-    expect(inUse(await w.read())).toBe(2);
-    const answer = await w.switchTo(PERSONAL);
-    expect(answer.status).toBe(200);
-    const text = await answer.text();
-    expect(JSON.parse(text)).toEqual({ state: "switched", number: 1 });
-    // No address and none of `cswap`'s words: a door keeps answers on disk.
-    expect(text).not.toContain("@");
-    expect(text).not.toContain("Account-1");
-    // The match ran a new list, inside the kept answer's time; the read after the switch is a new run too.
-    expect(fakeCswapCalls(w.bin)).toEqual(["list --json", "list --json", "switch 1 --json"]);
-    expect(inUse(await w.read())).toBe(1);
-    expect(fakeCswapCalls(w.bin)).toEqual(["list --json", "list --json", "switch 1 --json", "list --json"]);
-  });
-
-  test("an API key switches by its number, with no address to match", async () => {
-    const stdout = JSON.stringify({ schemaVersion: 1, switched: true, from: { number: 2, email: "b@fake.test" }, to: { number: 3, email: "api-key-3@token.local" }, reason: "switched" });
-    const w = await world({ cswapSwitch: { stdout } });
-    expect(await (await w.switchTo(KEY)).json()).toEqual({ state: "switched", number: 3 });
-    expect(switchCalls(w.bin)).toEqual(["switch 3 --json"]);
-  });
-
-  test("the account already in use switches nothing and says so", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    expect(await (await w.switchTo({ number: 2, email: "b@fake.test", organizationName: "Fake b@fake.test", alias: null })).json()).toEqual({ state: "switched", number: 2 });
-    expect(switchCalls(w.bin)).toEqual([]);
-  });
-
-  test("a target that is not the login under that number now switches nothing: `changed`", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    for (const target of [{ ...PERSONAL, email: "b@fake.test" }, { ...PERSONAL, organizationName: "Another" }, { ...PERSONAL, alias: null }, { ...PERSONAL, number: 9 }, { ...KEY, email: "a@fake.test" }, { ...KEY, alias: "build" }]) {
-      expect(await (await w.switchTo(target)).json()).toEqual({ state: "failed", reason: "changed" });
-    }
-    expect(switchCalls(w.bin)).toEqual([]);
-  });
-
-  test("a failed switch: a fixed code, never its words; the next read runs and shows the account still in use", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_ERROR.replace("Account-9 does not exist", "stdout-words-of-cswap"), stderr: "stderr-words-of-cswap", exit: 1 }, cacheMs: 30_000 });
-    expect(inUse(await w.read())).toBe(2);
-    const text = await (await w.switchTo(PERSONAL)).text();
-    expect(JSON.parse(text)).toEqual({ state: "failed", reason: "run_failed" });
-    expect(text).not.toContain("words-of-cswap");
-    expect(inUse(await w.read())).toBe(2);
-    expect(fakeCswapCalls(w.bin)).toEqual(["list --json", "list --json", "switch 1 --json", "list --json"]);
-  });
-
-  test("renumbered in a terminal inside the kept answer's time (`cswap swap 1 3`): the old #1 is not switched to, whatever the window last read", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER }, cacheMs: 30_000 });
-    expect(inUse(await w.read())).toBe(2);
-    writeFakeCswap(w.bin, { stdout: SWAPPED }, { stdout: SWITCH_OK, listAfter: LIST_AFTER });
-    // Still the kept answer for a read: the window can't know.
-    expect(listed(await w.read())[0]!.alias).toBe("personal");
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "failed", reason: "changed" });
-    expect(switchCalls(w.bin)).toEqual([]);
-  });
-
-  test("renumbered between the list before and the switch: `cswap` names another address under that number, and the answer says so", async () => {
-    // As if `cswap swap 1 3` ran in the instant between: it switched to #1, which was by then the API key.
-    const stdout = JSON.stringify({ schemaVersion: 1, switched: true, from: { number: 2, email: "b@fake.test" }, to: { number: 1, email: "api-key-3@token.local" }, reason: "switched" });
-    const w = await world({ cswapSwitch: { stdout } });
-    const text = await (await w.switchTo(PERSONAL)).text();
-    expect(JSON.parse(text)).toEqual({ state: "failed", reason: "renumbered" });
-    expect(text).not.toContain("@");
-  });
-
-  test("a list run going when a switch starts ends first, and never serves as the read after it", async () => {
-    // The run is slow; the kept answer is still fresh when a Refresh elsewhere (another window, a phone, a linked machine) starts another.
-    const w = await world({ cswap: { stdout: LIST, delay: 0.6 }, cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER }, cacheMs: 1_000 });
-    expect(inUse(await w.read())).toBe(2);
-    await Bun.sleep(600);
-    const elsewhere = w.read("?fresh=1");
-    await waitFor("the other read's run to start", () => fakeCswapEvents(w.bin).length === 3);
-    // That run holds the list as it was when it started. Runs from here are quick, so it ends last unless the switch waits for it.
-    writeFakeCswap(w.bin, { stdout: LIST }, { stdout: SWITCH_OK, listAfter: LIST_AFTER });
-    const switched = await (await w.switchTo(PERSONAL)).json();
-    expect(switched).toEqual({ state: "switched", number: 1 });
-    expect(inUse(await w.read())).toBe(1);
-    // A read from before the switch answers what it read then; once it ends, it is not kept.
-    expect(inUse(await elsewhere)).toBe(2);
-    expect(inUse(await w.read())).toBe(1);
-    // No list ran alongside the switch: the one going ended before the switch's own list, and that before the switch.
-    const events = fakeCswapEvents(w.bin);
-    const switchStart = events.indexOf("start switch 1 --json");
-    expect(events.slice(0, switchStart + 2)).toEqual([
-      "start list --json", "end list --json",
-      "start list --json", "end list --json",
-      "start list --json", "end list --json",
-      "start switch 1 --json", "end switch 1 --json",
-    ]);
-  });
-
-  test.each([
-    ["not JSON", "Traceback (most recent call last):", "bad_output"],
-    ["no `to`", JSON.stringify({ schemaVersion: 1, switched: true }), "bad_output"],
-    ["a schemaVersion this build doesn't know", JSON.stringify({ schemaVersion: 2, switched: true, to: { number: 1 } }), "unknown_schema"],
-    ["another account than the one asked for", JSON.stringify({ schemaVersion: 1, switched: true, to: { number: 3 } }), "run_failed"],
-    ["no switch, for another reason", JSON.stringify({ schemaVersion: 1, switched: false, to: { number: 1 }, reason: "no-valid-target" }), "run_failed"],
-  ])("exit 0 with %s is a failure, never a switch", async (_, stdout, reason) => {
-    const w = await world({ cswapSwitch: { stdout } });
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "failed", reason });
-  });
-
-  test("a read that fails before the switch is its answer, and nothing switches", async () => {
-    const w = await world({ cswap: { stdout: "garbage" }, cswapSwitch: { stdout: SWITCH_OK } });
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "failed", reason: "bad_output" });
-    expect(switchCalls(w.bin)).toEqual([]);
-  });
-
-  test("no cswap: not installed", async () => {
-    const w = await world({ cswap: null });
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "not_installed" });
-  });
-
-  test("a slow switch answers timed_out at the limit and is never killed; a read during it waits for it and shows the account now in use", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER, delay: 1.4 }, timeoutMs: 1_000 });
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "failed", reason: "timed_out" });
-    expect(fakeCswapSwitched(w.bin)).toBe(0);
-    // Not the list from before the switch, though one was read a second ago.
-    expect(inUse(await w.read())).toBe(1);
-    expect(fakeCswapSwitched(w.bin)).toBe(1);
-  });
-
-  test("a switch is never killed, past the person's wait and past the hard limit; it stays busy until it exits, then frees", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER, delay: 1.2 }, timeoutMs: 200, hardLimitMs: 400 });
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "failed", reason: "timed_out" });
-    await Bun.sleep(500);
-    // Past the hard limit: still going, still the one switch.
-    expect(fakeCswapSwitched(w.bin)).toBe(0);
-    expect(await (await w.switchTo(KEY)).json()).toEqual({ state: "failed", reason: "busy" });
-    await waitFor("the switch to finish by itself", () => fakeCswapSwitched(w.bin) === 1);
-    // Exited: free again, and a read shows where it ended.
-    expect(inUse(await w.read())).toBe(1);
-    expect(await (await w.switchTo(PERSONAL)).json()).toEqual({ state: "switched", number: 1 });
-    expect(switchCalls(w.bin)).toEqual(["switch 1 --json"]);
-  });
-
-  test("one switch at a time: a second while one runs is busy and runs nothing", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER, delay: 0.5 } });
-    const first = w.switchTo(PERSONAL);
-    await waitFor("the first switch to start", () => switchCalls(w.bin).length === 1);
-    expect(await (await w.switchTo(KEY)).json()).toEqual({ state: "failed", reason: "busy" });
-    expect(await (await first).json()).toEqual({ state: "switched", number: 1 });
-    expect(switchCalls(w.bin)).toEqual(["switch 1 --json"]);
-  });
-
-  test("a body that is not a target is refused before anything runs", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    for (const body of [{}, { number: "1" }, { number: 1.5 }, { number: -1 }, { number: 1, email: 7 }, { number: 1, email: "x".repeat(2_000) }]) {
-      expect((await w.switchTo(body)).status).toBe(422);
-    }
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("only POST", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    expect((await w.switchTo(null, { method: "GET" })).status).toBe(405);
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("a page from an earlier Inbox on this address is refused, as every write is", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    const refused = await w.switchTo({ ...PERSONAL, serverSession: "an-earlier-inbox" });
-    expect(refused.status).toBe(409);
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("a switch whose spawn throws answers run_failed and frees the next switch", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-throw-")));
-    roots.push(root);
-    const bin = writeFakeCswap(join(root, "bin"), { stdout: LIST }, { stdout: SWITCH_OK, listAfter: LIST_AFTER });
-    const base = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: bin } });
-    // Each run reads `env` once: the list before the switch is the first, the switch's own spawn the second.
-    let reads = 0;
-    const environment = {
-      ...base,
-      get env() {
-        reads += 1;
-        if (reads === 2) throw new Error("spawn failed");
-        return base.env;
-      },
-    };
-    const accounts = createInboxAccounts({ environment, cacheMs: 0 });
-    expect(await accounts.switchTo(PERSONAL)).toEqual({ state: "failed", reason: "run_failed" });
-    expect(switchCalls(bin)).toEqual([]);
-    expect(await accounts.switchTo(PERSONAL)).toEqual({ state: "switched", number: 1 });
-    expect(switchCalls(bin)).toEqual(["switch 1 --json"]);
-  });
-});
-
-describe.skipIf(withSwitching)("who may switch", () => {
-  test("the owner switches from a phone's browser", async () => {
-    const w = await world({ tailnet: true, cswapSwitch: { stdout: SWITCH_OK, listAfter: LIST_AFTER } });
-    const owner = await w.switchTo(PERSONAL, { login: OWNER });
-    expect(owner.status).toBe(200);
-    expect(await owner.json()).toEqual({ state: "switched", number: 1 });
-  });
-
-  test("another site gets nothing and runs nothing", async () => {
-    const w = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    for (const headers of [{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }] as Record<string, string>[]) {
-      const refused = await w.switchTo(PERSONAL, { headers });
-      expect(refused.status).toBe(403);
-      expect(((await refused.json()) as { code: string }).code).toBe("cross_origin");
-    }
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-});
-
-// Switching on or off: nothing but this machine's own window reaches a switch.
-describe.skipIf(process.platform === "win32")("nothing else reaches a switch", () => {
-  test("a phone's token doesn't reach it", async () => {
-    const w = await world({ phones: true, cswapSwitch: { stdout: SWITCH_OK } });
-    const made = (await (await fetch(`${w.base}/api/inbox/pairing`, { method: "POST", body: "{}" })).json()) as { offer: { code: string } };
-    const paired = await fetch(`${w.base}/api/inbox/device/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: made.offer.code, name: "iPhone", platform: "ios" }) });
-    const { token } = (await paired.json()) as { token: string };
-    const refused = await fetch(`${w.base}/api/inbox/device/accounts/switch`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(PERSONAL) });
-    expect(refused.status).toBe(404);
-    expect(fakeCswapCalls(w.bin)).toEqual([]);
-  });
-
-  test("a linked machine can't switch this one: not through its door, not through the forward, for anyone, and nothing is held to send later", async () => {
-    const far = await world({ cswapSwitch: { stdout: SWITCH_OK } });
-    const near = await world({ tailnet: true, cswap: null });
+test.skipIf(process.platform === "win32")("Antigravity's and OpenCode's usage, here and on a linked machine, one run there per ask, and no other way to it", async () => {
+  const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+  const bin = realpathSync(mkdtempSync(join(tmpdir(), "pn-agy-route-")));
+  roots.push(bin);
+  writeFakeAgy(bin, { stdout: agyUsage([{ name: "Gemini models", buckets: [{ window: "5h", remaining_fraction: 0.6 }] }]) });
+  process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${bin}:/usr/bin:/bin`;
+  try {
+    const far = await world();
+    const near = await world();
     const machine = await link(near, far);
     await onlineMachine(near);
-    const door = await fetch(`${far.base}/api/inbox/device/accounts/switch`, { method: "POST", headers: { Authorization: `Bearer ${machineToken(near)}`, "Content-Type": "application/json" }, body: JSON.stringify(PERSONAL) });
-    expect(door.status).toBe(404);
-    for (const route of ["accounts/switch", "%61ccounts/switch", "accounts/x"]) {
-      const path = `/api/inbox/m/${machine}/${route}`;
-      expect((await near.switchTo(PERSONAL, { path })).status).toBe(404);
-      expect((await near.switchTo(PERSONAL, { path, login: OWNER })).status).toBe(404);
+    const expected = { usage: { state: "read", groups: [{ name: "Gemini models", limits: [{ window: "5h", name: null, used_percent: 40, left: null, resets_at: null }] }] } };
+    const linked = `${near.base}/api/inbox/accounts/${machine}/antigravity`;
+    expect(await (await fetch(linked)).json()).toEqual(expected);
+    // Only the far one ran; asked again at once, it serves what it kept.
+    expect(fakeAgyCalls(bin)).toEqual(["--version", "usage --json"]);
+    expect(await (await fetch(linked)).json()).toEqual(expected);
+    expect(await (await fetch(`${far.base}/api/inbox/accounts/antigravity`)).json()).toEqual(expected);
+    expect(fakeAgyCalls(bin)).toHaveLength(2);
+
+    writeFakeOpenCode(bin, { budgets: [openCodeBudget()] });
+    const budgets = [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: "2099-11-05T12:00:00.000Z" }];
+    expect(await (await fetch(`${near.base}/api/inbox/accounts/${machine}/opencode`)).json()).toEqual({ usage: { state: "signed_in", go: false, limits: [], budgets, read_at: expect.any(String) } });
+
+    for (const url of [linked, `${near.base}/api/inbox/accounts/antigravity`, `${near.base}/api/inbox/accounts/${machine}/opencode`]) {
+      expect((await fetch(url, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+      expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(405);
     }
-    expect(fakeCswapCalls(far.bin)).toEqual([]);
-    expect(filesUnder(near.dataDir).filter((file) => readFileSync(file, "latin1").includes("a@fake.test"))).toEqual([]);
+    for (const route of ["accounts-antigravity", "accounts-opencode"]) expect((await fetch(`${near.base}/api/inbox/m/${machine}/${route}`)).status).toBe(404);
+    expect((await fetch(`${near.base}/api/inbox/accounts/ibx_01K00000000000000000000009/antigravity`)).status).toBe(404);
+    const older = await world({ linkedTo: standInDoor(() => Response.json({})) });
+    await onlineMachine(older);
+    expect(await (await fetch(`${older.base}/api/inbox/accounts/${FAR}/antigravity`)).json()).toEqual({ usage: { state: "needs_update" } });
+    expect(fakeAgyCalls(bin)).toHaveLength(2);
+  } finally {
+    if (savedPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+    else process.env.PLANNOTATOR_TEST_LAUNCH_PATH = savedPath;
+  }
+});
+
+test.skipIf(process.platform === "win32")("there is no switch route any more: not here, not through a phone's or a machine's door, not through the forward", async () => {
+  const far = await world({ phones: true });
+  const near = await world({ tailnet: true, claude: null });
+  const machine = await link(near, far);
+  await onlineMachine(near);
+  const body = JSON.stringify({ number: 1, email: null, organizationName: null });
+  for (const method of ["POST", "GET", "PUT"]) expect((await fetch(`${far.base}/api/inbox/accounts/switch`, { method, ...(method === "GET" ? {} : { body }) })).status).toBe(404);
+  const door = await fetch(`${far.base}/api/inbox/device/accounts/switch`, { method: "POST", headers: { Authorization: `Bearer ${machineToken(near)}`, "Content-Type": "application/json" }, body });
+  expect(door.status).toBe(404);
+  for (const route of ["accounts/switch", "%61ccounts/switch"]) expect((await fetch(`${near.base}/api/inbox/m/${machine}/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body })).status).toBe(404);
+  expect(fakeClaudeCalls(far.bin)).toEqual([]);
+});
+
+describe.skipIf(process.platform === "win32")("Add and Remove on a linked machine's row", () => {
+  /** A fake `claude` in that machine's folder: its sign-in saves `uuid` at once, its sign-out logs and exits 0. */
+  const fakeClaude = (bin: string, uuid: string) => {
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/sh\nprintf "%s %s|%s\\n" "$1" "$2" "$CLAUDE_CONFIG_DIR" >> "${bin}/claude.log"\nif [ "$1 $2" = "auth login" ]; then echo "visit: https://claude.ai/oauth/authorize?stand-in"; printf '{"oauthAccount":{"accountUuid":"${uuid}"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0; fi\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return () => readFileSync(join(bin, "claude.log"), "utf8").trim().split("\n");
+  };
+
+  test("Add, its progress and Remove run on that machine, in its folder; this machine runs nothing", async () => {
+    const far = await world({ claude: null });
+    const near = await world({ claude: null });
+    const farCalls = fakeClaude(far.bin, "far-account");
+    const machine = await link(near, far);
+    const base = `${near.base}/api/inbox/accounts/${machine}/claude`;
+    const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string; state: string; url: string };
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://claude.ai/oauth/authorize?stand-in", code: true });
+    await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
+    expect(JSON.parse(readFileSync(join(far.dataDir, "inbox", "accounts.json"), "utf8")).claude.at(-1)).toEqual({ id: added.id, name: "Mini work", addedAt: expect.any(String) });
+    // The far row, read from here, carries the id Remove takes.
+    const row = listed((await near.readOf(machine, "?fresh=1")) as InboxAccountsRead).find((account) => account.alias === "Mini work");
+    expect(row?.id).toBe(added.id);
+
+    expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
+    const farDir = join(far.dataDir, "accounts", "claude", added.id);
+    expect(farCalls().filter((call) => call.startsWith("auth "))).toEqual([`auth login|${farDir}`, `auth logout|${farDir}`]);
+    expect(readdirSync(join(far.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
+    expect(readdirSync(join(near.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
+    expect((await send("", "POST", { name: "" })).status).toBe(422);
+    // Only through `accountStepOf`: the window's generic forward never reaches these door routes.
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude-add`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) })).status).toBe(404);
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude?id=${added.id}`)).status).toBe(404);
+    expect(farCalls().filter((call) => call.startsWith("auth "))).toHaveLength(2);
+  });
+
+  test("Codex's the same way, with the code to type; an answer this build can't read needs an update", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-codex-")));
+    roots.push(root);
+    const codex = installFakeCodexAccounts(root);
+    const far = await world({ claude: null, codexBin: codex.bin });
+    const near = await world({ claude: null });
+    const machine = await link(near, far);
+    const base = `${near.base}/api/inbox/accounts/${machine}/codex`;
+    const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const read = async () => ((await (await fetch(base)).json()) as InboxCodexAccountsRead).accounts.map((row) => [row.number, row.name, row.id ?? null]);
+
+    const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string };
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://auth.openai.test/codex/device", code: false, userCode: "ABCD-12345" } as never);
+    codex.approve({ email: "far@fake.test", userId: "user-far", used: [3, 4] });
+    await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
+    expect(await read()).toEqual([[1, "Main", null], [2, "Mini work", added.id]]);
+    expect(await (await fetch(base)).text()).not.toContain("fake.test");
+    expect((await send("/x/code", "POST", { code: "x" })).status).toBe(404);
+    expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
+    expect(await read()).toEqual([[1, "Main", null]]);
+    expect(existsSync(join(near.dataDir, "accounts", "codex"))).toBe(false);
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-codex`)).status).toBe(404);
+    expect((await fetch(base, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", token: "kept out", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", email: "kept out", limits: [{ used_percent: 5, window_mins: 300, resets_at: null, x: "kept out" }] } }] })).toEqual({
+      state: "accounts",
+      accounts: [{ number: 1, name: "Main", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 5, window_mins: 300, resets_at: null }] } }],
+    });
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", account: { state: "a newer state" } }] })).toEqual({ state: "needs_update" });
+  });
+
+  test("a far machine without the routes (older) needs an update; one not linked is 404", async () => {
+    const older = await world({ claude: null, linkedTo: standInDoor(() => Response.json({ error: "Not a phone route.", code: "device_route_not_found" }, { status: 404 })) });
+    await onlineMachine(older);
+    const add = (machine: string) => fetch(`${older.base}/api/inbox/accounts/${machine}/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
+    expect(await (await add(FAR)).json()).toEqual({ state: "needs_update" });
+    expect((await add("ibx_01K00000000000000000000009")).status).toBe(404);
   });
 });
 
-test.skipIf(withSwitching)("a switch's credential fields never leave it: not in the answer, the logs or the data dir", async () => {
-  const TOKEN = "sk-ant-oat01-never-shown-switch-9c1e";
-  const ok = JSON.parse(SWITCH_OK) as Record<string, unknown>;
-  const stdout = JSON.stringify({ ...ok, accessToken: TOKEN, to: { ...(ok.to as object), refreshToken: TOKEN }, warnings: [`token ${TOKEN}`] });
-  const logged: string[] = [];
-  const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug, out: process.stdout.write, err: process.stderr.write };
-  const capture = (...args: unknown[]) => {
-    logged.push(args.map(String).join(" "));
-  };
-  console.log = console.info = console.warn = console.error = console.debug = capture;
-  const captureStream = (chunk: unknown) => {
-    logged.push(String(chunk));
-    return true;
-  };
-  process.stdout.write = captureStream as typeof process.stdout.write;
-  process.stderr.write = captureStream as typeof process.stderr.write;
-  try {
-    const w = await world({ cswapSwitch: { stdout, stderr: `token ${TOKEN}`, listAfter: LIST_AFTER } });
-    const text = await (await w.switchTo(PERSONAL)).text();
-    expect(JSON.parse(text)).toEqual({ state: "switched", number: 1 });
-    expect(text).not.toContain(TOKEN);
-    expect(text).not.toContain("Token");
-    expect(filesUnder(w.dataDir).filter((file) => readFileSync(file, "latin1").includes(TOKEN))).toEqual([]);
-  } finally {
-    Object.assign(console, { log: saved.log, info: saved.info, warn: saved.warn, error: saved.error, debug: saved.debug });
-    process.stdout.write = saved.out;
-    process.stderr.write = saved.err;
-  }
-  expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
+/** A fake `claude` alone on the PATH: `auth login` saves `work-account` in its folder; `auth logout` signs it out. Each run is logged. */
+function addWorld() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-routes-")));
+  roots.push(root);
+  const bin = join(root, "bin");
+  const home = join(root, "home");
+  const dataDir = join(root, "data");
+  for (const dir of [bin, home, dataDir]) mkdirSync(dir);
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh
+printf "%s %s\\n" "$1" "$2" >> '${bin}/calls.log'
+case "$1 $2" in
+  "auth login") echo "https://claude.ai/oauth/authorize?stand-in"; printf '{"oauthAccount":{"accountUuid":"work-account"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0 ;;
+  "auth logout") /bin/rm -f "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0 ;;
+esac
+exit 2
+`,
+    { mode: 0o755 },
+  );
+  const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } });
+  const calls = () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8").trim().split("\n") : []);
+  return { dataDir, environment, calls };
+}
+
+describe("Add and Remove's routes", () => {
+  const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  const stops: (() => void)[] = [];
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+    process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+  });
+
+  test("Add then Remove, and the read lists the account with its id in between", async () => {
+    const t = addWorld();
+    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
+    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
+    stops.push(() => server.stop());
+    const base = `http://127.0.0.1:${server.port}/api/inbox/accounts`;
+    const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post("/claude", { name: "" })).status).toBe(422);
+    const crossSite = await fetch(base + "/claude", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example" }, body: JSON.stringify({ name: "Work" }) });
+    expect(crossSite.status).toBe(403);
+    expect((await post("/claude", { name: "Work", serverSession: "an-earlier-inbox" })).status).toBe(409);
+    expect(t.calls()).toEqual([]);
+    const added = (await (await post("/claude", { name: "Work" })).json()) as { id: string };
+    let state = "";
+    for (let i = 0; i < 100 && state !== "done"; i++) {
+      state = ((await (await fetch(`${base}/claude/${added.id}`)).json()) as { state: string }).state;
+      if (state !== "done") await Bun.sleep(20);
+    }
+    expect(state).toBe("done");
+    // The read has no usage answer from this fake; it only needs to list the row with its id.
+    const read = (await (await fetch(`${base}?fresh=1`)).json()) as { accounts: { alias: string; id?: string }[] };
+    expect(read.accounts.map((a) => [a.alias, a.id ?? null])).toEqual([
+      ["Main", null],
+      ["Work", added.id],
+    ]);
+    const removed = await fetch(`${base}/claude/${added.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(await removed.json()).toEqual({ state: "removed" });
+    expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
+  });
 });
+
+test.skipIf(process.platform === "win32")("a banked Codex reset, here and on a linked machine: used only by a press in a window, on the machine whose account it is", async () => {
+  const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-codex-reset-route-")));
+  roots.push(root);
+  const fake = installFakeCodexLaunch(join(root, "codex"), { resets: [4_070_908_800, 4_070_908_800] });
+  process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${fake.bin}:/usr/bin:/bin`;
+  const consumed = () => fake.rpc("account/rateLimitResetCredit/consume").length;
+  try {
+    const far = await world();
+    const near = await world();
+    for (const { dataDir } of [far, near]) {
+      mkdirSync(join(dataDir, "agents-home", ".codex"), { recursive: true });
+      writeFileSync(join(dataDir, "agents-home", ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+    }
+    const machine = await link(near, far);
+    await onlineMachine(near);
+    expect(await (await fetch(`${near.base}/api/inbox/accounts/${machine}/codex`)).json()).toMatchObject({ state: "accounts", accounts: [{ number: 1, name: "Main", account: { state: "signed_in", resets: { available: 2 } } }] });
+
+    const { serverSession } = (await (await fetch(`${near.base}/api/inbox/health`)).json()) as { serverSession: string };
+    const url = (on: string | null) => `${near.base}/api/inbox/accounts${on ? `/${on}` : ""}/codex-reset`;
+    const post = (to: string, body: object, headers: Record<string, string> = {}) => fetch(to, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const inWindow = { Origin: near.base };
+    // An agent's bare call, with the session read or not, another site, and the linked machine's door without a window's word.
+    for (const on of [null, machine]) {
+      expect((await post(url(on), { seen: 2 })).status).toBe(403);
+      expect((await post(url(on), { seen: 2, serverSession })).status).toBe(403);
+      expect((await post(url(on), { seen: 2, serverSession }, { Origin: "https://elsewhere.example" })).status).toBe(403);
+    }
+    const token = { Authorization: `Bearer ${machineToken(near)}` };
+    expect((await post(`${far.base}/api/inbox/device/accounts-codex-reset`, { seen: 2 }, token)).status).toBe(403);
+    expect((await post(`${near.base}/api/inbox/m/${machine}/accounts-codex-reset`, { seen: 2, serverSession }, inWindow)).status).toBe(404);
+    expect(consumed()).toBe(0);
+
+    const pressed = await post(url(machine), { seen: 2, serverSession }, inWindow);
+    expect(await pressed.json()).toMatchObject({ outcome: "reset", account: { limits: [{ used_percent: 0 }, { used_percent: 0 }], resets: { available: 1 } } });
+    // Asked by the far machine alone, and its press on the old count uses no second.
+    expect(existsSync(join(far.dataDir, "inbox", "codex-resets"))).toBe(true);
+    expect(existsSync(join(near.dataDir, "inbox", "codex-resets"))).toBe(false);
+    expect(await (await post(url(machine), { seen: 2, serverSession }, inWindow)).json()).toMatchObject({ outcome: "changed" });
+    expect(consumed()).toBe(1);
+
+    const older = await world({ linkedTo: standInDoor(() => Response.json({})) });
+    await onlineMachine(older);
+    expect(await (await fetch(`${older.base}/api/inbox/accounts/${FAR}/codex`)).json()).toEqual({ state: "needs_update" });
+  } finally {
+    fake.endAll();
+    if (savedPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+    else process.env.PLANNOTATOR_TEST_LAUNCH_PATH = savedPath;
+  }
+}, 40_000);

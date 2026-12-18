@@ -13,10 +13,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxToolCostText, type InboxAgentRow, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import type { InboxLaunchSettings } from './api';
-import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN } from '@plannotator/core/inbox-run-line';
+import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 
 const hasDom = typeof document !== 'undefined';
 const { AgentsSettings, repliesOf, offWords } = (hasDom ? await import('./components/AgentsSettings') : {}) as typeof import('./components/AgentsSettings');
+const { readUsage, forgetUsageReads } = (hasDom ? await import('./usageReads') : {}) as typeof import('./usageReads');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -27,6 +29,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = realFetch;
+  if (hasDom) forgetUsageReads();
 });
 
 const tool = (id: InboxAgentRow['id'], label: string, over: Partial<InboxAgentRow> = {}): InboxAgentRow => ({
@@ -189,6 +192,8 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   // Its own group, first, above the agents.
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
+  // Every agent New message can start, Oh My Pi (#3443), Antigravity and Muse Code among them.
+  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
     await act(async () => (enabledRow()!.querySelector('[role="switch"]') as HTMLButtonElement).click());
@@ -207,6 +212,46 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   expect(sent.filter((r) => r.method === 'POST').map((r) => r.body)).toEqual([{ enabled: false }, { enabled: true }]);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
   expect(launchRows()).toEqual([true, true]);
+});
+
+test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in the New message group for every agent, saved as before; Claude Code\'s own notes say they are its', async () => {
+  const off: InboxLaunchSettings = { enabled: true, full_permissions: false, own_mode: false };
+  let state = off;
+  const sent: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if ((init?.method ?? 'GET') === 'POST') {
+      sent.push(body);
+      state = { ...state, full_permissions: body.full_permissions };
+    }
+    return new Response(JSON.stringify({ launch: state }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  const el = mount(model(), off);
+  await settle();
+  const full = () => el.querySelector('[data-launch-full-row]')!;
+  // In the group of "Start agents from New message", never under Claude Code's own row.
+  expect(full().closest('[data-launch-enabled-group]')).not.toBeNull();
+  expect(group(el, 'claude-code').querySelector('[data-launch-full-row]')).toBeNull();
+  expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Asks first', sw: 'false' });
+  expect(full().textContent).toContain('Agents you start from New message work without asking first.');
+  expect(full().querySelector('[data-launch-claude-mode]')!.textContent).toBe('Claude Code: starts in auto mode.');
+  expect(full().querySelector('[data-launch-full-none]')!.textContent).toBe('Pi never asks. T3 Code and Orca use their own setting.');
+
+  await act(async () => (full().querySelector('[role="switch"]') as HTMLButtonElement).click());
+  await settle();
+  expect(sent).toEqual([{ full_permissions: true }]);
+  expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Full permissions', sw: 'true' });
+  // On: Claude Code's mode note goes (it starts in bypass mode like the others start without asking).
+  expect(full().querySelector('[data-launch-claude-mode]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+
+  // Never set and on because Claude Code's own settings say so; its bypass notice not accepted: each line is Claude Code's.
+  const follows = mount(model(), { enabled: true, full_permissions: true, follows: 'claude', needs_consent: true });
+  const lines = [...follows.querySelectorAll('[data-launch-full-row] .block')].map((line) => line.textContent);
+  expect(lines.slice(0, -1).every((line) => line!.startsWith('Claude Code: '))).toBe(true);
+  expect(follows.querySelector('[data-launch-follows]')!.textContent).toContain('Other agents ask first until then.');
 });
 
 test.skipIf(!hasDom)('"Start new agents in": only while Rex is open here or chosen; saves the choice; says which agents start in Rex, and when Rex is away', async () => {
@@ -244,6 +289,84 @@ test.skipIf(!hasDom)('"Start new agents in": only while Rex is open here or chos
   host?.remove();
   const away = mount(model(), { ...base, rex_here: false, start_in: 'rex' });
   expect(away.querySelector('[data-launch-rex-away]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('"Start new agents in" T3 Code: offered while T3 Code is on this computer or chosen; saves the choice; Rex\'s sentence with T3 Code\'s name; says when T3 Code isn\'t open', async () => {
+  const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: ['claude-code', 'pi'], t3_agents: ['claude-code', 'pi', 'codex', 'opencode'] };
+  // No T3 Code (and no Rex): no row.
+  expect(mount(model(), { ...base, t3_here: false }).querySelector('[data-launch-start-in-row]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  let state: InboxLaunchSettings = { ...base, t3_here: true, t3_open: true, start_in: 'inbox' };
+  const posts: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if ((init?.method ?? 'GET') === 'POST') {
+      posts.push(body);
+      // A save's answer never reads T3 Code: no `t3_here`, no `t3_open`.
+      const { t3_here: _here, t3_open: _open, ...saved } = state;
+      state = { ...state, start_in: body.start_in };
+      return new Response(JSON.stringify({ launch: { ...saved, start_in: body.start_in } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ launch: state }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  const el = mount(model(), state);
+  await settle();
+  const row = () => el.querySelector('[data-launch-start-in-row]')!;
+  expect([...row().querySelectorAll('[data-launch-start-in]')].map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+    ['In the background', 'true'],
+    ['T3 Code', 'false'],
+  ]);
+  expect(row().querySelector('[data-launch-start-in-t3]')!.textContent).toBe('In T3 Code, each new agent runs as a thread of T3 Code for its project, and keeps running there after the Inbox closes. Claude Code, Pi, Codex and OpenCode can start in T3 Code.');
+  await act(async () => (row().querySelector('[data-launch-start-in="t3"]') as HTMLButtonElement).click());
+  await settle();
+  expect(posts).toEqual([{ start_in: 't3' }]);
+  expect(row().getAttribute('data-launch-start-in-row')).toBe('t3');
+  // Kept across the save: T3 Code is open, so nothing says otherwise.
+  expect(row().querySelector('[data-launch-t3-away]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  // Both here: three places, and only the chosen one's sentence.
+  const both = mount(model(), { ...base, rex_here: true, t3_here: true, t3_open: true, start_in: 'rex' });
+  expect([...both.querySelectorAll('[data-launch-start-in]')].map((b) => b.textContent)).toEqual(['In the background', 'Rex', 'T3 Code']);
+  expect(both.querySelector('[data-launch-start-in-rex]')).not.toBeNull();
+  expect(both.querySelector('[data-launch-start-in-t3]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  // T3 Code chosen, then closed: the choice stays, and the row says what happens meanwhile.
+  const away = mount(model(), { ...base, t3_here: true, t3_open: false, start_in: 't3' });
+  expect(away.querySelector('[data-launch-t3-away]')!.textContent).toBe(INBOX_T3_NOT_HERE_SETTINGS);
+});
+
+// The prep report: an Orca too old for a reply to its chat (the read says `orca_old`, inbox-launch-orca.ts `here`).
+test.skipIf(!hasDom)('"Start new agents in" Orca, with an Orca too old for replies: the row says to update it, only while Orca is chosen', () => {
+  const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: [], orca_agents: ['claude-code'], orca_here: true, orca_open: true };
+  const old = mount(model(), { ...base, orca_old: true, start_in: 'orca' });
+  expect(old.querySelector('[data-launch-orca-old]')!.textContent).toBe(INBOX_ORCA_TOO_OLD);
+  act(() => root?.unmount());
+  host?.remove();
+  const elsewhere = mount(model(), { ...base, orca_old: true, start_in: 'inbox' });
+  expect(elsewhere.querySelector('[data-launch-orca-old]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  const current = mount(model(), { ...base, start_in: 'orca' });
+  expect(current.querySelector('[data-launch-orca-old]')).toBeNull();
+});
+
+// Orca the saved choice, but its command is not on this computer (`orca_here: false`): Orca stays offered and chosen,
+// and the row says new agents start in the background; never the closed line, which needs `orca_open: false`.
+test.skipIf(!hasDom)('"Start new agents in" Orca, with no Orca on this computer: still chosen, and the row says why agents start in the background', () => {
+  const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: [], orca_agents: ['claude-code'], orca_here: false };
+  const missing = mount(model(), { ...base, start_in: 'orca' });
+  expect(missing.querySelector('[data-launch-start-in="orca"]')!.getAttribute('aria-pressed')).toBe('true');
+  expect(missing.querySelector('[data-launch-orca-missing]')!.textContent).toBe(INBOX_ORCA_MISSING_SETTINGS);
+  expect(missing.querySelector('[data-launch-orca-away]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  const here = mount(model(), { ...base, orca_here: true, orca_open: false, start_in: 'orca' });
+  expect(here.querySelector('[data-launch-orca-missing]')).toBeNull();
+  expect(here.querySelector('[data-launch-orca-away]')!.textContent).toBe(INBOX_ORCA_NOT_HERE_SETTINGS);
 });
 
 test.skipIf(!hasDom)('"Start new agents in", Rex chosen and not here: the reason the read gives (a shared server is running, so never "isn\'t running"), kept across a save', async () => {
@@ -301,6 +424,28 @@ test.skipIf(!hasDom)('Windows (launch unsupported there): no switch, and no laun
   const el = mount(model(), { enabled: false, full_permissions: false, unsupported: true });
   expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
   expect(el.querySelector('[data-launch-full-row]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('Windows with launch turned on in config.json: still no "Start agents" switch, and the full permissions switch is there', () => {
+  const el = mount(model(), { enabled: true, full_permissions: false, unsupported: true });
+  expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
+  const full = el.querySelector('[data-launch-full-row]');
+  expect(full).not.toBeNull();
+  expect(full!.querySelector('[role="switch"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the full permissions value says what starts without asking: every agent, none, or only Claude Code while it follows its own bypass setup', () => {
+  const valueOf = (launch: InboxLaunchSettings) => {
+    const el = mount(model(), launch);
+    const row = rows(el.querySelector('[data-launch-full-row]')!.parentElement!).find((r) => r.k === 'Start new sessions with full permissions')!;
+    act(() => root?.unmount());
+    host?.remove();
+    return [row.v, row.sw];
+  };
+  expect(valueOf({ enabled: true, full_permissions: true })).toEqual(['Full permissions', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: false })).toEqual(['Asks first', 'false']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'shell' })).toEqual(['Claude Code only', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'claude' })).toEqual(['Claude Code only', 'true']);
 });
 
 test.skipIf(!hasDom)('connected under another QWEN_HOME: shown off, where it is, and turning it on asks to move it here', async () => {
@@ -550,26 +695,74 @@ test.skipIf(!hasDom)('the Inbox tool off says what it means; beside a connected 
   expect(group(el, 'pi').querySelector('[data-agent-off]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("Codex's group reads its account once: the plan and the limits used, or the command that signs in", async () => {
-  const answer = (account: unknown) =>
-    (async (input: RequestInfo | URL) => {
-      asked.push(String(input));
-      return new Response(JSON.stringify({ account }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }) as typeof fetch;
+/** The window's last usage read heard these answers (usageReads.ts); later asks are recorded in `asked`. */
+async function heard(answers: { account?: unknown; usage?: unknown }, asked: string[]) {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: answers.account ?? { state: 'missing' } }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await readUsage();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+}
+
+test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of its own: the plan and the limits used, or the command that signs in", async () => {
   const asked: string[] = [];
-  globalThis.fetch = answer({ state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ used_percent: 21, window_mins: 300, resets_at: null }, { used_percent: 40, window_mins: 10080, resets_at: null }] });
-  const el = mount(model());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(asked.filter((url) => url.endsWith('/codex/account'))).toHaveLength(1);
-  expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'ChatGPT Plus', sw: null, sub: '5h 21% · week 40%' });
+  let el = mount(model());
+  // Before any read: no row.
+  expect(el.querySelector('[data-codex-account]')).toBeNull();
+  await act(async () => heard({ account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ used_percent: 21, window_mins: 300, resets_at: null }, { used_percent: 40, window_mins: 10080, resets_at: null }] } }, asked));
+  expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'ChatGPT Plus', sw: null, sub: '5h 21% used · week 40% used' });
   // Only Codex's group has it.
   expect(el.querySelectorAll('[data-codex-account]')).toHaveLength(1);
   act(() => root!.unmount());
   host!.remove();
 
-  globalThis.fetch = answer({ state: 'signed_out' });
-  const out = mount(model());
+  await heard({ account: { state: 'signed_out' } }, asked);
+  el = mount(model());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(rows(group(out, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'Not signed in', sw: null, sub: 'Run codex login in Terminal to sign in.' });
-  expect(group(out, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
+  expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'Not signed in', sw: null, sub: 'Run codex login in Terminal to sign in.' });
+  expect(group(el, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one of its own: OpenCode Go's windows used; no row without a Console login", async () => {
+  const asked: string[] = [];
+  const read_at = '2026-11-09T10:00:00.000Z';
+  await heard({ usage: { state: 'signed_in', go: true, budgets: [], read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] } }, asked);
+  const el = mount(model());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(rows(group(el, 'opencode')).at(-1)).toEqual({ k: 'Usage', v: 'OpenCode Go', sw: null, sub: '5h 8% used · week 30% used · month 41% used' });
+  // Only OpenCode's group has it.
+  expect(el.querySelectorAll('[data-opencode-usage]')).toHaveLength(1);
+  await act(async () => heard({ usage: { state: 'signed_out' } }, asked));
+  expect(el.querySelector('[data-opencode-usage]')).toBeNull();
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)('Pi and Oh My Pi share one switch: both rows say so when both are shown, neither when Pi is alone; a pinned OMP says why it is off', () => {
+  const words = 'Oh My Pi and Pi share this switch.';
+  const pinned = "Plannotator's extension is pinned to 0.28.60 in Oh My Pi, a version with its Inbox tool off there by default. omp plugin install @plannotator/pi-extension moves it to the newest.";
+  const both = mount(
+    model({
+      agents: [
+        tool('pi', 'Pi'),
+        tool('oh-my-pi', 'Oh My Pi', { reach: { kind: 'tool', on: false, state: 'off', path: null, locked: false, reason: pinned } }),
+      ],
+    }),
+  );
+  expect(rows(group(both, 'pi'))[0]!.sub).toContain(words);
+  expect(rows(group(both, 'oh-my-pi'))[0]!.sub).toBe(`${pinned} ${words}`);
+  act(() => root?.unmount());
+  host?.remove();
+  const alone = mount(model({ agents: [tool('pi', 'Pi')] }));
+  expect(alone.textContent).not.toContain(words);
+});
+
+test.skipIf(!hasDom)('a local build of the extension in Oh My Pi is said on its row, on or off', () => {
+  const words = 'A local build is installed in Oh My Pi, left as is.';
+  const el = mount(model({ agents: [tool('oh-my-pi', 'Oh My Pi', { reach: { kind: 'tool', on: true, state: 'connected', path: null, locked: false, reason: words } })] }));
+  expect(rows(group(el, 'oh-my-pi'))[0]!.sub).toBe(words);
 });

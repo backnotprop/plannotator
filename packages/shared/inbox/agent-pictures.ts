@@ -1,15 +1,15 @@
 /**
- * A paired cloud agent's pictures in a message's body (the owner, 2026-11-21: "They need to have the same access as a
- * local agent to the inbox"). A local agent writes `![alt](path)` and the Inbox copies the file from the person's disk;
- * a cloud agent's body does the same. A picture on the agent's own machine is sent as bytes with the message instead,
- * and its src names that file (`![shot](shot.png)` with `{ "name": "shot.png", … }`), which then shows first.
+ * A paired cloud agent's pictures in a message's body. A local agent writes `![alt](path)` and the Inbox copies the file
+ * from the person's disk. A cloud agent's pictures are the files it sends as bytes with the message, and a src names
+ * one of them (`![shot](shot.png)` with `{ "name": "shot.png", … }`); nothing it names is read from the person's disk
+ * (inbox-no-local-reads.ts).
  *
  * - The door's send matches them (`matchAgentBodyPictures`, from `sendAgentMessage` in packages/server/inbox-mcp.ts,
- *   on the body actually sent: its own, or a guide's intent in its place) by name; a src that names no file sent is
- *   read from the person's disk, as a local agent's.
+ *   on the body actually sent: its own, or a guide's intent in its place) by name; a src that names no file sent does
+ *   not show.
  * - `plannotator inbox call` with a pairing (`planAgentBodyPictures`, apps/hook/server/inbox-call-command.ts) sends
  *   each picture whose path is a file on the agent's own machine with the message, the src renamed to that file's name
- *   where the name alone would not find it; any other src is left as it is, for the person's disk.
+ *   where the name alone would not find it; any other src is left as it is.
  */
 
 import { basename, extname, resolve } from "node:path";

@@ -182,7 +182,10 @@ describe.skipIf(!hasDom)('BlockquoteBlock in the Viewer', () => {
 });
 
 describe.skipIf(!hasDom)('issue refs, nesting depth and display math', () => {
-  async function mountWithRepo(markdown: string) {
+  async function mountWithRepo(
+    markdown: string,
+    refRepo: { display: string; host?: string; users?: boolean } | null = { display: 'acme/app' },
+  ) {
     host = document.createElement('div');
     document.body.appendChild(host);
     await act(async () => {
@@ -198,7 +201,7 @@ describe.skipIf(!hasDom)('issue refs, nesting depth and display math', () => {
           mode="comment"
           taterMode={false}
           disableCodePathValidation
-          refRepo={{ display: 'acme/app' }}
+          refRepo={refRepo}
         />,
       );
     });
@@ -212,6 +215,76 @@ describe.skipIf(!hasDom)('issue refs, nesting depth and display math', () => {
     expect(hrefs).toContain('https://github.com/acme/app/issues/123');
     const quoteLink = el.querySelector('blockquote a');
     expect(quoteLink?.getAttribute('href')).toBe('https://github.com/acme/app/issues/456');
+  });
+
+  // `@charlie` in every block kind that draws inline text.
+  const MENTIONS = [
+    '# Release notes for @charlie',
+    '',
+    '@charlie fixed #12 and acme/app#7. Mail charlie@example.com, run `@charlie`.',
+    '',
+    '- @charlie in a list',
+    '',
+    '> @charlie in a quote',
+    '',
+    '| who | what |',
+    '| --- | --- |',
+    '| @charlie | #12 |',
+    '',
+    '> [!NOTE]',
+    '> @charlie in a callout',
+    '',
+    ':::question',
+    'Should @charlie take #12?',
+    '',
+    '- [ ] Yes',
+    '- [ ] No',
+    ':::',
+  ].join('\n');
+  const MENTION_COUNT = 7;
+
+  // The innermost element drawing `@charlie`, as markup.
+  const mentionMarkup = (el: HTMLElement): string[] =>
+    Array.from(el.querySelectorAll('a, span'))
+      .filter((n) => n.textContent === '@charlie' && n.children.length === 0 && !n.closest('code'))
+      .map((n) => n.outerHTML);
+
+  async function unmount() {
+    await act(async () => { root!.unmount(); });
+    root = null;
+    host?.remove();
+    host = null;
+  }
+
+  test('refRepo `users: false` leaves @names unlinked, drawn as with no repo, while #12 and owner/repo#7 link', async () => {
+    const plain = mentionMarkup(await mountWithRepo(MENTIONS, null));
+    expect(plain).toHaveLength(MENTION_COUNT);
+    expect(plain.every((html) => !html.startsWith('<a'))).toBe(true);
+    await unmount();
+
+    const el = await mountWithRepo(MENTIONS, { display: 'acme/app', users: false });
+    expect(mentionMarkup(el)).toEqual(plain);
+    expect(el.querySelector('a[href="https://github.com/charlie"]')).toBeNull();
+    const hrefs = Array.from(el.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('https://github.com/acme/app/issues/12');
+    expect(hrefs).toContain('https://github.com/acme/app/issues/7');
+    expect(hrefs).toContain('mailto:charlie@example.com');
+    expect(el.querySelector('code')?.textContent).toBe('@charlie');
+  });
+
+  test('refRepo without `users` still links every @name to its user page', async () => {
+    const el = await mountWithRepo(MENTIONS, { display: 'acme/app' });
+    const links = Array.from(el.querySelectorAll('a[href="https://github.com/charlie"]'));
+    expect(links).toHaveLength(MENTION_COUNT);
+    expect(links.every((a) => a.textContent === '@charlie')).toBe(true);
+  });
+
+  test('on GitLab, `users: false` keeps !45 and #12 linking and leaves @charlie unlinked', async () => {
+    const el = await mountWithRepo('@charlie opened !45 for #12.', { display: 'group/web', host: 'gitlab.example.com', users: false });
+    const hrefs = Array.from(el.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('https://gitlab.example.com/group/web/-/merge_requests/45');
+    expect(hrefs).toContain('https://gitlab.example.com/group/web/-/issues/12');
+    expect(hrefs.filter((h) => h?.endsWith('/charlie'))).toEqual([]);
   });
 
   test('quotes thousands deep render without overflowing, capped at MAX_QUOTE_DEPTH', async () => {

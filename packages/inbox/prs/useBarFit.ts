@@ -18,8 +18,11 @@ export function firstFit(apply: (fit: BarFit) => void, fits: () => boolean): Bar
   return BAR_FITS[BAR_FITS.length - 1]!;
 }
 
-/** `on`: the bar holds the picks' actions; `content`: what changes their width (counts, Merge shown). */
-export function useBarFit(ref: RefObject<HTMLElement | null>, on: boolean, content: string): BarFit {
+/**
+ * `on`: the bar holds the picks' actions; `content`: what changes their width (counts, Merge shown); `hold`: keep the
+ * step in effect and measure nothing (an armed confirm: its second press must land where the first did).
+ */
+export function useBarFit(ref: RefObject<HTMLElement | null>, on: boolean, content: string, hold = false): BarFit {
   const [fit, setFit] = useState<BarFit>('full');
   useLayoutEffect(() => {
     const bar = ref.current;
@@ -27,6 +30,7 @@ export function useBarFit(ref: RefObject<HTMLElement | null>, on: boolean, conte
       setFit('full');
       return;
     }
+    if (hold) return;
     const measure = () => {
       const chosen = firstFit(
         (step) => bar.setAttribute('data-fit', step),
@@ -53,6 +57,6 @@ export function useBarFit(ref: RefObject<HTMLElement | null>, on: boolean, conte
       live = false;
       watch.disconnect();
     };
-  }, [ref, on, content]);
+  }, [ref, on, content, hold]);
   return on ? fit : 'full';
 }

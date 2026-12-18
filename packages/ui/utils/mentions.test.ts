@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   applyMentionPick,
   mentionMatches,
+  mentionName,
   mentionToken,
   mentionTrigger,
   sanitizeMentionLabel,
@@ -44,6 +45,20 @@ describe('mentionTrigger', () => {
   test('the query is lowercased and trimmed, and the caret bounds it', () => {
     // The caret, not the end of the text, is what the trigger reads.
     expect(mentionTrigger('hey @Mar cus and more', 'hey @Mar'.length)?.query).toBe('mar');
+    expect(mentionTrigger('مرحباً @مُحَمَّد', 'مرحباً @مُحَمَّد'.length)?.query).toBe('مُحَمَّد');
+    expect(mentionTrigger('bonjour @Élodie', 'bonjour @Élodie'.length)?.query).toBe('élodie');
+  });
+
+  test('a name typed with a decomposed accent finds the stored name, and the offsets stay in the typed text', () => {
+    const typed = 'thanks @René';
+    const found = mentionTrigger(typed, typed.length)!;
+    expect(found.query).toBe('rené');
+    expect(found.from).toBe('thanks '.length);
+    expect(found.to).toBe(typed.length);
+    const rene = person({ id: 'user_3', label: 'René Vidal' });
+    expect(mentionMatches([marcus, rene], found, new Set()).map((p) => p.id)).toEqual(['user_3']);
+    // The pick replaces exactly what was typed, accent and all.
+    expect(applyMentionPick(typed, found, rene)).toEqual({ text: 'thanks @René Vidal ', caret: 'thanks @René Vidal '.length });
   });
 });
 
@@ -74,6 +89,23 @@ describe('mentionMatches', () => {
     // "i" is in Pi's detail ("infra · idle") and in the bot's label; with matchDetail false only labels count.
     expect(mentionMatches([bot, pi], trigger('infra'), new Set(), ['agent']).map((p) => p.id)).toEqual(['pi-1']);
     expect(mentionMatches([bot, pi], trigger('infra'), new Set(), ['agent'], false).map((p) => p.id)).toEqual([]);
+  });
+
+  test('a name the host\'s person gave (`alsoKnownAs`) finds the row, even on names only; the row leads with it and the token keeps the label', () => {
+    const pi = person({ id: 'pi-1', label: 'Pi', detail: 'Pi · idle', kind: 'agent', alsoKnownAs: ['Rollback helper'] });
+    expect(mentionMatches([bot, pi], trigger('rollback'), new Set(), ['agent'], false).map((p) => p.id)).toEqual(['pi-1']);
+    expect(mentionMatches([bot, pi], trigger('pi'), new Set(), ['agent'], false).map((p) => p.id)).toEqual(['pi-1']);
+    expect(mentionMatches([bot], trigger('rollback'), new Set(), ['agent'], false)).toEqual([]);
+    expect(mentionName(pi)).toBe('Rollback helper');
+    expect(mentionName(bot)).toBe('Reviewer Agent');
+    expect(mentionToken(pi)).toBe('@Pi');
+  });
+
+  test('a stored name in decomposed form is found by a precomposed query, on label, other name and detail', () => {
+    const zoe = person({ id: 'user_4', label: 'Zoë Hart', detail: 'zoë@example.com', alsoKnownAs: ['Amélie'] });
+    expect(mentionMatches([marcus, zoe], trigger('zoë'), new Set()).map((p) => p.id)).toEqual(['user_4']);
+    expect(mentionMatches([marcus, zoe], trigger('amélie'), new Set(), ['user'], false).map((p) => p.id)).toEqual(['user_4']);
+    expect(mentionMatches([marcus, zoe], trigger('zoë@'), new Set()).map((p) => p.id)).toEqual(['user_4']);
   });
 
   test('someone already tagged in this draft is not offered again', () => {

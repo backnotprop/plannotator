@@ -17,7 +17,7 @@
  * CLI), and opens no browser. Build the binary first (see inbox.spec.ts).
  */
 
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -397,6 +397,7 @@ function buildFilterRepo(root: string): string {
 async function bringToTop(page: Page, path: string): Promise<void> {
   const deadline = Date.now() + 20_000;
   const seen: Record<string, number> = {};
+  let stalled = '';
   while (Date.now() < deadline) {
     const step = page.evaluate(async (target) => {
       const first = document.querySelector('diffs-container');
@@ -420,8 +421,50 @@ async function bringToTop(page: Page, path: string): Promise<void> {
     const result = await Promise.race([step, new Promise<string>((done) => setTimeout(() => done('page did not answer in 5 s'), 5_000))]);
     if (result === 'at top') return;
     seen[result] = (seen[result] ?? 0) + 1;
+    if (result === 'page did not answer in 5 s' && !stalled) stalled = await stalledAt(page);
   }
-  throw new Error(`${path} never reached the top of the list in 20 s: ${JSON.stringify(seen)}`);
+  throw new Error(`${path} never reached the top of the list in 20 s: ${JSON.stringify(seen)}${stalled ? `; the page's script when it stopped answering: ${stalled}` : ''}`);
+}
+
+/**
+ * Where the page's script is when it stops answering. Its own timer could not
+ * answer in 5 s, so its main thread is busy: a debugger pause lands inside the
+ * running script and names it. A pause that never lands means the time goes
+ * outside script (style, layout, paint). Chromium only; bounded to 4 s.
+ */
+async function stalledAt(page: Page): Promise<string> {
+  let cdp: CDPSession | undefined;
+  const probe = async () => {
+    cdp = await page.context().newCDPSession(page);
+    const paused = new Promise<string>((done) =>
+      cdp!.once('Debugger.paused', (event) =>
+        done(
+          event.callFrames
+            .slice(0, 8)
+            .map((f) => `${f.functionName || '(anonymous)'} ${f.url.split('/').pop() ?? ''}:${f.location.lineNumber + 1}:${(f.location.columnNumber ?? 0) + 1}`)
+            .join(' < ') || 'paused outside any frame',
+        ),
+      ),
+    );
+    await cdp.send('Debugger.enable');
+    await cdp.send('Debugger.pause');
+    return paused;
+  };
+  try {
+    return await Promise.race([
+      probe(),
+      new Promise<string>((done) => setTimeout(() => done('no script ran in 4 s (a debugger pause never landed)'), 4_000)),
+    ]);
+  } catch (error) {
+    return `no probe: ${(error as Error).message.split('\n')[0]}`;
+  } finally {
+    // Detaching ends the debugger session and lets the page run on; neither may hold the walk up.
+    const session = cdp;
+    if (session) {
+      void session.send('Debugger.resume').catch(() => {});
+      await Promise.race([session.detach().catch(() => {}), new Promise((done) => setTimeout(done, 1_000))]);
+    }
+  }
 }
 
 test('File filter: narrowing or clearing the list marks nothing Viewed; only scrolling by hand does', async ({ browser }) => {

@@ -86,7 +86,7 @@ export async function agentSearchDoorAnswer(host: AgentFindHost, url: URL): Prom
   const seen = new Set<string>();
   const ranked: { row: InboxSearchMessageRow; score: number }[] = [];
   for (const project of projects) {
-    const found = index.search({ q, project, group: "messages", offset: 0, limit, scores: true });
+    const found = index.search({ q, project, group: "messages", offset: 0, limit, scores: true }, "agent");
     total += found.totals?.messages ?? 0;
     const scores = found.scores?.messages ?? [];
     (found.groups?.messages ?? []).forEach((row, i) => {

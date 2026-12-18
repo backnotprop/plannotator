@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { resolveInboxLaunch } from "@plannotator/shared/config";
 import { CLAUDE_PROJECT_SETTINGS_MAX_BYTES, claudePluginStateFromScopes, createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchHostContext } from "./inbox-launch-host";
-import { agentByShort, CLAUDE_AUTH_SIGNED_OUT_TTL_MS, CLAUDE_OTHER_SIGN_IN_ENV, claudeAttachCommand, claudeAuthState, createClaudeHost, createClaudeLaunchHost, parseAgentsJson, parseBackgrounded, refusedForMode, startFailureOf, versionAtLeast, type ClaudeLaunchMode } from "./inbox-launch-claude";
+import { agentByShort, CLAUDE_AUTH_SIGNED_OUT_TTL_MS, CLAUDE_LAUNCH_MIN_VERSION, CLAUDE_OTHER_SIGN_IN_ENV, claudeAttachCommand, claudeAuthState, createClaudeHost, createClaudeLaunchHost, parseAgentsJson, parseBackgrounded, refusedForMode, startFailureOf, versionAtLeast, type ClaudeLaunchMode } from "./inbox-launch-claude";
 
 describe("parseBackgrounded", () => {
   test("reads the short id and name from the line Claude Code 2.1.314 prints (bg-test RESULTS)", () => {
@@ -45,6 +45,98 @@ describe("agentByShort", () => {
     expect(parseAgentsJson("not json")).toBeNull();
     expect(parseAgentsJson("{}")).toBeNull();
   });
+});
+
+describe("claude agents --json --all past 64 KiB", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A listing like one seen in use (274 sessions, 72 KB): over the 64 Ki every other call keeps. */
+  const listing = (count: number) =>
+    JSON.stringify(
+      Array.from({ length: count }, (_, i) => {
+        const hex = i.toString(16).padStart(8, "0");
+        return { id: hex, cwd: "/home/someone/projects/a-repository-with-a-long-name", kind: "bg", startedAt: 1764075600000 + i, sessionId: `${hex}-0000-4000-8000-000000000000`, name: `Inbox session number ${i}`, state: "stopped" };
+      }).concat([{ id: "f08bbdb5", cwd: "/p", kind: "bg", startedAt: 1, sessionId: "f08bbdb5-0000-4000-8000-000000000000", name: "waits", state: "blocked", status: "waiting", waitingFor: "permission prompt" } as never]),
+    );
+
+  test.skipIf(process.platform === "win32")("the real spawn keeps all of it: every entry parses and the last one's permission prompt reads", async () => {
+    const root = mkdtempSync(join(tmpdir(), "claude-agents-big-"));
+    dirs.push(root);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const out = join(root, "agents.json");
+    const text = listing(400);
+    expect(Buffer.byteLength(text)).toBeGreaterThan(64 * 1024);
+    writeFileSync(out, text);
+    writeFileSync(join(bin, "claude"), ["#!/bin/sh", `[ "$1" = agents ] && cat ${JSON.stringify(out)}`].join("\n"), { mode: 0o755 });
+    const env = () => createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: `${bin}:/usr/bin:/bin` } });
+    const logged: string[] = [];
+    const host = createClaudeHost({ environment: async () => env(), files: env, log: (line) => logged.push(line) });
+    const agents = await host.agents();
+    expect(agents?.length).toBe(401);
+    expect(agentByShort(agents!, "f08bbdb5")).toMatchObject({ status: "waiting", waitingFor: "permission prompt" });
+    expect(logged).toEqual([]);
+  });
+
+  test("output that does not parse is logged with its byte count, never read silently as no host", async () => {
+    const cut = listing(400).slice(0, 64 * 1024);
+    const env: AgentEnvironment = { platform: "darwin", homeDir: "/home", env: {}, which: () => "/bin/claude", run: async () => ({ exitCode: 0, timedOut: false, stdout: cut, stderr: "" }) };
+    const logged: string[] = [];
+    const host = createClaudeHost({ environment: async () => env, files: () => env, log: (line) => logged.push(line) });
+    expect(await host.agents()).toBeNull();
+    expect(logged).toEqual([`claude agents --json --all: ${64 * 1024} bytes of stdout that are not a JSON list; no host read`]);
+  });
+
+  test("a failed read is logged too", async () => {
+    const env: AgentEnvironment = { platform: "darwin", homeDir: "/home", env: {}, which: () => "/bin/claude", run: async () => ({ exitCode: 1, timedOut: false, stdout: "", stderr: "boom\nmore" }) };
+    const logged: string[] = [];
+    const host = createClaudeHost({ environment: async () => env, files: () => env, log: (line) => logged.push(line) });
+    expect(await host.agents("/p")).toBeNull();
+    expect(logged).toEqual(["claude agents --json --all --cwd /p: exit 1, 0 bytes of stdout; no host read (boom)"]);
+  });
+});
+
+test.skipIf(process.platform === "win32")("listing sessions never uses the saved login, and only the list runs without it", async () => {
+  // A `claude` that does as the real one with a login due for renewal: `agents` spends the saved login and exits before
+  // it saves the new one, unless a token in the env stands in for it. Every other call records the token it was given.
+  const root = mkdtempSync(join(tmpdir(), "claude-agents-login-"));
+  try {
+    const bin = join(root, "bin");
+    const login = join(root, ".credentials.json");
+    const tokens = join(root, "tokens.txt");
+    mkdirSync(bin);
+    writeFileSync(login, "made-up login, due for renewal");
+    writeFileSync(
+      join(bin, "claude"),
+      [
+        "#!/bin/sh",
+        `if [ "$1" = agents ]; then`,
+        `  [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo spent > ${JSON.stringify(login)}`,
+        `  echo '[{"id":"4f1c9a2e","sessionId":"4f1c9a2e-0000-4000-8000-000000000000","status":"idle","state":"running"}]'`,
+        "else",
+        `  echo "$1 [$CLAUDE_CODE_OAUTH_TOKEN]" >> ${JSON.stringify(tokens)}`,
+        `  [ "$1" = --bg ] && echo "backgrounded · 4f1c9a2e · Smoke"`,
+        "  true",
+        "fi",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const env = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: `${bin}:/usr/bin:/bin` } });
+    const host = createClaudeHost({ environment: async () => env, files: () => env });
+    expect((await host.agents())?.map((a) => a.id)).toEqual(["4f1c9a2e"]);
+    // A start reads the list too, for the session's full id.
+    expect((await host.start({ folder: root, shownFolder: "~", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env })).ok).toBe(true);
+    expect(readFileSync(login, "utf8")).toBe("made-up login, due for renewal");
+    await host.respawn("4f1c9a2e", env);
+    await host.stop("4f1c9a2e");
+    // A session or the supervisor started with the stand-in would be signed out.
+    expect(readFileSync(tokens, "utf8")).toBe("--bg []\nrespawn []\nstop []\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("startFailureOf", () => {
@@ -172,7 +264,11 @@ describe("the person's shared Claude supervisor survives our calls", () => {
   });
 });
 
-test("a session --bg started but the supervisor never lists is stopped and removed before the failure (Try again makes no second one)", async () => {
+test.each([
+  { style: "plain", listed: false, stdout: "backgrounded · 4f1c9a2e · Smoke\n" },
+  { style: "colored", listed: false, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+  { style: "colored", listed: true, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+])("tracks sessions after $style launch output (listed: $listed)", async ({ listed, stdout }) => {
   const calls: string[] = [];
   const env = (stdout: string): AgentEnvironment => ({
     platform: "darwin",
@@ -184,13 +280,25 @@ test("a session --bg started but the supervisor never lists is stopped and remov
       return { exitCode: 0, timedOut: false, stdout, stderr: "" };
     },
   });
-  const host = createClaudeHost({ environment: async () => env("[]") });
-  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env("backgrounded · 4f1c9a2e · Smoke\n") });
+  const sessionId = "4f1c9a2e-0000-0000-0000-000000000000";
+  const sessions = listed ? [{ id: "4f1c9a2e", sessionId, status: "idle", state: "running" }] : [];
+  const host = createClaudeHost({ environment: async () => env(JSON.stringify(sessions)) });
+  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env(stdout) });
+  if (listed) {
+    expect(result).toMatchObject({ ok: true, session: sessionId, short: "4f1c9a2e" });
+    expect(calls).toHaveLength(2);
+    return;
+  }
+  // Clean up before offering Try again, which would otherwise start a second session.
   expect(result.ok).toBe(false);
   expect(calls.slice(-2)).toEqual(["stop 4f1c9a2e", "rm 4f1c9a2e"]);
 });
 
 describe("Claude Code as a launch host", () => {
+  /** Past the mod's floor (2.1.287) and launch's own (2.1.314). */
+  const NEW_ENOUGH = "2.1.326";
+  /** Below both: no hooks modules, so the plugin's mod never loads. */
+  const TOO_OLD = "2.1.280";
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -214,7 +322,8 @@ describe("Claude Code as a launch host", () => {
         "#!/bin/sh",
         `echo "$1 FROM_LOGIN=$FROM_LOGIN PATH=$PATH" >> ${JSON.stringify(calls)}`,
         'case "$1" in',
-        '  --version) echo "2.1.316 (Claude Code)" ;;',
+        // `--version`: what the test wrote in version.out, else a Claude Code past both floors (the mod's and launch's).
+        `  --version) cat ${JSON.stringify(join(root, "version.out"))} 2>/dev/null || echo "${NEW_ENOUGH} (Claude Code)" ;;`,
         '  --bg) echo "backgrounded · 844d238d · Inbox" ;;',
         `  agents) echo '[{"id":"844d238d","sessionId":"844d238d-0000-4000-8000-000000000001"}]' ;;`,
         // `auth status`: what the test wrote in auth.out (nothing: an answer it can't read), its exit in auth.exit.
@@ -224,6 +333,9 @@ describe("Claude Code as a launch host", () => {
       { mode: 0o755 },
     );
     const login = { PATH: options.installFolderOnly ? "/usr/bin:/bin" : `${bin}:/usr/bin:/bin`, ...options.login };
+    /** What the host told the Inbox's record of the skip-rm-prompts switch, with the session starts made by then (none: before the session runs). */
+    const switches: { id: string; on: boolean; ran: string[] }[] = [];
+    const ran = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter((call) => /^(--bg|respawn)/.test(call)) : []);
     const context: LaunchHostContext = {
       dataDir,
       homeDir: home,
@@ -243,18 +355,22 @@ describe("Claude Code as a launch host", () => {
       startLog: () => {},
       displayFolder: (path) => path,
       bridge: { runStateOf: () => null },
+      skipRmPrompts: (id, on) => void switches.push({ id, on, ran: ran() }),
       log: () => {},
     };
     const launch: InboxLaunchRecord = { id: "lch_1", agent: "claude-code", session_ref: "844d238d", folder: root, scratch: false, started_at: "2026-11-01T00:00:00.000Z" };
-    const pluginOn = (configDir: string) => {
+    /** `env`: the settings' env block (PLANNOTATOR_CLAUDE_MOD "0" turns the plugin's mod off, as Claude Code reads it). */
+    const pluginOn = (configDir: string, env?: Record<string, string>) => {
       mkdirSync(configDir, { recursive: true });
-      writeFileSync(join(configDir, "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
+      writeFileSync(join(configDir, "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true }, ...(env ? { env } : {}) }));
     };
     const auth = (out: string, exit: number) => {
       writeFileSync(join(root, "auth.out"), out);
       writeFileSync(join(root, "auth.exit"), String(exit));
     };
-    return { root, home, bin, dataDir, login, launch, pluginOn, auth, host: createClaudeLaunchHost(context), calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+    /** What `claude --version` prints. Before the world's first check: the answer is kept a minute for the same program. */
+    const versionSays = (line: string) => writeFileSync(join(root, "version.out"), line);
+    return { root, home, bin, dataDir, login, launch, switches, pluginOn, auth, versionSays, host: createClaudeLaunchHost(context), calls: () => readFileSync(calls, "utf8").trim().split("\n") };
   }
 
   test("why it can't start comes with a code a linked machine's window words with this machine's name", async () => {
@@ -303,7 +419,62 @@ describe("Claude Code as a launch host", () => {
     const w = world();
     expect(await w.host.available()).toMatchObject({ ok: false, missing: false, reason: expect.stringContaining("plugin") });
     w.pluginOn(join(w.home, ".claude"));
-    expect(await w.host.available()).toMatchObject({ ok: true, version: "2.1.316" });
+    expect(await w.host.available()).toMatchObject({ ok: true, version: NEW_ENOUGH });
+  });
+
+  test("Claude Code too old for the plugin's mod: held, with its version and the floor that makes Start work, from the one --version launch already asks", async () => {
+    const w = world();
+    w.versionSays(`${TOO_OLD} (Claude Code)\n`);
+    w.pluginOn(join(w.home, ".claude"));
+    const answers = await Promise.all([w.host.available(), w.host.available()]);
+    // The mod's floor is below launch's: updating to it alone would not make Start work, so `needs` names launch's.
+    for (const answer of [...answers, await w.host.available()]) {
+      expect(answer).toEqual({ ok: false, missing: false, code: "too_old", reason: `Claude Code ${TOO_OLD} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, held: { version: TOO_OLD, needs: CLAUDE_LAUNCH_MIN_VERSION } });
+    }
+    // Three checks, one `claude --version` (the answer launch keeps), and held before any `auth status`.
+    expect(w.calls().filter((line) => line.startsWith("--version ")).length).toBe(1);
+    expect(w.calls().filter((line) => line.startsWith("auth ")).length).toBe(0);
+  });
+
+  test("below launch's own floor too: held while the plugin, its mod and its Inbox tool are on; otherwise refused as before", async () => {
+    const held = world();
+    held.versionSays("2.1.200 (Claude Code)\n");
+    held.pluginOn(join(held.home, ".claude"));
+    expect(await held.host.available()).toMatchObject({ ok: false, code: "too_old", held: { version: "2.1.200" } });
+    // No plugin: launch's floor alone, as today, with no `held`.
+    const noPlugin = world();
+    noPlugin.versionSays("2.1.200 (Claude Code)\n");
+    const refused = await noPlugin.host.available();
+    expect(refused).toEqual({ ok: false, missing: false, code: "too_old", reason: "Claude Code 2.1.200 is older than 2.1.314" });
+  });
+
+  test("new enough for the mod, unknown, or the mod off: never held, exactly as before", async () => {
+    const at = world();
+    at.pluginOn(join(at.home, ".claude"));
+    expect(await at.host.available()).toMatchObject({ ok: true, version: NEW_ENOUGH });
+    // At the mod's floor but below launch's (2.1.287-2.1.313): the mod loads, but there is no `--bg` to start it with,
+    // so launch's own refusal, with no `held`.
+    const between = world();
+    between.versionSays(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)\n`);
+    between.pluginOn(join(between.home, ".claude"));
+    expect(await between.host.available()).toEqual({ ok: false, missing: false, code: "too_old", reason: `Claude Code ${CLAUDE_CODE_MOD_MIN_VERSION} is older than 2.1.314` });
+    // Another program named claude (no " (Claude Code)"), past launch's floor: offered as before.
+    const other = world();
+    other.versionSays("2.1.320\n");
+    other.pluginOn(join(other.home, ".claude"));
+    expect(await other.host.available()).toMatchObject({ ok: true, version: "2.1.320" });
+    // Nothing readable: launch's own refusal, as before.
+    const unreadable = world();
+    unreadable.versionSays("claude: something went wrong\n");
+    unreadable.pluginOn(join(unreadable.home, ".claude"));
+    expect(await unreadable.host.available()).toEqual({ ok: false, missing: false, code: "too_old", reason: "Claude Code ? is older than 2.1.314" });
+    // The mod off: no session started from here could reach the Inbox anyway (no Inbox tool), so it is not offered, as before.
+    const modOff = world();
+    modOff.versionSays(`${TOO_OLD} (Claude Code)\n`);
+    modOff.pluginOn(join(modOff.home, ".claude"), { PLANNOTATOR_CLAUDE_MOD: "0" });
+    const off = await modOff.host.available();
+    expect(off).toMatchObject({ ok: false, code: "too_old" });
+    expect("held" in off).toBe(false);
   });
 
   test("the plugin is looked for in the Claude folder a session will use: CLAUDE_CONFIG_DIR set only in the person's shell", async () => {
@@ -421,11 +592,44 @@ describe("Claude Code as a launch host", () => {
     expect(settings.env.PATH).toBe(w.login.PATH);
   });
 
+  test("a restart opens the folders ticked now, closes the ones taken out, and keeps the person's own", async () => {
+    const w = world();
+    const file = join(w.dataDir, "inbox", "launch", "lch_1", "settings.json");
+    const opened = () => (JSON.parse(readFileSync(file, "utf8")) as { permissions: { additionalDirectories?: string[] } }).permissions.additionalDirectories;
+    await w.host.start({ ...w.launch, also_folders: ["/code/ledger"] }, { name: "Desk", login: w.login });
+    const key = (JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env;
+    expect(opened()).toEqual(["/code/ledger"]);
+    await w.host.resume({ ...w.launch, also_folders: ["/code/website"] });
+    expect(opened()).toEqual(["/code/website"]);
+    // The session's own key and the rest of the file stay as its start wrote them.
+    expect((JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env).toEqual(key);
+    await w.host.resume({ ...w.launch, also_folders: [] });
+    expect(opened()).toEqual([]);
+  });
+
   test("a restart runs with the login env, as a start does: it may be the call that starts the supervisor its session inherits", async () => {
     const w = world({ login: { FROM_LOGIN: "yes" } });
     const result = await w.host.resume(w.launch);
     expect(result).toMatchObject({ exitCode: 0, failure: null });
     expect(w.calls().find((call) => call.startsWith("respawn"))).toContain("FROM_LOGIN=yes");
+  });
+
+  // The switch goes on the Inbox's record, never in the settings file: the session runs as the person and can write that file.
+  test("a start and a restart tell the Inbox the person's skip-rm-prompts switch as their login shell has it then, before the session runs; the file never holds it", async () => {
+    const file = (w: ReturnType<typeof world>) => JSON.parse(readFileSync(join(w.dataDir, "inbox", "launch", "lch_1", "settings.json"), "utf8")) as { env: Record<string, string> };
+    for (const now of ["1", "0"]) {
+      const w = world({ login: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now } });
+      await w.host.start(w.launch, { name: "Inbox", login: { ...w.login, CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now === "1" ? "" : "1", PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "lch_1" } });
+      expect(w.switches).toEqual([{ id: "lch_1", on: now !== "1", ran: [] }]);
+      const before = file(w);
+      expect(Object.keys(before.env).filter((name) => /SKIP/.test(name))).toEqual([]);
+      w.switches.length = 0;
+      await w.host.resume(w.launch);
+      expect(w.switches.map(({ id, on }) => ({ id, on }))).toEqual([{ id: "lch_1", on: now === "1" }]);
+      expect(w.switches[0]!.ran.some((call) => call.startsWith("respawn"))).toBe(false);
+      expect(w.calls().some((call) => call.startsWith("respawn"))).toBe(true);
+      expect(file(w)).toEqual(before);
+    }
   });
 
   test("Start in Rex: interactive claude in the folder as a session id picked now, with the launch's settings file and flags; nothing runs, and no message on the line", async () => {

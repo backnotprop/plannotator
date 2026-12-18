@@ -305,7 +305,7 @@ for (const engine of ENGINES) {
       await expect(box.locator('[data-reply-row] [data-voice-mic]'), 'the mic is not on the row').toBeVisible();
       await expect(pane(page).locator('[data-recipient], .ib-sheet'), 'a one-agent thread has a recipient control or a sheet').toHaveCount(0);
       const row = await box.evaluate((el) => {
-        const parts = { paperclip: '.ib-rclip', Skills: '[data-reply-skills]', mic: '[data-voice-mic]', Send: '[data-reply-send]' };
+        const parts = { plus: '[data-reply-plus]', Skills: '[data-reply-skills]', mic: '[data-voice-mic]', Send: '[data-reply-send]' };
         const missed: string[] = [];
         const centres: number[] = [];
         for (const [name, selector] of Object.entries(parts)) {
@@ -426,10 +426,10 @@ for (const engine of ENGINES) {
       await shot(page, `${engine.name}-reply-two`);
       await recipient(page).tap();
       await sheetOpen(sheet);
-      await expect(sheet.locator('[data-recipient-row]'), 'the sheet does not list both agents').toHaveCount(2);
-      await expect(sheet.locator('[data-recipient-row][aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])'), 'the sheet does not list both agents').toHaveCount(2);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
       await shot(page, `${engine.name}-sheet-two`);
-      const other = (await sheet.locator('[data-recipient-row][aria-selected="false"]').getAttribute('data-recipient-row'))!;
+      const other = (await sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="false"]').getAttribute('data-recipient-row'))!;
       await sheet.locator(`[data-recipient-row="${other}"] .ib-sheet-t`).tap();
       await expect(sheet, 'a tap on a row did not close the sheet').toHaveCount(0);
       await expect(recipient(page), 'the pill is not the agent tapped').toHaveAttribute('data-recipient-chosen', other);

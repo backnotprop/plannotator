@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxScheduledRow, InboxScheduledRunSummary } from '@plannotator/core/inbox-scheduled-types';
 import { lastRun, scheduledRow } from './testRows';
 import type { RoutineTab } from './RoutineTabs';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ScheduledPage } = (hasDom ? await import('./ScheduledPage') : {}) as typeof import('./ScheduledPage');
@@ -48,7 +49,8 @@ function inbox(row: InboxScheduledRow, runs: InboxScheduledRunSummary[] = []) {
   let current = row;
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // The list is the merged read (`?machines=1`): this computer's routines here, with no linked computer.
+    const path = String(input).replace('?machines=1', '');
     const method = init?.method ?? 'GET';
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     calls.push({ method, path, body });
@@ -184,7 +186,7 @@ test.skipIf(!hasDom)("a last run that didn't start: a red dot on Runs, the outco
   expect(document.querySelector('[data-scheduled-run-now]')).not.toBeNull();
   await act(async () => last.click());
   expect(tabs).toEqual(['runs']);
-  expect(document.activeElement).toBe(tabEl('runs'));
+  expectFocusOn(tabEl('runs'), 'the Runs tab');
   expect([...panel('runs').querySelectorAll('[data-run-outcome]')].map((el) => el.getAttribute('data-run-outcome'))).toEqual(['didnt_start', 'replied']);
   // Runs has the foot too. The last-run line is off: unheard and out of the Tab order (its first row is that run).
   expect(last.isConnected).toBe(true);
@@ -234,11 +236,11 @@ test.skipIf(!hasDom)('the arrows, Home and End move between the tabs and focus t
   expect(tabEl('runs').tabIndex).toBe(-1);
   await act(async () => list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
   expect(tabs).toEqual(['runs']);
-  expect(document.activeElement).toBe(tabEl('runs'));
+  expectFocusOn(tabEl('runs'), 'the Runs tab');
   expect(tabEl('runs').tabIndex).toBe(0);
   await act(async () => list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
   expect(tabs).toEqual(['runs', 'edit']);
-  expect(document.activeElement).toBe(tabEl('edit'));
+  expectFocusOn(tabEl('edit'), 'the Edit tab');
   // Cmd+←, Ctrl+→, Alt+← are the browser's (Back, Forward): the tabs leave them alone.
   for (const keys of [{ key: 'ArrowLeft', metaKey: true }, { key: 'ArrowRight', ctrlKey: true }, { key: 'ArrowLeft', altKey: true }, { key: 'End', metaKey: true }]) {
     const event = new KeyboardEvent('keydown', { ...keys, bubbles: true, cancelable: true });

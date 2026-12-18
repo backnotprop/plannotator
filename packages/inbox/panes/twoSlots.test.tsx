@@ -178,16 +178,16 @@ function hostFor(threadId: string, seen: (threadId: string, through: number) => 
     outbox: new Map(), dismissOutbox: noop, phone: false, stack: { thread: false, file: false }, full: false, fromCard: null,
     fileOpen: false, staleNotice: null, notifyAgainIn: null, notifications: {} as ThreadSlotHost['notifications'], soundOn: false, settings: null,
     saveTour: noop, go: noop, leave: noop, close: noop, openCompose: noop, pullReviewOf: null, reviewView: null, pullsShown: false,
-    stepsBus: createStepsBus(), boardEnabled: null, boardsOn: false, cards: null, backToCard: noop, openThreadRow: null, snoozeBack: null,
+    stepsBus: createStepsBus(), boardEnabled: null, cards: null, backToCard: noop, openThreadRow: null, snoozeBack: null,
     refreshThread: none, refreshList: none, shown: null, markRead: none, markUnread: none, acknowledge: none,
     markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, setPriority: noop,
     snoozeOn: false, snooze: noop, unsnooze: noop, setMachineUpdateOpen: noop, threadAgentContext: null, replyFor: null, setReplyFor: noop,
-    draftSignals: createKeyedSignal(), filesSignals: createKeyedSignal(), shapes: { byThread: new Map() } as unknown as ThreadSlotHost['shapes'], board: null,
-    ask: { side: undefined, sideWords: undefined }, askReply: null, setAskReply: noop, shapeReply: null, setShapeReply: noop,
+    draftSignals: createKeyedSignal(), filesSignals: createKeyedSignal(),
+    ask: { side: undefined, sideWords: undefined }, askReply: null, setAskReply: noop, canvasReply: null, setCanvasReply: noop,
     patchQuestions: noop, onPickSaves: (_ids, paneClosed, threadId) => void pickSaves.push([threadId, paneClosed]), afterWrite: async () => {}, rowPatches: new Map(), decideInThread: () => null,
     searchLanding: { current: null }, decideLanding: { current: null }, landed: noop,
-    seenOnSight: seen, covered: false, panesOnScreen: createPanesOnScreen(), setOpenThreadCovered: noop, listTitle: 'Inbox', fullSidebar: true,
-    setThreadFull: noop, leaveFull: noop, showToast: noop, toastNow: { current: null }, dismissToast: noop, inboxLink: () => null,
+    trackLook: noop, seenOnSight: seen, covered: false, panesOnScreen: createPanesOnScreen(), setOpenThreadCovered: noop, listTitle: 'Inbox', fullSidebar: true,
+    setThreadFull: noop, leaveFull: noop, showToast: noop, inboxLink: () => null,
     holdSidebarIfTight: noop, backFromFile: { current: null },
   };
 }
@@ -1002,7 +1002,9 @@ describe.skipIf(!hasDom)("a pane keeps the person's work through every change of
   const replyBox = () => paneOf(K)?.querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])') ?? null;
   const option = (words: string) => [...paneOf(K).querySelectorAll<HTMLElement>('[data-question-option]')].find((row) => row.textContent?.includes(words))!.querySelector<HTMLInputElement>('input')!;
   const body = () => paneOf(K).querySelector<HTMLElement>('.ib-pbody')!;
-  const live = () => paneOf(K)?.querySelector('[data-voice-mic]')?.getAttribute('data-state') ?? null;
+  /** The reply box's mic; a question card's fields have their own. */
+  const replyMic = () => [...(paneOf(K)?.querySelectorAll('[data-voice-mic]') ?? [])].find((b) => !b.closest('[data-field-voice-mic]')) ?? null;
+  const live = () => replyMic()?.getAttribute('data-state') ?? null;
 
   /** K's pane with the person's work in it, K the active pane. */
   async function work() {
@@ -1029,7 +1031,7 @@ describe.skipIf(!hasDom)("a pane keeps the person's work through every change of
       body().scrollTop = 300;
       body().dispatchEvent(new Event('scroll'));
     });
-    act(() => void paneOf(K).querySelector('[data-voice-mic]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7 })));
+    act(() => void replyMic()!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7 })));
     await wait(0);
     for (let i = 0; i < 12; i++) {
       clock += 40;
@@ -1117,7 +1119,7 @@ describe.skipIf(!hasDom)("a pane keeps the person's work through every change of
     expect(live()).toBe('live');
     expect(calls).not.toContain(`gone:${K}`);
     // The person lets go of the mic: the take goes to be written down, and the pane closes.
-    act(() => void paneOf(K).querySelector('[data-voice-mic]')!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 7 })));
+    act(() => void replyMic()!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 7 })));
     await wait(1000);
     expect(mic[0]).toBe('stopped');
     expect(calls).toContain(`gone:${K}`);

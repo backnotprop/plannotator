@@ -54,3 +54,24 @@ test('the feedback names the drawing and the added picture and file under the co
   );
   expect(withPictures([], [record]).sort()).toEqual([UPL, UPL2]);
 });
+
+test('a comment that is only an added picture: the agent reads the picture under the heading, no empty quote', () => {
+  const annotation = imageCommentAnnotation({ id: 'ann-img-2', name: 'shot.png', text: '' });
+  const record: InboxAnnotationRecord = {
+    id: 'ann-img-2',
+    project_id: 'prj_1',
+    thread_id: 'thr_1',
+    message_id: 'msg_1',
+    attachment_id: 'att_1',
+    path: '/work/shot.png',
+    version: 'current',
+    annotation: { ...annotation, images: [picture] } as unknown as Record<string, unknown>,
+    created_at: '2026-11-29T10:00:00.000Z',
+    updated_at: '2026-11-29T10:00:00.000Z',
+    removed_at: null,
+    sent_reply_id: null,
+  };
+  const text = attachmentFeedback([record], [], new Map(), '/work');
+  expect(text).toContain('Feedback on: "shot.png"\n**Attached images:**\n- [legend] `legend.png`\n');
+  expect(text).not.toMatch(/^>\s*$/m);
+});

@@ -18,6 +18,7 @@ import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK } from '@plannotator/core/inbox-scratch';
 import type { MachineView } from './api';
 import type { ComposeSent } from './compose/ComposeDialog';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
@@ -214,7 +215,7 @@ test.skipIf(!hasDom)('only this computer: "Another folder…" ends the list, rea
   act(() => row.click());
   expect(inDialog('[data-home-folders] .ib-hfb-head')!.textContent).toBe('A folder');
   expect(pathField().value).toBe('~/');
-  expect(document.activeElement).toBe(pathField());
+  expectFocusOn(pathField(), 'the folder path');
   await until(() => shownFolders().length === 3, "home's folders");
   expect(shownFolders()).toEqual(['code', 'Documents', 'notes']);
 

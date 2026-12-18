@@ -324,6 +324,29 @@ describe("a Send that clones", () => {
     expect(w.record(root.id).clone!.ended_at).toBe(again);
   });
 
+  test("E7: a clone the person cancelled is never cloned again by their assistant's passed-on note; their own reply clones again", { timeout: 30_000 }, async () => {
+    const w = world({ slowGit: true });
+    const root = await w.send("https://github.com/acme/billing-api", "~/code/billing-api");
+    await until(() => w.runState(root.id) === "cloning");
+    await w.post(w.record(root.id).id, "stop");
+    await until(() => w.record(root.id).clone?.state === "cancelled");
+    const ended = w.record(root.id).clone!.ended_at;
+    await Bun.sleep(5);
+    // The person's assistant passes words on to the thread's session (inbox-assistant-relay.ts stores it so).
+    w.store.tellAsCoordinator(root.id, { body: "Clone it again.", to: w.store.message(root.id)!.to, coordinator_note: { coordinator: "cloud.0123456789ab", name: "Charlie's dot", host: "cloud-dot", kind: "assistant" } });
+    for (let i = 0; i < 3; i++) {
+      w.launch.sweep(true);
+      await Bun.sleep(150);
+    }
+    expect(w.record(root.id).clone).toMatchObject({ state: "cancelled", ended_at: ended });
+    // The person's own reply clones again.
+    w.store.sendReply(root.id, { words: "Try again.", idempotency_key: "reply-clone" });
+    w.launch.sweep(true);
+    await until(() => w.record(root.id).clone?.state === "cloning");
+    await w.post(w.record(root.id).id, "stop");
+    await until(() => w.record(root.id).clone?.state === "cancelled");
+  });
+
   test("E7: Cancel or Delete in the first moments (the start's shell read still under way) holds: git never runs, nothing is left", { timeout: 30_000 }, async () => {
     const w = world({ holdLogin: true });
     const cancelled = await w.send("https://github.com/acme/billing-api", "~/code/billing-api");

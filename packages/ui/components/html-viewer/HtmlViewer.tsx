@@ -1,4 +1,12 @@
+import { isGuestFrame, listenBridgeMessages, loadGuestBridge } from "./guestFrame";
+import {
+  parseHtmlDisplayedContextAttributes,
+  type HtmlDisplayedContext,
+  type HtmlDisplayedContextAttribute,
+} from "@plannotator/core/html-anchor";
 import { SERVED_FRAME_GONE } from "@plannotator/core/html-embed";
+import type { ArtifactAction, ArtifactActionResult } from "@plannotator/core/artifact-action";
+import type { ArtifactActionHandler, PageFiles } from "./artifactPort";
 import {
   forwardRef,
   useCallback,
@@ -9,6 +17,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { useVimDocumentFocus } from "../../hooks/useVimDocumentFocus";
@@ -51,6 +60,7 @@ import { mergeUnanchoredIds } from "./unanchored";
 import {
   MAX_PAGE_URL_LENGTH,
   checkBridgeProtocolVersion,
+  parseBridgeMessage,
   formatBridgeProtocolWarning,
   bridgeWindowOf,
   rejectsLiveMessage,
@@ -60,8 +70,10 @@ import {
   type HtmlLiveSession,
   type HtmlScrollClear,
 } from "./useHtmlAnnotation";
+import { globalCommentLabel, hasGlobalCommentLabel } from "../../utils/globalCommentLabels";
 import {
   THEME_TOKENS,
+  applySelfContainedPolicy,
   buildSrcdocInjection,
   buildThemeTokenPayload,
   hasHostThemeOptIn,
@@ -217,6 +229,8 @@ function parseVimBridgeCopy(value: unknown): string | null {
     : null;
 }
 
+export type HtmlResourcePolicy = "self-contained";
+
 /** Inputs for the sandboxed raw-HTML viewer and its parent-side annotation UI. */
 /** The fewest milliseconds between two honored `step` messages from the page. */
 export const STEP_MESSAGE_MIN_INTERVAL_MS = 150;
@@ -225,7 +239,13 @@ export const STEP_MESSAGE_MIN_INTERVAL_MS = 150;
 const REOPEN_ANSWER_MS = 3000;
 
 export interface HtmlViewerProps {
+  /** Restrict srcdoc resources to inline code/styles and data images/fonts.
+   * Requires the inline bridge and sandbox="allow-scripts" (or "allow-scripts allow-forms"); conflicts throw.
+   * Changing this option reloads the frame. Navigation is not blocked. */
+  resourcePolicy?: HtmlResourcePolicy;
   rawHtml: string;
+  /** Root data attributes to snapshot when a target is selected or a global composer opens. */
+  displayedContextAttributes?: readonly HtmlDisplayedContextAttribute[];
   /**
    * Optional: a `sandbox` for the live (`src`) frame. Absent: no sandbox, as
    * annotate's live mode has always run. A host that passes one keeps the
@@ -234,6 +254,9 @@ export interface HtmlViewerProps {
    * the host's window).
    */
   liveSandbox?: string;
+  /** `src` loads in Plannotator Desktop's browser panel, an Electron `<webview>` (guestFrame.ts), with no proxy.
+   *  The bridge goes into each page only while Annotate is on; `liveSession.origin` is `GUEST_BRIDGE_ORIGIN`. */
+  webview?: boolean;
   /** Live proxied-app mode: render `src` (no sandbox, no srcdoc) instead of
    *  rawHtml. The caller must also set `fullViewport` and `liveSession`. */
   src?: string;
@@ -263,6 +286,15 @@ export interface HtmlViewerProps {
    *  nothing in srcdoc mode, which has no URL to carry a query. Hosts that
    *  read only `href` are unchanged. */
   onOpenLink?: (href: string, frame?: HtmlViewerFrame) => void;
+  /**
+   * Opt-in: a person's action in the page (`data-pn-action`, a `<form data-pn-action>`, or `plannotator.send()` in
+   * the page's own handler; @plannotator/core/artifact-action), taken on the link guard's port of this load only, and
+   * never while Annotate is on (there a press pins). What it answers goes back to the page (nothing: it landed).
+   * Absent: the guard has no actions and the page is as before.
+   */
+  onArtifactAction?: ArtifactActionHandler;
+  /** With `onArtifactAction`: the pictures of the page's message, which it draws by name (artifactPort.ts). */
+  pageFiles?: PageFiles;
   /**
    * Opt-in: the page's own navigation works as in a tab, for a person's
    * click (never in Annotate, where a press pins and a link follows as
@@ -390,7 +422,7 @@ export interface HtmlViewerProps {
   /** Opt-in host capability: how that button is drawn (AnnotationToolbar
    *  `sideButton`: an icon-only button with the host's glyph and tooltip).
    *  Absent → the two bubbles and the word "Side": unchanged. */
-  sideButton?: { icon?: ReactNode; label: string };
+  sideButton?: { icon?: ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /** Opt-in host capability, forwarded to BOTH comment composers this viewer
    *  mounts (the pinpoint/selection composer and the global one): the `@`
    *  mention source for the composer's picker. The picked ids ride onto the
@@ -547,6 +579,8 @@ export interface HtmlViewerProps {
    * the host's policy. Ignored in live (`src`) mode. Absent → srcdoc, unchanged.
    */
   frameUrl?: (document: string) => Promise<string | null>;
+  /** While a host-served viewer is hidden, release its browsing context but keep the prepared document URL. */
+  parkFrame?: boolean;
   /**
    * Opt-in: the page sits in the host's own text, as tall as the host says,
    * with none of the viewer's own chrome around it (the Plannotator Inbox: a
@@ -594,7 +628,76 @@ export interface HtmlViewerProps {
    * `structure` a page posts is dropped.
    */
   structuralAnchors?: boolean;
+  /**
+   * Opt-in: the host owns the comments' markers. A `selected` comment's
+   * marker is drawn in `--pn-marker-selected` (its number in
+   * `--pn-marker-selected-ink`) and its element keeps a ring of that colour
+   * (its words stay highlighted) for as long as it is selected; a `resolved`
+   * one in `--pn-marker-resolved` / `--pn-marker-resolved-ink`; every other
+   * marker in `--pn-marker` / `--pn-marker-ink` (default: the accent and
+   * white). The colours are CSS custom properties read where the viewer sits,
+   * so a host sets them on any ancestor. With it, `annotations` is the whole
+   * set: a comment added after the page loaded is drawn, one removed is taken
+   * away, with no `applySharedAnnotations` or `removeHighlight`. Absent →
+   * unchanged.
+   */
+  markerStates?: Readonly<Record<string, HtmlMarkerState>>;
+  /**
+   * Opt-in: where each comment's marker is and the box of the comment
+   * `markerStates` marks `selected`, in the frame's own pixels, once the page
+   * has drawn and whenever they move (a scroll, a resize, the page
+   * changing), for a host that draws its own card by a marker. Only the
+   * comments in `annotations` with a marker inside the frame are listed, the
+   * box is cut to the frame, and the host hears at most once a frame: the
+   * page reports these numbers, so they are never trusted beyond the frame.
+   * Delivered in readOnly mode too. Absent → the bridge is never asked.
+   */
+  onMarkerLayout?: (layout: HtmlMarkerLayout) => void;
 }
+
+/** `HtmlViewer` `markerStates`: how the host shows one comment's marker. */
+export type HtmlMarkerState = "selected" | "resolved";
+
+/** `HtmlViewer` `onMarkerLayout`, in the frame's own pixels (its viewport, before a host's `frameScale`). */
+export interface HtmlMarkerLayout {
+  /** Each comment's marker, by its centre. */
+  markers: ReadonlyMap<string, { x: number; y: number }>;
+  /** The selected comment's element (or words), while it shows. */
+  selected: { left: number; top: number; width: number; height: number } | null;
+}
+
+/** A page's marker report cut to the frame (`width` × `height`, its own pixels) and to the host's comments. */
+export function clampMarkerLayout(
+  placed: readonly [string, number, number][],
+  selected: HtmlMarkerLayout["selected"],
+  annotations: readonly Annotation[],
+  width: number,
+  height: number,
+): HtmlMarkerLayout {
+  const known = new Set(annotations.map((a) => a.id));
+  const inside = (n: number, max: number) => Number.isFinite(n) && n >= 0 && n <= max;
+  const markers = new Map<string, { x: number; y: number }>();
+  for (const [id, x, y] of placed) if (known.has(id) && inside(x, width) && inside(y, height)) markers.set(id, { x, y });
+  let box: HtmlMarkerLayout["selected"] = null;
+  if (selected && [selected.left, selected.top, selected.width, selected.height].every(Number.isFinite)) {
+    const left = Math.max(0, selected.left);
+    const top = Math.max(0, selected.top);
+    const right = Math.min(width, selected.left + Math.max(0, selected.width));
+    const bottom = Math.min(height, selected.top + Math.max(0, selected.height));
+    if (right > left && bottom > top) box = { left, top, width: right - left, height: bottom - top };
+  }
+  return { markers, selected: box };
+}
+
+/** The colours `markerStates` reads where the viewer sits and hands to the page. */
+const MARKER_TOKENS = [
+  "--pn-marker",
+  "--pn-marker-ink",
+  "--pn-marker-selected",
+  "--pn-marker-selected-ink",
+  "--pn-marker-resolved",
+  "--pn-marker-resolved-ink",
+];
 
 /** `inline`: the pinned element's box, drawn as a ring 2 px off the element instead of a border on its edge. */
 const INLINE_PIN_BOX_CSS = `<style>html [data-plannotator-pinpoint-box][data-pinned]{border-color:transparent;background:transparent;outline:2px solid var(--pn-accent,#d97757);outline-offset:2px}</style>`;
@@ -699,12 +802,17 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
   (
     {
       rawHtml,
+      resourcePolicy,
+      displayedContextAttributes,
       liveSandbox,
+      webview,
       src,
       liveSession,
       currentPageUrl,
       onPageChange,
       onOpenLink,
+      onArtifactAction,
+      pageFiles,
       initialFragment,
       annotations,
       onAddAnnotation,
@@ -755,22 +863,61 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onPageTap,
       touchSelection = false,
       hostNavigates = false,
-      sandbox = HTML_VIEWER_SANDBOX,
+      sandbox,
       allowCommentImages = true,
       frameUrl,
+      parkFrame = false,
       pageNavigation = false,
       frameStart,
       inline,
       structuralAnchors = false,
+      markerStates,
+      onMarkerLayout,
     },
     ref,
   ) => {
+    if (resourcePolicy) {
+      const conflicts = { src, liveSession, liveSandbox, bridgeScriptUrl, frameUrl };
+      for (const [prop, value] of Object.entries(conflicts)) {
+        if (value !== undefined) {
+          throw new Error(`HtmlViewer resourcePolicy is incompatible with ${prop}`);
+        }
+      }
+      if (hostNavigates) throw new Error("HtmlViewer resourcePolicy is incompatible with hostNavigates");
+      // Forms may submit (a page's `<form data-pn-action>`): the self-contained policy's form-action 'none' and the
+      // guard keep a submit from navigating. Never allow-same-origin.
+      if (sandbox !== undefined && sandbox !== "allow-scripts" && sandbox !== "allow-scripts allow-forms") {
+        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts" or "allow-scripts allow-forms"');
+      }
+    }
     const iframeRef = useRef<HTMLIFrameElement>(null);
     const globalCommentButtonRef = useRef<HTMLButtonElement>(null);
     const [iframeHeight, setIframeHeight] = useState(600);
     // Increment on every bridge-ready event so srcdoc navigations re-send
     // state even though the iframe element and its WindowProxy are reused.
     const [iframeReadyVersion, setIframeReadyVersion] = useState(0);
+    // Displayed context only: counts bridge-ready events as they arrive, so a
+    // reply from an earlier bridge is told apart before the next render.
+    const readyGenerationRef = useRef(0);
+    const displayedContextConfig = useMemo(
+      () => parseHtmlDisplayedContextAttributes(displayedContextAttributes),
+      [displayedContextAttributes],
+    );
+    const captureDisplayedContext = !!displayedContextConfig?.length;
+    const warnedDisplayedContextRef = useRef(false);
+    useEffect(() => {
+      if (displayedContextAttributes === undefined || displayedContextConfig || warnedDisplayedContextRef.current) return;
+      warnedDisplayedContextRef.current = true;
+      console.warn("HtmlViewer: invalid displayedContextAttributes; displayed context capture is off.");
+    }, [displayedContextAttributes, displayedContextConfig]);
+
+    // Only one global composer can be open; its request slot also holds the reply until submit.
+    const globalContextSequenceRef = useRef(0);
+    const globalContextRef = useRef<{
+      id: string;
+      generation: number;
+      reply?: { snapshot: HtmlDisplayedContext | undefined };
+    } | null>(null);
     const [printReady, setPrintReady] = useState(false);
     const [iframeFocused, setIframeFocused] = useState(false);
     const [vimBridgePhase, setVimBridgePhase] =
@@ -803,6 +950,50 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The step message is honored only while the host has the surface armed, or in Interact when it opted in.
     const annotateModeActiveRef = useRef(annotateModeActive);
     annotateModeActiveRef.current = annotateModeActive;
+    const loadGuestRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+      const el = iframeRef.current;
+      if (!webview || !isGuestFrame(el)) return;
+      let loaded = false;
+      const load = () => {
+        const live = liveSessionRef.current;
+        if (loaded || !live || !annotateModeActiveRef.current) return;
+        loaded = true;
+        loadGuestBridge(el, live.token);
+      };
+      const onDomReady = () => {
+        loaded = false;
+        load();
+      };
+      const onNavigate = (event: Event) => {
+        const { url, isMainFrame } = event as Event & { url: string; isMainFrame?: boolean };
+        if (isMainFrame === false || !URL.canParse(url)) return;
+        const at = new URL(url);
+        onPageChangeRef.current?.((at.pathname + at.search).slice(0, 2048));
+      };
+      el.addEventListener("dom-ready", onDomReady);
+      el.addEventListener("did-navigate", onNavigate);
+      el.addEventListener("did-navigate-in-page", onNavigate);
+      loadGuestRef.current = load;
+      return () => {
+        el.removeEventListener("dom-ready", onDomReady);
+        el.removeEventListener("did-navigate", onNavigate);
+        el.removeEventListener("did-navigate-in-page", onNavigate);
+        loadGuestRef.current = null;
+      };
+    }, [webview]);
+    useEffect(() => {
+      if (annotateModeActive) loadGuestRef.current?.();
+    }, [annotateModeActive]);
+    // A webview's page is never told the pointer left it. The pointer over this page's own content is not over the guest.
+    useEffect(() => {
+      if (!webview || !annotateModeActive) return;
+      const onOver = (event: PointerEvent) => {
+        if (event.target !== iframeRef.current) postToBridge({ type: `${PREFIX}pointer-left` });
+      };
+      document.addEventListener("pointerover", onOver, true);
+      return () => document.removeEventListener("pointerover", onOver, true);
+    }, [webview, annotateModeActive]); // eslint-disable-line react-hooks/exhaustive-deps
     const stepInInteractRef = useRef(stepInInteract);
     stepInInteractRef.current = stepInInteract;
     const lastStepAtRef = useRef(0);
@@ -829,6 +1020,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         win.postMessage(msg, "*");
       }
     }, []);
+    const pointerLeft = () => postToBridge({ type: `${PREFIX}pointer-left` });
 
     // In the host's own text (`inline`), never with `fullViewport` or in live mode.
     const inlineMode = !fullViewport && !liveMode && !!inline;
@@ -852,6 +1044,19 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's document and the key of its link guard (linkGuard.ts), new
     // for every document built: the host takes links only on the port the
     // guard offers with this key, once.
+    // A host that takes the page's actions: the guard sends them on the same port (absent: as before).
+    const actionsOn = onArtifactAction !== undefined;
+    const filesOn = actionsOn && pageFiles !== undefined;
+    // The names go in the document, so the guard knows them before the page's first picture is parsed.
+    const fileNames = filesOn ? JSON.stringify(pageFiles.list) : "";
+    const onArtifactActionRef = useRef(onArtifactAction);
+    onArtifactActionRef.current = onArtifactAction;
+    const takeArtifactAction = useCallback((action: ArtifactAction): Promise<ArtifactActionResult> | ArtifactActionResult | void => {
+      const frame = iframeRef.current;
+      // Annotate on: a press pins its element, never acts.
+      if (!frame || annotateModeActiveRef.current) return { ok: false, reason: "annotating" };
+      return onArtifactActionRef.current?.(action, frame);
+    }, []);
     const framedDocument = useMemo(() => {
       if (liveMode) return undefined; // src mode: the proxy injects the bridge
       const linkKey = newLinkKey();
@@ -862,6 +1067,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         diffActive: !!diffActive,
         bridgeScriptUrl: bridgeUrl,
         linkKey,
+        // The page starts in the mode showing now (read, not a dependency: a
+        // mode switch posts set-annotate-mode and never rebuilds the page).
+        startInteract: !annotateModeActiveRef.current,
       });
       // In the host's text the pinned element's box is a ring around it, a little off its edge, so it shows
       // on an element of the accent's own colour (a chart's bar) in either theme.
@@ -869,11 +1077,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // Inline path: history and storage are safe before the page's own head
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
-      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey);
-      // A page its server opened outside the session's roots gets no network.
-      const html = hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
+      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn, files: fileNames ? (JSON.parse(fileNames) as PageFiles["list"]) : false });
+      // The opt-in policy already covers the server marker's connection restrictions.
+      const html = resourcePolicy ? applySelfContainedPolicy(framed)
+        : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn, fileNames]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {
@@ -918,7 +1127,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's address: the served document, with the query and fragment
     // it starts at (`frameStart`), and a new link key for this load (`__pnk`,
     // which the guard reads and removes before the page's scripts run).
+    const parked = servesFrame && parkFrame;
     const framedSrc = useMemo(() => {
+      if (parked) return undefined;
       const start = servedUrl && frameStart && typeof window !== "undefined" ? servedFrameStartUrl(servedUrl, window.location.href, frameStart) : servedUrl;
       if (start === undefined) return undefined;
       if (start === "about:blank" || typeof window === "undefined") return { src: start, linkKey: null };
@@ -927,7 +1138,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       const linkKey = newLinkKey();
       const src = withLinkKey(start, linkKey, window.location.href);
       return { src, linkKey: src === start ? null : linkKey };
-    }, [servedUrl, frameStart]);
+    }, [servedUrl, frameStart, parked]);
     const frameSrc = framedSrc?.src;
     // The key the frame's next link offer must carry: the srcdoc's, or the
     // served address's. Armed when it changes, which is every load the host
@@ -955,7 +1166,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     const bridgeReadyTimeoutMsRef = useRef(bridgeReadyTimeoutMs);
     bridgeReadyTimeoutMsRef.current = bridgeReadyTimeoutMs;
     useEffect(() => {
-      if (!bridgeUrl || srcdoc === undefined) return;
+      if (parked || !bridgeUrl || srcdoc === undefined) return;
       setBridgeError(null);
       setBridgeErrorDismissed(false);
       const url = bridgeUrl;
@@ -968,7 +1179,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         if (readyTimerRef.current !== null) clearTimeout(readyTimerRef.current);
         readyTimerRef.current = null;
       };
-    }, [bridgeUrl, srcdoc]);
+    }, [bridgeUrl, srcdoc, parked]);
     useEffect(() => {
       setBridgeErrorDismissed(false);
       if (bridgeError) onBridgeUnavailableRef.current?.(bridgeError);
@@ -1108,7 +1319,35 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onOpenLinkRef.current?.(href, frame);
     }, []);
 
+    const captureDisplayedContextRef = useRef(captureDisplayedContext);
+    captureDisplayedContextRef.current = captureDisplayedContext;
+    const canCaptureDisplayedContext = useCallback(
+      () => captureDisplayedContextRef.current && !awaitingReadyRef.current,
+      [],
+    );
+    const onMarkerLayoutRef = useRef(onMarkerLayout);
+    onMarkerLayoutRef.current = onMarkerLayout;
+    // The page writes these numbers: only what lies inside the frame reaches the host, at most once a frame.
+    const markerLayoutRef = useRef<{ placed: [string, number, number][]; selected: HtmlMarkerLayout["selected"] } | null>(null);
+    const markerLayoutFrameRef = useRef(0);
+    useEffect(() => () => cancelAnimationFrame(markerLayoutFrameRef.current), []);
+    const handleMarkerLayout = useCallback(
+      (placed: [string, number, number][], selected: HtmlMarkerLayout["selected"]) => {
+        markerLayoutRef.current = { placed, selected };
+        if (markerLayoutFrameRef.current) return;
+        markerLayoutFrameRef.current = requestAnimationFrame(() => {
+          markerLayoutFrameRef.current = 0;
+          const report = markerLayoutRef.current;
+          const frame = iframeRef.current;
+          markerLayoutRef.current = null;
+          if (!report || !frame) return;
+          onMarkerLayoutRef.current?.(clampMarkerLayout(report.placed, report.selected, annotationsRef.current, frame.clientWidth, frame.clientHeight));
+        });
+      },
+      [],
+    );
     const hook = useHtmlAnnotation({
+      canCaptureDisplayedContext,
       iframeRef,
       enabled: !readOnly,
       annotations,
@@ -1120,6 +1359,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       live: liveSession,
       onPageChange,
       onLinkClick: onOpenLink ? openLinkWithFrame : undefined,
+      onArtifactAction: actionsOn ? takeArtifactAction : undefined,
+      pageFiles: filesOn ? pageFiles : undefined,
       onBridgePointer: handleBridgePointer,
       onUnanchoredChange: handleBridgeUnanchored,
       maxAdditionalTargets,
@@ -1130,11 +1371,17 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onContentWidth,
       onPageScrollUp,
       onPageTap,
+      onMarkerLayout: handleMarkerLayout,
       structuralAnchors: structuralAnchors && !liveMode,
       anchorSize: inlineMode,
     });
     createdIdsRef.current = hook.createdAnnotationIds;
     armLinkOfferRef.current = hook.armLinkOffer;
+    const { clearDisplayedContext } = hook;
+    useLayoutEffect(() => {
+      globalContextRef.current = null;
+      clearDisplayedContext();
+    }, [rawHtml, src, clearDisplayedContext]);
 
     useEffect(() => {
       if (!bridgeReportedRef.current) return;
@@ -1270,6 +1517,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                   },
             );
           }
+          globalContextRef.current = null;
+          clearDisplayedContext();
+          readyGenerationRef.current += 1;
           setIframeReadyVersion((version) => version + 1);
           setPrintReady(true);
           setVimBridgePhase("inactive");
@@ -1286,6 +1536,15 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
             ) {
               onPageChangeRef.current?.(pageUrl);
             }
+          }
+          return;
+        }
+        if (isRecord(e.data) && e.data.type === `${PREFIX}displayed-context`) {
+          const request = globalContextRef.current;
+          if (!request || request.reply || request.generation !== readyGenerationRef.current || !canCaptureDisplayedContext()) return;
+          const message = parseBridgeMessage(e.data);
+          if (message?.type === `${PREFIX}displayed-context` && message.id === request.id) {
+            request.reply = { snapshot: message.displayedContext };
           }
           return;
         }
@@ -1364,9 +1623,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           ));
         }
       }
-      window.addEventListener("message", handler);
-      return () => window.removeEventListener("message", handler);
-    }, [readOnly, vimHudActive, vimModeEnabled]);
+      return listenBridgeMessages(handler);
+    }, [readOnly, vimHudActive, vimModeEnabled, canCaptureDisplayedContext, clearDisplayedContext]);
 
     useEffect(() => {
       if (vimHudActive) return;
@@ -1532,6 +1790,13 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       );
     }, [iframeReadyVersion, inputMethod]);
 
+    const displayedContextConfiguredRef = useRef(false);
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || (!captureDisplayedContext && !displayedContextConfiguredRef.current)) return;
+      displayedContextConfiguredRef.current = captureDisplayedContext;
+      postToBridge({ type: `${PREFIX}set-displayed-context`, attributes: displayedContextConfig ?? [] });
+    }, [iframeReadyVersion, displayedContextConfig, captureDisplayedContext, postToBridge]);
+
     // Tell the bridge whether Annotate is armed. Same re-post pattern as
     // set-input-method, so the mode survives live page changes / HMR reloads
     // and bridge re-injection without ever reloading the iframe.
@@ -1601,6 +1866,41 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       if (iframeReadyVersion === 0 || !inlineMode) return;
       postToBridge({ type: `${PREFIX}set-markers-above`, active: true });
     }, [iframeReadyVersion, inlineMode]);
+
+    // The host's look per comment (`markerStates`). A viewer that never asked posts nothing.
+    const ownsMarkers = markerStates !== undefined;
+    const markerStatesKey = ownsMarkers ? JSON.stringify(markerStates) : null;
+    const markerStatesAskedRef = useRef(false);
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || (!ownsMarkers && !markerStatesAskedRef.current)) return;
+      markerStatesAskedRef.current = ownsMarkers;
+      postToBridge({ type: `${PREFIX}set-marker-states`, states: markerStates ?? null });
+    }, [iframeReadyVersion, markerStatesKey, ownsMarkers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // With `markerStates`, `annotations` is the whole set: what came or went since the page drew is drawn or taken
+    // away. A new document (or live page) was drawn whole by the restore above.
+    const drawnRef = useRef<{ load: string; ids: Set<string> }>({ load: "", ids: new Set() });
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || !ownsMarkers) return;
+      const drawable = forCurrentPage(annotations).filter((a) => a.type !== AnnotationType.GLOBAL_COMMENT);
+      const ids = new Set(drawable.map((a) => a.id));
+      const load = `${iframeReadyVersion}|${currentPageUrl ?? ""}`;
+      const drawn = drawnRef.current;
+      drawnRef.current = { load, ids };
+      if (drawn.load !== load) return;
+      for (const id of drawn.ids) if (!ids.has(id)) hook.removeHighlight(id);
+      const added = drawable.filter((a) => !drawn.ids.has(a.id) && !hook.createdAnnotationIds.has(a.id));
+      if (added.length > 0) hook.applyAnnotations(added);
+    }, [iframeReadyVersion, currentPageUrl, annotations, ownsMarkers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Where the markers are (`onMarkerLayout`). A viewer that never asked posts nothing, and the bridge never measures.
+    const wantsMarkerLayout = !!onMarkerLayout;
+    const markerLayoutAskedRef = useRef(false);
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || (!wantsMarkerLayout && !markerLayoutAskedRef.current)) return;
+      markerLayoutAskedRef.current = wantsMarkerLayout;
+      postToBridge({ type: `${PREFIX}set-marker-layout`, active: wantsMarkerLayout });
+    }, [iframeReadyVersion, wantsMarkerLayout]);
 
     // The hidden composer's Escape rung: with focus outside the iframe,
     // Escape closes the hidden draft (its text stays in the draft store) and
@@ -1706,10 +2006,18 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     useEffect(() => {
       if (iframeReadyVersion === 0) return;
       function sendTheme() {
+        const tokens = buildThemeTokenPayload(readThemeTokens(), hostTheme);
+        if (ownsMarkers && iframeRef.current) {
+          const style = getComputedStyle(iframeRef.current);
+          for (const key of MARKER_TOKENS) {
+            const value = style.getPropertyValue(key).trim();
+            if (value) tokens[key] = value;
+          }
+        }
         postToBridge(
           {
             type: `${PREFIX}theme`,
-            tokens: buildThemeTokenPayload(readThemeTokens(), hostTheme),
+            tokens,
             isLight: isLightTheme(),
             hostTheme,
           },
@@ -1722,7 +2030,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         attributeFilter: ["class", "style"],
       });
       return () => observer.disconnect();
-    }, [iframeReadyVersion, hostTheme]);
+    }, [iframeReadyVersion, hostTheme, ownsMarkers]);
 
     useImperativeHandle(ref, () => ({
       removeHighlight: hook.removeHighlight,
@@ -1753,9 +2061,17 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       peekComment: () => (readOnly || liveMode ? null : hook.peekComment()),
     }));
 
+    const closeGlobalComment = useCallback(() => {
+      globalContextRef.current = null;
+      setGlobalCommentPopover(null);
+    }, []);
+
     const handleGlobalCommentSubmit = useCallback(
       (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
         if (readOnly) return;
+        const displayedContext = captureDisplayedContextRef.current
+          ? globalContextRef.current?.reply?.snapshot
+          : undefined;
         onAddAnnotation({
           id: `global-${Date.now()}`,
           blockId: "",
@@ -1768,15 +2084,18 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           createdA: Date.now(),
           images,
           ...(mentions && mentions.length > 0 ? { mentions } : {}),
+          ...(displayedContext ? { displayedContext } : {}),
         });
-        setGlobalCommentPopover(null);
+        // Closed only after the host took the comment: an add that throws
+        // leaves the composer open with the words.
+        closeGlobalComment();
       },
-      [onAddAnnotation, readOnly],
+      [closeGlobalComment, onAddAnnotation, readOnly],
     );
 
     useEffect(() => {
-      if (readOnly) setGlobalCommentPopover(null);
-    }, [readOnly]);
+      if (readOnly) closeGlobalComment();
+    }, [closeGlobalComment, readOnly]);
 
     // In the host's text (`inline`): no chrome of the viewer's own.
     const inlineFrame = !fullViewport && !liveMode && inline ? inline : null;
@@ -1818,9 +2137,17 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               // documents never share a draft.
               const draftKey = `html:global:${src ? `src:${src}` : `doc:${hashDraftScope(rawHtml)}`}`;
               setGlobalCommentPopover({ anchorEl, contextText: "", draftKey });
+              globalContextRef.current = null;
+              if (canCaptureDisplayedContext()) {
+                const id = `global-context-${++globalContextSequenceRef.current}`;
+                globalContextRef.current = { id, generation: readyGenerationRef.current };
+                postToBridge({ type: `${PREFIX}displayed-context-request`, id });
+              }
             }}
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors cursor-pointer"
-            title="Add global comment"
+            title={globalCommentLabel("addTitle", "Add global comment")}
+            // print.css hides this button by today's title; a host's title keeps it hidden through this mark.
+            data-print-hide={hasGlobalCommentLabel("addTitle") ? "" : undefined}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 011.037-.443 48.282 48.282 0 005.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
@@ -1912,14 +2239,24 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 same-origin XHR) and no srcdoc, unless a host passes `liveSandbox`. A host-served frame
                 (`frameUrl`) keeps the srcdoc frame's sandbox. Srcdoc mode is
                 unchanged. */}
-            <iframe
+            {webview && src ? (
+              <webview
+                ref={iframeRef as unknown as Ref<HTMLWebViewElement>}
+                src={src}
+                style={{ width: "100%", height: "100%", border: "none", display: "flex" }}
+                title={title}
+                onFocus={() => setIframeFocused(true)}
+                onBlur={() => setIframeFocused(false)}
+              />
+            ) : !parked && <iframe
+              key={resourcePolicy ?? "default"}
               ref={iframeRef}
               allowFullScreen
               {...(src
                 ? { src, ...(liveSandbox ? { sandbox: liveSandbox } : {}) }
                 : servesFrame
                   ? { src: frameSrc, sandbox: srcdocSandbox(sandbox, hostNavigates) }
-                  : { srcDoc: srcdoc, sandbox: srcdocSandbox(sandbox, hostNavigates) })}
+                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? (sandbox ?? "allow-scripts") : srcdocSandbox(sandbox, hostNavigates) })}
               style={{
                 width: "100%",
                 height: fullViewport ? "100%" : `${inlineFrame ? inlineFrame.height : iframeHeight}px`,
@@ -1931,6 +2268,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 outline: !readOnly && vimModeEnabled ? "none" : undefined,
               }}
               title={title}
+              onMouseLeave={pointerLeft}
               onFocus={() => setIframeFocused(true)}
               onBlur={(event) => {
                 if (
@@ -1941,7 +2279,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 }
                 setIframeFocused(false);
               }}
-            />
+            />}
           </article>
         </div>
 
@@ -2058,7 +2396,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               draftKey={globalCommentPopover.draftKey}
               onSubmit={handleGlobalCommentSubmit}
               allowImages={allowCommentImages}
-              onClose={() => setGlobalCommentPopover(null)}
+              onClose={() => closeGlobalComment()}
               mentionSource={mentionSource}
               skillReferences
               onAskAI={onAskAI}

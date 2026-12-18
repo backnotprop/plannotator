@@ -49,6 +49,12 @@ export interface InboxRegistryEntry {
   serverSession: string;
   startedAt: string;
   /**
+   * The port this Inbox wanted (additive, #4148): the person's `inboxPort` / PLANNOTATOR_INBOX_PORT, else the one the
+   * runs before kept. It differs from `port` only for a run that found it busy; the next start tries it first again,
+   * so one busy start never makes the stand-in port the lasting one.
+   */
+  home_port?: number;
+  /**
    * "Reach from my tailnet" is on (adr/implementation/inbox-mobile.md,
    * section 1): the tailnet HTTPS port and the door-only listener's loopback
    * port it publishes (reused at the next start when free). Absent: off.
@@ -150,6 +156,12 @@ function isEntry(value: unknown): value is InboxRegistryEntry {
     typeof v.serverSession === "string" &&
     typeof v.startedAt === "string"
   );
+}
+
+/** The line a start prints when this run is not on the port it wanted, else null. */
+export function inboxPortMovedLine(entry: Pick<InboxRegistryEntry, "port" | "home_port">): string | null {
+  if (!entry.home_port || entry.home_port === entry.port) return null;
+  return `The Inbox could not take its port ${entry.home_port} (in use), so it runs on ${entry.port} this time; it tries ${entry.home_port} again at its next start.`;
 }
 
 /** The registry entry, or null when there is none or it does not parse. */
@@ -472,6 +484,11 @@ export function inboxStartLockStale(dataDir: string): boolean {
   if (Date.now() - statSync(lock).mtimeMs > INBOX_START_LOCK_STALE_MS) return true;
   const pids = startLockHolders(dataDir);
   return pids !== null && pids.length > 0 && !pids.some(isPidAlive);
+}
+
+/** Whether `pid` is still named in the start lock (another start that took a stale lock writes its own). */
+export function holdsInboxStartLock(dataDir: string, pid: number = process.pid): boolean {
+  return (startLockHolders(dataDir) ?? []).includes(pid);
 }
 
 function startLockHolders(dataDir: string): number[] | null {

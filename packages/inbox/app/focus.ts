@@ -1,5 +1,7 @@
 /** Closing a screen back to the one under it, and where focus goes when a screen opens. */
 
+import { isCoordinatorChat } from '../coordinator/coordinatorStore';
+import { phoneTabs, showPhoneTabs } from '../coordinator/paneHistory';
 import type { ConnectContext } from '../harnesses';
 import { modalOpen } from '../shortcuts/guards';
 import { rowSwipeInHand } from '../rowSwipe';
@@ -11,6 +13,7 @@ import { focusLost } from '../backFocus';
 import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
+import { closeToWall } from './wallReturn';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -20,7 +23,18 @@ import { hashOf, writeRoute } from './writeRoute';
  * a new entry, so the browser's Back reopens what was just closed.
  */
 export function closeTo(route: Route): void {
+  const from = readRoute();
+  if (from.thread && from.thread === route.thread && (from.file || from.ref) && isCoordinatorChat(from.thread)) {
+    // Closing the file tab leaves Threads (or the selected worker) in front.
+    // On a phone it takes the file's entry, so Forward cannot reopen it.
+    if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
+    return writeRoute(route, { replace: true, fullMark: null });
+  }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+export function closeByPerson(route: Route): void {
+  if (!closeToWall(route)) closeTo(route);
 }
 
 /**
@@ -32,6 +46,22 @@ export function backOnClose(route: Route, phone: boolean, history: HistoryLike):
   const list = listUnder(route);
   if (list && (phone || covering.thread) && backTo(backHashOf(list), history, sameScreen, () => writeRoute(list, { replace: true }))) return true;
   return (phone || leavesCoveringPane(route)) && backTo(backHashOf(route), history, sameScreen);
+}
+
+/**
+ * Reviews' PR pane or diff closed by the person (×, Escape, `‹ Reviews`, a verdict sent): never a new history entry,
+ * so Back never reopens what was just closed. When this entry was opened from the screen it closes to, the close is
+ * the browser's Back to it (so Back from an open pane closes it, and closing leaves Forward to reopen it). A diff goes
+ * back to where it was opened: a layer's row in the list (its list, that layer selected) or the PR's page. Otherwise
+ * (a link, a reload) the screen under it takes this entry's place. The entry Back lands on is then written as the
+ * close wants it: an old `&back=` there never shows another layer selected.
+ */
+export function closeInPlace(route: Route, history: HistoryLike = window.history): void {
+  const list = listUnder(route);
+  for (const screen of list ? [list, route] : [route]) {
+    if (backTo(backHashOf(screen), history, sameScreen, () => writeRoute(screen, { replace: true }))) return;
+  }
+  writeRoute(route, { replace: true });
 }
 
 /** The entry a close goes back to: the layer a diff closed from (`backLayer`) is only the list's selection, not a screen. */
@@ -111,7 +141,11 @@ export function platformOf(): ConnectContext['platform'] {
 
 /** A reply is being typed: the box holds unsent text, or a text field has focus. The sound dialog waits. */
 export function replyInProgress(): boolean {
-  if (unsentReply()) return true;
+  return unsentReply() !== null || textFieldFocused();
+}
+
+/** A text field has focus: the person may be typing. */
+export function textFieldFocused(): boolean {
   const active = document.activeElement as HTMLElement | null;
   return !!active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable);
 }
@@ -123,6 +157,11 @@ export function replyInProgress(): boolean {
  * being swiped or resting open on its action (rowSwipe.ts `rowSwipeInHand`: never a dialog under a finger).
  */
 export function listIntroHeldBack(): boolean {
-  if (modalOpen() || replyInProgress() || replyBeingWritten() || rowSwipeInHand()) return true;
+  return replyInProgress() || replyBeingWritten() || overPage();
+}
+
+/** Something is over the page or in hand: a dialog, a modal panel, an image full size, a pinned card, a row under a finger. */
+export function overPage(): boolean {
+  if (modalOpen() || rowSwipeInHand()) return true;
   return document.querySelector('[role="dialog"][aria-modal="true"], [data-image-lightbox], [data-ref-card-pinned]') !== null;
 }

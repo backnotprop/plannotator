@@ -13,7 +13,9 @@ import type { InboxAnnotationRecord, InboxAttachmentState, InboxUpload } from '@
 import type { CommentFilesHost } from './commentFiles';
 import { imageCommentAnnotation } from './attachments';
 import { clearFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 import type { InboxToastModel } from './components/Toast';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -325,7 +327,7 @@ test.skipIf(!hasDom)('the paperclip after the pencil; a pick, a paste and a drop
   // × takes the pasted one out, focus back in the field.
   await act(async () => tiles()[1]!.querySelector<HTMLButtonElement>('button')!.click());
   expect(tiles()).toHaveLength(2);
-  expect(document.activeElement).toBe($('[data-image-composer] textarea'));
+  expectFocusOn($('[data-image-composer] textarea'), "the comment's field");
 
   await typeInto($<HTMLTextAreaElement>('[data-image-composer] textarea')!, 'The legend is cut off.');
   await act(async () => save().click());
@@ -345,6 +347,17 @@ test.skipIf(!hasDom)('the paperclip after the pencil; a pick, a paste and a drop
   expect(card.querySelector(`img[src*="${uploaded[0]!.upload_id}"]`)).not.toBeNull();
   expect(card.querySelector('[data-attachment-file]')).not.toBeNull();
   expect(card.querySelector('[data-markup-picture]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a picture chosen with the paperclip and no words: Comment makes the comment with just the picture', async () => {
+  await render(<Harness attachment={shot} />);
+  await choose(clipInput()!, [picture('legend.png')]);
+  await act(async () => $<HTMLButtonElement>('[data-image-comment-save]')!.click());
+  await settle();
+  expect(saved()).toHaveLength(1);
+  expect(saved()[0]).toMatchObject({ text: '', images: [{ path: `${uploaded[0]!.upload_id}/legend.png`, name: 'legend' }] });
+  expect(tiles()).toHaveLength(0);
+  expect($(`[data-annotation-id="${saved()[0]!.id}"] img[src*="${uploaded[0]!.upload_id}"]`)).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a comment of pictures alone shows them on its card and never lays one over the image; a drawing beside them still does', async () => {
@@ -382,7 +395,7 @@ test.skipIf(!hasDom)('a film’s row takes files too: Comment keeps them after i
   expect(card.querySelector(`[data-comment-added] img[src*="${uploaded[0]!.upload_id}"]`)).not.toBeNull();
 });
 
-// ── The review's cases (2026-11-22): uploads still on their way, a refused one, a failed save, the film's ✓ and play. ──
+// ── The review's cases (2026-11-22): uploads still on their way, a refused one, a failed save, the ✓. ──
 
 const press = (key: string) => act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
 const states = () => tiles().map((t) => t.getAttribute('data-compose-file'));
@@ -396,24 +409,6 @@ async function openAndDraw() {
   for (const [type, x] of [['pointerdown', 10], ['pointermove', 30], ['pointermove', 50], ['pointerup', 50]] as const) {
     await act(async () => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: x, pointerId: 1 })));
   }
-}
-
-async function renderFilm() {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLMediaElement.prototype, 'currentTime', {
-    get(this: { _t?: number }) {
-      return this._t ?? 0;
-    },
-    set(this: { _t?: number }, value: number) {
-      this._t = value;
-    },
-  });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  await render(<Harness attachment={film} />);
-  const video = $<HTMLVideoElement>('video[data-video-player]')!;
-  video.currentTime = 102.4;
-  await act(async () => video.dispatchEvent(new Event('timeupdate', { bubbles: true })));
 }
 
 test.skipIf(!hasDom)('Comment waits while a file uploads; the finished tile says the name the agent gets; a refused one stays out of the comment', async () => {
@@ -455,6 +450,30 @@ test.skipIf(!hasDom)('a save that fails keeps the words and the files in the row
   expect(tiles()).toHaveLength(0);
 });
 
+// The page's Reload (stalePage.ts `flushBeforeReload`) asks fileCommentsUnsaved.ts: the row lives in the page's memory only.
+test.skipIf(!hasDom)("files pasted into a file's comment row with no words stop the page's Reload; the row emptied lets it go", async () => {
+  await render(<Harness attachment={shot} />);
+  expect(fileCommentsUnsaved()).toBe(false);
+  expect(await pasteOn($<HTMLTextAreaElement>('[data-image-composer] textarea')!, [picture('image.png')])).toBe(true);
+  expect(tiles()).toHaveLength(1);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
+  await act(async () => tiles()[0]!.querySelector<HTMLButtonElement>('button')!.click());
+  expect(fileCommentsUnsaved()).toBe(false);
+});
+
+test.skipIf(!hasDom)("a drawing whose save failed waits in the row with no words: the page's Reload stops for it", async () => {
+  await render(<Harness attachment={shot} />);
+  failSaves = true;
+  await openAndDraw();
+  await press('Enter');
+  await settle();
+  expect(saved()).toHaveLength(0);
+  expect($('[data-image-composer] .ib-markup') !== null).toBe(true);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
+});
+
 test.skipIf(!hasDom)('the ✓ with words while a file uploads drops nothing: the files stay in the row for the next comment', async () => {
   await render(<Harness attachment={shot} />);
   await choose(clipInput()!, [picture('first.png')]);
@@ -470,36 +489,6 @@ test.skipIf(!hasDom)('the ✓ with words while a file uploads drops nothing: the
   expect(states()).toEqual(['done', 'uploading']);
   await open();
   expect(states()).toEqual(['done', 'done']);
-});
-
-test.skipIf(!hasDom)('a film: the ✓ with words while a file uploads keeps the files in the row', async () => {
-  await renderFilm();
-  const open = holdUploads();
-  await choose(clipInput()!, [picture('cut.png')]);
-  await typeInto($<HTMLTextAreaElement>('[data-video-composer] textarea')!, 'The logo is clipped.');
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(1);
-  expect(states()).toEqual(['uploading']);
-  await open();
-  expect(states()).toEqual(['done']);
-});
-
-test.skipIf(!hasDom)('a film: files attached for the note after a wordless ✓ stay when the film plays on', async () => {
-  await renderFilm();
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(1);
-  await choose(clipInput()!, [picture('note.png')]);
-  await act(async () => $<HTMLVideoElement>('video[data-video-player]')!.dispatchEvent(new Event('play')));
-  expect(states()).toEqual(['done']);
-  // Without files the row follows the film again, as before.
-  await act(async () => tiles()[0]!.querySelector<HTMLButtonElement>('button')!.click());
-  await act(async () => $<HTMLVideoElement>('video[data-video-player]')!.dispatchEvent(new Event('pause')));
-  await act(async () => $<HTMLVideoElement>('video[data-video-player]')!.dispatchEvent(new Event('play')));
-  expect($('[data-video-composer] [data-markup-kept]') === null).toBe(true);
 });
 
 test.skipIf(!hasDom)('closing the file while a file uploads: the upload goes on, and its tile is in the row when the file opens again', async () => {
@@ -566,72 +555,10 @@ test.skipIf(!hasDom)('a pasted text put back goes into the comment’s field wit
   expect(tiles()).toHaveLength(0);
   // Back where it was pasted (before the words typed since), the caret after it.
   expect(area.value).toBe(`${LOG}See:`);
-  expect(document.activeElement === area).toBe(true);
+  expectFocusOn(area, 'the reply box');
   expect(area.selectionStart).toBe(LOG.length);
   expect(document.querySelector('[data-drag-live]')?.textContent).toBe('The pasted text is back in your reply.');
 });
-
-test.skipIf(!hasDom)('a phone’s film row: the ✓ with words while a file uploads keeps the row open with the file in it', async () => {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  await render(<PhoneHarness attachment={film} />);
-  await act(async () => $<HTMLButtonElement>('[data-video-compose]')!.click());
-  await settle();
-  const open = holdUploads();
-  await choose(clipInput()!, [picture('cut.png')]);
-  await typeInto($<HTMLTextAreaElement>('[data-video-composer] textarea')!, 'The logo is clipped.');
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(1);
-  // Not closed with the file still waiting in it.
-  expect($('[data-video-composer]') !== null).toBe(true);
-  expect(states()).toEqual(['uploading']);
-  await open();
-  expect(states()).toEqual(['done']);
-  // With no file left in it, the ✓ with words closes the row as before.
-  await act(async () => tiles()[0]!.querySelector<HTMLButtonElement>('button')!.click());
-  await typeInto($<HTMLTextAreaElement>('[data-video-composer] textarea')!, 'And here.');
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(2);
-  expect($('[data-video-composer]') === null).toBe(true);
-});
-
-/** The pane as a phone draws it outside full screen (no full-screen composer: the film's row opens from "Comment at"). */
-function PhoneHarness({ attachment }: { attachment: InboxAttachmentState }) {
-  const [records, setRecords] = useState<InboxAnnotationRecord[]>([]);
-  const noop = () => {};
-  return (
-    <CommentFilesContext.Provider value={host_}>
-      <div className="pn-inbox">
-        <AttachmentPane
-          attachment={attachment}
-          attachments={[attachment]}
-          records={records}
-          agent="Claude Code"
-          projectName="api"
-          projectRoot="/work/api"
-          version="current"
-          onVersion={noop}
-          full={false}
-          phone
-          onToggleFull={noop}
-          focusId={null}
-          readOnly={false}
-          onSaved={(saved) => setRecords((now) => [...now.filter((r) => r.id !== saved.id), saved])}
-          onRemoved={(id) => setRecords((now) => now.filter((r) => r.id !== id))}
-          onOpenAt={noop}
-          onClose={noop}
-          strip={{ picks: 0, annotations: records.length, onWriteReply: noop }}
-          onToast={(toast) => toasts.push(toast)}
-        />
-      </div>
-    </CommentFilesContext.Provider>
-  );
-}
 
 // A phone page's pin card (HtmlPageComment.tsx), held by the hook as the pane holds it.
 const { useHtmlPageComment } = (hasDom ? await import('./components/HtmlPageComment') : {}) as typeof import('./components/HtmlPageComment');

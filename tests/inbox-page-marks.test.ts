@@ -12,6 +12,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { NEVER_IN_THE_INBOX, PAGE_MARKS, normalizeSelector, rewriteInboxCss } from '../build/inbox-page-marks';
 
+// A test can mount its own window in the test file or in a shared fixture.
+const testSource = /\.(?:test|fixtures)\.tsx?$/;
 const repoRoot = resolve(import.meta.dir, '..');
 const ENTRY = join(repoRoot, 'apps/inbox/index.css');
 
@@ -76,7 +78,7 @@ describe('the window\'s sheets, rewritten', () => {
     const files = Bun.spawnSync(['git', 'ls-files', 'packages/*.tsx', 'packages/*.ts', 'apps/*.tsx', 'apps/*.ts'], { cwd: repoRoot })
       .stdout.toString()
       .split('\n')
-      .filter((file) => file && !/\.test\.tsx?$/.test(file) && !file.includes('node_modules/'));
+      .filter((file) => file && !testSource.test(file) && !file.includes('node_modules/'));
     const setters = new Set<string>();
     for (const file of files) {
       const text = readFileSync(join(repoRoot, file), 'utf8');
@@ -92,17 +94,16 @@ describe('the window\'s sheets, rewritten', () => {
     // A new place drawing one of these without its holder: the look keyed on it would not come in the window.
     const holders: Record<string, string[]> = {
       'ib-dm-pill': ['packages/inbox/decisions/entry.tsx'],
-      'ib-imgcompose': ['packages/inbox/components/ImageAttachmentView.tsx', 'packages/inbox/components/VideoAttachmentView.tsx'],
+      'ib-imgcompose': ['packages/inbox/components/ImageAttachmentView.tsx', 'packages/inbox/components/VideoAttachmentView.tsx', 'packages/inbox/thread/filePending.tsx'],
       'ib-fcomp': ['packages/inbox/components/FullScreenComposer.tsx'],
-      'ib-rpick': ['packages/inbox/components/ReplyRecipient.tsx'],
-      'shp-dock': ['packages/ui/components/shape/ShapeSurface.tsx'],
-      'shp-pill': ['packages/ui/components/shape/ShapeSurface.tsx'],
-      'pn-inbox': ['packages/inbox/App.tsx', 'packages/inbox/tour/Tour.tsx'],
+      'ib-rpick': ['packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx'],
+      // The canvas's layer is a portal on document.body, so it carries the window's mark itself.
+      'pn-inbox': ['packages/inbox/App.tsx', 'packages/inbox/canvas/CanvasParts.tsx', 'packages/inbox/tour/Tour.tsx'],
     };
     const files = Bun.spawnSync(['git', 'ls-files', 'packages/inbox/*.tsx', 'packages/ui/*.tsx', 'packages/review-editor/*.tsx', 'apps/inbox/*.tsx'], { cwd: repoRoot })
       .stdout.toString()
       .split('\n')
-      .filter((file) => file && !/\.test\.tsx$/.test(file) && !file.includes('/standalone/'));
+      .filter((file) => file && !testSource.test(file));
     const drawn: Record<string, string[]> = {};
     for (const name of Object.keys(holders)) drawn[name] = [];
     for (const file of files) {

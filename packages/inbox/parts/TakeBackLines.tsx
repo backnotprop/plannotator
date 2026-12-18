@@ -1,12 +1,13 @@
-import type { TakeBackState } from '../takeBack';
+import type { TakeBackState, useTakeBack } from '../takeBack';
 
-export function TakeBackLine({ state, id }: { state: TakeBackState | null; id: string }) {
-  if (state?.id !== id || !state.line) return null;
-  return (
+/** Why a take-back did not happen, or (`held`) that it is on its way to the thread's linked computer. */
+export function TakeBackLine({ state, id, held }: { state: TakeBackState | null; id: string; held: ReturnType<typeof useTakeBack>['held'] }) {
+  if (state?.id !== id) return null;
+  return held.view(state.line, (text) => (
     <p className="ib-error" role="status" data-take-back-line="">
-      {state.line}
+      {text}
     </p>
-  );
+  ));
 }
 
 export function TakeBackNote({ state }: { state: TakeBackState | null }) {

@@ -12,19 +12,22 @@
  * app headers read by the door's version rules), snooze (the snooze times,
  * words and the list's clock over snoozed rows, in each zone), rows (the list's
  * groups and what each row offers), acts (the words said after a row action,
- * scripts/mobile/vectors-actions.ts). The stream
+ * scripts/mobile/vectors-actions.ts), quote (a quoting reply's lead, written and
+ * taken away, and where ↩ quotes; scripts/mobile/vectors-quote.ts), writing (who `@` tags, the
+ * line under a 👍 and where Take back is offered; scripts/mobile/vectors-writing.ts). The stream
  * suite reads with the window's own parser, so it has its own generator,
  * scripts/mobile/vectors-stream.ts.
  */
-import { createHmac } from 'node:crypto';
 import { deriveRelayKeys } from '../../packages/core/crypto';
+import { inboxPushCollapseId } from '../../packages/core/inbox-push';
+import { INBOX_PUSH_VECTOR_PAIRING as INBOX_PUSH_PAIRING, inboxPushVectorPlaintexts, inboxPushVectors } from '../../packages/core/inbox-push-vectors';
 import { autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
 import { formatCount, plural, questionCount, waitCount } from '../../packages/core/inbox-format';
 import type { InboxListRow, InboxQuestion } from '../../packages/core/inbox-types';
 import { choiceAnswer, inboxPickBody, otherAnswer, skipAnswer, textAnswer } from '../../packages/core/inbox-answers';
 import { formatInboxAppHeader, inboxDoorOffers, parseInboxAppHeader, readInboxDoorHealth, type InboxDoorClient } from '../../packages/core/inbox-door-version';
 import { tabBadgeLabel, inboxTabCount } from '../../packages/inbox/tabCount';
-import { inboxArchivedRows, inboxListSections, inboxRowDraftOnly, inboxRowUnread, inboxSectionOf, type InboxSectionFacts } from '../../packages/shared/inbox/list';
+import { inboxArchivedRows, inboxListSections, inboxRowShownOnly, inboxRowUnread, inboxSectionOf, type InboxSectionFacts } from '../../packages/shared/inbox/list';
 import { inboxRowArchived, type InboxListGroupId } from '../../packages/core/inbox-types';
 import { inboxSectionsAsOf, inboxSnoozeDelay, inboxSplitSnoozed } from '../../packages/core/inbox-snooze';
 import { listGroups, waitingCount } from '../../packages/inbox/held';
@@ -38,6 +41,8 @@ import { ROOT, cli, jsonText, readRepoText, type Output } from './lib';
 import { ACTS_FIXTURE, ACTS_ROWS, actVectors } from './vectors-actions';
 import { FEEDBACK_FIXTURE, feedbackVectors } from './vectors-feedback';
 import { DOCUMENTS_FIXTURE, FILES_FIXTURE, documentVectors, fileVectors } from './vectors-files';
+import { QUOTE_FIXTURE, quoteVectors } from './vectors-quote';
+import { WRITING_FIXTURE, writingVectors } from './vectors-writing';
 import { buildWords } from './words';
 
 export const FIXTURES = {
@@ -51,7 +56,10 @@ export const FIXTURES = {
   files: 'apps/mobile/contract/fixtures/files.json',
   documents: 'apps/mobile/contract/fixtures/documents.json',
   feedback: 'apps/mobile/contract/fixtures/feedback.json',
+  quote: 'apps/mobile/contract/fixtures/quote.json',
+  writing: 'apps/mobile/contract/fixtures/writing.json',
   relay: 'packages/core/fixtures/inbox-relay-vectors.json',
+  push: 'packages/core/fixtures/inbox-relay-push-v2-vectors.json',
 } as const;
 
 export const VECTORS = {
@@ -59,7 +67,8 @@ export const VECTORS = {
   words: 'apps/mobile/contract/vectors/words.json',
   time: 'apps/mobile/contract/vectors/time.json',
   crypto: 'apps/mobile/contract/vectors/crypto.json',
-  questions: 'apps/mobile/contract/vectors/questions.json',
+  // Ships inside @plannotator/core (its exports map) for the phone client.
+  questions: 'packages/core/contract/vectors/questions.json',
   skew: 'apps/mobile/contract/vectors/skew.json',
   snooze: 'apps/mobile/contract/vectors/snooze.json',
   rows: 'apps/mobile/contract/vectors/rows.json',
@@ -67,6 +76,9 @@ export const VECTORS = {
   files: 'apps/mobile/contract/vectors/files.json',
   documents: 'apps/mobile/contract/vectors/documents.json',
   feedback: 'apps/mobile/contract/vectors/feedback.json',
+  quote: 'apps/mobile/contract/vectors/quote.json',
+  writing: 'apps/mobile/contract/vectors/writing.json',
+  push: 'apps/mobile/contract/vectors/push.json',
 } as const;
 
 const TIME_SCRIPT = 'scripts/mobile/vectors-time.ts';
@@ -82,8 +94,8 @@ export function listVectors(): unknown {
   const fixture = JSON.parse(readRepoText(FIXTURES.list)) as { rows: FixtureRow[] };
   const rows = fixture.rows.map((row) => {
     const section = inboxSectionOf(row);
-    const draftOnly = inboxRowDraftOnly(section, row.unseen, row.answered_not_sent, row.unsent);
-    return { row, section, unread: inboxRowUnread(section, row.unseen, draftOnly) };
+    const shownOnly = inboxRowShownOnly(section, row.unseen, row.answered_not_sent, row.unsent, row.guide_unanswered);
+    return { row, section, unread: inboxRowUnread(section, row.unseen, shownOnly) };
   });
   const listRows = rows.map(({ row, section }) => ({ ...row, section }) as unknown as InboxListRow);
   const sections = inboxListSections(listRows);
@@ -157,8 +169,8 @@ export function timeVectors(): unknown {
  * The relay's collapse id for each thread of the relay vectors, under the
  * collapse key the product derives from the same all-zero inputs. The key
  * itself is not written here: the app derives it (its HKDF label is in
- * packages/core/crypto.ts) and must reach these ids. The HMAC step is the
- * Inbox's own (packages/server/inbox-relay.ts, the push's collapse id).
+ * packages/core/crypto.ts) and must reach these ids, made by the Inbox's own
+ * inboxPushCollapseId (packages/core/inbox-push.ts).
  */
 export async function cryptoVectors(): Promise<unknown> {
   const relay = JSON.parse(readRepoText(FIXTURES.relay)) as { pairing_secret: string; device_id: string; derived: Record<string, string>; envelopes: { plaintext: string }[] };
@@ -181,7 +193,7 @@ export async function cryptoVectors(): Promise<unknown> {
     collapse: {
       hkdf_info: 'plannotator-inbox relay collapse v1',
       hmac: 'sha256 over the thread id, keyed by the collapse key (base64url-decoded); hex',
-      ids: threads.map((thread_id) => ({ thread_id, collapse_id: createHmac('sha256', Buffer.from(keys.collapseKey, 'base64url')).update(thread_id).digest('hex') })),
+      ids: await Promise.all(threads.map(async (thread_id) => ({ thread_id, collapse_id: await inboxPushCollapseId(keys.collapseKey, thread_id) }))),
     },
   };
 }
@@ -335,6 +347,34 @@ export function skewVectors(): unknown {
   };
 }
 
+/**
+ * The push suite is F6a's own vectors (FIXTURES.push, made by packages/core/inbox-push-vectors.ts), never a second
+ * set: vectors/push.json points the app at them. The one command keeps that file in step too: when the push rules no
+ * longer give its plaintexts, sizes and collapse ids, it is rewritten from the rules (fresh IVs: the envelopes then
+ * change), and left as it is otherwise.
+ */
+export async function pushVectors(): Promise<Output[]> {
+  const text = readRepoText(FIXTURES.push);
+  type Push = { name: string; sealed_bytes: number; plaintext: unknown; collapse_id: string };
+  const file = JSON.parse(text) as { key: string; collapse_key: string; pushes: Push[] };
+  const keys = await deriveRelayKeys(INBOX_PUSH_PAIRING.pairing_secret, INBOX_PUSH_PAIRING.device_id);
+  const want = await Promise.all(inboxPushVectorPlaintexts().map(async (p) => ({ ...p, collapse_id: await inboxPushCollapseId(keys.collapseKey, p.plaintext.thread_id) })));
+  const have = file.pushes.map(({ name, sealed_bytes, plaintext, collapse_id }) => ({ name, sealed_bytes, plaintext, collapse_id }));
+  const fresh = file.key === keys.key && file.collapse_key === keys.collapseKey && JSON.stringify(have) === JSON.stringify(want);
+  const fixture = fresh ? text : `${JSON.stringify(await inboxPushVectors(), null, 2)}\n`;
+  return [
+    { path: FIXTURES.push, text: fixture },
+    {
+      path: VECTORS.push,
+      text: jsonText({
+        about: about('The push suite is the Inbox\'s own push vectors, in the file named in "vectors": each push\'s plaintext, its sealed envelope and size, and its collapse id, under the all-zero pairing. The app opens each envelope with "key", reads the plaintext, and derives the same collapse id from "collapse_key".', FIXTURES.push),
+        vectors: FIXTURES.push,
+        pushes: want.map((p) => p.name),
+      }),
+    },
+  ];
+}
+
 export async function generateVectors(): Promise<Output[]> {
   return [
     { path: VECTORS.list, text: jsonText(listVectors()) },
@@ -361,6 +401,15 @@ export async function generateVectors(): Promise<Output[]> {
       path: VECTORS.feedback,
       text: jsonText(feedbackVectors(about('The text a Send carries for comments on attached files (attachmentFeedback), and the comments the window makes on code lines and on a picture (codeCommentAnnotation, imageCommentAnnotation, codeHash).', FEEDBACK_FIXTURE))),
     },
+    {
+      path: VECTORS.quote,
+      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole), and what a quote\'s line shows for a diagram\'s part (inboxDiagramPartQuoteShown).', QUOTE_FIXTURE))),
+    },
+    {
+      path: VECTORS.writing,
+      text: jsonText(writingVectors(about('Who the reply box can tag with @ and how (tagOptions, tagPickedWords, tagsToSend, mentionTrigger, applyMentionPick, survivingMentions), who a sent reply\'s tags name (tagName), the line under a 👍 Looks good (ackPillLine) and which of the person\'s messages Take back is offered on (takeBackOffered).', WRITING_FIXTURE))),
+    },
+    ...(await pushVectors()),
   ];
 }
 

@@ -4,8 +4,9 @@
  * compiled binary.
  *
  * Nothing is mocked: the binary runs `plannotator inbox --background` under a
- * temp PLANNOTATOR_DATA_DIR and HOME, whose `.claude/plugins/installed_plugins.json`
- * records Plannotator's Claude Code plugin 0.28.25 (the Inbox reads it as
+ * temp PLANNOTATOR_DATA_DIR and HOME and PLANNOTATOR_TEST_SANDBOX, whose agents'
+ * home (`<dataDir>/agents-home`) has a `.claude/plugins/installed_plugins.json`
+ * recording Plannotator's Claude Code plugin 0.28.25 (the Inbox reads it as
  * Claude Code's registry; the real ~/.claude is never read). A Claude Code
  * agent writes through `plannotator inbox mcp` with the wake meta; its
  * connection is the bridge's real poll, driven as the mod drives it, saying
@@ -51,6 +52,8 @@ const MORE_SESSIONS: [string, string, number, boolean][] = [
 interface World {
   root: string;
   dataDir: string;
+  /** The home a sandboxed Inbox reads Claude Code's files in (PLANNOTATOR_TEST_SANDBOX: `<dataDir>/agents-home`). */
+  agentsHome: string;
   env: Record<string, string>;
   url: string;
   code: string;
@@ -159,11 +162,16 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-restart-e2e-');
   const dataDir = join(root, 'data');
-  // Claude Code's plugin registry, in the scratch HOME: plugin 0.28.25 installed.
-  const pluginFolder = (version: string) => join(root, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
-  writePluginRegistry(root, pluginFolder('0.28.25'), '0.28.25');
+  // A sandboxed Inbox reads Claude Code's files in its agents' home, never HOME: the plugin registry goes there.
+  const agentsHome = join(dataDir, 'agents-home');
+  // Claude Code's plugin registry, in the agents' scratch home: plugin 0.28.25 installed.
+  const pluginFolder = (version: string) => join(agentsHome, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
+  writePluginRegistry(agentsHome, pluginFolder('0.28.25'), '0.28.25');
   const env = {
-    PATH: process.env.PATH ?? '',
+    // A PATH of its own and the sandbox: with the plugin enabled, Settings → Agents asks `claude --version`
+    // (Claude Code's floor for the mod), and the runner's PATH would hand it the agent CLI stubs (agent-cli-stubs.ts).
+    PATH: '/usr/bin:/bin',
+    PLANNOTATOR_TEST_SANDBOX: root,
     HOME: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
@@ -182,11 +190,13 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const code = join(root, 'code');
+  // The projects in the agents' home: a sandboxed Inbox shows a folder with `~` against that home (displayPath with
+  // its agent environment's homeDir, `<dataDir>/agents-home`), so the resume command reads `cd ~/code/...`.
+  const code = join(agentsHome, 'code');
   const billing = scratchProject(code, 'billing-api');
   const plannotator = scratchProject(code, 'plannotator');
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  world = { root, dataDir, env, url, code, billing, plannotator, pluginFolder, agent, context, page, errors, connections: [] };
+  world = { root, dataDir, agentsHome, env, url, code, billing, plannotator, pluginFolder, agent, context, page, errors, connections: [] };
 });
 
 test.afterAll(async () => {
@@ -352,7 +362,7 @@ test('the installed plugin behind this Inbox: the update command leads, then /re
   const version = spawnSync(binary, ['--version'], { env: { ...process.env, HOME: world.root }, encoding: 'utf8' }).stdout.trim().split(' ').pop() ?? '';
   test.skip(!/^\d+\.\d+\.\d+$/.test(version), `the binary is ${version || 'unknown'}, not a release`);
   const { page } = world;
-  writePluginRegistry(world.root, world.pluginFolder('0.28.24'), '0.28.24');
+  writePluginRegistry(world.agentsHome, world.pluginFolder('0.28.24'), '0.28.24');
   await page.goto(`${world.url}#settings/agents`);
   const sessions = page.locator('[data-agent-sessions="claude-code"]');
   const lead = sessions.locator('[data-reload-lead="update_plugin"]');
@@ -376,7 +386,7 @@ test('the installed plugin behind this Inbox: the update command leads, then /re
   } finally {
     await phone.close();
   }
-  writePluginRegistry(world.root, world.pluginFolder('0.28.25'), '0.28.25');
+  writePluginRegistry(world.agentsHome, world.pluginFolder('0.28.25'), '0.28.25');
 });
 
 test('the row goes away by itself once the sessions run the installed plugin', async () => {

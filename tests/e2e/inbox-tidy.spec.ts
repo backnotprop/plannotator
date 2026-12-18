@@ -212,8 +212,6 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       inboxBoardIntro: { shownAt: new Date(now).toISOString() },
       // Due on a used Inbox, and its check would run the `codex` on this PATH.
       inboxVoiceIntro: { shownAt: new Date(now).toISOString() },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       inboxAgentNotes: { offered: true },
@@ -262,8 +260,11 @@ test('the list: ⋮ holds Tidy 3 and Refresh; the popover asks the live agents, 
   const pop = page.locator('[data-tidy-popover]');
   await expect(pop).toBeVisible();
   await expect(pop.locator('.ib-tidy-top')).toHaveText(/Tidy\s*3 threads/);
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
-  await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toContainText('Pi2');
+  // Each row: its host and what names its session (no title here, so its first thread's project), then its count.
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] .ib-tidy-nm`)).toHaveText('Pi · billing');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] em`)).toHaveText('2');
   await expect(pop.locator(`[data-tidy-agent="${ENDED.session}"]`)).toHaveCount(0);
   // Nothing else in it: the agents, their counts, one Tidy button.
   await expect(pop.getByRole('button')).toHaveCount(1);
@@ -285,8 +286,11 @@ test('the Board: its ⋮ asks only the agents whose cards have not moved, and fo
   await shot(page, 'board-menu-open-1440');
   await page.locator('[data-tidy-item]').click();
   const pop = page.locator('[data-tidy-popover]');
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
-  await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toContainText('Pi1');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
+  // Pi's only item here is its docs card.
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] .ib-tidy-nm`)).toHaveText('Pi · docs');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] em`)).toHaveText('1');
   await shot(page, 'board-popover-1440');
   await page.keyboard.press('Escape');
 
@@ -296,7 +300,8 @@ test('the Board: its ⋮ asks only the agents whose cards have not moved, and fo
   await trigger.click();
   await expect(page.locator('[data-tidy-item]')).toHaveText(/^Tidy\s*1$/);
   await page.locator('[data-tidy-item]').click();
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
   await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
@@ -347,7 +352,7 @@ test('a phone: the ⋮ and the popover as a bottom sheet, on the list and the Bo
     const threadItems = threadSheet.getByRole('menuitem');
     await expect(threadItems.first()).toBeInViewport({ ratio: 1 });
     expect(await threadSheet.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
-    await threadSheet.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await threadItems.last().scrollIntoViewIfNeeded();
     await expect(threadItems.last()).toBeInViewport({ ratio: 1 });
     await shot(page, 'thread-menu-320');
   } finally {

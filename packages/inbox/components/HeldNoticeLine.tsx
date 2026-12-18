@@ -4,6 +4,10 @@ import { holdView, restoreView, type ViewHold } from '../holdView';
 import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { countLine, type NewsLine } from '../newsWords';
 import { isTextCut, Tip } from './Tip';
+import { HeldTip, type HeldTipHost } from '../app/heldTip';
+
+/** The mark in front of a held line's words. */
+type NoticeIcon = 'inbox' | 'refresh';
 
 /** What the list hands the bar (app/useListView.ts): the held count and its one project, and what came here and elsewhere. */
 export interface ListNotice {
@@ -14,6 +18,8 @@ export interface ListNotice {
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */
   elsewhere?: NewsLine | null;
+  /** The one-time "straight into the list" tip's host (app/heldTip.tsx `useNoticeWithHeldTip`): absent, no tip. */
+  tip?: HeldTipHost;
 }
 
 /** The bar's lines: here while threads are held (`held`), elsewhere when the list can leave its view; the words said. */
@@ -30,7 +36,7 @@ export function noticeLines(notice: ListNotice | null, held: boolean, canLeave: 
  * off whole when there is no room for it (inbox.css: it wraps onto a second line the box clips). While anything is
  * cut, the whole sentence is the tooltip. The button's accessible name is its words, uncut (a clipped part is still read).
  */
-function NewsButton({ line, onPress, elsewhere }: { line: NewsLine; onPress: () => void; elsewhere: boolean }) {
+function NewsButton({ line, onPress, elsewhere, icon }: { line: NewsLine; onPress: () => void; elsewhere: boolean; icon: NoticeIcon }) {
   return (
     <Tip content={line.full} when={(button) => lineCut(button)}>
       <button
@@ -39,7 +45,7 @@ function NewsButton({ line, onPress, elsewhere }: { line: NewsLine; onPress: () 
         onClick={onPress}
         {...(elsewhere ? { 'data-inbox-notice-elsewhere': '' } : { 'data-inbox-notice': '' })}
       >
-        <Icon name="inbox" size={15} />
+        <Icon name={icon} size={icon === 'refresh' ? 14 : 15} />
         <span className="ib-notice-text" data-drop={line.from ? '' : undefined}>
           <span className="ib-notice-n">{line.lead}</span>
           {/* Spaces for the line's text; the flex gap draws them. */}
@@ -70,15 +76,18 @@ function lineCut(button: Element): boolean {
  * The bar: the line for news in this list (Show), and in a project or filter view the line for news elsewhere
  * (Show all), here first. It sticks to the top of the list's scroll box (the owner, 2026-11-17: "always in reach,
  * never scrolling out of sight"; inbox.css `.ib-notice-stick`). At rest it is where it always was, above the rows;
- * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged.
+ * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged. `icon`: the mark in
+ * front of the words (Reviews draws the footer's refresh mark, its line quiet: inbox.css `.ib-prlist .ib-notice`).
  */
-export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void }) {
+export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox', tip }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon; tip?: HeldTipHost }) {
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
     <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
-      {here && <NewsButton line={here} onPress={onShow} elsewhere={false} />}
-      {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere />}
+      {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
+      {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
+      {/* The one-time "straight into the list" tip (app/heldTip.tsx), hanging from this line's Show. */}
+      {here && tip && <HeldTip host={tip} onShow={onShow} />}
     </div>
   );
 }

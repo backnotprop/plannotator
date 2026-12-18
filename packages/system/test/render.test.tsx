@@ -24,6 +24,7 @@ import { loadFiles, type SystemModel } from '../src/index.ts';
 import { kindLabel } from '../src/draw/format.ts';
 import { readFiles } from '../src/node/index.ts';
 import { drawingDir, fixturesDir } from './helpers.ts';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const R = (hasDom ? await import('../src/react.ts') : {}) as typeof import('../src/react.ts');
@@ -372,14 +373,14 @@ test.skipIf(!hasDom)('with keys off, the Notes button beside Key opens the notes
   expect(x).not.toBeNull();
   act(() => x.click());
   expect(card()).toBeNull();
-  expect(document.activeElement).toBe(btn);
+  expectFocusOn(btn, 'the Notes button');
   // Esc with the focus inside the card still closes it, and gives the focus back to the button as the close does
   act(() => btn.click());
   const inCard = card()!.querySelector<HTMLButtonElement>('button')!;
   act(() => inCard.focus());
   press(inCard, 'Escape');
   expect(card()).toBeNull();
-  expect(document.activeElement).toBe(btn);
+  expectFocusOn(btn, 'the Notes button');
 });
 
 test.skipIf(!hasDom)('a turn to a sheet with no notes shuts the notes card: the next Esc goes up (or closes), and the card does not come back by itself', async () => {
@@ -428,5 +429,5 @@ test.skipIf(!hasDom)('a part with sheets inside is a stop for Tab, says so, and 
   press(part, 'Enter');
   expect(asked).toEqual([model.byScope[p.opens!]![0]!]);
   // the focus stays in the drawing, so Esc still reaches it
-  expect(el.contains(document.activeElement)).toBe(true);
+  expectFocusWithin(el, 'the drawing');
 });

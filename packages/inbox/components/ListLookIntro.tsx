@@ -9,8 +9,8 @@
  * look; picking another changes it. Done saves the look; Keep as it
  * is and Escape change nothing; "Customize rows" opens Settings → Rows. App retires it either way (the Inbox's claim).
  *
- * The dialog follows the person's mode, the picture too (the owner, q-fd707b9e). `PreviewList` and `lightScope` stay
- * here for the other dialogs that draw rows in a light picture (ListViewIntro's fixed demo, VoiceIntro).
+ * The dialog follows the person's mode, the picture too (the owner, q-fd707b9e). `PreviewList` (Simple list's dialog,
+ * SimpleIntro.tsx) and `lightScope` (VoiceIntro's light picture) stay here for the other dialogs.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
@@ -37,8 +37,8 @@ export function lightScope(lightTheme: string): string {
 
 /** The list's groups as drawn (Quiet folded: its band only). `count`: the group's threads (`rows` may be fewer). */
 export interface ListIntroGroup {
-  /** A group of the person's list as drawn (the Snoozed band is never shown here). */
-  id: Exclude<InboxListGroupId, 'snoozed'>;
+  /** A group of the person's list as drawn (the Snoozed and Done bands are never shown here). */
+  id: Exclude<InboxListGroupId, 'snoozed' | 'done'>;
   label: string;
   count: number;
   rows: readonly InboxListRow[];
@@ -49,8 +49,8 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
 
 /**
  * The picture: the list column as it stands beside a thread (or a phone's list), with `look`. Not interactive. With
- * `flat`, the List view's one run of rows instead of the groups (the List view's choice dialog, ListViewIntro.tsx);
- * `head: false` leaves out the list header.
+ * `flat`, Simple list's one run of rows instead of the groups (Simple list's dialog, SimpleIntro.tsx); `head: false`
+ * leaves out the list header.
  */
 export function PreviewList({ groups, flat, projectNames, awayMachines, look, phone, head = true }: { groups: readonly ListIntroGroup[]; flat?: readonly { row: InboxListRow; drawn: InboxListGroupId }[]; projectNames?: ReadonlyMap<string, string>; awayMachines?: ReadonlySet<string>; look: ListLook; phone: boolean; head?: boolean }) {
   const section = useRef<HTMLElement>(null);

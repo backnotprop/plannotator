@@ -19,6 +19,7 @@ import type { CallFlowTree } from '@plannotator/shared/call-flow-types';
 import type { CallTreeRequest, ReviewState } from '../ReviewStateContext';
 import { ReviewStateProvider } from '../ReviewStateContext';
 import { ReviewCallFlowPanel } from './ReviewCallFlowPanel';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -115,7 +116,7 @@ describe('ReviewCallFlowPanel Call tree view', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true }));
     });
     const input = host!.querySelector<HTMLInputElement>('input[placeholder="Find calls or files"]')!;
-    expect(document.activeElement).toBe(input);
+    expectFocusOn(input, 'the find field');
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       setter?.call(input, 'layout');
@@ -159,7 +160,7 @@ describe('ReviewCallFlowPanel Call tree view', () => {
     expect(host!.querySelector('.call-tree-title')?.textContent).toBe('measure');
     expect(host!.querySelector('.call-tree-trail')?.textContent).toBe('from main');
     const treeElement = host!.querySelector<HTMLElement>('[role="tree"]')!;
-    expect(document.activeElement).toBe(treeElement);
+    expectFocusOn(treeElement, 'the call tree');
 
     await act(async () => {
       treeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

@@ -18,8 +18,8 @@ export type AgentIconPlace = 'own' | 'sets';
  * between the two places. Picking an icon (or uploading one) shows its page (SelectedIcon.tsx) and keeps nothing until
  * "Use this icon" or "Animate it". Opened on the place of the icon the agent shows, it starts on that icon's page. One
  * size in both places, so a switch moves no edge; on a phone it is a full-height sheet. No shortcut: its keys are the
- * dialog's own. `shared`: a linked machine's agent (AgentMark.tsx): Sets alone, only its built-in sets, no switch,
- * opened on the grid, and its pages without "Animate it".
+ * dialog's own. `shared`: a linked machine's agent (AgentMark.tsx): Sets alone, every set, no switch, opened on the
+ * grid, and its pages without "Animate it".
  */
 export function AgentIconDialog({ place, agent, host, name, face, shared = false, onClose }: { place: AgentIconPlace; agent: AgentFaceRef; host: string | null; name: string; face: AgentFace; shared?: boolean; onClose: () => void }) {
   const [on, setOn] = useState<AgentIconPlace>(shared ? 'sets' : place);
@@ -76,7 +76,7 @@ export function AgentIconDialog({ place, agent, host, name, face, shared = false
         ) : on === 'own' ? (
           <OwnIconsBody face={face} onPick={onPick} />
         ) : (
-          <SetsBody face={face} builtInOnly={shared} onPick={onPick} />
+          <SetsBody face={face} onPick={onPick} />
         )}
       </div>
     </Modal>

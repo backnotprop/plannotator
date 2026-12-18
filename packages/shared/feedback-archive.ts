@@ -333,12 +333,12 @@ function normalizeAnnotation(raw: unknown): FeedbackAnnotationRecord {
   if (type) record.type = type;
   const text = asString(a.text);
   if (text) record.text = text;
-  // A code-review comment made in a Markdown preview quotes rendered text.
-  const markdownPreview = typeof a.markdownPreview === "object" && a.markdownPreview !== null
-    ? (a.markdownPreview as Record<string, unknown>)
-    : undefined;
+  // A code-review comment made in a Markdown preview or on a guide's prose quotes rendered text.
+  const quoted = [a.markdownPreview, a.guideProse].find(
+    (anchor): anchor is Record<string, unknown> => typeof anchor === "object" && anchor !== null,
+  );
   const originalText = asString(a.originalText) ?? asString(a.selectedText) ?? asString(a.tokenText)
-    ?? asString(markdownPreview?.originalText);
+    ?? asString(quoted?.originalText);
   if (originalText) record.originalText = originalText;
   const file = asString(a.filePath) ?? asString(a.file);
   if (file) record.file = file;
@@ -589,9 +589,13 @@ export function parseFeedbackIndex(contents: string): FeedbackRecord[] {
 export function countChangedFiles(patch: string | null | undefined): number {
   if (!patch) return 0;
   const files = new Set<string>();
-  const re = /^diff --git a\/(.+?) b\/(.+)$/gm;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(patch)) !== null) files.add(match[2]);
+  // Headers are `\n` lines only, as in code-nav's extractChangedFiles: a
+  // lone `\r`, U+2028 or U+2029 inside a changed line never starts one.
+  for (const line of patch.split("\n")) {
+    if (!line.startsWith("diff --git ")) continue;
+    const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
+    if (match && match.index === 0) files.add(match[2]);
+  }
   return files.size;
 }
 

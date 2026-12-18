@@ -273,7 +273,7 @@ the file list. The first time it fires, a toast points at both.
 
 ### Optional analysis layers
 
-**Semantic Changes** (the **Semantic diff** row in the left panel, and the **sem** count on each file) summarizes added, modified, moved, and deleted named entities in TypeScript, JavaScript, Python, Go, and Rust files, read by Plannotator's built-in engine in the browser. Files in other languages show the ordinary diff.
+**Semantic Changes** (the **Semantic diff** row in the left panel, and the **sem** count on each file) summarizes added, modified, moved, and deleted named entities in TypeScript (and TSX), JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, Kotlin, and Swift files, read by Plannotator's built-in engine in the browser. Rows name the entity's kind (function, method, class and so on) and the class it sits in, when the engine can tell. New and deleted files list each of their declarations. Imports, binary files and changes outside any named entity are counted in the summary; binary files are also listed by name. Moves, renames, extracts and inlines are labelled in all eleven languages, and so is a block that was both moved and edited, except in Swift, Ruby and Kotlin, where it shows as an ordinary edit. Files in other languages show the ordinary diff.
 
 Open **Settings → Analysis** to turn Call Flow on or off. Disabling it avoids its analysis work and leaves the ordinary patch unchanged. **Call Flow** compares CallDiff's inferred call trees across the exact before/after Git snapshots behind the current review. Call Flow is off by default and requires Node.js 22.18 or newer. Its toggle names the current review's languages and estimated footprint; enabling it consents to one background install of the roughly 5 MB pruned core plus only the needed grammar packs. A later missing language does not block installed ones: affected files are listed as skipped while support installs automatically, and analysis refreshes in the same session. Each target gets one automatic attempt per review session; failed targets expose a quiet Retry in the panel. When enabled, Call Flow appears in two places:
 
@@ -312,7 +312,7 @@ When an AI provider is available, the diff viewer includes inline AI chat. Selec
 
 ### Ask this session
 
-When the review was opened from Claude Code (with the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod)), Pi, or OpenCode 2, Ask AI is answered by that agent session. It is the only option: there is no provider picker. Your question shows in the agent's chat. If the agent is busy, choose **Ask when it finishes** or **Interrupt and ask now**. In remote mode, from OpenCode 1, or with the Claude Code mod off, you pick a provider as described below. Review agents, Code Tour and Guided Review still run their own Claude or Codex models. See [Ask this session](/docs/guides/ai-features/#ask-this-session).
+When the review was opened from Claude Code (with the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod)), Pi, or OpenCode 2, Ask AI is answered by that agent session by default. You can pick another provider from the same bar. Your question shows in the agent's chat. If the agent is busy, choose **Ask when it finishes** or **Interrupt and ask now**. In remote mode, from OpenCode 1, or with the Claude Code mod off, you pick a provider as described below. Review agents, Code Tour and Guided Review still run their own Claude or Codex models. See [Ask this session](/docs/guides/ai-features/#ask-this-session).
 
 ### Supported providers
 

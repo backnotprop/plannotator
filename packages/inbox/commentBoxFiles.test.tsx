@@ -20,6 +20,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -283,7 +284,7 @@ test.skipIf(!hasDom)('the Comment tab: the paperclip after the pencil; a chosen 
   // × takes it out, focus back in the comment's field.
   await click(tiles(commentFiles())[0]!.querySelector<HTMLButtonElement>('button')!);
   expect(tiles(commentFiles())).toHaveLength(0);
-  expect(document.activeElement).toBe(commentField());
+  expectFocusOn(commentField(), "the comment's field");
   expect(saveComment().disabled).toBe(true);
 
   // The Reply tab: its own paperclip, as before; the comment's is hidden with its row.

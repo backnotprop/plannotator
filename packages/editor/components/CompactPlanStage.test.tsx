@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 
 import { CompactPlanStage } from './CompactPlanStage';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -48,7 +49,7 @@ describe.if(hasDom)('CompactPlanStage', () => {
     expect(stage.hasAttribute('data-print-hide')).toBe(true);
     expect(stage.getAttribute('role')).toBe('dialog');
     expect(stage.getAttribute('aria-modal')).toBe('true');
-    expect(document.activeElement).toBe(close);
+    expectFocusOn(close);
 
     const last = buttons[buttons.length - 1];
     if (!last) throw new Error('Compact stage did not render its last action');
@@ -56,7 +57,7 @@ describe.if(hasDom)('CompactPlanStage', () => {
     await act(async () => {
       last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement).toBe(close);
+    expectFocusOn(close, 'the close button (Tab wraps)');
 
     await act(async () => {
       stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

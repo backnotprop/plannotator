@@ -22,11 +22,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
 import type { SheetPageProps } from './SheetPage';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('./SheetPage') : {}) as typeof import('./SheetPage');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { forgetClosed } = (hasDom ? await import('./closedUndo') : {}) as typeof import('./closedUndo');
+const docket = (hasDom ? await import('../pulls/docket') : {}) as typeof import('../pulls/docket');
+const marks = (hasDom ? await import('../pulls/reviewedMarks') : {}) as typeof import('../pulls/reviewedMarks');
 const { forgetHiddenChanges } = (hasDom ? await import('../pulls/hiddenPulls') : {}) as typeof import('../pulls/hiddenPulls');
 
 const NOW = Date.parse('2026-11-09T12:00:00Z');
@@ -235,6 +238,51 @@ test('Undo reopens exactly what that Close closed, picks them again, and reports
   expect(sent).toHaveLength(6);
 });
 
+test('Undo puts back the docket places and Reviewed marks the Close took, for what reopened only', async () => {
+  if (!hasDom) return;
+  const stub = globalThis.fetch;
+  const marked: [string, Record<string, unknown>][] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const route = /\/pulls\/(docket|reviewed)$/.exec(String(url))?.[1];
+    if (route) marked.push([route, JSON.parse(String(init?.body ?? '{}'))]);
+    return stub(url, init);
+  }) as unknown as typeof fetch;
+  try {
+    const older = 'c'.repeat(40);
+    act(() => {
+      docket.takeDocket({ [key(7)]: { at: '2026-11-09T09:00:00.000Z' }, [WEB20]: { at: '2026-11-09T09:00:00.000Z' } });
+      marks.takeReviewedMarks({ [key(7)]: { at: '2026-11-09T09:00:00.000Z', sha: older } });
+    });
+    draw();
+    closeThree();
+    await answerAll([
+      [200, { ok: true, key: key(7), url: '' }],
+      [409, { error: 'It is already merged.', code: 'pull_merged' }],
+      [200, { ok: true, key: WEB20, url: '' }],
+    ]);
+    // The next read shows them closed: the server forgot both.
+    act(() => {
+      docket.takeDocket({});
+      marks.takeReviewedMarks({});
+    });
+    act(() => toasts[0]!.toast.onUndo!());
+    await answerAll([
+      [200, { ok: true, key: key(7), url: '' }],
+      [502, { error: 'state cannot be changed. The head branch was deleted.', code: 'pull_close_failed' }],
+    ]);
+    await settle();
+    expect(marked).toEqual([
+      ['docket', expect.objectContaining({ keys: [key(7)], on: true })],
+      ['reviewed', expect.objectContaining({ keys: [key(7)], on: true, heads: { [key(7)]: older } })],
+    ]);
+  } finally {
+    act(() => {
+      docket.forgetDocket();
+      marks.forgetReviewedMarks();
+    });
+  }
+});
+
 test("a linked machine's PR is closed there and its Undo reopens it there; an asleep machine's refusal is said in its words", async () => {
   if (!hasDom) return;
   const MINI = 'ibx_01K0000000000000000000000B';
@@ -395,7 +443,7 @@ test('Undo leaves picks made since alone; with none, it picks what reopened; the
   click($('[data-pr-close]')!);
   await answerAll([[200, { ok: true, key: key(7), url: '' }]]);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.activeElement).toBe($('[data-pr-closed-undo]'));
+  expectFocusOn($('[data-pr-closed-undo]'), 'the line\'s Undo');
   // Something else picked since: Undo reopens #7 and leaves the picks as they are.
   click(tile(key(9))!);
   click($('[data-pr-closed-undo]')!);
@@ -403,7 +451,7 @@ test('Undo leaves picks made since alone; with none, it picks what reopened; the
   expect(rows('reopened')).toEqual(['Reopened #7.']);
   expect(pickedTiles()).toEqual([key(9)]);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.activeElement).toBe($('[data-pr-select="done"]'));
+  expectFocusOn($('[data-pr-select="done"]'), 'Done');
   // Nothing picked: what reopened is picked again.
   click($('[data-pr-close]')!);
   await answerAll([[200, { ok: true, key: key(9), url: '' }]]);

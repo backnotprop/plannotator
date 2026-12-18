@@ -35,6 +35,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { windowPressInPage } from '../helpers/window-press';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -70,14 +71,10 @@ const stored = (page: Page, id: string) =>
   }, id);
 
 /** A person's move through the window's own route (setup only; the menu is what is under test). */
-const personMove = (page: Page, id: string, change: Record<string, unknown>) =>
-  page.evaluate(
-    async ({ cardId, body }) => {
-      const res = await fetch(`/api/inbox/cards/${encodeURIComponent(cardId)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error(`move ${cardId}: ${res.status} ${await res.text()}`);
-    },
-    { cardId: id, body: change },
-  );
+const personMove = async (page: Page, id: string, change: Record<string, unknown>) => {
+  const res = await windowPressInPage(page, `/api/inbox/cards/${encodeURIComponent(id)}`, change);
+  if (res.status >= 300) throw new Error(`move ${id}: ${res.status} ${res.text}`);
+};
 
 /** Record every `contextmenu` at the window (capture), to read later whether the page cancelled it. */
 const watchContextMenus = (page: Page) =>
@@ -179,7 +176,7 @@ test('a right-click on a lane card opens the approved items, its column checked,
   const { page, ids } = world;
   const popup = await openMenu(page, ids.qr);
   // The approved words and order (layout A), pinned on purpose: the opened card's Move menu, word for word.
-  await expect(menuItems(page)).toHaveText(['Open thread', 'Backlog', 'Todo', 'In progress', 'In review', 'Done', 'Cancel…']);
+  await expect(menuItems(page)).toHaveText(['Open thread', 'Backlog', 'Todo', 'In progress', 'In review', 'Done', 'Priority', 'Cancel…']);
   await expect(popup).toHaveAttribute('aria-label', 'Phone pairing QR');
   await expect(popup.getByRole('group', { name: 'Column' })).toBeVisible();
   await expect(popup.getByRole('menuitemradio', { name: 'In progress' })).toHaveAttribute('aria-checked', 'true');
@@ -197,7 +194,7 @@ test('a right-click on a lane card opens the approved items, its column checked,
   // A card that links no thread has no Open thread.
   await openMenu(page, ids.dark);
   await expect(menuItems(page).first()).toHaveText('Backlog');
-  await expect(menuItems(page)).toHaveCount(6);
+  await expect(menuItems(page)).toHaveCount(7);
   await page.keyboard.press('Escape');
 });
 

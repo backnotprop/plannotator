@@ -1,5 +1,5 @@
 /**
- * A fake `claude` (Claude Code 2.1.314) for the launch tests: the CLI
+ * A fake `claude` (Claude Code 2.1.314's behaviour; `--version` says 2.1.326, past every floor) for the launch tests: the CLI
  * contract recorded in .ops/work/bg-test/RESULTS.md and bg-perm-test/RESULTS.md,
  * and the Plannotator mod's bridge poll for the session it "starts". The real
  * Claude Code is never run. Node-safe CommonJS, run by the test runtime's own
@@ -235,7 +235,10 @@ function main() {
   const cfg = config();
   if (args[0] === "--version" || args[0] === "-v") {
     record({});
-    process.stdout.write(`${cfg.version || "2.1.314"} (Claude Code)\n`);
+    // Default: past both Plannotator's mod floor (CLAUDE_CODE_MOD_MIN_VERSION, 2.1.287, packages/core/inbox-types.ts)
+    // and launch's own (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314), so no spec meets "Claude Code too old for the mod" (Settings
+    // → Agents, the "Update Claude Code" dialog, New message holding Start) unless it asks for an older version.
+    process.stdout.write(`${cfg.version || "2.1.326"} (Claude Code)\n`);
     return;
   }
   // As 2.1.322 prints them; `helpModels` adds aliases.
@@ -310,7 +313,7 @@ function main() {
         // A prompt the session plays lists what it waits for, as Claude Code does ("permission prompt").
         return a.status === "waiting" && a.waitingFor ? { ...out, waitingFor: a.waitingFor } : out;
       });
-    process.stdout.write(`${JSON.stringify(list)}\n`);
+    setTimeout(() => process.stdout.write(`${JSON.stringify(list)}\n`), cfg.agentsDelayMs || 0);
     return;
   }
   const agent = ref ? findAgent(ref) : null;
@@ -417,7 +420,10 @@ async function session(sessionId) {
   let mode = agent.permissionMode || "default";
   const startedAt = new Date(agent.startedAt).toISOString();
   let busy = false;
-  let idleSince = new Date().toISOString();
+  // As the mod: when it last went idle (ms), said with every busy word on polls and state events. A turn's busy word
+  // carries the idle it began from, so the Inbox drops an idle poll built before it that lands after it.
+  let idleSince = Date.now();
+  const wentIdle = () => (idleSince = Math.max(Date.now(), idleSince + 1));
   let stopped = false;
   /** The permission hook running now: it ends with the session, as Claude Code's own hooks do. */
   let hookChild = null;
@@ -527,7 +533,7 @@ async function session(sessionId) {
     await sleep(config().busyDelayMs || 0);
     busy = true;
     updateAgent(sessionId, { status: "busy" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: true }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     const outcomes = [];
     for (const spec of config().prompts || []) {
       if (stopped) return;
@@ -540,14 +546,15 @@ async function session(sessionId) {
     const entry = (record) => fs.appendFileSync(transcript, `${JSON.stringify({ sessionId, cwd: agent.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), ...record })}\n`);
     if (apiError || fs.existsSync(transcript)) {
       fs.mkdirSync(path.dirname(transcript), { recursive: true });
-      entry({ type: "user", message: { role: "user", content: command.body } });
+      // The actual mod submits inboxWakeText, whose first line identifies the turn.
+      entry({ type: "user", message: { role: "user", content: "Plannotator Inbox: " + (command.subject || "Message") + " (" + command.id + ")\n" + command.body } });
     }
     if (apiError) {
       entry({ type: "assistant", isApiErrorMessage: true, error: apiError.error, message: { model: "<synthetic>", role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: apiError.text }] } });
       busy = false;
-      idleSince = new Date().toISOString();
+      wentIdle();
       updateAgent(sessionId, { status: "idle" });
-      await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+      await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
       return;
     }
     const first = command.body.split("\n")[0].slice(0, 60);
@@ -555,7 +562,7 @@ async function session(sessionId) {
     // `body`: the whole answer, in words (a screenshot's realistic reply); otherwise the line tests read.
     const body = config().body || `${config().answer || "Done"}: ${first} (${env.PLANNOTATOR_LAUNCH || "no launch"})${tools}`;
     if (fs.existsSync(transcript)) entry({ type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: body }] } });
-    await fetch(`${base}/mcp`, {
+    if (!config().silent) await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({
@@ -564,17 +571,22 @@ async function session(sessionId) {
         method: "tools/call",
         params: { name: "send_message", arguments: { body, reply_to: command.id, project_path: agent.cwd, agent_session: sessionId, agent_host: "claude-code" } },
       }),
-    }).catch(() => {});
+    })
+      // Read the answer to its end, as a real session does: the Inbox answers with a stream, its headers at once
+      // and the stored message after, so going idle on the headers alone can end the run before the reply exists.
+      .then((answer) => answer.text())
+      .catch(() => {});
     busy = false;
-    idleSince = new Date().toISOString();
+    wentIdle();
     updateAgent(sessionId, { status: "idle" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
   };
 
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: busy ? null : idleSince }).catch(() => null);
-    if (!response) {
+    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+    // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
+    if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
       if (!fs.existsSync(STATE)) process.exit(0);
       reconnect();

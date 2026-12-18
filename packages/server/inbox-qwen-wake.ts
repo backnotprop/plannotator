@@ -69,6 +69,8 @@ import { stripJsonComments } from "./agent-files";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import type { AgentEnvironment } from "./inbox-agents";
 import { checkQwenTrust, qwenTrustHome, qwenWakeToken } from "./inbox-qwen-trust";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One send (connect, write, the peer's close) may take this long. */
 export const INBOX_QWEN_SEND_TIMEOUT_MS = 5_000;
@@ -273,6 +275,7 @@ export function createInboxQwenWake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   now?: () => number;
   sendTimeoutMs?: number;
   receiptTimeoutMs?: number;
@@ -446,15 +449,16 @@ export function createInboxQwenWake(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let comebackTimer: ReturnType<typeof setTimeout> | null = null;
   const unref = (timer: ReturnType<typeof setTimeout>) => (timer as { unref?: () => void }).unref?.();
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
-    if (retryAt.size === 0 || stopped) return;
-    const next = Math.min(...[...retryAt.values()].map((retry) => retry.at));
+    const delay = stopped ? null : retryClock([...retryAt.values()].map((retry) => [retry, retry.at] as const));
+    if (delay === null) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void sweep();
-    }, Math.max(0, next - now()) + 10);
+    }, delay);
     unref(retryTimer);
   };
   const scheduleComeback = (wanted: boolean) => {
@@ -770,6 +774,10 @@ export function createInboxQwenWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
         pendingKeys.add(key);
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
         if (claims.has(key) || refused.has(session)) continue;
         const record = ended.has(session) ? null : recordOf(session);
         if (!record) {
@@ -780,9 +788,9 @@ export function createInboxQwenWake(options: {
         work.push({ item, session, record });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
-    for (const key of [...claims.keys()]) {
-      if (pendingKeys.has(key) || receiptTimers.has(key)) continue;
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one awaiting its receipt or transiently hidden is kept.
+    for (const [key, claim] of [...claims]) {
+      if (pendingKeys.has(key) || receiptTimers.has(key) || ghostTagUnsettled(store, claim.itemId, claim.session)) continue;
       dropClaim(key);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
@@ -821,7 +829,8 @@ export function createInboxQwenWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.wakes !== true || message.author.host !== INBOX_QWEN_HOST || !isQwenSessionId(message.author.session)) return;
       knownSessions().add(message.author.session);
     } else {

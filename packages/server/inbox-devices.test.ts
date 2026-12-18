@@ -296,7 +296,8 @@ describe("the device door, on the binary", () => {
     expect(Object.keys(h).sort()).toEqual(["app", "door", "event_streams", "inbox_id", "launch_from_machines", "machine_links", "machine_update", "message_deletions", "notify_reach", "ok", "peek", "pid", "self_update", "serverSession", "update", "update_no_change", "version", "window_controls"]);
     expect(h).toMatchObject({ ok: true, app: "plannotator-inbox", serverSession });
     // Section 14: through the door only, the contract and the routes a phone's token reaches; the window's own health has no `door`.
-    expect(h.door).toEqual(doorHealth(doorReachOf("ios")));
+    // The `spaces` and `super` switches are off here: their routes are not there.
+    expect(h.door).toEqual(doorHealth(doorReachOf("ios", (needs) => needs !== "spaces" && needs !== "super")));
     expect(h.door).toMatchObject({ contract: 1, grants: [], min_app_contract: 1 });
     expect(h.door.routes).not.toContain("GET cards");
     expect("door" in ((await (await fetch(`${base}/api/inbox/health`)).json()) as Json)).toBe(false);
@@ -363,7 +364,8 @@ describe("the device door, on the binary", () => {
 
   test("7.5 to 7.9: the list, projects, a thread, seen (key required), the event stream", async () => {
     const list = (await (await door("threads")).json()) as Json;
-    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "marks", "notice", "pins", "project", "projects", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version"]);
+    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "marks", "notice", "pins", "project", "projects", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version", "whats_new_seen"]);
+    // The door forwards the list unchanged, the window-only fields too (`updated`, `whats_new_seen`): the phone ignores what it does not use.
     // This Inbox's own agents, one group (inbox-agents-list.ts): the list a linked machine reads them from.
     expect(list.agents).toEqual([{ agents: expect.any(Array), total: expect.any(Number), ended_today: expect.any(Number) }]);
     // A paired phone is the owner's: the door forwards the list's `session_labels` (issue #2450) unchanged.
@@ -462,7 +464,8 @@ describe("the device door, on the binary", () => {
 
   test("7.14 to 7.18: attachments, a view, an HTML asset, an annotation saved and removed", async () => {
     const listed = (await (await door(`threads/${threadId}/attachments`)).json()) as Json;
-    expect(Object.keys(listed).sort()).toEqual(["annotations", "attachments", "earlier_annotations", "inline_images", "serverSession"]);
+    // The window's files read, forwarded whole: the comments a Send carried on messages' text come too (the person's own).
+    expect(Object.keys(listed).sort()).toEqual(["annotations", "attachments", "earlier_annotations", "inline_images", "sent_message_annotations", "serverSession"]);
     expect(listed.attachments.map((a: Json) => a.name).sort()).toEqual(["retry-plan.md", "ticket.html"]);
     const md = listed.attachments.find((a: Json) => a.name === "retry-plan.md");
     const html = listed.attachments.find((a: Json) => a.name === "ticket.html");
@@ -471,7 +474,8 @@ describe("the device door, on the binary", () => {
     );
 
     const view = (await (await door(`attachments/${html.id}/view`)).json()) as Json;
-    expect(Object.keys(view).sort()).toEqual(["attachment", "html", "serverSession", "text", "version"]);
+    // `content_sha256`: the digest of the bytes the phone draws, which its Approve names (a changed file gets a 409).
+    expect(Object.keys(view).sort()).toEqual(["attachment", "content_sha256", "html", "serverSession", "text", "version"]);
     const assetBase = /<base href="(\/api\/html-assets\/[^"]+\/)">/.exec(view.html)?.[1];
     expect(assetBase).toBeTruthy();
     const asset = await door(`html-assets/${assetBase!.slice("/api/html-assets/".length)}sun.png`);
@@ -607,7 +611,9 @@ describe("the device door, on the binary", () => {
     const guide = await door(`messages/${guideMessage}/guide`);
     expect(guide.status).toBe(200);
     const g = (await guide.json()) as Json;
-    expect(Object.keys(g).sort()).toEqual(["guide", "message_id", "snapshot"]);
+    // `code_review`: that Inbox's switch, which a linked machine's window follows for the review.
+    expect(Object.keys(g).sort()).toEqual(["code_review", "guide", "message_id", "snapshot"]);
+    expect(typeof g.code_review).toBe("boolean");
     expect(g.guide.title).toBe("Token refresh");
     const tick = await door(`messages/${guideMessage}/guide/reviewed`, { body: { idempotency_key: keys(), reviewed: [true] } });
     expect(await tick.json()).toEqual({ message_id: guideMessage, reviewed: [true] });
@@ -1056,7 +1062,7 @@ describe("the device door, in process", () => {
         expect(states(t.first)).toEqual(["open", "open"]);
         // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
         expect(people(t.first).map((m) => [m.reply_to, m.body])).toEqual([
-          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.`],
+          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
         ]);
       }
 
@@ -1434,8 +1440,13 @@ describe("the door's parity routes, in process (7.39 to 7.49)", () => {
     const undone = await door(`messages/${news.id}/ack`, { body: { idempotency_key: "ack-2", ack: false } });
     expect(((await undone.json()) as Json).message.ack).toBeNull();
     const asking = inbox.store.sendMessage({ project_id: project.id, author, body: ask("Ship it?"), reply_to: news.id }).message;
+    // A question waits: no reaction, on that message or an earlier one.
     const open = await door(`messages/${asking.id}/ack`, { body: { idempotency_key: "ack-3" } });
     expect([open.status, ((await open.json()) as Json).code]).toEqual([409, "question_open"]);
+    // Another refusal passes through: an archived thread.
+    inbox.store.resolveThread(news.thread_id, true, "person");
+    const archived = await door(`messages/${news.id}/ack`, { body: { idempotency_key: "ack-4" } });
+    expect([archived.status, ((await archived.json()) as Json).code]).toEqual([409, "thread_resolved"]);
   });
 
   test("7.42: search, read only, with its query; a phone's fetch metadata never reaches the window's cross-site check", async () => {

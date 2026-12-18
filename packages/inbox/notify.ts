@@ -3,11 +3,13 @@
  * page first on every platform, the Mac helper later; approval
  * "inbox-notify-every-thread", 2026-10-15).
  *
- * Two things notify: a new thread an agent starts (always, the tab in front
+ * With Decision mode on, the global decision queue drives question notices and their sound,
+ * including questions passed up later and those on linked machines. Otherwise, questions and
+ * new threads use the event stream: a new thread an agent starts (always, the tab in front
  * or not), and a new question in an agent's message (a `Stopped:` line, a
  * `Holds up:` line or any other question), unless it is in the thread the
  * person has open and visible. Plain news in an existing thread never
- * notifies. Every Inbox notification shares one tag, so the browser shows one
+ * notifies. Thread notifications share one tag, so the browser shows one
  * at a time. The page keeps the threads of the current burst: with one, the
  * banner names the project, the agent and the subject, and a click opens that
  * thread; with more, the burst becomes one notice, "3 waiting in 2 projects",
@@ -22,19 +24,30 @@
  * "Not now" and "on" must not depend on the origin.
  */
 
+import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
-import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
+import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
+import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
-import { agentName, plural } from './format';
+import { formatCount, plural } from './format';
+import { authorName, rowWho } from './scriptAuthor';
 import { pageInFront } from './sound';
 import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
+import { gestured } from './recentActs';
+import { onThreadTabChange, openInOwnTab, threadTabNow } from './threadTab';
 
-/** The one tag every Inbox notification carries: a new one replaces the last. */
+/** Thread alerts replace each other. An ordinary update must not replace the open queue. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
+export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
+
+interface NoticeQueue {
+  items: readonly { id: string; thread: { id: string }; command_preview?: string }[];
+  count: number;
+}
 
 /**
  * `renotify` is in the Notifications API but not in TypeScript's DOM lib
@@ -45,7 +58,7 @@ export interface InboxNotificationOptions extends NotificationOptions {
 }
 
 /**
- * The options every Inbox notification is raised with. One tag keeps one
+ * The options thread notifications are raised with. One tag keeps one
  * notice at a time; `renotify` makes the replacement alert again. Without it
  * Chrome swaps the content of a notice that still carries the tag (one macOS
  * never displayed, say) with no banner and no sound, so a new question would
@@ -76,6 +89,7 @@ export function threadNotificationText(input: {
   body: string;
 } {
   const asks = input.asks ?? true;
+  // Tagged you has no banner words of its own: a person's tag is not an agent's, and only a Spaces server places it.
   const what =
     input.section === 'stopped'
       ? 'stopped on you'
@@ -106,11 +120,13 @@ export const FRONT_BURST_MS = 30_000;
  * A message line that is a new thread an agent started: the root's FIRST
  * line (`first` on the event; a look, an archive or an Unarchive rewrites the
  * root and is never first), an agent's, open, and not a thread this page
- * already knew. An Inbox without `first` notifies no new thread.
+ * already knew. An Inbox without `first` notifies no new thread. A super thread's event (`super_event`: GitHub's
+ * news, written for the person, not an agent asking) is never one, as its phone push is not (core inbox-push.ts).
  */
 export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
   return (
     first === true &&
+    !message.super_event &&
     message.id === message.thread_id &&
     message.author.kind === 'agent' &&
     message.started_by_person !== true &&
@@ -136,6 +152,7 @@ export interface NotifyItem {
   author: InboxAuthor;
   /** A new question in it. */
   asks: boolean;
+  command?: string | null;
   /** The thread itself is new. */
   fresh: boolean;
   /** A launched session's turn in it ended in an error (its note, `InboxMessage.turn_error`). */
@@ -154,7 +171,7 @@ export interface NotifyItem {
 export function returnedItems(rows: readonly InboxListRow[], wasSnoozed: ReadonlySet<string>): NotifyItem[] {
   return rows.flatMap((row) =>
     row.snooze_back && wasSnoozed.has(row.thread_id) && row.questions.open > 0
-      ? [{ threadId: row.thread_id, author: row.author, asks: true, fresh: false, keys: [`back:${row.thread_id}:${row.snooze_back}`] }]
+      ? [{ threadId: row.thread_id, author: rowWho(row, row.author), asks: true, fresh: false, keys: [`back:${row.thread_id}:${row.snooze_back}`] }]
       : [],
   );
 }
@@ -271,6 +288,58 @@ function supported(): boolean {
   return typeof window !== 'undefined' && typeof (window as { Notification?: unknown }).Notification === 'function';
 }
 
+/**
+ * The page's service worker container, or undefined without one. Reading `navigator.serviceWorker` throws where storage
+ * is blocked (Firefox), so every read goes through here.
+ */
+function serviceWorkerContainer(): ServiceWorkerContainer | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  try {
+    return navigator.serviceWorker ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * This page runs as an installed app (an iPhone home-screen app, Chrome's installed app on Android or the desktop)
+ * under the Inbox's service worker: its notices go through the worker (packages/server/inbox-service-worker.ts),
+ * whose tap opens their thread. An iPhone has suspended the page by the time the person taps, so a page notice's
+ * `onclick` would never run there. A tab and a desktop app that wraps the page keep the page's own notice.
+ */
+function installedUnderWorker(): boolean {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
+  if (!serviceWorkerContainer()?.controller) return false;
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+  );
+}
+
+/**
+ * Show a notice through the page's service worker, whose `notificationclick` handles its tap. False when the page has
+ * no active worker or the worker refused.
+ */
+async function showThroughWorker(title: string, options: InboxNotificationOptions): Promise<boolean> {
+  const container = serviceWorkerContainer();
+  if (!container) return false;
+  try {
+    const registration = await container.getRegistration();
+    if (!registration?.active) return false;
+    await registration.showNotification(title, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The worker's word that a notice was tapped: the thread it names, or null for the list. Null for any other message. */
+function tappedNotice(data: unknown): { thread: string | null } | null {
+  if (!data || typeof data !== 'object' || (data as { type?: unknown }).type !== 'open-thread') return null;
+  const thread = (data as { thread?: unknown }).thread;
+  return { thread: typeof thread === 'string' && thread ? thread : null };
+}
+
 function currentPermission(): NotificationPermission | 'unsupported' {
   return supported() ? Notification.permission : 'unsupported';
 }
@@ -307,6 +376,14 @@ export const TEST_NOTIFICATION_TAG = 'plannotator-inbox-test';
 
 export type TestResult = 'sent' | 'not-allowed' | 'failed';
 
+/** What a Turn on came to: the browser's answer, or `unavailable` (no Notification, or the ask threw). */
+export type TurnOnResult = NotificationPermission | 'unavailable';
+
+/** How long a Turn on waits for the browser before the line says it gave no answer. */
+export const TURN_ON_WAIT_MS = 5000;
+/** The wait a Turn on uses: `TURN_ON_WAIT_MS` in the product; tests lower `ms` so they need not wait the real 5 s. */
+export const turnOnWait = { ms: TURN_ON_WAIT_MS };
+
 export interface InboxNotifications {
   /** The browser's answer for this origin, kept live (site settings, focus). */
   permission: NotificationPermission | 'unsupported';
@@ -335,9 +412,51 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
-  turnOn: () => Promise<void>;
+  /** Questions waiting on the person across linked computers. Undefined while off or before its first read. */
+  queueChanged: (queue: NoticeQueue | undefined) => void;
+  /**
+   * Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. `onAnswer` runs on the
+   * browser's answer whenever it comes, in time or after the wait.
+   */
+  turnOn: (onAnswer?: (answer: NotificationPermission) => void) => Promise<TurnOnResult>;
   notNow: () => void;
-  setEnabled: (next: boolean) => Promise<void>;
+  /** On asks the browser the way `turnOn` does and settles with what came of it; off settles with nothing. */
+  setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
+}
+
+let asking = 0;
+/** The browser's prompt from Turn on is out: no one-time dialog opens over it. */
+export const askingBrowser = (): boolean => asking > 0;
+
+/**
+ * Ask the browser for notifications. Settles with its answer once `onAnswer` has run, `unavailable` when the
+ * ask throws or fails, or `default` after `TURN_ON_WAIT_MS` with none: a quiet prompt (Edge's default, Chrome's
+ * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
+ */
+function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
+  asking++;
+  // The answer comes through the promise, or through the callback: an old Safari takes only the callback and returns
+  // nothing, so nothing is known until it calls back (still within the wait below). The first answer counts; a
+  // request that throws rejects, which is `unavailable`.
+  const asked = new Promise<NotificationPermission>((resolve, reject) => {
+    const returned: Promise<NotificationPermission> | undefined = Notification.requestPermission(resolve);
+    if (returned) Promise.resolve(returned).then(resolve, reject);
+  });
+  const answered = asked.then(
+    async (answer): Promise<TurnOnResult> => {
+      await onAnswer(answer);
+      return answer;
+    },
+    (): TurnOnResult => 'unavailable',
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<TurnOnResult>((settle) => {
+    timer = setTimeout(() => settle('default'), turnOnWait.ms);
+  });
+  return Promise.race([answered, waited]).finally(() => {
+    clearTimeout(timer);
+    asking--;
+  });
 }
 
 export function useInboxNotifications(options: {
@@ -357,6 +476,8 @@ export function useInboxNotifications(options: {
   otherTabInFront?: () => boolean;
   /** The thread is open and visible (its pane mounted and not covered): a question in it raises nothing while in front. */
   threadOnScreen?: (threadId: string) => boolean;
+  /** A launched session's turn failed (once per failed turn): it may have hit a limit, so the accounts read again. */
+  onFailedTurn?: () => void;
 }): InboxNotifications {
   const [permission, setPermission] = useState(currentPermission);
   /** The Inbox holds a thread (a list read showed one): the plain ask and the blocked line wait for it. */
@@ -366,7 +487,7 @@ export function useInboxNotifications(options: {
     typeof document !== 'undefined' && (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true ? 'discarded' : null,
   );
   const windowId = useRef<string>('');
-  if (!windowId.current) windowId.current = newWindowId();
+  if (!windowId.current) setThisWindowId((windowId.current = newWindowId()));
   const permissionRef = useRef(permission);
   permissionRef.current = permission;
   const settingsRef = useRef(options.settings);
@@ -379,7 +500,9 @@ export function useInboxNotifications(options: {
   soundRef.current = { news: options.onAgentNews };
   const tabsRef = useRef({ onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront });
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
-  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
+  const onFailedTurnRef = useRef(options.onFailedTurn);
+  onFailedTurnRef.current = options.onFailedTurn;
+  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -393,10 +516,111 @@ export function useInboxNotifications(options: {
   const pendingNews = useRef<string[]>([]);
   /** New failed-turn notes (message id and claim key), waiting for the list read. */
   const pendingFailed = useRef<{ messageId: string; key: string }[]>([]);
+  /** The last list read that came before the settings: flushed once they are read. */
+  const waitingList = useRef<ListModel | null>(null);
   /** The threads of the current burst, with their project names and whether they ask. */
   const burst = useRef(new Map<string, { project: string; asks: boolean }>());
   /** When the last notice was raised, and whether the tab was in front then. */
   const lastNotice = useRef<{ front: boolean; at: number } | null>(null);
+
+  // The queue can change without a new message, e.g. the coordinator passes a question up.
+  // A read on load is a baseline. Later arrivals alert once, then silently replace the count
+  // on the same tag. An answer on another computer also updates (or closes) the notice.
+  const previewId = useRef<string | null>(null);
+  const queue = useRef<NoticeQueue | undefined>(undefined);
+  const queueNotice = useRef<Notification | null>(null);
+  const noticeThread = useRef<string | null>(null);
+  const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
+  const closeQueueNotice = useCallback(() => {
+    queueNotice.current?.close();
+    queueNotice.current = null;
+  }, []);
+  useEffect(() => {
+    if (!options.settings?.enabled || permission !== 'granted') closeQueueNotice();
+  }, [options.settings?.enabled, permission, closeQueueNotice]);
+  useEffect(() => () => {
+    queue.current = undefined;
+    closeQueueNotice();
+  }, [closeQueueNotice]);
+
+  const queueChanged = useCallback((next: NoticeQueue | undefined) => {
+    const before = queue.current;
+    queue.current = next;
+    if (!next?.count) return closeQueueNotice();
+    if (!before || before.items === next.items) return;
+    const seen = new Set(before.items.map((d) => d.id));
+    const added = next.items.filter((d) => !seen.has(d.id));
+    const front = pageInFront();
+    const rang = added.length > 0 && !front && soundRef.current.news?.({ asks: true, plain: false })?.asks;
+    const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
+    if (!canRaise()) return;
+    const show = (alert: boolean, claimed?: readonly string[]) => {
+      const current = queue.current;
+      if (!current?.count || !canRaise()) return;
+      // A silent count update keeps the question that raised the notice, unless it was answered.
+      const noticeFor = () => {
+        const items = queue.current?.items;
+        return items?.find(item => item.thread.id === noticeThread.current)?.thread.id ?? items?.[0]?.thread.id;
+      };
+      const title = `${formatCount(current.count)} waiting on you`;
+      const options: InboxNotificationOptions = {
+        tag: DECISION_NOTIFICATION_TAG,
+        body: 'Open the thread in Plannotator Inbox.',
+        silent: !alert || !!rang,
+        renotify: alert,
+        // Through the worker, a tap opens this thread as a thread notice's does; the same tag replaces it there too.
+        data: { thread: noticeFor() ?? null },
+      };
+      // Never substitute a different command when another decision moves up the queue.
+      if (claimed) {
+        const ids = new Set(claimed);
+        previewId.current = current.items.find(item => ids.has(item.id))?.id ?? null;
+      }
+      const preview = current.items.find(item => item.id === previewId.current)?.command_preview;
+      if (preview) options.body = preview;
+      if (installedUnderWorker()) {
+        void showThroughWorker(title, options);
+        return;
+      }
+      try {
+        const notice = new Notification(title, options);
+        queueNotice.current = notice;
+        notice.onclose = () => {
+          if (queueNotice.current === notice) queueNotice.current = null;
+        };
+        notice.onclick = () => {
+          window.focus();
+          closeQueueNotice();
+          gestured();
+          const thread = noticeFor();
+          if (thread && !openInOwnTab(thread)) openRef.current.thread(thread);
+          signalNotificationClick();
+        };
+      } catch {
+        // A browser that only notifies through a service worker (Chrome on Android): through it.
+        void showThroughWorker(title, options);
+      }
+    };
+    // Only the tab holding a live banner can update it. Never resurrect a dismissed
+    // one when an answer arrives, or take a new question from the tab in front.
+    const keys = added.filter((d) => !front || !tabsRef.current.onScreen?.(d.thread.id)).map((d) => d.id);
+    if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
+      // An answer with an Inbox tab in front closes the notice instead of raising a smaller count.
+      if ((front || tabsRef.current.otherInFront?.()) && next.count < before.count) return closeQueueNotice();
+      if (queueNotice.current && before.count !== next.count) show(false);
+      return;
+    }
+    void claimNotices(keys).then((claimed) => {
+      if (!claimed.length || !queue.current) return;
+      const ids = new Set(claimed);
+      const question = queue.current.items.find(item => ids.has(item.id));
+      if (!question) return;
+      noticeThread.current = question.thread.id;
+      const at = Date.now();
+      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at), claimed);
+      queueBurst.current = { at, front };
+    });
+  }, [closeQueueNotice]);
 
   // A grant or block made in the browser's site settings shows without a
   // reload: the permission's `change` event where there is one, and a fresh
@@ -430,17 +654,20 @@ export function useInboxNotifications(options: {
   // stream's hello), so "Notifications reach you" is true across tabs, past
   // a long disconnect and across an Inbox restart (inbox-windows.ts). An
   // older Inbox answers 404: nothing to tell.
-  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `lastUsed`).
+  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `showTarget`).
   const reportWindow = useCallback(() => {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).
-      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus() })
+      // `thread_tab`: the thread this tab shows alone (threadTab.ts), so `--open` never moves it to another thread.
+      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow(), at: windowStamp() })
       .then((answer) => setReach(answer.notify_reach))
       .catch(() => {});
   }, []);
   useEffect(() => {
     reportWindow();
   }, [permission, reportWindow]);
+  // The person went back to the full Inbox in a thread's own tab: it is an Inbox tab now.
+  useEffect(() => onThreadTabChange(reportWindow), [reportWindow]);
   // The window the person comes back to is the one they use: report it, so it is the one a thread is shown in.
   useEffect(() => {
     window.addEventListener('focus', reportWindow);
@@ -468,10 +695,14 @@ export function useInboxNotifications(options: {
     };
   }, []);
 
-  // Back in front: the person sees the list, so the next notice starts a new burst.
+  // Back in front: close the queue notice. The next notice starts a new burst.
   useEffect(() => {
     const back = () => {
-      if (pageInFront()) burst.current.clear();
+      if (pageInFront()) {
+        burst.current.clear();
+        queueBurst.current = null;
+        closeQueueNotice();
+      }
     };
     window.addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
@@ -479,7 +710,7 @@ export function useInboxNotifications(options: {
       window.removeEventListener('focus', back);
       document.removeEventListener('visibilitychange', back);
     };
-  }, []);
+  }, [closeQueueNotice]);
 
   const save = useCallback(async (change: Partial<NotificationSettings>) => {
     const current = settingsRef.current;
@@ -495,12 +726,15 @@ export function useInboxNotifications(options: {
     if (!event) return;
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
-      messages.current.set(message.id, { threadId: message.thread_id, author: message.author });
+      const command = !queue.current && isInboxPermissionSession(event.message.author.session)
+        ? inboxPermissionCommandLine(message.body, parseInboxQuestionBlocks(message.body)[0]?.prompt ?? '') : null;
+      messages.current.set(message.id, { threadId: message.thread_id, author: message.author, command });
       // Any new agent message, by its first line (a look, an archive or a catch-up's later line is not news), for the
       // sound. An agent's routine change line and the Inbox's own launch notes (a dialog answered Cancel, a session
       // file gone) are notes of what happened, not words to the person: never news. A failed turn's note is (it notifies).
+      // A super thread's event (`super_event`) is a source's news, not an agent's: no sound either.
       const news = `news:${message.id}`;
-      const note = !!message.scheduled_change || (message.launch_note === true && message.turn_error !== true);
+      const note = !!message.scheduled_change || !!message.super_event || (message.launch_note === true && message.turn_error !== true);
       if (event.first === true && !note && !counted.current.has(news)) {
         counted.current.add(news);
         pendingNews.current.push(message.thread_id);
@@ -515,6 +749,7 @@ export function useInboxNotifications(options: {
       if (isFailedTurnNote(message, event.first) && !counted.current.has(failed)) {
         counted.current.add(failed);
         pendingFailed.current.push({ messageId: message.id, key: failed });
+        onFailedTurnRef.current?.();
       }
     } else if (event.kind === 'question') {
       const q = event.question;
@@ -526,6 +761,16 @@ export function useInboxNotifications(options: {
       counted.current.add(id);
       pending.current.push({ messageId: q.message_id, key: id });
     }
+  }, []);
+
+  /** The person tapped or clicked a notice: the burst is seen, and `open` opens what it named. */
+  const followed = useCallback((open: () => void) => {
+    burst.current.clear();
+    lastNotice.current = null;
+    // The person's click: the thread it opens is one they chose ("Recent activity", recentActs.ts).
+    gestured();
+    open();
+    signalNotificationClick();
   }, []);
 
   /** Raise one notice for `items` (this tab claimed them), folding them into the burst. */
@@ -547,20 +792,24 @@ export function useInboxNotifications(options: {
     }
     let text: { title: string; body: string };
     let open: () => void;
+    /** The thread a tap opens (the burst's one thread), else null (the list): a notice through the worker carries it. */
+    let thread: string | null = null;
     if (burst.current.size <= 1) {
       const item = items.at(-1)!;
       const row = rows.get(item.threadId);
       text = threadNotificationText({
         project: row?.project.name ?? 'Plannotator Inbox',
-        agent: agentName(item.author),
-        subject: row?.subject ?? '(no subject)',
+        agent: authorName(item.author),
+        subject: (!item.failed ? item.command : null) ?? row?.subject ?? '(no subject)',
         section: row?.section ?? null,
         asks: burst.current.get(item.threadId)?.asks ?? item.asks,
         failed: item.failed === true,
       });
       // The question it notified about (`<message id>/<key>`). Unused since decision mode went thread only (2026-10-27).
       const question = item.keys.filter((key) => !key.startsWith('thread:')).at(-1);
-      open = () => openRef.current.thread(item.threadId, question);
+      // A thread open in its own tab shows there (threadTab.ts); else here, as a row's click.
+      open = () => void (openInOwnTab(item.threadId) || openRef.current.thread(item.threadId, question));
+      thread = item.threadId;
     } else {
       const entries = [...burst.current.values()];
       text = burstNotificationText(
@@ -571,23 +820,57 @@ export function useInboxNotifications(options: {
     }
     // Silent only when the bell really rang for this news (this tab away): never for news it stayed quiet for.
     const silent = !front && items.some((item) => (item.asks ? rang.asks : item.fresh ? rang.fresh : rang.plain));
+    const notice: InboxNotificationOptions = { ...inboxNotificationOptions(text, { silent }), data: { thread } };
+    // An installed app: through the worker, whose tap opens the thread (the worker's message, below).
+    if (installedUnderWorker()) {
+      void showThroughWorker(text.title, notice);
+      return;
+    }
     try {
-      const notification = new Notification(text.title, inboxNotificationOptions(text, { silent }));
+      const notification = new Notification(text.title, notice);
       notification.onclick = () => {
         window.focus();
         notification.close();
-        burst.current.clear();
-        lastNotice.current = null;
-        open();
-        signalNotificationClick();
+        followed(open);
       };
     } catch {
-      // A browser that only notifies through a service worker: nothing to show.
+      // A browser that only notifies through a service worker (Chrome on Android): through it.
+      void showThroughWorker(text.title, notice);
     }
-  }, []);
+  }, [followed]);
+
+  // A notice shown through the worker was tapped (inbox-service-worker.ts): the worker brought this window forward and
+  // names the thread (null: a burst's, the list). As a click on a page notice.
+  useEffect(() => {
+    const container = serviceWorkerContainer();
+    if (!container) return;
+    const tapped = (event: MessageEvent) => {
+      const notice = tappedNotice(event.data);
+      if (!notice) return;
+      const { thread } = notice;
+      followed(thread ? () => void (openInOwnTab(thread) || openRef.current.thread(thread)) : () => openRef.current.list());
+    };
+    container.addEventListener('message', tapped);
+    // The worker's messages wait until the page says it listens (or until the page has loaded).
+    container.startMessages?.();
+    return () => container.removeEventListener('message', tapped);
+  }, [followed]);
 
   const flush = useCallback(
     (list: ListModel) => {
+      const rowList = list.sections.flatMap((section) => section.threads);
+      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
+      // nothing notifies for them; what they asked rings when they come back, by the rule below.
+      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
+      for (const row of rowList) known.current.add(row.thread_id);
+      for (const threadId of snoozed) known.current.add(threadId);
+      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
+      // Until the settings are read nobody knows whether to notify or ring: what is new waits for them (the effect below).
+      if (!settingsRef.current) {
+        waitingList.current = list;
+        return;
+      }
+      waitingList.current = null;
       const questions = pending.current;
       const fresh = pendingThreads.current;
       const failures = pendingFailed.current;
@@ -596,13 +879,6 @@ export function useInboxNotifications(options: {
       pendingThreads.current = [];
       pendingFailed.current = [];
       pendingNews.current = [];
-      const rowList = list.sections.flatMap((section) => section.threads);
-      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
-      // nothing notifies for them; what they asked rings when they come back, by the rule below.
-      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
-      for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
-      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       const back = returnedItems(rowList, snoozedSeen.current);
       snoozedSeen.current = snoozed;
       // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
@@ -639,6 +915,7 @@ export function useInboxNotifications(options: {
         threads.set(message.threadId, {
           threadId: message.threadId,
           author: message.author,
+          command: message.command,
           asks: true,
           fresh: before?.fresh ?? false,
           ...(before?.failed ? { failed: true } : {}),
@@ -646,14 +923,17 @@ export function useInboxNotifications(options: {
         });
       }
       const found = [...threads.values()];
-      const asks = found.some((item) => item.asks);
+      // Once the queue is available it alone decides which questions are the person's.
+      // Keep the raw questions in `threads` to avoid ringing for them as plain replies.
+      const alerts = queue.current ? found.filter((item) => !item.asks || item.failed) : found;
+      const asks = !queue.current && found.some((item) => item.asks);
       // Plain news: an agent message in a thread that asks nothing here (a reply or a failed turn's note).
       const newThread = found.some((item) => item.fresh && !item.asks);
       const plain = found.some((item) => !item.asks && !item.fresh) || news.some((threadId) => !snoozed.has(threadId) && threads.get(threadId)?.asks !== true && threads.get(threadId)?.fresh !== true);
       // The sound does not depend on notifications (off, not allowed or blocked, it still rings); it hears every
       // agent message and rings by the person's choice. A plain reply raises no notice, so it ends here.
       const rang = asks || plain || newThread ? (soundRef.current.news?.({ asks, plain, fresh: newThread }) ?? RANG_FOR_NOTHING) : RANG_FOR_NOTHING;
-      if (threads.size === 0) return;
+      if (alerts.length === 0) return;
       const settings = settingsRef.current;
       if (!settings || !settings.enabled || !supported()) return;
       const now = Notification.permission;
@@ -666,7 +946,7 @@ export function useInboxNotifications(options: {
       const front = pageInFront();
       // Another Inbox tab in front raises it (and knows what it has on screen).
       if (!front && tabsRef.current.otherInFront?.() === true) return;
-      const items = notifiableItems([...threads.values()], (threadId) => front && tabsRef.current.onScreen?.(threadId) === true);
+      const items = notifiableItems(alerts, (threadId) => front && tabsRef.current.onScreen?.(threadId) === true);
       if (items.length === 0) return;
       const rows = new Map(rowList.map((row) => [row.thread_id, row]));
       // Several tabs: each item goes to the first tab that claims it.
@@ -678,18 +958,31 @@ export function useInboxNotifications(options: {
     },
     [raise],
   );
+  const settingsRead = options.settings !== null;
+  useEffect(() => {
+    if (settingsRead && waitingList.current) flush(waitingList.current);
+  }, [settingsRead, flush]);
 
-  const turnOn = useCallback(async () => {
-    if (!supported()) return;
-    const answer = await Notification.requestPermission();
-    setPermission(answer);
-    // Allow: on, here. Block in the browser's prompt is an answer too (no line
-    // nags about it after). Closing the prompt answers nothing: the line stays.
-    if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
-    else if (answer === 'denied') await save({ dismissed: true });
+  /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
+  const [blockedNow, setBlockedNow] = useState(false);
+
+  const turnOn = useCallback(async (onAnswer?: (answer: NotificationPermission) => void): Promise<TurnOnResult> => {
+    if (!supported()) return 'unavailable';
+    return askBrowser(async (answer) => {
+      setPermission(answer);
+      // Allow: on, here. Block in the browser's prompt is an answer too (no line
+      // nags about it on a later load). Closing the prompt answers nothing: the line stays.
+      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      else if (answer === 'denied') {
+        setBlockedNow(true);
+        await save({ dismissed: true });
+      }
+      onAnswer?.(answer);
+    });
   }, [save]);
 
   const notNow = useCallback(() => {
+    setBlockedNow(false);
     void save({ dismissed: true });
   }, [save]);
 
@@ -711,11 +1004,15 @@ export function useInboxNotifications(options: {
       setPermission(currentPermission());
       return 'not-allowed';
     }
+    const title = 'Plannotator Inbox: test notification';
+    const notice: InboxNotificationOptions = {
+      ...inboxNotificationOptions({ body: `Notifications from ${window.location.host} reach you.` }),
+      tag: TEST_NOTIFICATION_TAG,
+    };
+    // No `data.thread`: its tap only brings the window forward.
+    if (installedUnderWorker()) return (await showThroughWorker(title, notice)) ? 'sent' : 'failed';
     try {
-      const notification = new Notification('Plannotator Inbox: test notification', {
-        ...inboxNotificationOptions({ body: `Notifications from ${window.location.host} reach you.` }),
-        tag: TEST_NOTIFICATION_TAG,
-      } as InboxNotificationOptions);
+      const notification = new Notification(title, notice);
       notification.onclick = () => {
         window.focus();
         notification.close();
@@ -723,7 +1020,8 @@ export function useInboxNotifications(options: {
       };
       return 'sent';
     } catch {
-      return 'failed';
+      // Chrome on Android: only through the service worker.
+      return (await showThroughWorker(title, notice)) ? 'sent' : 'failed';
     }
   }, []);
 
@@ -731,20 +1029,26 @@ export function useInboxNotifications(options: {
   const dismissSlept = useCallback(() => setSlept(null), []);
 
   const setEnabled = useCallback(
-    async (next: boolean) => {
+    async (next: boolean): Promise<TurnOnResult | void> => {
       if (!next) return save({ enabled: false });
-      if (!supported()) return;
-      let answer = Notification.permission;
-      if (answer === 'default') answer = await Notification.requestPermission();
-      setPermission(answer);
-      // Turning them on here is an answer too: an earlier "Not now" no longer stands.
-      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      if (!supported()) return 'unavailable';
+      const onAnswer = async (answer: NotificationPermission) => {
+        setPermission(answer);
+        // Turning them on here is an answer too: an earlier "Not now" no longer stands.
+        if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      };
+      const known = Notification.permission;
+      if (known !== 'default') return onAnswer(known).then(() => known);
+      // Not asked yet: the same ask as Turn on, so a prompt closed or never shown is said, not silent.
+      return askBrowser(onAnswer);
     },
     [save],
   );
 
-  const ask = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, hasThreads) : null;
-  const firstRunAsk = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, true) : null;
+  // A block this page's Turn on got stays said on this page (the blocked line, with How to allow), not a line that vanishes.
+  const lineSettings = options.settings && blockedNow ? { ...options.settings, dismissed: false } : options.settings;
+  const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
+  const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
-  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, turnOn, notNow, setEnabled };
+  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
 }

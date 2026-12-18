@@ -11,11 +11,12 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { formatCount } from '@plannotator/core/inbox-format';
+import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { bulkTargets, offersPicksReask, type BoxState, type BulkAction, type PickRules } from '../rowPicks';
 import type { BulkWrites } from '../bulkWrites';
+import type { GroupAction } from '../groupWrites';
 import { useToastAbove } from '../toastAbove';
 import { BulkTagList, useBulkTagsShown } from './BulkTags';
 import { TagIcon } from './InitiativePeek';
@@ -26,6 +27,12 @@ import { hideKeysWords } from '../pulls/hiddenPulls';
 
 /** Combine… with one thread picked: greyed, and its tooltip says why. */
 export const COMBINE_NEEDS_TWO = 'Pick two or more threads to combine';
+
+const SomeMark = () => (
+  <svg className="ib-ic" viewBox="0 0 24 24" width={12} height={12} aria-hidden="true" focusable="false">
+    <path d="M6 12h12" />
+  </svg>
+);
 
 /** A box that picks: a row's, a group's, or the whole list's (half filled while only some of it is picked). */
 export function PickBox({ state, label, onPick, row }: { state: BoxState; label: string; onPick: (event: ReactMouseEvent) => void; row?: boolean }) {
@@ -45,22 +52,16 @@ export function PickBox({ state, label, onPick, row }: { state: BoxState; label:
         onPick(event);
       }}
     >
-      {state === 'some' ? (
-        <svg className="ib-ic" viewBox="0 0 24 24" width={12} height={12} aria-hidden="true" focusable="false">
-          <path d="M6 12h12" />
-        </svg>
-      ) : (
-        <Icon name="check" size={12} />
-      )}
+      {state === 'some' ? <SomeMark /> : <Icon name="check" size={12} />}
     </button>
   );
 }
 
-/** The mark inside a phone's row: the row is what a tap picks, so this is only its picture. */
-export function PickMark({ on }: { on: boolean }) {
+/** The mark inside a phone's row, or a line that is itself the checkbox: the row is what a press picks, so this is only its picture. */
+export function PickMark({ on, some = false }: { on: boolean; some?: boolean }) {
   return (
-    <span className="ib-pick-box ib-pick-mark" data-on={on ? '' : undefined} aria-hidden="true">
-      <Icon name="check" size={12} />
+    <span className="ib-pick-box ib-pick-mark" data-on={on || some ? '' : undefined} aria-hidden="true">
+      {some ? <SomeMark /> : <Icon name="check" size={12} />}
     </span>
   );
 }
@@ -84,6 +85,7 @@ export interface PickActions {
   tidy?: (anchor: HTMLElement | null) => void;
   /** Combine… on the picks (two or more). */
   combine?: () => void;
+  group?: (kind: GroupAction) => void;
   /** Beside an open thread: the bar's Tidy… and Combine… are the ⋯'s first items. */
   narrow?: boolean;
 }
@@ -114,6 +116,7 @@ export function WorkItems({ act, anchor }: { act: PickActions; anchor?: () => HT
 const ITEMS: { action: BulkAction; label: string; icon: IconName; iconClass?: string }[] = [
   { action: 'read', label: 'Mark read', icon: 'checkCircle' },
   { action: 'reask', label: 'Re-ask', icon: 'refresh' },
+  { action: 'nudge', label: 'Nudge', icon: 'bell' },
   { action: 'unread', label: 'Mark unread', icon: 'envelope' },
   { action: 'star', label: 'Star threads', icon: 'star' },
   { action: 'unstar', label: 'Unstar threads', icon: 'star', iconClass: 'ib-star-on' },
@@ -131,6 +134,7 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
   else if (action === 'snooze' && until) void bulk.snooze(rows, until);
   else if (action === 'read') return bulk.markRead(rows);
   else if (action === 'reask') void bulk.reaskAll(rows);
+  else if (action === 'nudge') void bulk.nudge(rows.flatMap((row) => act.rules.nudge?.(row) ?? []));
   else if (action === 'unread') void bulk.markUnread(rows);
   else if (action === 'star' || action === 'unstar') void bulk.star(rows, action === 'star');
   else if (action === 'priority-add' || action === 'priority-remove') void bulk.priority(rows, action === 'priority-add');
@@ -139,7 +143,7 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
 }
 
 /**
- * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Re-ask, Mark unread, Star or Unstar,
+ * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Re-ask, Nudge, Mark unread, Star or Unstar,
  * Add to or Remove from Priority, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
  * is not starred, Unstar once all are.
  */
@@ -153,9 +157,23 @@ export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () 
     <>
       {/* Mention 3 in reply (approval "inbox-drag-threads"): the picked rows, in the reply on screen. */}
       <MentionMenuItem rows={act.rows} phone={isPhone()} />
+      {act.group && act.rows.length > 0 && (
+        <>
+          <Menu.Item className="ib-pmi" label="Tell agents…" data-bulk-action="tell" onClick={() => act.group!('tell')}>
+            <Icon name="send" size={15} />
+            Tell agents…
+          </Menu.Item>
+          <Menu.Item className="ib-pmi" label="Stop agents" data-bulk-action="stop" onClick={() => act.group!('stop')}>
+            <Icon name="stop" size={15} />
+            Stop agents
+          </Menu.Item>
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
       {shown.map(({ action, label: fixed, icon, iconClass }) => {
-        // Hide names the PRs it takes: "Hide pull request", "Hide 4 pull requests".
-        const label = action === 'hide-pulls' ? hideKeysWords([...new Set(bulkTargets(act.rows, action, act.rules).flatMap((row) => row.hide_pulls ?? []))]) : fixed;
+        // Hide names the PRs it takes: "Hide pull request", "Hide 4 pull requests"; Nudge the threads: "Nudge 2 threads".
+        const label =
+          action === 'hide-pulls' ? hideKeysWords([...new Set(bulkTargets(act.rows, action, act.rules).flatMap((row) => row.hide_pulls ?? []))]) : action === 'nudge' ? `Nudge ${plural(bulkTargets(act.rows, action, act.rules).length, 'thread')}` : fixed;
         return (
           <Menu.Item key={action} className="ib-pmi" label={label} data-bulk-action={action} onClick={() => runBulk(act, action)}>
             <Icon name={icon} size={15} className={iconClass} />

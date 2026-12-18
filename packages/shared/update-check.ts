@@ -30,6 +30,18 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPlannotatorDataDir } from "./data-dir";
+import { fetchTrustingThisComputer } from "./system-trusted-ca";
+
+/**
+ * The fetch the release check uses: the global one (read at call time, so a
+ * test's stub is seen), asked once more with this computer's roots after a
+ * certificate error. Behind a company proxy that inspects HTTPS the check
+ * failed with "self signed certificate in certificate chain" before
+ * `plannotator update` could download anything (#2701).
+ */
+function releaseFetch(): typeof fetch {
+  return fetchTrustingThisComputer(((input, init) => fetch(input, init)) as typeof fetch);
+}
 
 /** How long a cached answer counts as fresh: one request every 10 minutes at most per data dir. */
 export const RELEASE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
@@ -135,8 +147,26 @@ export function compareStableVersions(a: string, b: string): number | null {
   return 0;
 }
 
-/** True only for a strictly newer stable release: never a downgrade or re-install. */
+/** A candidate build's version (`X.Y.Z-rc.N`, `plannotator update --candidate`): its release and number, or null. */
+export function parseCandidateVersion(value: unknown): { release: [number, number, number]; rc: number } | null {
+  if (typeof value !== "string") return null;
+  const m = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})-rc\.(\d{1,9})$/.exec(value.trim());
+  if (!m) return null;
+  return { release: [Number(m[1]), Number(m[2]), Number(m[3])], rc: Number(m[4]) };
+}
+
+/** A release or a candidate (`X.Y.Z` or `X.Y.Z-rc.N`): a build that updates. Anything else is a development build. */
+export function isUpdatableVersion(value: unknown): boolean {
+  return parseStableVersion(value) !== null || parseCandidateVersion(value) !== null;
+}
+
+/**
+ * True only for a strictly newer stable release: never a downgrade or re-install. A candidate `X.Y.Z-rc.N`
+ * is older than its release `X.Y.Z`, so the release it leads to is offered once it ships.
+ */
 export function isNewerStableVersion(latest: string, current: string): boolean {
+  const candidate = parseCandidateVersion(current);
+  if (candidate && parseStableVersion(latest)) return (compareStableVersions(latest, candidate.release.join(".")) ?? -1) >= 0;
   return compareStableVersions(latest, current) === 1;
 }
 
@@ -261,6 +291,12 @@ export interface UpdateState {
    * does not lose it.
    */
   whatsNewPending?: string;
+  /**
+   * The newest release whose What's new page the person opened in an Inbox
+   * window (packages/server/inbox-whats-new-seen.ts): the Help menu's dot
+   * goes once it reaches the release the Inbox updated to. Only moves forward.
+   */
+  whatsNewSeen?: string;
   /**
    * One release's notes fetched by its tag (fetchReleaseNotesFor), per
    * version: claimed before the request, so concurrent processes ask once.
@@ -836,7 +872,7 @@ export function versionFromLatestRedirect(requestUrl: string, location: string |
  */
 export async function fetchLatestFromPage(
   url: string | null = releasePageUrl(),
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = releaseFetch(),
 ): Promise<FetchReleaseResult> {
   if (!url) return { ok: false, error: "no release page source", skipped: true };
   try {
@@ -912,7 +948,7 @@ async function fetchReleaseObject(
  */
 export async function fetchLatestRelease(
   url: string = releaseApiUrl(),
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = releaseFetch(),
 ): Promise<FetchReleaseResult> {
   const result = await fetchReleaseObject(url, fetchImpl);
   if (!result.ok) return result;
@@ -921,7 +957,7 @@ export async function fetchLatestRelease(
 }
 
 /** One unauthenticated GET of the release tagged `vX.Y.Z`, with the same client rules as the release check. */
-export async function fetchReleaseByTag(version: string, fetchImpl: typeof fetch = fetch): Promise<FetchReleaseResult> {
+export async function fetchReleaseByTag(version: string, fetchImpl: typeof fetch = releaseFetch()): Promise<FetchReleaseResult> {
   const url = releaseTagApiUrl(version);
   if (!url) return { ok: false, error: "not a stable version" };
   const result = await fetchReleaseObject(url, fetchImpl);
@@ -954,7 +990,7 @@ export type FetchReleaseListResult = { ok: true; releases: FetchedRelease[] } | 
  * pre-releases and tags that are not X.Y.Z are left out; the tags come back
  * canonical (`0.28.53`).
  */
-export async function fetchReleaseList(url: string = releaseListApiUrl(), fetchImpl: typeof fetch = fetch): Promise<FetchReleaseListResult> {
+export async function fetchReleaseList(url: string = releaseListApiUrl(), fetchImpl: typeof fetch = releaseFetch()): Promise<FetchReleaseListResult> {
   try {
     const res = await fetchImpl(url, {
       headers: { accept: "application/vnd.github+json", "user-agent": "plannotator-update-check" },
@@ -1409,6 +1445,7 @@ export const INSTALL_FLAG_SPELLINGS = {
   "skip-vibe": { posix: "--skip-vibe", powershell: "-SkipVibe" },
   "skip-opencode": { posix: "--skip-opencode", powershell: "-SkipOpencode" },
   "skip-qwen": { posix: "--skip-qwen", powershell: "-SkipQwen" },
+  "skip-zcode": { posix: "--skip-zcode", powershell: "-SkipZcode" },
   "skip-skills": { posix: "--skip-skills", powershell: "-SkipSkills" },
   "skip-claude-plugin": { posix: "--skip-claude-plugin", powershell: "-SkipClaudePlugin" },
 } as const;

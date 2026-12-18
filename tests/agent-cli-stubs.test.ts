@@ -11,11 +11,16 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { AGENT_SPECS, type AgentEnvironment } from "../packages/server/inbox-agents";
 import { MARKER_ENGINES } from "../packages/server/marker-review";
-import { AGENT_CLIS, agentCliCalls, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
+import { AGENT_CLIS, agentCliCalls, WINDOW_READS, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
+import { OPENCODE_USAGE_ARGS } from "../packages/server/inbox-opencode-usage";
+import { CLAUDE_USAGE_ARGS } from "../packages/server/inbox-claude-usage";
+import { codexAskAiConfigArgs } from "../packages/ai/providers/ask-ai-env";
 import { stubbedAgentClis } from "./helpers/agent-cli-guard";
 import { GH_TRIPWIRE_BIN } from "./setup/gh-tripwire";
 
 const repoRoot = resolve(import.meta.dir, "..");
+/** A Codex config whose Inbox entry is a `url`. */
+const INBOX_ENTRY = '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:1/mcp"\n';
 const stubbed = new Set<string>(AGENT_CLIS);
 const tempDirs: string[] = [];
 
@@ -24,7 +29,7 @@ afterEach(() => {
 });
 
 /** Tools the servers look up that are not agents: never stubbed (git, openssl and the rest must keep working). */
-const NOT_AGENTS = new Set(["node", "npm", "glimpseui", "dns-sd", "avahi-publish", "openssl", "git", "curl", "lsof", "rg", "pwsh", "pwsh.exe", "powershell.exe", "tailscale", "sh", "bash", "osascript", "secret-tool", "wl-copy", "xclip", "xsel"]);
+const NOT_AGENTS = new Set(["node", "npm", "glimpseui", "dns-sd", "avahi-publish", "openssl", "git", "gh", "curl", "lsof", "rg", "pwsh", "pwsh.exe", "powershell.exe", "tailscale", "sh", "bash", "osascript", "secret-tool", "wl-copy", "xclip", "xsel", "ffmpeg"]);
 
 function sourceFiles(dir: string, found: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -68,13 +73,6 @@ describe("the agent CLI stubs cover", () => {
     expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
   });
 
-  test("the agent terminal's built-in agents (BUILT_IN_AGENTS)", async () => {
-    const core = (await import(Bun.resolveSync("@plannotator/webtui/core", join(repoRoot, "packages/server")))) as typeof import("@plannotator/webtui/core");
-    const names = core.listBuiltInAgents().map((id) => core.BUILT_IN_AGENTS[id].detectCommand);
-    expect(names.length).toBeGreaterThan(10);
-    expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
-  });
-
   test("uninstall's plugin removals", () => {
     const source = readFileSync(join(repoRoot, "packages/server/uninstall.ts"), "utf8");
     const names = [...source.matchAll(/\bcommand:\s*"([\w.-]+)"/g)].map((m) => m[1]!);
@@ -96,6 +94,13 @@ describe("the agent CLI stubs cover", () => {
     }
     expect(seen).toBeGreaterThan(10);
     expect(missing).toEqual([]);
+  });
+});
+
+describe("the e2e guard lets through", () => {
+  // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
+  test("only the window's usage reads, exactly as the server makes them", () => {
+    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" ")), "agy --version", ...[[], [INBOX_ENTRY]].map((texts) => ["codex", ...codexAskAiConfigArgs(texts), "app-server"].join(" "))].sort());
   });
 });
 
@@ -136,17 +141,31 @@ describe("a bun test's child PATH (tests/helpers/agent-cli-guard.ts)", () => {
  */
 const OWN_FAKES = new Set([
   "inbox-first-run.spec.ts",
+  "inbox-send-later-new.spec.ts",
+  "inbox-send-later-linked.spec.ts",
+  "inbox-codex-reachable-machines.spec.ts",
   "inbox-tailnet-owner.spec.ts",
   "inbox.spec.ts",
   "voice-inbox.ts",
   "inbox-accounts.spec.ts",
-  "inbox-accounts-peek.spec.ts",
+  "inbox-accounts-page.spec.ts",
+  "inbox-coordinator-chat-box.spec.ts",
+  "inbox-coordinator-projects.spec.ts",
   "inbox-launch-claude.spec.ts",
+  "inbox-subagents.spec.ts",
   "inbox-launch-permission.spec.ts",
   "inbox-launch-scratch.spec.ts",
   "inbox-launch-trust.spec.ts",
   "inbox-launch-trust-compose.spec.ts",
   "inbox-launch-pi.spec.ts",
+  "inbox-rolling-lines.spec.ts",
+  "inbox-linked-live-steps.spec.ts",
+  "inbox-coordinator-feed.spec.ts",
+  "inbox-coordinator-bubbles.spec.ts",
+  "inbox-coordinator-chat-box.spec.ts",
+  "inbox-coordinator-rename.spec.ts",
+  "inbox-send-lands-at-end.spec.ts",
+  "inbox-waiting-on.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 

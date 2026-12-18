@@ -25,6 +25,14 @@ export type DecisionActionId =
   | 'approve-with-notes'   // review + gate-annotate; capability-gated
   | 'discard-and-finish';  // "Done/Approve, discard n annotations…"
 
+/**
+ * Rows only one host offers, so the other hosts' handler maps stay as they
+ * are (`DecisionControlProps.handlers` takes them optionally).
+ * `decide-in-host`: plan review in Claude Code, "Decide in Claude Code
+ * instead" (`DecisionPlanInput.hostDialogApproval`).
+ */
+export type DecisionExtraActionId = 'decide-in-host';
+
 export type DecisionTone = 'success' | 'primary' | 'neutral' | 'destructive';
 
 export interface DecisionPrimary {
@@ -60,11 +68,12 @@ export interface DecisionConfirm {
 }
 
 export interface DecisionMenuItem {
-  id: Exclude<DecisionActionId, 'primary'>;
+  id: Exclude<DecisionActionId, 'primary'> | DecisionExtraActionId;
   label: string;
   subtitle: string;
   tone: DecisionTone;
-  icon?: 'check' | 'send';
+  /** `handover`: the arrow the product uses for going elsewhere (LaunchDialog, the Inbox announcement). */
+  icon?: 'check' | 'send' | 'handover';
   dividerBefore?: boolean;
   composer?: DecisionComposer;   // present ⇒ the item morphs the popover
   confirm?: DecisionConfirm;     // present ⇒ the item raises one confirm
@@ -96,16 +105,6 @@ export interface DecisionSpecInput {
   hasFeedback: boolean;
   /** Does the runtime deliver feedback on approve? Gates every approve-carrying item. */
   approvalNotesSupported: boolean;
-  /**
-   * M1 ruling: the session's feedback was already delivered through the
-   * annotate agent terminal, which is why `hasFeedback` reads false. The
-   * empty-flip state keeps its `Done` primary AND its transport (the outer
-   * agent's stdout consumer may never have seen the terminal delivery, so
-   * the full payload still posts) — only the copy changes, because "reviewed
-   * with no feedback" would be a lie in that state. Copy is free prose,
-   * NOT frozen.
-   */
-  feedbackDelivered?: boolean;
   /**
    * PR6 (§3.4): presence selects the platform (PR/MR destination) arm — the
    * same DecisionSpec shape with NO composer and NO confirm items, ever:
@@ -149,6 +148,13 @@ export interface DecisionPlanInput {
    * is already on disk. The agent won't be told about it.").
    */
   savedFilesOnly?: string;
+  /**
+   * The host can leave the decision to its own plan dialog (Claude Code
+   * shows its dialog in the terminal): one more row, "Decide in Claude Code
+   * instead", which closes the review without deciding. With feedback it
+   * raises the close warning first: that dialog takes no comments.
+   */
+  hostDialogApproval?: boolean;
 }
 
 export interface DecisionPlatformInput {
@@ -259,13 +265,7 @@ function buildEmptySpec(input: DecisionSpecInput, approvalFlow: boolean): Decisi
           id: 'primary',
           // Frozen copy (maintainer-approved): 'Done'.
           label: 'Done',
-          // M1 ruling: in the agent-terminal delivered state the transport is
-          // unchanged (the full payload still posts, because the outer agent
-          // on stdout may never have seen the terminal delivery), so the
-          // tooltip must not claim "no feedback". Free prose, NOT frozen.
-          title: input.feedbackDelivered
-            ? 'Finish: sends the session record (feedback already shared in the terminal)'
-            : 'Finish: records that you reviewed with no feedback',
+          title: 'Finish: records that you reviewed with no feedback',
           // Maintainer ruling (post-demo): Done without a gate is a positive
           // finish, NOT an approval — no success tone, no check icon, so it
           // can never be mistaken for the gate/review Approve.
@@ -520,6 +520,23 @@ function planFeedbackPhrase(count: number, plan: DecisionPlanInput): { text: str
 }
 
 /**
+ * "Decide in Claude Code instead" (`DecisionPlanInput.hostDialogApproval`):
+ * not an approval. It closes the review and leaves the decision to the
+ * host's own plan dialog, so it is plain (no green, no check) and last.
+ */
+function decideInHostItem(agentName: string, confirm?: DecisionConfirm): DecisionMenuItem {
+  return {
+    id: 'decide-in-host',
+    label: `Decide in ${agentName} instead`,
+    subtitle: '',
+    tone: 'primary',
+    icon: 'handover',
+    dividerBefore: true,
+    ...(confirm ? { confirm } : {}),
+  };
+}
+
+/**
  * The plan arm (#1057, approved proposal "plan-review-decision-control").
  * Empty: the approval-flow empty spec (Approve; "Approve with a note…" where
  * the host takes notes on approval; "Request changes…"), the Approve label
@@ -542,7 +559,7 @@ function buildPlanSpec(input: DecisionSpecInput): DecisionSpec {
     const empty = buildEmptySpec(input, true);
     return {
       primary: target ? { ...empty.primary, label: `${empty.primary.label}${target}` } : empty.primary,
-      items: empty.items,
+      items: plan.hostDialogApproval ? [...empty.items, decideInHostItem(plan.agentName)] : empty.items,
     };
   }
 
@@ -615,6 +632,15 @@ function buildPlanSpec(input: DecisionSpecInput): DecisionSpec {
       confirmText: 'Discard & approve',
     },
   });
+  if (plan.hostDialogApproval) {
+    // Claude Code's dialog takes no comments: the close warning the
+    // annotation session's Close raises, and nothing is sent.
+    items.push(decideInHostItem(plan.agentName, {
+      title: "Feedback Won't Be Sent",
+      message: plan.savedFilesOnly ?? `You have ${what} that will be lost if you close. To send ${pronoun}, use ${sendLabel} instead.`,
+      confirmText: 'Close Anyway',
+    }));
+  }
 
   return {
     primary: plan.answersOnly

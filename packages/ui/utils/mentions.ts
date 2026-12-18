@@ -41,6 +41,18 @@ export interface MentionPerson {
    * list, exactly as before.
    */
   readonly group?: string;
+  /**
+   * Other names a query finds this person by (a name the host's person gave
+   * it). The menu leads the row with the first (`mentionName`), so a row found
+   * by it shows what was typed, as the Inbox's reply box does; the token stays
+   * `label`.
+   */
+  readonly alsoKnownAs?: readonly string[];
+}
+
+/** The name the menu draws on a person's row: its first other name, else its label. Never the token (`mentionToken`). */
+export function mentionName(person: MentionPerson): string {
+  return person.alsoKnownAs?.[0] ?? person.label;
 }
 
 /** The opt-in `@` mention source for `CommentPopover`'s composer. */
@@ -101,7 +113,7 @@ export interface MentionSource {
  * word-boundary check that makes `a@b.com` safe is the caller's (below),
  * because a textarea walks the string.
  */
-export const MENTION_QUERY_RE = /@[\w .-]*$/;
+export const MENTION_QUERY_RE = /@[\p{L}\p{M}\p{N}_ .-]*$/u;
 
 /**
  * Sanitize a display label for the inserted token: byte shapes that would
@@ -138,7 +150,16 @@ export function mentionTrigger(text: string, caret: number): MentionTrigger | nu
     const prior = before.charAt(from - 1);
     if (!/\s/u.test(prior)) return null;
   }
-  return { query: match[0].slice(1).trim().toLowerCase(), from, to: caret };
+  // `from`/`to` are offsets into the text as typed; only the query is normalized.
+  return { query: foldMentionText(match[0].slice(1).trim()), from, to: caret };
+}
+
+/**
+ * Text as a query compares it: lowercased and in NFC, so a name typed with a
+ * decomposed accent ("Rene" + U+0301) finds the stored "René", and back.
+ */
+function foldMentionText(text: string): string {
+  return text.toLowerCase().normalize('NFC');
 }
 
 /**
@@ -155,14 +176,17 @@ export function mentionMatches(
   matchDetail = true,
 ): readonly MentionPerson[] {
   const seen = new Set<string>();
+  // A trigger built by hand (not by `mentionTrigger`) compares the same way.
+  const query = foldMentionText(trigger.query);
   return people.filter((person) => {
     if (!kinds.includes(person.kind)) return false;
     if (alreadyTagged.has(person.id) || seen.has(person.id)) return false;
     seen.add(person.id);
-    if (trigger.query === '') return true;
+    if (query === '') return true;
     return (
-      person.label.toLowerCase().includes(trigger.query) ||
-      (matchDetail && (person.detail ?? '').toLowerCase().includes(trigger.query))
+      foldMentionText(person.label).includes(query) ||
+      (person.alsoKnownAs ?? []).some((name) => foldMentionText(name).includes(query)) ||
+      (matchDetail && foldMentionText(person.detail ?? '').includes(query))
     );
   });
 }

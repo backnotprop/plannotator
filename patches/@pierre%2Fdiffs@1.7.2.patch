@@ -1,0 +1,167 @@
+diff --git a/dist/components/CodeView.d.ts b/dist/components/CodeView.d.ts
+index aa497b5..87e359c 100644
+--- a/dist/components/CodeView.d.ts
++++ b/dist/components/CodeView.d.ts
+@@ -147,9 +147,9 @@ type CodeViewOptionCallback<LAnnotation, Caret, TKey extends keyof FileOptions<L
+   (...args: [...OverloadFileCallbackArgs<LAnnotation, Caret, TKey>, context: CodeViewFileItemContext<LAnnotation, Caret>]): CallbackReturn<NonNullable<FileOptions<LAnnotation, Caret>[TKey]>>;
+   (...args: [...OverloadDiffCallbackArgs<LAnnotation, Caret, TKey>, context: CodeViewDiffItemContext<LAnnotation, Caret>]): CallbackReturn<NonNullable<FileDiffOptions<LAnnotation, Caret>[TKey]>>;
+ };
+-declare const CODE_VIEW_DIFF_OPTION_KEYS: readonly ['theme', 'disableLineNumbers', 'overflow', 'themeType', 'disableFileHeader', 'disableVirtualizationBuffers', 'preferredHighlighter', 'deferHydrationHighlight', 'useCSSClasses', 'useTokenTransformer', 'tokenizeMaxLineLength', 'tokenizeMaxLength', 'unsafeCSS', 'diffStyle', 'diffIndicators', 'disableBackground', 'expandUnchanged', 'loadDiffFiles', 'parseDiffOptions', 'collapsedContextThreshold', 'lineDiffType', 'maxLineDiffLength', 'expansionLineCount', 'lineHoverHighlight', 'enableTokenInteractionsOnWhitespace', 'enableGutterUtility', '__debugPointerEvents', 'enableLineSelection', 'controlledSelection', 'disableErrorHandling'];
++declare const CODE_VIEW_DIFF_OPTION_KEYS: readonly ['theme', 'disableLineNumbers', 'overflow', 'themeType', 'disableFileHeader', 'disableVirtualizationBuffers', 'preferredHighlighter', 'deferHydrationHighlight', 'useCSSClasses', 'useTokenTransformer', 'tokenizeMaxLineLength', 'cutLongLines', 'tokenizeMaxLength', 'unsafeCSS', 'diffStyle', 'diffIndicators', 'disableBackground', 'expandUnchanged', 'loadDiffFiles', 'parseDiffOptions', 'collapsedContextThreshold', 'lineDiffType', 'maxLineDiffLength', 'expansionLineCount', 'lineHoverHighlight', 'enableTokenInteractionsOnWhitespace', 'enableGutterUtility', '__debugPointerEvents', 'enableLineSelection', 'controlledSelection', 'disableErrorHandling'];
+ type CodeViewDiffOptionKeys = (typeof CODE_VIEW_DIFF_OPTION_KEYS)[number];
+-declare const CODE_VIEW_FILE_OPTION_KEYS: readonly ['theme', 'disableLineNumbers', 'overflow', 'themeType', 'disableFileHeader', 'disableVirtualizationBuffers', 'preferredHighlighter', 'deferHydrationHighlight', 'useCSSClasses', 'useTokenTransformer', 'tokenizeMaxLineLength', 'tokenizeMaxLength', 'unsafeCSS', 'lineHoverHighlight', 'enableTokenInteractionsOnWhitespace', 'enableGutterUtility', '__debugPointerEvents', 'enableLineSelection', 'controlledSelection', 'disableErrorHandling'];
++declare const CODE_VIEW_FILE_OPTION_KEYS: readonly ['theme', 'disableLineNumbers', 'overflow', 'themeType', 'disableFileHeader', 'disableVirtualizationBuffers', 'preferredHighlighter', 'deferHydrationHighlight', 'useCSSClasses', 'useTokenTransformer', 'tokenizeMaxLineLength', 'cutLongLines', 'tokenizeMaxLength', 'unsafeCSS', 'lineHoverHighlight', 'enableTokenInteractionsOnWhitespace', 'enableGutterUtility', '__debugPointerEvents', 'enableLineSelection', 'controlledSelection', 'disableErrorHandling'];
+ type CodeViewPassThroughOptions<LAnnotation, Caret> = Pick<FileDiffOptions<LAnnotation, Caret>, CodeViewDiffOptionKeys>;
+ type CodeViewMode = 'file' | 'diff';
+ interface CodeViewItemEditCompleteEventMap<LAnnotation, Caret> {
+diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
+index d97a362..f75c6f4 100644
+--- a/dist/components/CodeView.js
++++ b/dist/components/CodeView.js
+@@ -34,6 +34,8 @@ const CODE_VIEW_DIFF_OPTION_KEYS = [
+ 	"useCSSClasses",
+ 	"useTokenTransformer",
+ 	"tokenizeMaxLineLength",
++	// Plannotator patch: the switch for cutting long lines (types.d.ts).
++	"cutLongLines",
+ 	"tokenizeMaxLength",
+ 	"unsafeCSS",
+ 	"diffStyle",
+@@ -66,6 +68,8 @@ const CODE_VIEW_FILE_OPTION_KEYS = [
+ 	"useCSSClasses",
+ 	"useTokenTransformer",
+ 	"tokenizeMaxLineLength",
++	// Plannotator patch: the switch for cutting long lines (types.d.ts).
++	"cutLongLines",
+ 	"tokenizeMaxLength",
+ 	"unsafeCSS",
+ 	"lineHoverHighlight",
+diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
+index 7091e8a..b0a2f2f 100644
+--- a/dist/components/FileDiff.js
++++ b/dist/components/FileDiff.js
+@@ -499,7 +499,9 @@ var FileDiff = class {
+ 		const fileDiff = this.getInputDiff();
+ 		const { loadDiffFiles } = this.options;
+ 		if (fileDiff == null || !canHydrateDiff(fileDiff) || this.pendingFiles?.fileDiff === fileDiff) return;
+-		if (loadDiffFiles == null) throw new Error("FileDiff: loadDiffFiles is required to load full files for a partial diff");
++		// Hosts may hydrate partial diffs externally. Without a loader, keep
++		// rendering the patch; prepareForEditing still requires full contents.
++		if (loadDiffFiles == null) return;
+ 		const promise = this.loadFilesForDiff(fileDiff, loadDiffFiles);
+ 		const pendingFiles = this.pendingFiles = {
+ 			fileDiff,
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+index d05e433..09a1b97 100644
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -572,12 +572,27 @@ var InteractionManager = class {
+ 	}
+ 	placeUtility() {
+ 		if (this.placeUtilityFromSelection()) return;
+-		if (this.hoveredLine != null) {
++		if (this.hoveredLine != null && this.reconnectHoveredLine()) {
+ 			this.showUtilityOnLine(this.hoveredLine);
+ 			return;
+ 		}
+ 		this.hideUtility();
+ 	}
++	reconnectHoveredLine() {
++		const line = this.hoveredLine;
++		if (line == null) return false;
++		if (line.lineElement.isConnected && line.numberElement.isConnected) return true;
++		const target = this.targetForSelectionPoint({
++			lineNumber: line.lineNumber,
++			side: line.type === "diff-line" ? line.annotationSide : void 0
++		});
++		if (target == null) return false;
++		this.setHoveredLine({
++			...this.toEventBaseProps(target),
++			numberColumn: line.numberColumn
++		});
++		return true;
++	}
+ 	placeUtilityFromSelection() {
+ 		const endpoints = this.currentSelectionEnds();
+ 		if (endpoints == null) return false;
+diff --git a/dist/renderers/DiffHunksRenderer.js b/dist/renderers/DiffHunksRenderer.js
+index e530d6c..4239555 100644
+--- a/dist/renderers/DiffHunksRenderer.js
++++ b/dist/renderers/DiffHunksRenderer.js
+@@ -456,6 +456,9 @@ var DiffHunksRenderer = class {
+ 	}
+ 	getLineCutLength(options = this.options) {
+ 		if (this.editSessionActive) return Infinity;
++		// Plannotator patch: `cutLongLines: false` turns the long-line cut off on
++		// its own; `tokenizeMaxLineLength` (the pool's if any) still decides colouring.
++		if (options.cutLongLines === false) return Infinity;
+ 		const { tokenizeMaxLineLength = 1e3 } = this.getEffectiveCodeOptions(options);
+ 		return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
+ 	}
+diff --git a/dist/renderers/FileRenderer.js b/dist/renderers/FileRenderer.js
+index a996eba..a4f1e3e 100644
+--- a/dist/renderers/FileRenderer.js
++++ b/dist/renderers/FileRenderer.js
+@@ -297,6 +297,9 @@ var FileRenderer = class {
+ 	}
+ 	getLineCutLength(options = this.options) {
+ 		if (this.editSessionActive) return Infinity;
++		// Plannotator patch: `cutLongLines: false` turns the long-line cut off on
++		// its own; `tokenizeMaxLineLength` (the pool's if any) still decides colouring.
++		if (options.cutLongLines === false) return Infinity;
+ 		const { tokenizeMaxLineLength = 1e3 } = this.getEffectiveCodeOptions(options);
+ 		return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
+ 	}
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 09b73c1..ae5e496 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -390,6 +390,13 @@ interface BaseCodeOptions {
+   useCSSClasses?: boolean;
+   useTokenTransformer?: boolean;
+   tokenizeMaxLineLength?: number;
++  /**
++   * Plannotator patch: false draws every line whole, with no "Show full line"
++   * button, whatever `tokenizeMaxLineLength` is; that limit then only decides
++   * which lines are syntax-coloured. Read from the viewer's own options, even
++   * with a worker pool. true is default.
++   */
++  cutLongLines?: boolean;
+   tokenizeMaxLength?: number;
+   unsafeCSS?: string;
+ }
+@@ -433,7 +440,7 @@ interface DiffsI18nConfig {
+   /** Messages to use. Any left out fall back to English. */
+   messages?: Partial<DiffsMessages>;
+ }
+-type BaseDiffOptionsWithDefaults = Required<Omit<BaseDiffOptions, 'unsafeCSS' | 'preferredHighlighter' | 'deferHydrationHighlight' | 'parseDiffOptions' | 'loadDiffFiles'>>;
++type BaseDiffOptionsWithDefaults = Required<Omit<BaseDiffOptions, 'unsafeCSS' | 'preferredHighlighter' | 'deferHydrationHighlight' | 'parseDiffOptions' | 'loadDiffFiles' | 'cutLongLines'>>;
+ type CustomPreProperties = Record<string, string | number | undefined>;
+ interface PrePropertiesConfig extends Required<Pick<BaseDiffOptions, 'diffIndicators' | 'disableBackground' | 'disableLineNumbers' | 'overflow'>> {
+   type: 'diff' | 'file';
+diff --git a/dist/utils/getDiffHunksRendererOptions.js b/dist/utils/getDiffHunksRendererOptions.js
+index 0f6210e..60819ba 100644
+--- a/dist/utils/getDiffHunksRendererOptions.js
++++ b/dist/utils/getDiffHunksRendererOptions.js
+@@ -14,6 +14,8 @@ function getDiffHunksRendererOptions(options) {
+ 		useCSSClasses: options?.useCSSClasses,
+ 		useTokenTransformer: shouldUseTokenTransformer(options),
+ 		tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++		// Plannotator patch: the switch for cutting long lines (types.d.ts).
++		cutLongLines: options?.cutLongLines,
+ 		tokenizeMaxLength: options?.tokenizeMaxLength,
+ 		diffStyle: options?.diffStyle,
+ 		diffIndicators: options?.diffIndicators,
+diff --git a/dist/utils/getFileRendererOptions.js b/dist/utils/getFileRendererOptions.js
+index 5c8ed27..3bc0df6 100644
+--- a/dist/utils/getFileRendererOptions.js
++++ b/dist/utils/getFileRendererOptions.js
+@@ -15,6 +15,8 @@ function getFileRendererOptions(options) {
+ 		useCSSClasses: options?.useCSSClasses,
+ 		useTokenTransformer: shouldUseTokenTransformer(options),
+ 		tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++		// Plannotator patch: the switch for cutting long lines (types.d.ts).
++		cutLongLines: options?.cutLongLines,
+ 		tokenizeMaxLength: options?.tokenizeMaxLength,
+ 		unsafeCSS: options?.unsafeCSS,
+ 		headerRenderMode: options?.renderCustomHeader != null ? "custom" : "default"

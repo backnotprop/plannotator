@@ -4,8 +4,8 @@
  * each Pi server (plan review, code review, annotate, annotate-last) runs the
  * same check as the CLI and sends the same bytes, naming its tool; Pi and the
  * Bun side share ping.json, so each tool sends once a day whichever runs
- * first; a Pi run from this checkout sends nothing; NO_ANON_PING and the
- * do-not-track convention stop it.
+ * first; a Pi run from this checkout sends nothing; NO_ANON_PING stops it and
+ * DO_NOT_TRACK does not (owner decision, 2026-12-01).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -84,7 +84,7 @@ describe("the daily ping on the Pi servers", () => {
 			const server = await start();
 			try {
 				await until(() => sent().includes(tool));
-				expect(bodies).toEqual([`POST /ping {"version":"0.28.46","age_week":4,"tool":"${tool}","first":1,"favicon":"none"}`]);
+				expect(bodies).toEqual([`POST /ping {"version":"0.28.46","age_week":4,"tool":"${tool}","first":1}`]);
 				expect(JSON.parse(readFileSync(join(dataDir, "ping.json"), "utf8"))).toMatchObject({ day: today(), sent: [tool] });
 				expect(await checkDailyPing({ version: "0.28.46", tool })).toBe("sent-today");
 				expect(bodies).toHaveLength(1);
@@ -93,19 +93,6 @@ describe("the daily ping on the Pi servers", () => {
 			}
 		});
 	}
-
-	test("Pi reads the same config.json favicon as the CLI: totman is face", async () => {
-		setPiPingVersionForTests({ version: "0.28.46" });
-		used();
-		writeFileSync(join(dataDir, "config.json"), JSON.stringify({ favicon: "totman" }));
-		const server = await startPlanReviewServer({ plan: "# Plan", origin: "pi", htmlContent: MINIMAL_HTML });
-		try {
-			await until(() => sent().includes("plan"));
-			expect(bodies).toEqual(['POST /ping {"version":"0.28.46","age_week":4,"tool":"plan","first":1,"favicon":"face"}']);
-		} finally {
-			server.stop();
-		}
-	});
 
 	test("the archive browser is not plan review: no request, as in the CLI", async () => {
 		setPiPingVersionForTests({ version: "0.28.46" });
@@ -143,19 +130,30 @@ describe("the daily ping on the Pi servers", () => {
 		}
 	});
 
-	for (const name of ["NO_ANON_PING", "DO_NOT_TRACK"]) {
-		test(`${name}=1: no request from Pi either`, async () => {
-			setPiPingVersionForTests({ version: "0.28.46" });
-			process.env[name] = "1";
-			used();
-			const server = await startPlanReviewServer({ plan: "# Plan", origin: "pi", htmlContent: MINIMAL_HTML });
-			try {
-				await Bun.sleep(300);
-				expect(bodies).toEqual([]);
-				expect(sent()).toEqual([]);
-			} finally {
-				server.stop();
-			}
-		});
-	}
+	test("NO_ANON_PING=1: no request from Pi either", async () => {
+		setPiPingVersionForTests({ version: "0.28.46" });
+		process.env.NO_ANON_PING = "1";
+		used();
+		const server = await startPlanReviewServer({ plan: "# Plan", origin: "pi", htmlContent: MINIMAL_HTML });
+		try {
+			await Bun.sleep(300);
+			expect(bodies).toEqual([]);
+			expect(sent()).toEqual([]);
+		} finally {
+			server.stop();
+		}
+	});
+
+	test("DO_NOT_TRACK=1 alone does not stop Pi's ping", async () => {
+		setPiPingVersionForTests({ version: "0.28.46" });
+		process.env.DO_NOT_TRACK = "1";
+		used();
+		const server = await startPlanReviewServer({ plan: "# Plan", origin: "pi", htmlContent: MINIMAL_HTML });
+		try {
+			await until(() => sent().includes("plan"));
+			expect(bodies).toEqual(['POST /ping {"version":"0.28.46","age_week":4,"tool":"plan","first":1}']);
+		} finally {
+			server.stop();
+		}
+	});
 });

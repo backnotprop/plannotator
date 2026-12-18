@@ -6,14 +6,16 @@
  * diff content instead of the annotatable plan.
  */
 
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import type { PlanDiffBlock, PlanDiffBlockParser, PlanDiffStats } from "../../utils/planDiffEngine";
-import type { Annotation, EditorMode } from "../../types";
+import type { Annotation, Block, EditorMode } from "../../types";
 import {
   PlanDiffModeSwitcher,
   type PlanDiffMode,
 } from "./PlanDiffModeSwitcher";
-import { PlanCleanDiffView, type PlanDiffCodeDocument } from "./PlanCleanDiffView";
+import { PlanCleanDiffView, PlanDiffDiagramContext, type PlanDiffCodeDocument } from "./PlanCleanDiffView";
+import { DiagramBlockPending } from "../diagram/DiagramPending";
+import { LazyBlockBoundary } from "../LazyBlockBoundary";
 import { PlanRawDiffView } from "./PlanRawDiffView";
 import { PlanDiffBadge } from "./PlanDiffBadge";
 import { VSCodeIcon } from "./VSCodeIcon";
@@ -30,7 +32,8 @@ interface PlanDiffViewerProps {
   repoInfo?: { display: string; branch?: string } | null;
   baseVersionLabel?: string;
   baseVersion?: number;
-  maxWidth?: number;
+  /** Omitted: 832. null: no cap, like the Viewer. */
+  maxWidth?: number | null;
   // Annotation props
   annotations?: Annotation[];
   onAddAnnotation?: (ann: Annotation) => void;
@@ -38,6 +41,12 @@ interface PlanDiffViewerProps {
   selectedAnnotationId?: string | null;
   mode?: EditorMode;
   onOpenVscodeDiff?: (baseVersion: number) => Promise<{ ok?: boolean; error?: string }>;
+  /**
+   * The folder file this diff belongs to, as the page names it to
+   * /api/plan/version. The default VS Code action sends it as `path` so the
+   * annotate server opens that file's versions. Absent: the session's own file.
+   */
+  vscodeDiffPath?: string | null;
   /**
    * Grow the diff card to the full height the parent gives it, like Viewer's
    * `fillHeight`, so a short diff's card still runs to the bottom of the view.
@@ -54,17 +63,35 @@ interface PlanDiffViewerProps {
    * Optional block parser for chunks and folding (LaTeX / AsciiDoc diffs).
    */
   parseBlocks?: PlanDiffBlockParser;
+  /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
+  imageBaseDir?: string;
+  /** Opt-in: leave the "exp" badge off the Rendered tab. Absent → unchanged. */
+  hideExperimentalBadge?: boolean;
+  /** Opt-in: the host exits compare mode itself; no Exit Diff button, and the +N/−N badge is not a button. Absent → unchanged. */
+  hideExit?: boolean;
 }
 
+const MermaidBlock = lazy(async () => ({ default: (await import("../MermaidBlock")).MermaidBlock }));
+
+/** An unchanged mermaid fence: the document's diagram, read-only, as Viewer loads it. */
+const drawDiagram = (block: Block) => (
+  <LazyBlockBoundary fallback={(notice) => <DiagramBlockPending block={block} kind="mermaid" notice={notice} />}>
+    <Suspense fallback={<DiagramBlockPending block={block} kind="mermaid" />}>
+      <MermaidBlock block={block} readOnly />
+    </Suspense>
+  </LazyBlockBoundary>
+);
+
 const defaultOpenVscodeDiff = async (
-  baseVersion: number
+  baseVersion: number,
+  path?: string | null
 ): Promise<{ ok?: boolean; error?: string }> => {
   try {
     const res = await fetch("/api/plan/vscode-diff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // The stale-tab guard (a no-op for a host that never adopted a session).
-      body: JSON.stringify(withServerSession({ baseVersion })),
+      body: JSON.stringify(withServerSession(path ? { baseVersion, path } : { baseVersion })),
     });
     if (await noteServerSessionMismatch(res)) {
       return { error: "This review was replaced. Reload the page." };
@@ -95,9 +122,13 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   selectedAnnotationId,
   mode,
   onOpenVscodeDiff,
+  vscodeDiffPath,
   fillHeight = false,
   codeDocument,
   parseBlocks,
+  imageBaseDir,
+  hideExperimentalBadge,
+  hideExit,
 }) => {
   const hideRepoOwner = useConfigValue('hideRepoOwner');
   const [vscodeDiffLoading, setVscodeDiffLoading] = useState(false);
@@ -110,7 +141,9 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
     setVscodeDiffLoading(true);
     setVscodeDiffError(null);
     try {
-      const result = await (onOpenVscodeDiff ?? defaultOpenVscodeDiff)(baseVersion);
+      const result = onOpenVscodeDiff
+        ? await onOpenVscodeDiff(baseVersion)
+        : await defaultOpenVscodeDiff(baseVersion, vscodeDiffPath);
       if (result.error) {
         setVscodeDiffError(result.error);
       }
@@ -127,7 +160,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}
       data-viewer-fill-height={fillHeight ? '' : undefined}
-      style={maxWidth ? { maxWidth } : { maxWidth: 832 }}
+      style={maxWidth === null ? undefined : { maxWidth: maxWidth || 832 }}
     >
       <article className={`w-full ${fillHeight ? 'flex-1 ' : ''}bg-card border border-border/50 rounded-xl shadow-xl p-5 md:p-8 lg:p-10 xl:p-12 relative`} data-doc-text-root="">
         {/* Top-left: repo info + diff badge — matches Viewer layout (flex-col) so badge doesn't jump position */}
@@ -160,13 +193,13 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
           <PlanDiffBadge
             stats={diffStats}
             isActive={true}
-            onToggle={onPlanDiffToggle}
+            onToggle={hideExit ? undefined : onPlanDiffToggle}
             hasPreviousVersion={true}
           />
         </div>
 
         {/* Top-right: back to plan view button */}
-        <div className="float-right -mr-4 -mt-4 md:-mr-5 md:-mt-5 lg:-mr-7 lg:-mt-7 xl:-mr-9 xl:-mt-9 p-2">
+        {!hideExit && <div className="float-right -mr-4 -mt-4 md:-mr-5 md:-mt-5 lg:-mr-7 lg:-mt-7 xl:-mr-9 xl:-mt-9 p-2">
           <button
             onClick={onPlanDiffToggle}
             className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
@@ -187,11 +220,11 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
               />
             </svg>
           </button>
-        </div>
+        </div>}
 
         {/* Diff mode switcher + version label + VS Code button */}
         <div className="mt-6 mb-6 flex items-center gap-3">
-          <PlanDiffModeSwitcher mode={diffMode} onChange={onDiffModeChange} />
+          <PlanDiffModeSwitcher mode={diffMode} onChange={onDiffModeChange} hideExperimentalBadge={hideExperimentalBadge} />
           {baseVersionLabel && (
             <span className="text-[10px] text-muted-foreground">
               vs {baseVersionLabel}
@@ -229,17 +262,20 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
         {diffMode === "raw" ? (
           <PlanRawDiffView blocks={diffBlocks} />
         ) : (
-          <PlanCleanDiffView
-            blocks={diffBlocks}
-            annotations={annotations}
-            onAddAnnotation={onAddAnnotation}
-            onSelectAnnotation={onSelectAnnotation}
-            selectedAnnotationId={selectedAnnotationId}
-            mode={mode}
-            wordLevel={diffMode === "clean"}
-            codeDocument={codeDocument}
-            parseBlocks={parseBlocks}
-          />
+          <PlanDiffDiagramContext.Provider value={drawDiagram}>
+            <PlanCleanDiffView
+              blocks={diffBlocks}
+              annotations={annotations}
+              onAddAnnotation={onAddAnnotation}
+              onSelectAnnotation={onSelectAnnotation}
+              selectedAnnotationId={selectedAnnotationId}
+              mode={mode}
+              wordLevel={diffMode === "clean"}
+              codeDocument={codeDocument}
+              imageBaseDir={imageBaseDir}
+              parseBlocks={parseBlocks}
+            />
+          </PlanDiffDiagramContext.Provider>
         )}
       </article>
     </div>

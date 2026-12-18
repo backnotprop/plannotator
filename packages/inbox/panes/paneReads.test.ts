@@ -2,15 +2,23 @@
  * Each pane's open and reads (panes/paneReads.ts), with two panes as a second pane will have them: a read draws in the
  * pane showing its thread and nowhere else. What regresses: one pane's failure, look or "opened with" drawn in the
  * other; a pane moving on giving up the other pane's read; a read of a thread no pane shows drawing anything; an older
- * read of a pane's thread overwriting a newer one.
+ * read of a pane's thread overwriting a newer one; a thread on screen dropped by a re-read's 404 (the owner,
+ * 2026-11-23: what is open stays open), any 404 but the Inbox's own `thread_not_found` taken as "deleted", or a thread
+ * the person deleted in this window kept.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { setCoordinatorsForTest, resetCoordinatorsForTest } from '../coordinator/coordinatorStore';
+import type { Route } from '../app/route';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, type ThreadModel } from '../api';
 import { createKeyedSignal } from '../signal';
 import { focusPane, open as openIn, singlePane, split, type PaneSet } from './model';
 import { createPaneReads, type PaneOpenView } from './paneReads';
+import { heldThread } from '../data/queries/thread';
+import { noteDeletedHere } from '../data/deletedHere';
+import { setPageLinkRetry } from '../linkRetry';
+import { INBOX_UNREACHABLE } from '../toastError';
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-abcdef', name: 'billing', root: '/work/billing', created_at: '2026-10-12T09:00:00.000Z' };
 
@@ -33,23 +41,32 @@ function threadOf(id: string, seqs: number[]): InboxThread {
 
 /** Reads the test answers by hand: each call waits until the test resolves or rejects it. */
 interface Pending {
+  newest?: number;
+  gap?: string;
   threadId: string;
   signal: AbortSignal | undefined;
   answer: (thread: InboxThread) => void;
   fail: (cause: unknown) => void;
 }
 
-function harness(start: PaneSet) {
+function harness(start: PaneSet, route?: Route) {
   let panes = start;
   const pending: Pending[] = [];
   const drawn: ReadonlyMap<string, PaneOpenView>[] = [];
   const opened: string[] = [];
+  const client = new QueryClient();
   const reads = createPaneReads({
-    client: new QueryClient(),
+    client,
     panes: () => panes,
-    read: (threadId, _ms, signal) =>
+    route: route && { current: route },
+    read: (threadId, _ms, signal, options) =>
       new Promise<ThreadModel>((resolve, reject) => {
-        pending.push({ threadId, signal, answer: (thread) => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject });
+        pending.push({
+          threadId, signal,
+          newest: options && 'newest' in options ? options.newest : undefined,
+          gap: options && 'refresh' in options ? options.refresh.gap : undefined,
+          answer: thread => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject,
+        });
       }),
     drawReady: async () => {},
     latest: () => null,
@@ -73,7 +90,7 @@ function harness(start: PaneSet) {
     expect(at).toBeGreaterThanOrEqual(0);
     return pending.splice(at, 1)[0]!;
   };
-  return { reads, show, take, pending, drawn, opened, setPanes: (next: PaneSet) => (panes = next), stopAll: () => stops.forEach(({ stop }) => stop()) };
+  return { reads, client, show, take, pending, drawn, opened, setPanes: (next: PaneSet) => (panes = next), stopAll: () => stops.forEach(({ stop }) => stop()) };
 }
 
 const settle = async () => {
@@ -109,13 +126,30 @@ describe('two panes, one open each', () => {
     const h = harness(twoPanes('thr_a', 'thr_b'));
     stop = h.stopAll;
     h.show(twoPanes('thr_a', 'thr_b'));
-    h.take('thr_b').fail(new InboxApiError(404, 'not_found', 'Not found'));
+    h.take('thr_b').fail(new InboxApiError(404, 'thread_not_found', 'No such thread.'));
     await settle();
     expect(h.reads.view('p2').load).toMatchObject({ threadId: 'thr_b', state: 'missing' });
     expect(h.reads.view('main').load).toBeNull();
     h.reads.retry('p2');
     expect(h.reads.view('p2').retry).toBe(1);
     expect(h.reads.view('main').retry).toBe(0);
+  });
+
+  test("a read that got no answer says the Inbox's own sentence, never the browser's words, and goes to the window's retry loop", async () => {
+    const handed: unknown[] = [];
+    setPageLinkRetry({ failed: (cause) => void handed.push(cause), running: () => false, stop: () => {} });
+    try {
+      const h = harness(singlePane('thr_a'));
+      stop = h.stopAll;
+      h.show(singlePane('thr_a'));
+      const cause = new TypeError('Load failed');
+      h.take('thr_a').fail(cause);
+      await settle();
+      expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+      expect(handed).toEqual([cause]);
+    } finally {
+      setPageLinkRetry(null);
+    }
   });
 
   test('a pane moving to another thread gives up only its own read; the other pane goes on', async () => {
@@ -170,5 +204,154 @@ describe('two panes, one open each', () => {
     // The active pane's look is what Back from snooze reads.
     h.setPanes(focusPane(twoPanes('thr_a', 'thr_b'), 'main'));
     expect(h.reads.activeLook.current?.threadId).toBe('thr_a');
+  });
+});
+
+describe('a thread on screen stays on screen', () => {
+  /** The pane opens `id` and its first read lands: the thread is on screen. */
+  async function onScreen(id: string) {
+    const h = harness(singlePane(id));
+    stop = h.stopAll;
+    h.show(singlePane(id));
+    h.take(id).answer(threadOf(id, [2, 4]));
+    await settle();
+    expect(heldThread(h.client, id)?.thread.messages).toHaveLength(2);
+    return h;
+  }
+
+  test('deleted elsewhere (404 thread_not_found): it stays, says it is gone, and is not read again', async () => {
+    const h = await onScreen('thr_a');
+    void h.reads.refreshThread('thr_a');
+    h.take('thr_a').fail(new InboxApiError(404, 'thread_not_found', 'No such thread.'));
+    await settle();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(2);
+    expect(h.reads.view('main').load).toMatchObject({ state: 'failed', gone: true });
+    // The answer was definite: no retry storm.
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(h.pending.some((p) => p.threadId === 'thr_a')).toBe(false);
+  });
+
+  for (const [why, cause] of [
+    ['a linked machine briefly not known (404 machine_not_linked)', new InboxApiError(404, 'machine_not_linked', 'That machine is not linked.')],
+    ['a network failure', new Error('Failed to fetch')],
+  ] as const) {
+    test(`a re-read that answers ${why} keeps its last read, and reads again`, async () => {
+      const h = await onScreen('thr_a');
+      void h.reads.refreshThread('thr_a');
+      h.take('thr_a').fail(cause);
+      await settle();
+      expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(2);
+      expect(h.reads.view('main').load?.state).toBe('failed');
+      // Read again, as after any failure.
+      await new Promise((done) => setTimeout(done, 300));
+      expect(h.pending.some((p) => p.threadId === 'thr_a')).toBe(true);
+      h.take('thr_a').answer(threadOf('thr_a', [2, 4, 6]));
+      await settle();
+      expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(3);
+      expect(h.reads.view('main').load).toBeNull();
+    });
+  }
+
+  test('one the person deleted in this window goes as before', async () => {
+    const h = await onScreen('thr_gone');
+    noteDeletedHere({ thread: 'thr_gone' });
+    void h.reads.refreshThread('thr_gone');
+    h.take('thr_gone').fail(new InboxApiError(404, 'thread_not_found', 'No such thread.'));
+    await settle();
+    expect(heldThread(h.client, 'thr_gone')).toBeUndefined();
+    expect(h.reads.view('main').load?.state).toBe('missing');
+  });
+
+  test('a thread never on screen: only thread_not_found is "missing"; another 404 is read again', async () => {
+    const h = harness(twoPanes('thr_x', 'thr_y'));
+    stop = h.stopAll;
+    h.show(twoPanes('thr_x', 'thr_y'));
+    h.take('thr_x').fail(new InboxApiError(404, 'machine_not_linked', 'That machine is not linked.'));
+    h.take('thr_y').fail(new InboxApiError(404, 'thread_not_found', 'No such thread.'));
+    await settle();
+    expect(h.reads.view('main').load?.state).toBe('failed');
+    expect(h.reads.view('p2').load?.state).toBe('missing');
+  });
+});
+
+describe('first coordinator read', () => {
+  const id = 'thr_a';
+  const route = { page: 'inbox', project: null, thread: id } as const;
+  const full = threadOf(id, Array.from({ length: 48 }, (_, i) => i + 1));
+  const part = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 24, total: 48 } };
+  const start = (where: Route) => {
+    setCoordinatorsForTest(true, [{ id: 'desk', thread_id: id, name: 'Desk', created_at: '2026-10-12T17:00:00.000Z', managed: [] }]);
+    const h = harness(singlePane(id), where);
+    stop = h.stopAll;
+    h.show(singlePane(id));
+    return h;
+  };
+  afterEach(resetCoordinatorsForTest);
+
+  test('history becomes part of the opening but an actual arrival stays new', async () => {
+    const h = start(route);
+    const first = h.take(id);
+    expect(first.newest).toBe(24);
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(25);
+    const refresh = h.reads.refreshThread(id);
+    const request = h.take(id);
+    expect(request.newest).toBeUndefined();
+    request.answer(threadOf(id, Array.from({ length: 49 }, (_, i) => i + 1)));
+    await refresh;
+    expect(h.reads.view('main').openedWith?.ids).toEqual(new Set(full.messages.map(m => m.id)));
+  });
+
+  test('a history press upgrades a queued refresh even when another refresh is still in flight', async () => {
+    const h = start(route);
+    const slice = { ...part, message_window: { ...part.message_window, gap: 'same-prefix' } };
+    h.take(id).answer(slice);
+    await settle();
+    const running = h.reads.refreshThread(id);
+    const refresh = h.take(id);
+    expect(refresh.gap).toBe('same-prefix');
+    expect(refresh.newest).toBeUndefined();
+    const queued = h.reads.refreshThread(id);
+    const history = h.reads.refreshThread(id, undefined, 'history');
+    refresh.answer(slice);
+    await running;
+    const next = h.take(id);
+    expect(next.gap).toBeUndefined();
+    expect(next.newest).toBeUndefined();
+    next.answer(full);
+    await Promise.all([queued, history]);
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.pending).toHaveLength(0);
+  });
+
+  test('a late slice cannot truncate a full answer delivered by a send', async () => {
+    const h = start(route);
+    const first = h.take(id);
+    await h.reads.refreshThread(id, { serverSession: 's', cursor: 2, thread: full });
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.reads.view('main').openedWith?.ids.size).toBe(48);
+  });
+
+  test('a jump made during an opening read waits for the omitted target', async () => {
+    const where: Route = { ...route };
+    const h = start(where);
+    const first = h.take(id);
+    where.msg = full.messages[5]!.id;
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded).toBeNull();
+    const history = h.take(id);
+    expect(history.newest).toBeUndefined();
+    history.answer(full);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages[5]?.id).toBe(where.msg);
+  });
+
+  test('a link to an earlier message reads full history immediately', () => {
+    const h = start({ ...route, msg: full.messages[5]!.id });
+    expect(h.take(id).newest).toBeUndefined();
   });
 });

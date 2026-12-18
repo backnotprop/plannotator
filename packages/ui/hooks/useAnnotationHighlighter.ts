@@ -9,9 +9,11 @@ import { useEffect, useRef, useState, useCallback, type RefObject } from 'react'
 import Highlighter from '@plannotator/web-highlighter';
 import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
+import { metaOutOfTablePopout, tableRowLineRangeForMarks } from '../components/blocks/tablePopoutMarks';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
-import type { QuickLabel } from '../utils/quickLabels';
+import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
+import { countToolbarAction } from '../utils/usageCount';
 import {
   dropEmptyNodes,
   trimWhitespaceOnlyBoundaryNodes,
@@ -26,7 +28,9 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
+import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
+import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
 
 // --- Exported state types ---
 
@@ -333,6 +337,26 @@ const carriesTextFromOutside = (container: HTMLElement, range: Range): boolean =
   if (!container.contains(inside.startContainer)) inside.setStart(container, 0);
   if (!container.contains(inside.endContainer)) inside.setEnd(container, container.childNodes.length);
   return compactText(inside.toString()) !== compactText(range.toString());
+};
+
+/**
+ * A triple-click on the LAST block ends the range at offset 0 of the element
+ * after the document. When that element is empty (the Inbox's picture-button
+ * layer after every message), the end is a boundary the library cannot
+ * serialize, so the selection was dropped and a triple-click selected nothing.
+ * A range that starts in `container`, ends past it and carries no words from
+ * outside ends instead at the end of the last text it covers inside. Returns
+ * whether the range moved.
+ */
+const endRangeInsideContainer = (container: HTMLElement, range: Range): boolean => {
+  if (container.contains(range.endContainer) || !container.contains(range.startContainer)) return false;
+  if (carriesTextFromOutside(container, range)) return false;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let last = walker.lastChild();
+  while (last && !range.intersectsNode(last)) last = walker.previousNode();
+  if (!last) return false;
+  range.setEnd(last, (last as Text).length);
+  return true;
 };
 
 /**
@@ -1082,6 +1106,23 @@ export function useAnnotationHighlighter({
   /** Paint the shelf's waiting drafts as draft marks (the highlighter has just started). */
   const paintShelvedDraftsRef = useRef<() => void>(() => {});
   const [quickLabelPicker, setQuickLabelPicker] = useState<QuickLabelPickerState | null>(null);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  // Highlights inside fenced code and code documents, painted back after a
+  // syntax-highlight swap replaced the code's contents (the colours arriving
+  // while a selection waits in the comment box, a palette change).
+  const codeMarks = useCodeMarksAcrossSwaps(
+    containerRef,
+    highlighterRef,
+    (id) => pendingSourceRef.current?.id === id
+      || commentDraftsRef.current.some((draft) => draft.source?.id === id)
+      || annotationsRef.current.some((annotation) => annotation.id === id),
+    (id, first) => {
+      setCommentPopover((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
+    },
+  );
 
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
   // toolbar is up (web-highlighter cleared the selection on mouseup), or that
@@ -1094,6 +1135,11 @@ export function useAnnotationHighlighter({
   useHighlightCopy(
     toolbarState?.selectionText
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
+    // The pending highlight's marks: the copy shimmer plays over them.
+    () => {
+      const id = (toolbarState?.source ?? commentPopover?.source)?.id;
+      return id ? (highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
+    },
   );
 
   // Keep refs in sync
@@ -1391,6 +1437,7 @@ export function useAnnotationHighlighter({
     }
 
     const mathTargets = pendingMathTargetsRef.current;
+    const tableRowLineRange = type === AnnotationType.COMMENT ? tableRowLineRangeForMarks(doms, blockId) : undefined;
 
     const newAnnotation: Annotation = {
       id: source.id,
@@ -1405,6 +1452,7 @@ export function useAnnotationHighlighter({
       startMeta: source.startMeta,
       endMeta: source.endMeta,
       images,
+      ...(tableRowLineRange ? { tableRowLineRange } : {}),
       // Host capability: present only when a mentionSource was supplied AND a
       // token survived, so an annotation created without one is unchanged.
       ...(mentions && mentions.length > 0 ? { mentions } : {}),
@@ -1902,14 +1950,17 @@ export function useAnnotationHighlighter({
     /** While the touch bridge paints a finger's selection: where its toolbar goes first (ToolbarState.touchSide). */
     let touchSideForCreate: 'above' | undefined;
 
+    highlighter.on(Highlighter.event.REMOVE, ({ ids }: { ids: string[] }) => codeMarks.forget(ids));
     highlighter.on(Highlighter.event.CREATE, ({ sources, type }: { sources: any[]; type?: string }) => {
+      codeMarks.remember(highlighter, sources.map((created) => created?.id));
       if (type === 'from-store') return;
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
       // when the document has no slot). See utils/belowTitleSlot.
+      // A selection in the opened table is stored against the inline table's same words (it is gone on reload).
       for (const created of sources) {
-        const startMeta = metaWithoutBelowTitle(containerRef.current, created.startMeta, 'start');
-        const endMeta = metaWithoutBelowTitle(containerRef.current, created.endMeta, 'end');
+        const startMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.startMeta), 'start');
+        const endMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.endMeta), 'end');
         if (startMeta !== created.startMeta) created.startMeta = startMeta;
         if (endMeta !== created.endMeta) created.endMeta = endMeta;
       }
@@ -1985,7 +2036,8 @@ export function useAnnotationHighlighter({
           } else {
             // Selection mode — show toolbar
             pendingSourceRef.current = source;
-            const marks = [...doms] as HTMLElement[];
+            // Read when used: a syntax-highlight swap paints the marks again (useCodeMarksAcrossSwaps).
+            const liveMarks = (): HTMLElement[] => highlighter.getDoms(source.id);
             const selectionText = source.text;
             setToolbarState({
               element: doms[0] as HTMLElement,
@@ -1995,6 +2047,7 @@ export function useAnnotationHighlighter({
               // highlight's marks still bound the selected words, and the
               // sanitizer drops the marks themselves.
               getRichCopy: () => {
+                const marks = liveMarks();
                 const first = marks[0];
                 const last = marks[marks.length - 1];
                 if (!first?.isConnected || !last?.isConnected) return null;
@@ -2006,7 +2059,7 @@ export function useAnnotationHighlighter({
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.
               getAnchorRect: () => unionToolbarRect(
-                marks.filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
+                liveMarks().filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
               ),
               ...(touchSideForCreate ? { touchSide: touchSideForCreate } : {}),
             });
@@ -2079,6 +2132,11 @@ export function useAnnotationHighlighter({
         pendingRangeRunsRef.current = null;
         sitOutThisRelease();
         return;
+      }
+      // A triple-click on the last block: its range runs past the document (endRangeInsideContainer).
+      if (endRangeInsideContainer(container, range)) {
+        selection.removeAllRanges();
+        selection.addRange(range);
       }
       if (isBlankQuote(selection.toString()) || !isSerializableRange(range)) {
         pendingRangeRunsRef.current = null;
@@ -2809,6 +2867,7 @@ export function useAnnotationHighlighter({
   const handleAnnotate = (type: AnnotationType) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    if (type === AnnotationType.DELETION) countToolbarAction('delete');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(toolbarState.source, type);
       clearPendingSelection();
@@ -2826,6 +2885,7 @@ export function useAnnotationHighlighter({
   const handleQuickLabel = (label: QuickLabel) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(
         toolbarState.source, AnnotationType.COMMENT,
@@ -2876,6 +2936,8 @@ export function useAnnotationHighlighter({
     mentions?: readonly string[],
   ) => {
     if (!commentPopover) return;
+    countToolbarAction('comment');
+    if (images?.length) countToolbarAction('image');
     if (isMathAnnotationSource(commentPopover.source)) {
       createAnnotationFromMathSource(
         commentPopover.source,
@@ -2958,6 +3020,18 @@ export function useAnnotationHighlighter({
     setCommentDrafts((list) => list.filter((d) => !twins.includes(d)));
   }, [commentPopover]);
 
+  // `resetCommentDrafts()` (a host's change of person): every draft mark and its badge go from the page.
+  useEffect(() => onCommentDraftsReset(() => {
+    if (commentDraftsRef.current.length === 0) return;
+    for (const draft of commentDraftsRef.current) {
+      if (!draft.source?.id) continue;
+      try { highlighterRef.current?.remove(draft.source.id); } catch (error) {
+        warnHighlighterFailure('removal of a draft mark on reset', error);
+      }
+    }
+    setCommentDrafts([]);
+  }), []);
+
   paintShelvedDraftsRef.current = () => {
     const shelf = commentDraftShelfRef.current;
     const highlighter = highlighterRef.current;
@@ -3016,6 +3090,7 @@ export function useAnnotationHighlighter({
 
   const handleFloatingQuickLabel = useCallback((label: QuickLabel) => {
     if (!quickLabelPicker?.source) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(quickLabelPicker.source)) {
       createAnnotationFromMathSource(
         quickLabelPicker.source,

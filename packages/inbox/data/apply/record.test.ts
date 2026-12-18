@@ -44,6 +44,7 @@ const rows: Row[] = [
   }],
   ['a subject the server works out is read', message(15, msg(T, { subject: 'Other' }), false), 'reread'],
   ['the note carrying a 👍 is read (the read hides it)', message(16, msg('msg_A', { author: person, ack_of: T } as never)), 'reread'],
+  ['the report of a command the person ran never lands in the thread (its card shows it)', message(24, msg('msg_RUN', { author: person, run_note: true, body: 'Command you asked the person to run: "./scripts/sync.sh" (from your action item A1, "Set up"), in ~/harbor.\nIt exited with code 0 after 0.4 s.' } as never)), 'none'],
   ['a 👍 given on a message is read (its delivery is in no record)', message(17, msg(T, { ack: { at, reaction: 'thumbs_up' } } as never), false), 'reread'],
   ['an answer saved elsewhere shows on its card', q(18, question('q1', 2, { state: 'picked' })), (after) => {
     expect(after.thread.messages[0]!.questions?.[0]).toMatchObject({ revision: 2, state: 'picked' });
@@ -91,6 +92,24 @@ describe('one stream record on a held thread', () => {
   });
 });
 
+describe("an archived root's moved_to (the read serves the target's name and whether it is open)", () => {
+  const moved = { thread_id: 'msg_BRIEF', subject: 'Morning brief' };
+  const archived = model([msg(T, { seq: 1, resolved_at: at, moved_to: { ...moved, open: true, name: 'Thursday brief' } })]);
+  test("the Inbox's quiet note to the moved agent is never drawn in the thread", () => {
+    const note = msg('msg_NOTE', { author: person, reply_to: T, moved_note: { thread_id: 'msg_BRIEF', questions: [`${T}/q1`] } });
+    expect(applyRecord(archived, message(43, note)).kind).toBe('none');
+  });
+  test('gained or dropped (the agent wrote again): the thread is read', () => {
+    expect(applyRecord(held, message(40, msg(T, { moved_to: moved }), false)).kind).toBe('reread');
+    expect(applyRecord(archived, message(41, msg(T, { resolved_at: at, moved_to: null }), false)).kind).toBe('reread');
+  });
+  test("another line of the root keeps the read's served name and link", () => {
+    const out = applyRecord(archived, message(42, msg(T, { resolved_at: at, moved_to: moved, thread_name: 'Retries' }), false));
+    if (out.kind !== 'applied') throw new Error('not applied');
+    expect(out.model.thread.messages[0]!.moved_to).toEqual({ ...moved, open: true, name: 'Thursday brief' });
+  });
+});
+
 describe('a reply from another window that carried comments', () => {
   test('its comment records come first; the reply then draws with their count, so it is never offered for Take back', () => {
     const ann = (seq: number, id: string): InboxEvent => ({ seq, kind: 'annotation', id, annotation: { thread_id: T, sent_reply_id: 'msg_X' } as never });
@@ -113,6 +132,20 @@ describe('a read landing after records', () => {
     if (after.kind !== 'applied') throw new Error('not applied');
     const kept = reconcileRead(after.model, read(10, base));
     expect(kept.thread.messages.map((m) => m.id)).toEqual([T, 'msg_R', 'msg_N']);
+  });
+  test('a late read does not redraw a plain message already updated by the stream', () => {
+    const before = [...base, msg('msg_N', { seq: 9 })];
+    const after = applyRecord(model(before), message(11, msg('msg_N', { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const kept = reconcileRead(after.model, read(10, before));
+    expect(kept.thread.messages[2]).toBe(after.model.thread.messages[2]!);
+  });
+  test('a late read still supplies the questions alongside a newer message edit', () => {
+    const after = applyRecord(model(base), message(12, msg(T, { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const updated = question('q1', 2, { state: 'sent' });
+    const kept = reconcileRead(after.model, read(11, [msg(T, { seq: 1, questions: [updated] }), base[1]!]));
+    expect(kept.thread.messages[0]).toMatchObject({ body: 'edited', questions: [updated] });
   });
   test('a read newer than every record applied is taken whole', () => {
     const after = applyRecord(model(base), message(11, msg('msg_N')));

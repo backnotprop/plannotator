@@ -29,24 +29,31 @@
  * that ends changes only its state words until the list settles. A row or an agent that is new takes its place by
  * the rule. The open thread (`ListSort.keep`) keeps its place through a sort, and so does the agent it is under.
  */
+import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
+import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import { agentPlaces } from '../agents/places';
+import type { GridAgentCloud } from '../../shared/inbox/grid';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';
 import { rowTimeIso } from '../rowDelivery';
 
 /** The list's urgency order: a row's group, most urgent first; anything else after. It orders the agents, never the rows under one. */
-export const AGENT_ROW_ORDER: readonly InboxListGroupId[] = ['priority', 'stopped', 'holding', 'waiting', 'new', 'sent', 'quiet'];
+export const AGENT_ROW_ORDER: readonly InboxListGroupId[] = inboxEverySection(['priority', 'stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet']);
 /** Up to here a row is for the person: its agent comes first and starts open. */
 export const FOR_YOU = AGENT_ROW_ORDER.indexOf('new');
-/** Up to here a row waits on the person (Priority, Stopped, Holding up work, Waiting on you): it opens a folded agent. */
-export const WAITS = AGENT_ROW_ORDER.indexOf('waiting');
 const rankOf = (group: InboxListGroupId): number => {
   const at = AGENT_ROW_ORDER.indexOf(group);
   return at < 0 ? AGENT_ROW_ORDER.length : at;
 };
-export const rowWaits = (group: InboxListGroupId): boolean => rankOf(group) <= WAITS;
+/**
+ * A row in this group waits on the person (Priority, and core's `inboxSectionWaitsOnPerson`: Stopped, Holding up work,
+ * Waiting on you, Tagged you): it opens a folded agent.
+ */
+export const rowWaits = (group: InboxListGroupId): boolean => group === INBOX_PRIORITY_GROUP.id || inboxGroupWaitsOnPerson(group);
 
 /** One agent as the view draws it. */
 export interface ViewAgent {
@@ -55,7 +62,7 @@ export interface ViewAgent {
   /** The id its face is kept by (`InboxAgent.id`, a kept face's key, else its session). */
   id: string;
   /** What a face choice names (agentFaces.ts `AgentFaceRef`). */
-  ref: Pick<InboxAgent, 'id' | 'session' | 'continues'>;
+  ref: Pick<InboxAgent, 'id' | 'session' | 'continues' | 'boat'>;
   sessions: readonly string[];
   host: string | null;
   name: string;
@@ -70,6 +77,14 @@ export interface ViewAgent {
   endedAt: string | null;
   /** The list names it (else it was rebuilt from a row's session). */
   listed: boolean;
+  /** Where it runs when on no computer (`agentCloudOf`). */
+  cloud?: GridAgentCloud;
+  /** The app it runs in when not its host's own (`inboxMarkHost`: Oh My Pi, whose sessions say host `pi`). */
+  app?: string;
+  /** What the list says it runs in: its Rex pane's line ("Rex · Release / checks"), else `runs_in` in words ("Herdr"); never for one in the cloud. */
+  runsIn?: string;
+  /** It runs in the Conductor app on its computer (`runs_in`): Conductor's badge on its icon. */
+  inConductor?: true;
 }
 
 export interface AgentRow {
@@ -111,6 +126,8 @@ export interface AgentsInputs {
   labels?: Readonly<Record<string, string>>;
   /** Kept faces' chains by each of their ids (agentFaces.ts `agentFaceChains`). */
   chains?: ReadonlyMap<string, { id: string; sessions: readonly string[] }>;
+  /** Look up an agent that works from another computer than its thread's (`rowAgentMachine`) among that computer's agents. */
+  ownComputer?: boolean;
 }
 
 /** The session a row belongs to: sent to, else written by, else its first participant; null: no agent. */
@@ -121,19 +138,33 @@ export function rowAgentSession(row: InboxListRow): { session: string; host: str
   return first ? { session: first.session, host: first.host, name: first.name ?? null } : null;
 }
 
+/** The computer a row's agent works from when its messages name one (tagged into this thread from there); null: its thread's. */
+export function rowAgentMachine(row: InboxListRow): string | null {
+  if (row.addressee?.session) return row.addressee.machine ?? null;
+  return (row.author.kind === 'agent' && row.author.machine) || null;
+}
+
 /** The thread's other agents (its participants not of `agent`), for the row's small icons. */
 export function otherAgents(row: InboxListRow, sessions: readonly string[]): InboxParticipant[] {
   return (row.participants ?? []).filter((p) => !sessions.includes(p.session));
 }
 
 /** Finds a row's agent: the listed ones by launch and session, else one rebuilt from the session. */
-function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
+export function agentFinder({ groups, machines, labels = {}, chains, ownComputer = false }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
   const self = machines.self;
   const machineOf = (row: InboxListRow) => (machines.all.length === 0 ? null : (row.machine ?? self ?? null));
   const known = new Map<string | null, boolean>();
+  // Older launches still supply the icon, without changing how an unlisted agent is grouped or sorted.
+  const places = agentPlaces(groups);
+  const past = new Map<string, InboxAgent>();
   const byLaunch = new Map<string, ViewAgent>();
   const bySession = new Map<string, ViewAgent>();
   const at = (machine: string | null, id: string) => `${machine ?? ''}\u0000${id}`;
+  for (const group of groups ?? []) {
+    for (const agent of group.past_cap ?? []) {
+      if (agent.boat) for (const session of agentSessions(agent)) past.set(at(group.machine ?? self, session), agent);
+    }
+  }
   for (const { machine, known: listed, agents } of namedAgents(groups, machines)) {
     known.set(machine, listed);
     const others = new Set(agents.map((agent) => agent.session));
@@ -153,6 +184,13 @@ function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (
         endedAt: agent.state === 'ended' ? agent.last_seen_at : null,
         listed: true,
       };
+      const cloud = agentCloudOf(agent);
+      if (cloud) view.cloud = cloud;
+      else if (agent.place?.line) view.runsIn = agent.place.line;
+      else if (agent.runs_in && agent.runs_in.in !== 'cloud') view.runsIn = inboxRunsInWords(agent.runs_in);
+      if (!cloud && agent.runs_in?.in === 'conductor') view.inConductor = true;
+      const app = inboxMarkHost(agent.host, agent.runtime);
+      if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
       for (const session of sessions) if (!bySession.has(at(machine, session))) bySession.set(at(machine, session), view);
     }
@@ -164,7 +202,8 @@ function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (
     if (launched) return launched;
     const who = rowAgentSession(row);
     if (!who) return null;
-    const listed = bySession.get(at(machine, who.session));
+    const from = ownComputer ? rowAgentMachine(row) : null;
+    const listed = (from && bySession.get(at(from, who.session))) || bySession.get(at(machine, who.session));
     if (listed) return listed;
     const chain = chains?.get(who.session);
     const id = chain?.id ?? who.session;
@@ -173,10 +212,11 @@ function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (
     if (kept) return kept;
     const sessions = chain ? [...new Set([who.session, ...chain.sessions])] : [who.session];
     const own = sessions.map((session) => (Object.hasOwn(labels, session) ? labels[session]?.trim() : '')).find(Boolean);
+    const older = past.get(at(from ?? machine, who.session));
     const view: ViewAgent = {
       key,
       id,
-      ref: { id, session: who.session, continues: sessions.filter((session) => session !== who.session && session !== id) },
+      ref: { id, session: who.session, ...(older?.boat ? { boat: older.boat } : {}), continues: sessions.filter((session) => session !== who.session && session !== id) },
       sessions,
       host: who.host,
       name: own || who.name?.trim() || agentHostName(who.host),
@@ -187,6 +227,16 @@ function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (
       endedAt: null,
       listed: false,
     };
+    const place = places.get(who.session) ?? places.get(id);
+    const cloud = place && place !== 'conductor-app' ? place : agentCloudOf(older ?? who);
+    if (cloud) view.cloud = cloud;
+    else if (place === 'conductor-app') {
+      view.inConductor = true;
+      view.runsIn = inboxRunsInWords({ in: 'conductor' });
+    }
+    // Not listed, so no `runtime`: its messages carry the app's name.
+    const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);
+    if (app && app !== who.host) view.app = app;
     rebuilt.set(key, view);
     return view;
   };
@@ -210,24 +260,26 @@ export function agentsLayout(inputs: AgentsInputs, places: AgentPlaces | null, s
   for (const section of inputs.sections) {
     if (section.id === INBOX_SNOOZED_BAND.id) continue;
     for (const row of section.threads) {
+      // A Done row stays under its agent as it was before the Done pile: drawn in its own section (Quiet or Sent).
+      const group: InboxListGroupId = section.id === INBOX_DONE_BAND.id ? row.section : section.id;
       const old = places?.rows.get(row.thread_id);
-      const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
+      const holds = old !== undefined && old.group === group && (!sorted || row.thread_id === sort.keep);
       let agent: string | null;
       if (holds) {
         agent = old.agent;
         // The agent's words as the list names it now; one it no longer names keeps its words, its state as now.
         const now = find(row);
         const was = agent === null ? undefined : places?.agents.get(agent)?.agent;
-        if (agent !== null && now?.key === agent) found.set(agent, now.listed || !was?.listed ? now : { ...was, state: now.state });
+        if (agent !== null && now?.key === agent) found.set(agent, now.listed || !was?.listed ? now : { ...was, state: now.state, cloud: now.cloud, inConductor: now.inConductor, runsIn: now.runsIn });
       } else {
         const now = find(row);
         agent = now?.key ?? null;
         if (now) found.set(now.key, now);
       }
-      const place = holds ? old : { agent, group: section.id, rank: rankOf(section.id), at: rowTimeIso(row) };
+      const place = holds ? old : { agent, group, rank: rankOf(group), at: rowTimeIso(row) };
       rowPlaces.set(row.thread_id, place);
       const list = rowsOf.get(agent) ?? [];
-      list.push({ row, drawn: section.id, rank: place.rank, at: place.at });
+      list.push({ row, drawn: group, rank: place.rank, at: place.at });
       rowsOf.set(agent, list);
     }
   }

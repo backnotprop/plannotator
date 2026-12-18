@@ -1,12 +1,10 @@
 /**
- * Bro mode's one-time offer in the whole window (InboxApp) over a real Inbox in a temp data dir
- * (tests/helpers/inbox-dom-server.ts `bro-offer`: heavy use, the line's other dialogs behind the person), where
- * `broReveal.test.tsx` drives the gate alone.
+ * Bro mode's one-time offer, off since the writing style replaced it (2026-12-08), in the whole window (InboxApp) over a
+ * real Inbox in a temp data dir (tests/helpers/inbox-dom-server.ts `bro-offer`: heavy use, the line's other dialogs
+ * behind the person, the moment that used to bring it).
  *
- * What regresses: App not drawing the card, or not arming it when the line says `bro`, at its moment (back on the list
- * from a long agent message); a tab loaded while the line was held (the gap after another dialog) never arming it
- * however long it stays loaded, so only a reload ever shows it; a click outside writing the switch, or not telling the Inbox (the line's Not now gap); another
- * Tailscale account changing what every agent here reads.
+ * What regresses: the card coming back, or a claim stamping it; another Tailscale account changing what every agent
+ * here reads (the writing style's save).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -17,7 +15,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { savedConfig, writeOldConfig } from '../../tests/helpers/saved-config';
+import { savedConfig } from '../../tests/helpers/saved-config';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -174,65 +172,21 @@ async function readAndLeave() {
   });
 }
 
-test.skipIf(!hasDom)('the card opens in the window when the queue says bro, at the moment and not at load; Turn it on saves the switch', async () => {
+// The offer is off since the writing style replaced Bro mode (2026-12-08): the world that used to bring it brings nothing.
+test.skipIf(!hasDom)('heavy use, back on the list from a long message: no card, nothing stamped, never next', async () => {
   await readAndLeave();
-  await until(() => card() !== null, 'the card');
+  await wait(TIMES.momentMs + 500);
+  expect(card()).toBeNull();
+  expect(config().inboxReveals?.bro).toBeUndefined();
   expect(config().inboxBro).toBeUndefined();
-  act(() => document.querySelector<HTMLButtonElement>('[data-bro-intro-on]')!.click());
-  await until(() => config().inboxBro === true, 'config.json inboxBro true');
-  await until(() => card() === null, 'the card to close');
-}, 30_000);
-
-test.skipIf(!hasDom)('a tab loaded inside the gap after another dialog and left loaded shows the card once the gap is over, with no reload and no polling', async () => {
-  // The line's last dialog showed 40 minutes ago less two seconds (config.json, read live): this load may arm nothing
-  // yet, and the Inbox names the moment the gap ends (`reveal.again_in`).
-  const stamp = new Date(Date.now() - 40 * 60_000 + 2_000).toISOString();
-  writeOldConfig(server!.dataDir, { ...config(), inboxReveals: { ...config().inboxReveals, lastShownAt: stamp, dayShownAt: stamp } });
-  reveal.REVEAL_TIMES.lineReadSlackMs = 100;
-  let settingsReads = 0;
-  const counted = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if ((init?.method ?? 'GET') === 'GET' && String(input).split('?')[0] === '/api/inbox/settings') settingsReads += 1;
-    return counted(input, init);
-  }) as typeof fetch;
-  await readAndLeave();
-  expect(openDialogs()).toEqual([]);
-  expect(config().inboxReveals.bro).toBeUndefined();
-  const readsAtLoad = settingsReads;
-  // The gap ends on the same tab: one read of the line at that moment, and Bro mode is armed.
-  await wait(2_600);
-  expect(settingsReads - readsAtLoad).toBe(1);
-  act(() => {
-    window.location.hash = `#thread=${server!.thread}`;
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  });
-  await wait(TIMES.broReadMs + 150);
-  act(() => {
-    window.location.hash = '';
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  });
-  await until(() => card() !== null, 'the card on the tab left loaded');
-  expect(typeof config().inboxReveals.bro.shownAt).toBe('string');
-}, 30_000);
-
-test.skipIf(!hasDom)("a click outside is Not now: no switch, the line's gap stamped, and it does not come back", async () => {
-  await readAndLeave();
-  await until(() => card() !== null, 'the card');
-  const shownAt = config().inboxReveals.bro.shownAt;
-  act(() => card()!.click());
-  await until(() => card() === null, 'the card to close');
-  await wait(100);
-  expect(config().inboxBro).toBeUndefined();
-  expect(config().inboxReveals.bro.shownAt).toBe(shownAt);
-  await until(() => typeof config().inboxReveals.notNowAt === 'string', 'the Not now stamp');
   const settings = JSON.parse((await call(server!.port, '/api/inbox/settings?store=0')).text) as { reveal: { next: string | null } };
   expect(settings.reveal.next).not.toBe('bro');
 }, 30_000);
 
-test.skipIf(!hasDom)("another Tailscale account's bro save is refused and writes nothing; the owner's over the tailnet saves", async () => {
+test.skipIf(!hasDom)("another Tailscale account's writing style save is refused and writes nothing; the owner's over the tailnet saves", async () => {
   const { listener, host: tailnetHost, login } = server!.tailnet;
   const over = (who: string) =>
-    call(listener, '/api/inbox/settings', 'POST', JSON.stringify({ bro: { on: true } }), {
+    call(listener, '/api/inbox/settings', 'POST', JSON.stringify({ prompts: { writing_style: 'Short answers.' } }), {
       Host: tailnetHost,
       Origin: `https://${tailnetHost}`,
       'Sec-Fetch-Site': 'same-origin',
@@ -242,7 +196,7 @@ test.skipIf(!hasDom)("another Tailscale account's bro save is refused and writes
   const other = await over('someone@example.com');
   expect(other.status).toBe(403);
   expect((JSON.parse(other.text) as { code?: string }).code).toBe('tailnet_identity_refused');
-  expect(config().inboxBro).toBeUndefined();
+  expect(config().inboxWritingStyle).toBeUndefined();
   expect((await over(login)).status).toBe(200);
-  expect(config().inboxBro).toBe(true);
+  expect(config().inboxWritingStyle).toBe('Short answers.');
 }, 30_000);

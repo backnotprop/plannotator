@@ -44,6 +44,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { nextPostAnswer } from './page-answer';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -128,9 +129,9 @@ async function sendToScratch(page: Page): Promise<{ thread_id: string; launch: {
   const d = dialog(page);
   await d.locator('[data-compose-folder-option="scratch"]').click();
   await expect(d.locator('[data-compose-folder]')).toHaveText('New scratch folder');
-  const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
+  const answer = await nextPostAnswer<{ thread_id: string; launch: { id: string }; project: { name: string; root: string } }>(page, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();
-  const body = (await (await answer).json()) as { thread_id: string; launch: { id: string }; project: { name: string; root: string } };
+  const body = await answer();
   expect(body.launch?.id).toMatch(/^lch_/);
   await expect(d).toHaveCount(0);
   return body;
@@ -139,7 +140,7 @@ async function sendToScratch(page: Page): Promise<{ thread_id: string; launch: {
 async function openThread(page: Page, threadId: string): Promise<void> {
   await page.goto(`${world.url}#thread=${threadId}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 }
 
 async function deleteFromMenu(page: Page, threadId: string, shotName?: string): Promise<void> {
@@ -268,7 +269,7 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
   // The other scratch folder and its session stay; the thread stays too.
   expect(lstatSync(second!.folder).isDirectory()).toBe(true);
   expect(fake.agents().some((a) => a.cwd === second!.folder)).toBe(true);
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 
   // The same name once more: the deleted launch's path is never given again (one path, one launch), so it is -3.
   await openFolderMenu(page, 'Once more, in a third folder.', 'Settings search');
@@ -479,8 +480,10 @@ test('Delete acts on the folder the Inbox made, once, and never purges past it: 
   const twice = await launch('Delete me twice at once.', 'Double click');
   before = purges().length;
   const answers = await page.evaluate(async (id) => {
+    // The window's own press: the page's Origin and its session, as the window's post sends them.
+    const { serverSession } = (await (await fetch('/api/inbox/health')).json()) as { serverSession: string };
     const remove = async () => {
-      const response = await fetch(new URL(`/api/inbox/launch/${id}/delete`, location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const response = await fetch(new URL(`/api/inbox/launch/${id}/delete`, location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession }) });
       return { status: response.status, body: await response.json() };
     };
     return Promise.all([remove(), remove()]);

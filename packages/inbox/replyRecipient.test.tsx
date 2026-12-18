@@ -21,10 +21,12 @@ import { setSessionLabels } from './sessionLabels';
 import { setAgentNames } from './agents/agentNames';
 import { firstLineRtl } from './components/FieldLead';
 import { chipDropsTo, saysWords } from './components/ReplyRecipient';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'superfans-abcdef', name: 'superfans', root: '/work/superfans', created_at: '2026-11-01T10:00:00.000Z' };
 const FAR = { id: 'prj_2', name: 'plannotator', root: '/work/plannotator' };
@@ -103,6 +105,8 @@ let notLive = new Set<string>();
 let askerGone = new Set<string>();
 /** A reply `to` one of these is refused for now (429), nothing written: Send may be pressed again. */
 let brokenTo = new Set<string>();
+/** Live sessions the project's live list does not carry (another folder's, a linked computer's): the `@` model has them. */
+let offList = new Set<string>();
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -112,6 +116,7 @@ beforeEach(() => {
   notLive = new Set();
   askerGone = new Set();
   brokenTo = new Set();
+  offList = new Set();
   taggable = [tagged('ses_claude', 'claude-code'), tagged('ses_pi', 'pi'), tagged('ses_far', 'claude-code', FAR)];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -134,20 +139,25 @@ beforeEach(() => {
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) {
       const asked = new URL(path, 'http://inbox.test').searchParams.get('asker');
-      const sessions = taggable.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true }));
+      const sessions = taggable.filter((t) => !offList.has(t.session)).map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true }));
       return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions, ...(asked ? { asker: { session: asked, live: !askerGone.has(asked) } } : {}) });
     }
     return Response.json({});
   }) as typeof fetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  // The box's last save (sent as it unmounts) is answered by this test's fetch: one failing on the real fetch would
+  // be kept for the thread and show in the next test's box.
+  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = replyDraftUnsaved();
   globalThis.fetch = savedFetch;
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle(ms = 0) {
@@ -198,7 +208,7 @@ async function write(el: HTMLElement, words: string) {
 
 const pill = (el: HTMLElement) => el.querySelector('[data-recipient]') as HTMLButtonElement | null;
 const pillName = (el: HTMLElement) => pill(el)?.querySelector('.ib-rto-full')?.textContent ?? null;
-const rows = (el: HTMLElement) => [...el.querySelectorAll('[data-recipient-row]')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-q')?.textContent ?? null]);
+const rows = (el: HTMLElement) => [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add])')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-q')?.textContent ?? null]);
 const replies = () => posted.filter((p) => p.path.endsWith('/reply'));
 const drafts = () => posted.filter((p) => p.path.endsWith('/draft'));
 async function openList(el: HTMLElement) {
@@ -287,7 +297,7 @@ test.skipIf(!hasDom)('the chip opens the list the pill opened, over the words, a
   await only(el, 'ses_claude');
   expect(el.querySelector('[data-recipient-list]')).toBeNull();
   expect(pillName(el)).toBe('Claude Code');
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
 });
 
 test.skipIf(!hasDom)('words that start right to left move the chip to the right end of the first line, where the browser indents them', async () => {
@@ -388,7 +398,7 @@ test.skipIf(!hasDom)('a computer, sessions with titles: the pill and its list na
 
 /** Each row of the list: its name, the line under it, and the name's hover. */
 const named = (el: HTMLElement) =>
-  [...el.querySelectorAll('[data-recipient-row]')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-d')?.textContent, r.querySelector('.ib-rpick-l')?.getAttribute('title') ?? null]);
+  [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add])')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-d')?.textContent, r.querySelector('.ib-rpick-l')?.getAttribute('title') ?? null]);
 
 async function withLabels(labels: Record<string, string>, run: () => Promise<void>) {
   try {
@@ -427,8 +437,47 @@ test.skipIf(!hasDom)('two sessions titled alike carry their names after it, on a
     await write(phone, 'Use the old totals.');
     act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
     await settle();
-    expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map((t) => t.textContent)).toEqual(['Review (Claude Code)', 'Review (Claude Code 2)', 'Pi tidy']);
+    expect([...document.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-sheet-t')].map((t) => t.textContent)).toEqual(['Review (Claude Code)', 'Review (Claude Code 2)', 'Pi tidy']);
   });
+});
+
+test.skipIf(!hasDom)('two rows that differ only after the shared title: the name the list added is its own part, never the part cut, on a computer and a phone; a title the person ended in a bracket stays whole', async () => {
+  taggable.push(tagged('ses_claude2', 'claude-code'));
+  const thread = threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, CLAUDE2, 43), agentMessage(M3, PI, 45));
+  await withLabels({ ses_claude: 'Harbor rollback notes', ses_claude2: 'Harbor rollback notes', ses_pi: 'Deploy notes (draft)' }, async () => {
+    const split = (name: Element) => [name.querySelector('.ib-rpick-h')?.textContent ?? null, name.querySelector('.ib-rpick-sfx')?.textContent ?? null, name.textContent];
+    const el = await render(thread);
+    await write(el, 'Use the old totals.');
+    await openList(el);
+    const names = [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-rpick-l')];
+    expect(names.map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+    // The hover is a titled row's whole name, as before the split.
+    expect(names.map((n) => n.getAttribute('title'))).toEqual(['Harbor rollback notes (Claude Code)', 'Harbor rollback notes (Claude Code 2)', 'Deploy notes (draft)']);
+    act(() => root?.unmount());
+    host?.remove();
+    const phone = await render(thread, true);
+    await write(phone, 'Use the old totals.');
+    act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
+    await settle();
+    expect([...document.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-sheet-t')].map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+  });
+});
+
+test('splitAddedName: only the bracket the list added splits off; a name that does not end in it stays whole', async () => {
+  const { splitAddedName } = await import('@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowName');
+  expect(splitAddedName('Review (Claude Code 2)', 'Claude Code 2')).toEqual(['Review', ' ', '(Claude Code 2)']);
+  expect(splitAddedName('Deploy notes (draft)', null)).toBeNull();
+  expect(splitAddedName('Claude Code (another session)', undefined)).toBeNull();
+  expect(splitAddedName('Review (Claude Code)', 'Claude Code 2')).toBeNull();
+  expect(splitAddedName(' (Claude Code)', 'Claude Code')).toBeNull();
 });
 
 test.skipIf(!hasDom)('rows are named by the thread context of the name ladder: a session\'s own name, else its agent\'s (numbered), never the thread its agent got first', async () => {
@@ -516,6 +565,7 @@ test.skipIf(!hasDom)('an agent from another folder: its head reads "in plannotat
 });
 
 test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed again, the reply goes to it and waits', async () => {
+  askerGone = new Set(['ses_gone']);
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
   expect(pill(el)?.hasAttribute('data-ended')).toBe(true);
@@ -528,6 +578,7 @@ test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed a
 });
 
 test.skipIf(!hasDom)('the only live agent is on an older Plannotator (it can\'t be tagged, but it takes a reply): Send to the ended agent still opens the list first', async () => {
+  askerGone = new Set(['ses_gone']);
   taggable = taggable.map((t) => (t.session === 'ses_claude' ? { ...t, taggable: false } : t));
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
@@ -682,6 +733,25 @@ test.skipIf(!hasDom)('aimed at a tagged live agent while answering the questions
   expect((replies()[0]!.body.questions as unknown[]).length).toBe(1);
 });
 
+test.skipIf(!hasDom)('aimed at a live agent the project\'s live list does not carry, while answering an asker that ended: the answers follow the picked agent too', async () => {
+  taggable = taggable.filter((t) => t.session !== 'ses_claude');
+  askerGone = new Set(['ses_claude']);
+  notLive = new Set(['ses_claude']);
+  offList = new Set(['ses_pi']);
+  const asked = agentMessage(M1, CLAUDE, 41, { body: QUESTION_BODY, questions: pickedQuestion(M1) });
+  const piTagged: InboxMessageWire = { ...TAGGED_GONE(), tags: [{ host: 'pi', session: 'ses_pi', wakes: true }] };
+  const el = await render(threadOf(asked, piTagged));
+  act(() => button(el.querySelector('.ib-pfoot') as HTMLElement, 'Edit draft').click());
+  await settle();
+  await write(el, 'Pi, take the totals from here.');
+  await openList(el);
+  await only(el, 'ses_pi');
+  await send(el);
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.body).toMatchObject({ words: 'Pi, take the totals from here.', to: { host: 'pi', session: 'ses_pi' } });
+  expect((replies()[0]!.body.questions as unknown[]).length).toBe(1);
+});
+
 /** Types into the box as a person does (the `@` list reads the caret). */
 async function typeBox(text: HTMLTextAreaElement, value: string) {
   await act(async () => {
@@ -771,7 +841,7 @@ test.skipIf(!hasDom)('the tag picker and the recipient list render outside the r
 
 /** A phone's sheet (approval "inbox-phone-composer-picker"): each row's session, title, quiet line, and whether it gets the reply. */
 const sheetRows = (el: HTMLElement) =>
-  [...el.querySelectorAll('[data-recipient-list] [data-recipient-row]')].map((r) => [r.getAttribute('data-recipient-row'), r.querySelector('.ib-sheet-t')?.textContent, r.querySelector('.ib-sheet-d')?.textContent ?? null, r.getAttribute('aria-selected')]);
+  [...el.querySelectorAll('[data-recipient-list] [data-recipient-row]:not([data-recipient-add])')].map((r) => [r.getAttribute('data-recipient-row'), r.querySelector('.ib-sheet-t')?.textContent, r.querySelector('.ib-sheet-d')?.textContent ?? null, r.getAttribute('aria-selected')]);
 const sheetRow = (el: HTMLElement, session: string) => el.querySelector(`[data-recipient-list] [data-recipient-row="${session}"]`) as HTMLElement;
 /** The sheet is open: after a close it stays in the DOM for its way out, so the control says it. */
 const sheetOpen = (el: HTMLElement) => pill(el)?.getAttribute('aria-expanded') === 'true';
@@ -801,7 +871,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   expect(sheet.getAttribute('aria-label')).toBe('Who gets this reply');
   expect(sheetOpen(el)).toBe(true);
   // The sheet has focus (the keyboard goes down); it is not a computer's list and holds no page mark.
-  expect(document.activeElement === sheet).toBe(true);
+  expectFocusOn(sheet, 'the recipient sheet');
   expect(sheet.classList.contains('ib-rpick')).toBe(false);
   expect(el.querySelector('.pn-inbox')!.hasAttribute('data-ib-rpick')).toBe(false);
   // Live first, the ended agent last; the recipient is the selected row.
@@ -823,7 +893,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   await settle();
   expect(sheetOpen(el)).toBe(false);
   expect(pill(el)!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
-  expect(document.activeElement === text).toBe(true);
+  expectFocusOn(text, 'the reply box');
   // Its way out over, the sheet is gone.
   await settle(400);
   expect(el.querySelector('[data-recipient-list]')).toBeNull();
@@ -959,4 +1029,32 @@ test('chipDropsTo: the word goes for a short name that then fits whole, or for a
   // Dropped, then the field grows: back only with 2 px to spare.
   expect(chipDropsTo({ fixed: 49, to: 17.4, name: 41.6, max: 109 }, true)).toBe(true);
   expect(chipDropsTo({ fixed: 49, to: 17.4, name: 41.6, max: 110 }, true)).toBe(false);
+});
+
+test.skipIf(!hasDom)("a coordinator's chat: the box names the coordinator, the agent picked instead, and the coordinator again once picked back", async () => {
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinator/coordinatorStore');
+  setCoordinatorsForTest(true, [{ id: 'coo_01KBZ0000000000000000000AB', thread_id: M1, name: 'Ops desk', managed: [], created_at: '2026-11-01T10:00:00.000Z', chat_agent: { session: 'ses_claude', host: 'claude-code' } }]);
+  try {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    act(() => {
+      root = createRoot(host!);
+      root.render(<div className="pn-inbox"><ThreadPane coordinatorChat thread={threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45), agentMessage(M3, CLAUDE, 47))} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} /></div>);
+    });
+    await settle();
+    await settle();
+    const text = await write(host, '');
+    const said = () => [text.placeholder, text.getAttribute('aria-label')];
+    expect(said()).toEqual(['Message Ops desk', 'Reply to Ops desk']);
+    await openList(host);
+    await only(host, 'ses_pi');
+    expect(said()).toEqual(['Message Pi', 'Reply to Pi']);
+    await openList(host);
+    await only(host, 'ses_claude');
+    expect(said()).toEqual(['Message Ops desk', 'Reply to Ops desk']);
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    resetCoordinatorsForTest();
+  }
 });

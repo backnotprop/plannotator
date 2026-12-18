@@ -20,6 +20,6 @@ export function resolveDocumentAreaClassName(options: Readonly<{
     'flex-1',
     'min-w-0',
     surfaceClass,
-    options.hasCollapsedSidebarTabs ? 'lg:pl-[30px]' : '',
+    options.hasCollapsedSidebarTabs ? 'pl-[30px]' : '',
   ].filter(Boolean).join(' ');
 }

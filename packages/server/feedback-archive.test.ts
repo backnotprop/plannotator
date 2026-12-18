@@ -485,6 +485,33 @@ describe("plan decisions are archived", () => {
     }
   });
 
+  test("a retry or a late decision from another tab cannot change a settled review", async () => {
+    const dataDir = useTempDataDir();
+    const plan = `# Feedback archive settled ${Math.random().toString(36).slice(2, 10)}\n\nStep one.\n`;
+    const server = await startPlannotatorServer({ plan, htmlContent: MINIMAL_HTML });
+    const submit = (action: "approve" | "deny") =>
+      fetch(`${server.url}/api/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planSave: { enabled: false } }),
+      });
+    try {
+      expect((await submit("deny")).status).toBe(200);
+      expect(await server.waitForDecision()).toMatchObject({ approved: false });
+      const slug = readOnlyIndex(dataDir)[0].target!.slug!;
+      createdSlugs.push({ project: (await detectProjectName()) ?? "_unknown", slug });
+
+      const retry = await submit("deny");
+      const late = await submit("approve");
+      expect(readOnlyIndex(dataDir).map((r) => r.decision)).toEqual(["denied"]);
+      // A late decision is told what settled the review, so its tab shows that.
+      expect(await retry.json()).toEqual({ ok: true, duplicate: true, decision: "denied" });
+      expect(await late.json()).toEqual({ ok: true, duplicate: true, decision: "denied" });
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("repeat decisions on one plan append rather than overwrite", async () => {
     // The legacy plans/ snapshot keys by slug and status, so approve → deny →
     // approve keeps one file per status. The archive is a timeline.

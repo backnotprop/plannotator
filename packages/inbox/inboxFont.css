@@ -1,0 +1,20 @@
+/* The window's font (Settings → General → Appearance → Font; inboxFont.ts, components/FontSetting.tsx).
+   inboxFont.ts puts --inbox-font-family and data-inbox-font on the document element only away from the default, so at
+   the default nothing here applies and the window is drawn exactly as before. The stack is worked out on the document
+   element, against the theme's own --font-sans (a custom name falls back to it); body hands it on as --font-sans, so
+   every word drawn in the theme's sans font follows: the window's root, ui's font-sans, menus and dialogs drawn into
+   body. Code keeps --font-mono. Inter's stylistic sets (theme.css, inbox.css) are Inter's only: off for another font. */
+:root[data-inbox-font] body { --font-sans: var(--inbox-font-family); }
+:root[data-inbox-font] body,
+:root[data-inbox-font] .pn-inbox { font-feature-settings: normal; font-variant-alternates: normal; }
+
+/* The row: words first, the picker at its end, as Theme and Text size; under the words when both do not fit (a phone).
+   The picker, its Custom… field and its preview line are Settings → Reviews' (reviewSettings.css, under .ib-rs). */
+.ib-prow.ib-font-row { flex-wrap: wrap; row-gap: 10px; }
+.ib-font-row > .ib-txt { flex: 1 1 220px; }
+.ib-prow .ib-font-ctl { max-width: 100%; }
+.ib-font-ctl > * { width: 300px; max-width: 100%; }
+/* The picker fills its column, so its end lines up with Theme's and Text size's. */
+.pn-inbox .ib-font-ctl .ib-rs-pick { width: 100%; }
+/* The preview line stays one line in any font and size, so the row keeps its height. */
+.ib-font-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

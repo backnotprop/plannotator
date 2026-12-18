@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computePlanDiff, computeInlineDiff, foldUnchangedPlanDiff } from "./planDiffEngine";
+import { computePlanDiff, computeInlineDiff, computeCodeInlineDiff, foldUnchangedPlanDiff } from "./planDiffEngine";
 import type { InlineDiffToken } from "./planDiffEngine";
 import { parseMarkdownToBlocks } from "./parser";
 import { parseLatexToBlocks } from "./latexParser";
@@ -680,6 +680,37 @@ describe("computePlanDiff — reference-link definition edits (PR #1168)", () =>
     if (fold && fold.kind === "fold") {
       expect(fold.headings).toContain("Introduction");
       expect(fold.headings).toContain("Background");
+    }
+  });
+
+  test("Unicode snake_case identifiers keep intraword underscores intact during inline diff", () => {
+    const res = computeInlineDiff(
+      "تحديث ملف_البيانات_القديم الآن",
+      "تحديث ملف_البيانات_الجديد الآن",
+    );
+    expect(res).not.toBeNull();
+    const joined = res!.tokens.map((t) => t.value).join("");
+    expect(joined).toContain("ملف_البيانات_القديم");
+    expect(joined).toContain("ملف_البيانات_الجديد");
+    expect(joined).not.toContain("PLDIFFEMPH");
+  });
+});
+
+describe("scripts written without spaces keep per-character diffs", () => {
+  test("a Thai, Lao, Khmer or Burmese edit marks only the changed letters, not the whole run", () => {
+    const pairs: Array<[string, string, string]> = [
+      ["สวัสดีครับ", "สวัสดีค่ะ", "สวัสดี"],
+      ["ສະບາຍດີຫຼາຍ", "ສະບາຍດີແທ້", "ສະບາຍດີ"],
+      ["សួស្តីបង", "សួស្តីអូន", "សួស្តី"],
+      ["မင်္ဂလာပါခင်ဗျာ", "မင်္ဂလာပါရှင်", "မင်္ဂလာပါ"],
+    ];
+    for (const [before, after, shared] of pairs) {
+      const tokens = computeCodeInlineDiff(before, after);
+      expect(tokens).not.toBeNull();
+      const unchanged = tokens!.filter((t) => t.type === "unchanged").map((t) => t.value).join("");
+      const removed = tokens!.filter((t) => t.type === "removed").map((t) => t.value).join("");
+      expect(unchanged).toContain(shared);
+      expect(removed).not.toContain(shared);
     }
   });
 });

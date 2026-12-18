@@ -10,6 +10,7 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@pla
 import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { offersRowReask, reaskReaches } from './markAllRead';
 import { priorityAction } from './priority';
+import type { NudgeItem } from './nudgeWrites';
 
 export type PickPress = 'toggle' | 'range';
 
@@ -46,7 +47,7 @@ export function boxState(ids: readonly string[], picked: ReadonlySet<string>): B
 }
 
 /** What the bar and a picked row's menu do to the picked rows. */
-export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'unread' | 'star' | 'unstar' | 'priority-add' | 'priority-remove' | 'hide-pulls';
+export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | 'priority-add' | 'priority-remove' | 'hide-pulls';
 
 /** What a row can take: the menus' own rules (rowMenu.ts), and its machine's (machines.ts). */
 export interface PickRules {
@@ -56,6 +57,8 @@ export interface PickRules {
   /** Starred now, or null when its machine takes no star from this one (or the Inbox keeps none). */
   starred: (row: InboxListRow) => boolean | null;
   prioritizes: (row: InboxListRow) => boolean;
+  /** The nudge the row takes now (nudgeWrites.ts `listNudgeRule`), or null; absent: no Nudge here. */
+  nudge?: (row: InboxListRow) => NudgeItem | null;
 }
 
 /** The picked rows an action takes; a row it cannot take is left as it is. */
@@ -81,6 +84,9 @@ export function bulkTargets(rows: readonly InboxListRow[], action: BulkAction, r
       case 'priority-add':
       case 'priority-remove':
         return rules.prioritizes(row) && priorityAction(row) === action;
+      case 'nudge':
+        // An agent to wake, a message to reply to, nothing waiting on the person, not nudged since its agent last wrote.
+        return !!rules.nudge?.(row);
       case 'hide-pulls':
         // Rows with open PRs not hidden (`hide_pulls`, this Inbox's own rows only): Hide takes those PRs.
         return row.resolved_at === null && (row.hide_pulls?.length ?? 0) > 0;

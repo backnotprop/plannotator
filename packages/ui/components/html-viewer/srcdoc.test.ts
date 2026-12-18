@@ -13,11 +13,14 @@
  * for non-opted-in documents must go red here.
  */
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { parseHtmlElementContext } from "@plannotator/core/html-anchor";
-import { exportAnnotations } from "../../utils/parser";
+import { parseHtmlElementContext, parseHtmlDisplayedContextAttributes } from "@plannotator/core/html-anchor";
+import { exportAnnotations, exportAnnotationEntry } from "../../utils/parser";
+import { parseBridgeMessage } from "./useHtmlAnnotation";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT } from "./bridge-script";
 import {
   DIFF_HIGHLIGHT_CSS,
+  SELF_CONTAINED_CSP,
+  applySelfContainedPolicy,
   buildSrcdocInjection,
   buildThemeTokenPayload,
   NO_NETWORK_CSP_META,
@@ -205,6 +208,12 @@ describe("no-network documents", () => {
     // A "</head>" in an early script string does not move it.
     const tricky = `<!DOCTYPE html><html><head><script>var s = "</head>"; fetch("/x")</script></head></html>`;
     expect(injectNoNetworkCsp(tricky).indexOf(NO_NETWORK_CSP_META)).toBe("<!DOCTYPE html>".length);
+  });
+
+  test("a </head> written inside the page's own script is not the splice point", () => {
+    const script = `<script>const wrap = "<html><head></head><body>";</script>`;
+    const page = `<!DOCTYPE html><html><head>${script}</head><body></body></html>`;
+    expect(injectIntoHead(page, INJECTION)).toBe(`<!DOCTYPE html><html><head>${script}${INJECTION}</head><body></body></html>`);
   });
 
   test("the page's own CSP is still removed, and the viewer's survives the head injection", () => {
@@ -761,6 +770,53 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     document.body.replaceChildren();
   });
 
+  test("a Vim comment carries the root labels only once the parent configured them", async () => {
+    const root = document.documentElement;
+    root.setAttribute("data-demo-state", "keyboard");
+    const selections: Array<Record<string, unknown>> = [];
+    const capture = (event: MessageEvent) => {
+      const data = bridgeMessageData(event);
+      if (data?.type === "plannotator-bridge-selection") selections.push(data);
+    };
+    // A fresh Vim session on the same fixture for each press.
+    const commentOnFirstParagraph = async () => {
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      document.body.innerHTML = "<h1>Keyboard document</h1><p>First paragraph</p>";
+      postBridge({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: true });
+      postBridge({ type: "plannotator-bridge-focus-vim" });
+      for (const key of ["j", "c"]) {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      return selections.at(-1);
+    };
+    window.addEventListener("message", capture);
+    try {
+      // Not configured (every Plannotator screen): the attribute is on the page, the message has no snapshot.
+      const unconfigured = await commentOnFirstParagraph();
+      expect(unconfigured).toMatchObject({ text: "First paragraph", modeOverride: "comment" });
+      expect(unconfigured).not.toHaveProperty("displayedContext");
+      postBridge({
+        type: "plannotator-bridge-set-displayed-context",
+        attributes: [{ key: "state", attribute: "data-demo-state" }],
+      });
+      const configured = await commentOnFirstParagraph();
+      expect(configured).toMatchObject({
+        text: "First paragraph",
+        modeOverride: "comment",
+        displayedContext: { entries: [{ key: "state", value: "keyboard" }] },
+      });
+    } finally {
+      window.removeEventListener("message", capture);
+      postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      root.removeAttribute("data-demo-state");
+      document.body.replaceChildren();
+    }
+  });
+
   test("Vim HUD mode suppresses the iframe badge and emits handled command DTOs", async () => {
     document.body.innerHTML = "<h1>First block</h1><p>Second block</p>";
     const hudMessages: Array<Record<string, unknown>> = [];
@@ -1054,6 +1110,7 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
       type: "plannotator-bridge-set-input-method",
       method: "pinpoint",
     });
+    postBridge({ type: "plannotator-bridge-set-annotate-mode", active: true });
     // Mode affordance: crosshair cursor attribute while pinpoint is active.
     expect(document.body.hasAttribute("data-plannotator-pinpoint-cursor")).toBe(true);
 
@@ -2161,6 +2218,31 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     return { primaryKey, keys };
   }
 
+  test("pinpoint and shift-click take separate displayed context snapshots", async () => {
+    document.body.innerHTML = '<img id="cart-image" alt="Cart illustration">' + MULTI_MARKUP;
+    const root = document.documentElement;
+    const postConfig = (attributes: unknown) => postBridge({ type: "plannotator-bridge-set-displayed-context", attributes });
+    postConfig([{ key: "state", attribute: "data-demo-state" }]);
+    postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+    postBridge({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+    try {
+      root.setAttribute("data-demo-state", "empty");
+      const [pin] = await collectMessages(["plannotator-bridge-selection"], () =>
+        clickAt(document.querySelector("#cart-image")!, 10, 10, false));
+      expect(pin).toMatchObject({ pinpoint: true, displayedContext: { entries: [{ key: "state", value: "empty" }] } });
+      postBridge({ type: "plannotator-bridge-arm-multi-select", key: pin!.targetKey });
+      root.setAttribute("data-demo-state", "full");
+      const [extra] = await collectMessages(["plannotator-bridge-multi-target-added"], () =>
+        clickAt(document.querySelector(".beta")!, 40, 40, true));
+      expect(extra).toMatchObject({ text: "Beta text", displayedContext: { entries: [{ key: "state", value: "full" }] } });
+    } finally {
+      postConfig([]);
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      root.removeAttribute("data-demo-state");
+      document.body.replaceChildren();
+    }
+  });
+
   test("shift-click additional targets carry their own (smaller) element context", async () => {
     document.body.innerHTML = MULTI_MARKUP;
     const { keys } = await startMultiDraft();
@@ -3139,6 +3221,131 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     }
     postBridge({ type: "plannotator-bridge-clear-marks" });
     document.body.replaceChildren();
+  });
+
+  test("a host's marker states and layout: a selected element keeps a ring, and the host hears where each marker is", async () => {
+    document.body.innerHTML = '<p id="one">One</p><p id="two">Two</p>';
+    const one = document.getElementById("one")!;
+    const two = document.getElementById("two")!;
+    one.getBoundingClientRect = () => rectOf(100, 100, 200, 40);
+    two.getBoundingClientRect = () => rectOf(100, 300, 200, 40);
+    const layouts: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-marker-layout") layouts.push(message);
+    };
+    window.addEventListener("message", collect);
+    try {
+      await withLayout(async () => {
+        for (const id of ["one", "two"]) {
+          postBridge({
+            type: "plannotator-bridge-find-and-mark",
+            id,
+            originalText: "",
+            annotationType: "comment",
+            anchor: { selector: `#${id}`, tagName: "p" },
+          });
+        }
+        await flushOverlay();
+        expect(layouts).toEqual([]);
+
+        postBridge({ type: "plannotator-bridge-set-marker-layout", active: true });
+        await flushOverlay();
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 120], ["two", 200, 320]], selected: null });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: { one: "selected", two: "resolved", three: "bogus" } });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.getAttribute("data-state")).toBe("selected");
+        expect(markersFor("two")[0]!.getAttribute("data-state")).toBe("resolved");
+        const rings = visibleHighlights("pn-hl-ring");
+        expect(rings.map((el) => [el.style.left, el.style.top, el.style.width, el.style.height])).toEqual([["96px", "96px", "208px", "48px"]]);
+        expect(layouts.at(-1)).toMatchObject({ selected: { left: 100, top: 100, width: 200, height: 40 } });
+
+        // The page scrolled: the next pass reports the new place, once.
+        one.getBoundingClientRect = () => rectOf(100, 60, 200, 40);
+        const before = layouts.length;
+        window.dispatchEvent(new Event("scroll"));
+        await flushOverlay();
+        await flushOverlay();
+        expect(layouts.length).toBe(before + 1);
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 80], ["two", 200, 320]], selected: { top: 60 } });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: null });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.hasAttribute("data-state")).toBe(false);
+        expect(visibleHighlights("pn-hl-ring")).toEqual([]);
+      });
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-marker-layout", active: false });
+      postBridge({ type: "plannotator-bridge-clear-marks" });
+      document.body.replaceChildren();
+    }
+  });
+
+  test("a drag selection exports the root labels from when the real bridge captured it", async () => {
+    document.body.innerHTML = '<p data-demo-missing="nested">Cart items</p>';
+    const root = document.documentElement;
+    root.setAttribute("data-demo-state", "empty");
+    root.setAttribute("data-demo-blank", "");
+    root.setAttribute("data-demo-unconfigured", "private");
+    postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+    postBridge({ type: "plannotator-bridge-set-input-method", method: "drag" });
+    postBridge({
+      type: "plannotator-bridge-set-displayed-context",
+      attributes: parseHtmlDisplayedContextAttributes([
+        { key: "state", attribute: "data-demo-state" },
+        { key: "missing", attribute: "data-demo-missing" },
+        { key: "blank", attribute: "data-demo-blank" },
+      ]),
+    });
+    function drag() {
+      const p = document.querySelector("p")!;
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    }
+    const posted: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-selection") posted.push(message);
+    };
+    const exportSelection = (message: unknown) => {
+      const selection = parseBridgeMessage(message);
+      if (selection?.type !== "plannotator-bridge-selection") throw new Error("Selection missing");
+      return exportAnnotationEntry(
+        { ...selection, type: "COMMENT", originalText: selection.text, text: "Clarify this" },
+        { includeDisplayedContext: true },
+      );
+    };
+    window.addEventListener("message", collect);
+    try {
+      drag();
+      const first = await waitUntil("the empty cart selection", () => posted[0]);
+      root.setAttribute("data-demo-state", "full");
+      const firstExport = exportSelection(first);
+      expect(firstExport).toContain('Feedback on: "Cart items"');
+      expect(firstExport).toContain("\n- **Displayed context:** `state: empty`\n");
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      drag();
+      const second = await waitUntil("the full cart selection", () => posted[1]);
+      expect(exportSelection(second)).toContain("`state: full`");
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      root.setAttribute("data-demo-state", "x".repeat(161));
+      drag();
+      const overLimit = await waitUntil("the selection with an oversized label", () => posted[2]);
+      expect(overLimit).toMatchObject({ text: "Cart items" });
+      expect(overLimit).not.toHaveProperty("displayedContext");
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      for (const attr of ["data-demo-state", "data-demo-blank", "data-demo-unconfigured"]) root.removeAttribute(attr);
+      document.body.replaceChildren();
+    }
   });
 
   test("draft selection highlight is overlay-projected and clears on cancel", async () => {
@@ -4433,7 +4640,8 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // 48th rect mid-selection.
         const longMarkers = markersFor("long-ann");
         expect(longMarkers.length).toBe(1);
-        expect(longMarkers[0]!.style.left).toBe("110px");
+        // Its end (110) plus half the 25 px bubble: the bubble starts where the tail ends.
+        expect(longMarkers[0]!.style.left).toBe("122.5px");
         expect(longMarkers[0]!.style.top).toBe("307.5px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =
@@ -4442,6 +4650,45 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     });
     postBridge({ type: "plannotator-bridge-clear-marks" });
     document.body.replaceChildren();
+  });
+
+  test("a text highlight's marker never covers the highlighted words: one line, or wrapped onto a second", async () => {
+    const originalGetClientRects = Range.prototype.getClientRects;
+    const px = (v: string) => Number.parseFloat(v);
+    const cases: [string, DOMRect[]][] = [
+      // Ends mid-line: "Tide window number 40" in a sentence.
+      ["one-line", [rectOf(224, 300, 157, 18)]],
+      // Wraps: runs to the line's end, then ends mid-line on the next.
+      ["wrapped", [rectOf(500, 300, 200, 18), rectOf(100, 323, 120, 18)]],
+    ];
+    await withLayout(async () => {
+      for (const [id, rects] of cases) {
+        document.body.innerHTML = "<p>Tide window number 40 opens two hours before high water</p>";
+        (Range.prototype as unknown as { getClientRects: () => DOMRect[] }).getClientRects = () => rects;
+        try {
+          postBridge({ type: "plannotator-bridge-find-and-mark", id, originalText: "Tide window number 40", annotationType: "comment" });
+          await flushOverlay();
+          const painted = visibleHighlights("pn-hl-comment").filter((el) => el.getAttribute("data-annotation-id") === id);
+          expect(painted.length).toBe(rects.length);
+          const [marker] = markersFor(id);
+          // The 25 px bubble is centred on its point (translate(-50%, -50%)).
+          const box = { left: px(marker!.style.left) - 12.5, right: px(marker!.style.left) + 12.5, top: px(marker!.style.top) - 12.5, bottom: px(marker!.style.top) + 12.5 };
+          for (const el of painted) {
+            const r = { left: px(el.style.left), top: px(el.style.top), right: px(el.style.left) + px(el.style.width), bottom: px(el.style.top) + px(el.style.height) };
+            const overlaps = box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top;
+            expect({ id, overlaps }).toEqual({ id, overlaps: false });
+          }
+          // Still on the highlight's last line, right after its end.
+          const last = rects[rects.length - 1]!;
+          expect(box.left).toBe(last.left + last.width);
+          expect(px(marker!.style.top)).toBe(last.top + last.height / 2);
+        } finally {
+          (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects = originalGetClientRects;
+        }
+        postBridge({ type: "plannotator-bridge-clear-marks" });
+        document.body.replaceChildren();
+      }
+    });
   });
 
   test("pinpoint hover over a placed marker advertises the marker, not the element beneath (m6)", async () => {
@@ -4527,7 +4774,8 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // True tail: rects[59] (top 300, height 5) — not the 48th entry.
         const hugeMarkers = markersFor("huge-ann");
         expect(hugeMarkers.length).toBe(1);
-        expect(hugeMarkers[0]!.style.left).toBe("110px");
+        // Its end (110) plus half the 25 px bubble: the bubble starts where the tail ends.
+        expect(hugeMarkers[0]!.style.left).toBe("122.5px");
         expect(hugeMarkers[0]!.style.top).toBe("302.5px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =
@@ -5232,5 +5480,107 @@ describe("injectPrintDefaults", () => {
     expect(css).not.toContain("break-inside");
     expect(css).not.toContain("break-after");
     expect(css).not.toContain("min-height");
+  });
+});
+
+describe.if(hasDom)("bridge start mode (the srcdoc tag)", () => {
+  /** Run the bridge the way a framed srcdoc page does: the script element
+   * buildSrcdocInjection wrote is the document's currentScript while it runs.
+   * Its own frame, so it never meets the shared bridge above. */
+  function startBridge(startInteract: boolean | undefined) {
+    const posts: Array<Record<string, unknown>> = [];
+    const fakeParent = {
+      postMessage(data: unknown) {
+        if (data && typeof data === "object") posts.push(data as Record<string, unknown>);
+      },
+    };
+    const frame = document.createElement("iframe");
+    document.documentElement.appendChild(frame);
+    const win = frame.contentWindow!;
+    const doc = frame.contentDocument!;
+    const holder = doc.createElement("template");
+    holder.innerHTML = buildSrcdocInjection({ tokens: {}, isLight: true, hostTheme: false, diffActive: false, startInteract });
+    const script = holder.content.querySelector("script")!;
+    Object.defineProperty(doc, "currentScript", { configurable: true, get: () => script });
+    new Function("window", "document", "location", "history", "parent", "top", script.textContent!)(
+      win, doc, win.location, win.history, fakeParent, fakeParent,
+    );
+    Object.defineProperty(doc, "currentScript", { configurable: true, get: () => null });
+    if (!posts.some((p) => p.type === "plannotator-bridge-ready")) doc.dispatchEvent(new Event("DOMContentLoaded"));
+    const post = (data: Record<string, unknown>) => win.dispatchEvent(new MessageEvent("message", {
+      data, source: fakeParent as unknown as Window,
+    }));
+    const target = doc.createElement("p");
+    target.textContent = "A paragraph on the page";
+    doc.body.appendChild(target);
+    const click = () => {
+      const before = posts.filter((p) => p.type === "plannotator-bridge-selection").length;
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, selections: posts.filter((p) => p.type === "plannotator-bridge-selection").length - before };
+    };
+    const cursor = () => doc.body.hasAttribute("data-plannotator-pinpoint-cursor");
+    return { frame, post, click, cursor };
+  }
+
+  test("by default the page is armed from the first message: no Interact gap before set-annotate-mode", () => {
+    const bridge = startBridge(undefined);
+    try {
+      // The parent's first message is the input method; set-annotate-mode comes after it.
+      bridge.post({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+      expect(bridge.cursor()).toBe(true);
+      expect(bridge.click()).toEqual({ prevented: true, selections: 1 });
+    } finally {
+      bridge.frame.remove();
+    }
+  });
+
+  test("with startInteract the page starts in Interact until the parent arms it", () => {
+    const bridge = startBridge(true);
+    try {
+      bridge.post({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+      expect(bridge.cursor()).toBe(false);
+      expect(bridge.click()).toEqual({ prevented: false, selections: 0 });
+      bridge.post({ type: "plannotator-bridge-set-annotate-mode", active: true });
+      expect(bridge.cursor()).toBe(true);
+      expect(bridge.click()).toEqual({ prevented: true, selections: 1 });
+    } finally {
+      bridge.frame.remove();
+    }
+  });
+});
+
+describe("self-contained host policy", () => {
+  const cases: Array<[string, string]> = [
+    ["<!doctype html>", "<html lang='en'><head></head><body>text</body></html>"],
+    ["<!DOCTYPE html>", "<head></head>"],
+    [" \t\n\f\r<!-- lead --><!-- another --><!doctype html>", "<head></head>"],
+    ["<!--><!---><!-- lead --!><!doctype html>", "<head></head>"],
+    ["", "\u00a0<!doctype html><head></head><p>Author text</p>"],
+    ["", "<!--><p>Author text</p><!-- tail --><!doctype html><head></head>"],
+    ["", "<!-- lead --!><p>Author text</p><!-- tail --><!doctype html><head></head>"],
+    ["", "<html><head></head><body>no doctype</body></html>"],
+    ["<!doctype html>", "<html><body>no head</body></html>"],
+    ["<!doctype html>", '<script src="remote.js"></script><head></head>'],
+    ["<!doctype html>", '<img src="remote.png"><head></head>'],
+    ["", "<!-- <head> --><p>fragment</p>"],
+    ["", '<script>var fake = "<head>";</script><head></head>'],
+    ["", '<div title="<head>">attribute</div><head></head>'],
+    ["<!doctype html>", '<head><meta http-equiv="Content-Security-Policy" content="default-src *"></head>'],
+    ["", "<p>fragment</p>"],
+    ["", "<p>before doctype</p><!doctype html><head></head>"],
+  ];
+  for (const [prefix, rest] of cases) {
+    test(`policy precedes author elements in ${prefix + rest}`, () => {
+      const output = applySelfContainedPolicy(prefix + rest);
+      const meta = `<meta http-equiv="Content-Security-Policy" content="${SELF_CONTAINED_CSP}">`;
+      expect(output.startsWith(prefix + meta + '<script>')).toBe(true);
+      const end = output.indexOf('</script>') + '</script>'.length;
+      expect(output.slice(end)).toBe(rest);
+      expect(output.slice(prefix.length, end)).toContain('Object.defineProperty(window, "__plannotatorLiveConfig", { value: null, writable: false, configurable: false, enumerable: false });');
+    });
+  }
+  test("the policy permits inline interaction and only embedded image/font resources", () => {
+    expect(SELF_CONTAINED_CSP).toBe("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'");
   });
 });

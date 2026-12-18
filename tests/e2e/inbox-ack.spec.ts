@@ -4,18 +4,22 @@
  * against the compiled binary, with an agent writing through
  * `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
- *  - the thread's foot is Reply and Looks good side by side, with no New
- *    message button; a thread with an open question shows Reply alone;
- *  - a click presses the button, draws the line ("goes to Claude Code in a
- *    few seconds") and no toast, the agent's thread gains no message, and
- *    the row reads "👍 Looks good" in Quiet once the thread is left;
+ *  - the thread's foot is Reply alone, with no New message button (the 👍
+ *    lives on the message: the owner's pick "A · On the message",
+ *    2026-12-18); Tab from the message's Reply reaches its face, ringed;
+ *    a thread with an open question offers no plain 👍;
+ *  - by keyboard (the face, Enter, Enter on 👍) the line shows ("goes to
+ *    Claude Code in a few seconds") and no toast, focus is back on the face,
+ *    the agent's thread gains no message, and
+ *    the row settles in Quiet with no words for it once the thread is left;
  *  - after the Undo window the agent's read_thread shows the 👍, and the
  *    line says "Delivered to Claude Code";
  *  - a message from a waking connection: the line says Queued, the bridge
  *    hands its session one command whose wake names the message, and once
  *    delivered the line says Delivered;
  *  - Z takes it back;
- *  - on a phone (WebKit, iPhone 15) both buttons are 44 px, side by side.
+ *  - on a phone (WebKit, iPhone 15) Reply is 44 px and alone; the message's
+ *    ⋯ sheet leads with the emoji, and its 👍 draws the line.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * PNGs land in <PLANNOTATOR_E2E_PROOF_DIR or .local/proof>/ack/.
@@ -60,6 +64,24 @@ async function shot(page: Page, name: string, schemes: readonly ('light' | 'dark
 
 const footButtons = (page: Page) =>
   page.locator('section.ib-pane .ib-pfoot > .ib-acts button').evaluateAll((buttons) => buttons.map((b) => (b.textContent ?? '').replace(/\s+/g, '')));
+
+const face = (page: Page) => page.locator('section.ib-pane [data-react-face]').last();
+const strip = (page: Page) => page.locator('section.ib-pane [data-react-strip] button');
+
+/** By keyboard: focus the newest message's face, Enter, then Enter on the 👍 it lands on. */
+async function looksGoodByKeys(page: Page): Promise<void> {
+  await face(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(strip(page).first()).toBeFocused();
+  await page.keyboard.press('Enter');
+}
+
+/** With the pointer: rest on the message, then its face, then click the strip's 👍. */
+async function looksGoodByPointer(page: Page): Promise<void> {
+  await page.locator('section.ib-pane article.ib-message').last().hover();
+  await face(page).hover();
+  await strip(page).first().click();
+}
 
 test.describe.configure({ mode: 'serial' });
 
@@ -121,39 +143,43 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply and Looks good side by side; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
+test('the foot is Reply alone, with no 👍 or New message button; Tab from the message\'s Reply reaches its face; a question offers no plain 👍', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
-  const ack = page.locator('section.ib-pane [data-ack]');
-  await expect(ack).toBeVisible();
-  expect(await footButtons(page)).toEqual(['Reply', '👍Looksgood']);
+  await expect(face(page)).toHaveCount(1);
+  expect(await footButtons(page)).toEqual(['Reply']);
+  await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
   await expect(page.locator('[data-new-message]')).toHaveCount(0);
-  // Side by side, a normal gap, both the foot's height.
-  const [reply, thumbs] = await Promise.all([page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).boundingBox(), ack.boundingBox()]);
-  expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeGreaterThan(0);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeLessThanOrEqual(16);
+  await page.locator('section.ib-pane [data-message-reply]').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(face(page)).toBeFocused();
+  await expect(face(page)).toHaveAccessibleName('React');
+  await expect(face(page)).toHaveAttribute('aria-expanded', 'false');
+  expect(await face(page).evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).opacity])).toEqual(['solid', '1']);
+  await face(page).blur();
+  await page.mouse.move(0, 0);
   await shot(page, '01-before');
 
   await page.goto(`${world.url}#thread=${threads.question}`);
   await expect(page.locator('section.ib-pane [data-question-key]').first()).toBeVisible();
-  await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
-  // One open question: Reply plus the open-questions list (which holds Re-ask); never Looks good.
+  await expect(page.locator('section.ib-pane [data-react-face]')).toHaveCount(0);
   expect(await footButtons(page)).toEqual(['Reply', '1openquestion']);
   await shot(page, '02-open-question');
 });
 
-test('a click: pressed, the line and no toast, nothing sent yet; the row reads Looks good in Quiet', async () => {
+test('by keyboard: the face, Enter, Enter on 👍: the line and no toast, focus back on the face, nothing sent yet; the row moves to Quiet', async () => {
   const { page, threads, claude } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
-  const ack = page.locator('section.ib-pane [data-ack]');
-  await ack.click();
-  await expect(ack).toHaveAttribute('aria-pressed', 'true');
+  await looksGoodByKeys(page);
   await expect(page.locator('[data-ack-pill]')).toHaveAttribute('data-ack-pill', 'pending');
   await expect(page.locator('[data-ack-pill]')).toContainText('goes to Claude Code in a few seconds');
+  await expect(face(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(strip(page).first()).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(face(page)).toBeFocused();
   // No toast after a reaction (approval "inbox-reaction-tray"): the line under the message is the confirmation.
   await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
-  await page.setViewportSize({ width: 1440, height: 900 });
   await shot(page, '03-after');
   // The agent's thread still holds its one message (the note that carries the 👍 is never listed).
   const thread = await claude.readThread(threads.merged);
@@ -163,7 +189,9 @@ test('a click: pressed, the line and no toast, nothing sent yet; the row reads L
   const band = page.locator('[data-section-id="quiet"] .ib-band');
   await expect(band).toBeVisible();
   if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`)).toContainText('👍 Looks good');
+  const quietRow = page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`);
+  await expect(quietRow).toBeVisible();
+  await expect(quietRow).not.toContainText('Looks good');
   await shot(page, '04-row-looks-good', ['light']);
 });
 
@@ -181,9 +209,7 @@ test('after the Undo window the agent reads the 👍, and the line says Delivere
 test('a waking connection: Queued, then one wake naming the message, then Delivered', async () => {
   const { page, threads, dataDir } = world;
   await page.goto(`${world.url}#thread=${threads.wake}`);
-  const ack = page.locator('section.ib-pane [data-ack]');
-  await ack.click();
-  await expect(ack).toHaveAttribute('aria-pressed', 'true');
+  await looksGoodByPointer(page);
   await expect(page.locator('[data-ack-pill]')).toHaveAttribute('data-ack-pill', 'pending');
   const registry = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
   const base = `http://127.0.0.1:${registry.port}`;
@@ -223,39 +249,37 @@ test('a waking connection: Queued, then one wake naming the message, then Delive
 test('Z takes it back; no page errors', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.notes}`);
-  const ack = page.locator('section.ib-pane [data-ack]');
-  await ack.click();
-  await expect(ack).toHaveAttribute('aria-pressed', 'true');
-  // The button is pressed once the thread is read again, but the unseen toast (whose Undo Z runs)
+  await looksGoodByPointer(page);
+  // The line shows once the thread is read again, but the unseen toast (whose Undo Z runs)
   // is kept only after the list read that follows it (App.tsx `acknowledge`): a Z pressed in
   // between does nothing. Wait for the line under the message, as a person sees it before pressing Z.
   await expect(page.locator('[data-ack-pill]')).toHaveAttribute('data-ack-pill', 'pending');
+  await page.mouse.move(0, 0);
   await expect(async () => {
     await page.locator('body').press('z');
-    await expect(ack).toHaveAttribute('aria-pressed', 'false', { timeout: 500 });
+    await expect(page.locator('[data-ack-pill]')).toHaveCount(0, { timeout: 500 });
   }).toPass({ timeout: 8_000 });
-  await expect(ack).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('[data-ack-pill]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
-test('phone (WebKit, iPhone 15): Reply and Looks good side by side, 44 px; after the click, the pill', async () => {
+test('phone (WebKit, iPhone 15): Reply alone, 44 px; the message\'s ⋯ sheet leads with 👍, and a tap draws the line', async () => {
   let own: Browser | null = null;
   try {
     own = await webkit.launch({ args: [] });
     const context = await own.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.threads.phone}`);
-    const ack = page.locator('section.ib-pane [data-ack]');
-    await expect(ack).toBeVisible();
+    const reply = page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' });
+    await expect(reply).toBeVisible();
+    await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
     await expect(page.locator('[data-new-message]')).toHaveCount(0);
-    const [reply, thumbs] = await Promise.all([page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).boundingBox(), ack.boundingBox()]);
-    expect(reply!.height).toBe(44);
-    expect(thumbs!.height).toBe(44);
-    expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
+    expect((await reply.boundingBox())!.height).toBe(44);
     await shot(page, '08-phone-before');
-    await ack.tap();
-    await expect(ack).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('section.ib-pane [data-message-more]').last().tap();
+    const thumb = page.locator('[data-menu-reaction="👍"]').first();
+    await expect(thumb).toBeVisible();
+    expect((await thumb.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    await thumb.tap();
     await expect(page.locator('[data-ack-pill]')).toBeVisible();
     await shot(page, '09-phone-after');
     await context.close();

@@ -221,6 +221,15 @@ test("byte ranges and attached files keep their own bytes: a video's 206, and a 
   expect((await bytes(download)).toString("utf8")).toBe(data);
 });
 
+test("a message's file read through the device door goes as it is: streamed, never read whole to compress it", async () => {
+  // Regression caught: an attached .json (up to 100 MB) read by a linked machine's agent buffered in memory and compressed.
+  const body = new ReadableStream({ pull: (c) => (c.enqueue(new TextEncoder().encode(JSON.stringify({ rows: "x".repeat(4096) }))), c.close()) });
+  const file = new Response(body, { headers: { "Content-Type": "application/json", "Content-Length": "4109", "X-Plannotator-File-Size": "4109" } });
+  const out = await encodeInboxResponse(new Request("http://127.0.0.1/api/inbox/device/agent-file", { headers: { "Accept-Encoding": "gzip, br" } }), file);
+  expect(out).toBe(file);
+  expect(out.bodyUsed).toBe(false);
+});
+
 test("a browser on this computer never waits on a one-time compression; a proxy, a tunnel or the tailnet always gets it compressed", async () => {
   // Regression caught: the window opening at Inbox start (or a first diagram) waiting on a brotli pass over a free link,
   // or a proxied first load sent uncompressed.

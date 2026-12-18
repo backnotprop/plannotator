@@ -19,6 +19,7 @@ import type { InboxAgent, InboxAgentsGroup, InboxListRow } from '@plannotator/co
 import type { ComposeSessionsModel, MachineView } from '../api';
 import { createInboxAgentFacesFile } from '../../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../../server/inbox-agent-faces';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -208,7 +209,7 @@ test.skipIf(!hasDom)('⋯ → Rename… → Enter keeps the name with the Inbox 
   expect(file.wire().faces.ses_a).toEqual({ face: 'agent', sessions: [], name: 'Retry worker' });
   expect(document.querySelector('[data-probe-label]')!.getAttribute('data-probe-label')).toBe('Retry worker');
   expect(said).toEqual(['Renamed to Retry worker.']);
-  expect(document.activeElement).toBe(row('ses_a').querySelector('[data-agent-more]'));
+  expectFocusOn(row('ses_a').querySelector('[data-agent-more]'), "the row's More button");
 
   await rightClick('ses_a');
   expect(menuItems()).toEqual(['Rename…', 'Reset name']);

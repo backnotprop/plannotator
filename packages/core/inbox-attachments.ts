@@ -49,9 +49,9 @@ import { ulid } from "./inbox-types";
  * window reading a newer store, a newer kind on a phone) treats it as `file`,
  * a download (`readInboxAttachmentKind`).
  */
-export type InboxAttachmentKind = "markdown" | "text" | "html" | "mermaid" | "graphviz" | "code" | "image" | "video" | "audio" | "pdf" | "file";
+export type InboxAttachmentKind = "markdown" | "text" | "html" | "mermaid" | "graphviz" | "plannotator-diagram" | "code" | "image" | "video" | "audio" | "pdf" | "file";
 
-const KNOWN_KINDS: ReadonlySet<string> = new Set(["markdown", "text", "html", "mermaid", "graphviz", "code", "image", "video", "audio", "pdf", "file"]);
+const KNOWN_KINDS: ReadonlySet<string> = new Set(["markdown", "text", "html", "mermaid", "graphviz", "plannotator-diagram", "code", "image", "video", "audio", "pdf", "file"]);
 
 /** A kind as a reader should treat it: a value it does not know is `file` (a download). */
 export function readInboxAttachmentKind(kind: unknown): InboxAttachmentKind {
@@ -76,6 +76,13 @@ export function isInboxAnnotatableKind(kind: unknown): boolean {
   return k !== "pdf" && k !== "file";
 }
 
+/** A root ID names a logical drawing, independently of its current title or filename. */
+export function readInboxDiagramId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const id = value.trim();
+  return id.length > 0 && id.length <= 256 ? id : undefined;
+}
+
 export interface InboxAttachment {
   /** `att_<ULID>`. */
   id: string;
@@ -86,6 +93,10 @@ export interface InboxAttachment {
   /** The file name, for display. */
   name: string;
   kind: InboxAttachmentKind;
+  /** Optional logical ID from the immutable .diagram.json sent with this attachment. */
+  diagram_id?: string;
+  /** Opaque identity of the originating file, when available, for recognizing a rename. */
+  diagram_file_id?: string;
   /** The sha256 of the bytes sent: the blob `inbox/blobs/<sent_sha256>`. */
   sent_sha256: string;
   /** Size in bytes of the sent version. */
@@ -101,7 +112,20 @@ export interface InboxAttachment {
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */
   duration_ms?: number;
+  /**
+   * The agent asked the person to approve this file (send_message's `approval`): Approve and Send Feedback in its
+   * header, and the thread waits on the person until a verdict, a Mark read, the archive or a newer version. One per
+   * message. Absent on every other attachment. Additive.
+   */
+  needs_approval?: true;
 }
+
+/**
+ * Where a file the agent asked to approve stands (`InboxAttachment.needs_approval`), as the window reads it:
+ * `waiting` (no verdict yet), `approved` (the person approved these bytes), `approved_earlier` (the person approved
+ * an earlier version: the file changed since, or the agent sent a newer one). Absent: not asked, or no longer asked.
+ */
+export type InboxAttachmentApproval = "waiting" | "approved" | "approved_earlier";
 
 /**
  * An image a message's body shows (`![alt](design/b.png)` or `<img src>`),
@@ -114,7 +138,9 @@ export interface InboxAttachment {
  * realpath, the sent blob) plus `ref`, so every attachment route, comment and
  * export path reaches it by id; the window steps through it with the
  * attachments. Additive: a reader that does not know the field draws nothing
- * extra.
+ * extra. A sound or video the body plays in place is kept the same way once a
+ * read of the thread captured it (kind `video` or `audio`;
+ * shared/inbox/inline-media-capture.ts), so read `kind`, never assume a picture.
  */
 export interface InboxInlineImage extends InboxAttachment {
   /** The src exactly as the body wrote it (`design/checkout-b.png`), what the body's image renders from. */
@@ -147,6 +173,13 @@ export interface InboxAttachmentState extends InboxAttachment {
   /** The current bytes differ from the sent ones. */
   changed_since_sent: boolean;
   unavailable: InboxAttachmentUnavailable | null;
+  /** A file the agent asked to approve: where it stands (absent on every other file, and from an older Inbox). */
+  approval?: InboxAttachmentApproval;
+  /**
+   * A `waiting` file the person set aside with Mark read: the thread no longer waits on it and its tile reads as any
+   * file's, but its header still offers Approve and Send Feedback. Absent otherwise, and from an older Inbox.
+   */
+  approval_set_aside?: true;
 }
 
 /** "current", or the sent blob's sha256. */
@@ -214,6 +247,8 @@ export interface InboxLiveCommentTarget {
   url: string;
   /** The page it was made on (path and query, the bridge's report), or null for a comment on the whole site. */
   page_url: string | null;
+  /** A site the person opened in Plannotator Desktop's browser panel; absent for a prototype an agent named. */
+  opened_by?: "person";
 }
 
 /** At most this many running-app prototypes (distinct addresses) in one message. */
@@ -408,6 +443,8 @@ export function inboxAttachmentKindLabel(kind: InboxAttachmentKind | string, nam
       return "HTML";
     case "mermaid":
       return "Mermaid";
+    case "plannotator-diagram":
+      return "Diagram";
     case "graphviz":
       return "Graphviz";
     case "text":
@@ -464,6 +501,42 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where on a video's frame a comment points (handbook decision 0046), stored as `inboxVideo.mark` beside the
+ * moment: a pin (a click) or a freehand line (a drag), every number a fraction 0 to 1 of the frame, so it holds at
+ * any size. The same shape as Spaces' `Mark` (`@plannotator/contract/frame`).
+ */
+export type InboxVideoMark = { shape: "pin"; x: number; y: number } | { shape: "path"; points: number[] };
+
+/** A line has 2 to 256 points, as x, y pairs. */
+export const INBOX_VIDEO_MARK_MAX_NUMBERS = 512;
+
+const isFraction = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 1;
+
+/** A mark as stored, or null when it is not one. */
+export function readInboxVideoMark(value: unknown): InboxVideoMark | null {
+  if (!value || typeof value !== "object") return null;
+  const mark = value as { shape?: unknown; x?: unknown; y?: unknown; points?: unknown };
+  if (mark.shape === "pin") return isFraction(mark.x) && isFraction(mark.y) ? { shape: "pin", x: mark.x, y: mark.y } : null;
+  const points = mark.points;
+  if (mark.shape !== "path" || !Array.isArray(points) || points.length < 4 || points.length > INBOX_VIDEO_MARK_MAX_NUMBERS || points.length % 2 !== 0 || !points.every(isFraction)) return null;
+  return { shape: "path", points: [...points] };
+}
+
+/** The mark a stored comment carries, or null. */
+export function inboxVideoMarkOf(annotation: unknown): InboxVideoMark | null {
+  return readInboxVideoTime(annotation) === null ? null : readInboxVideoMark((annotation as { inboxVideo: { mark?: unknown } }).inboxVideo.mark);
+}
+
+/** Where a mark points, in the words an agent reads: it cannot see the film. */
+export function inboxVideoMarkWords(mark: InboxVideoMark): string {
+  const percent = (n: number) => `${Math.round(n * 100)}%`;
+  if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
+  const xs = mark.points.filter((_, i) => i % 2 === 0);
+  const ys = mark.points.filter((_, i) => i % 2 === 1);
+  return `a line drawn ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

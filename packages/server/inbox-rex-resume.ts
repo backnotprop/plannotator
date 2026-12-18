@@ -24,12 +24,21 @@ export const INBOX_REX_RESUME_AFTER_BOOT_MS = INBOX_RETRY_MS.max + INBOX_SESSION
 /** Why a Rex session gets no new tab now: it may still run (this Inbox just started), or a process still runs it. */
 export type InboxRexHeld = "may_run" | "still_runs";
 
-/** Every process's pid, parent and whole command line, or null when ps could not run. */
-export async function inboxProcessListing(): Promise<string | null> {
+/** The longest `ps -A` may take: a hung one is killed and reads as "could not run" (a session may still run). */
+export const INBOX_PROCESS_LISTING_TIMEOUT_MS = 5_000;
+
+/** Every process's pid, parent and whole command line, or null when ps could not run (or took past `timeoutMs`). */
+export async function inboxProcessListing(timeoutMs: number = INBOX_PROCESS_LISTING_TIMEOUT_MS, command: readonly string[] = ["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,command="]): Promise<string | null> {
   try {
-    const ps = Bun.spawn(["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,command="], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
-    const [text, code] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
-    return code === 0 ? text : null;
+    const ps = Bun.spawn([...command], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    let late = false;
+    const timer = setTimeout(() => ((late = true), ps.kill("SIGKILL")), timeoutMs);
+    try {
+      const [text, code] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
+      return code === 0 && !late ? text : null;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return null;
   }
@@ -121,6 +130,14 @@ export function inboxListingSessionAgents(listing: string, session: string, prog
   return { agents, wrapped: agents.length === 0 && rows.size > 0 };
 }
 
+/** Whether any process in `listing` is an agent's own program (`inboxCommandIsAgent`), whatever session it runs. */
+export function inboxListingRunsAgent(listing: string, programs: readonly string[] = []): boolean {
+  return listing.split("\n").some((line) => {
+    const row = /^\s*\d+\s+\d+\s+(.*)$/.exec(line);
+    return !!row && inboxCommandIsAgent(row[1]!, programs);
+  });
+}
+
 /** Whether any process in `listing` names `session` (an agent, or a shell or wrapper about to run or running it). */
 function listingNamesSession(listing: string, session: string): boolean {
   return sessionRows(listing, session).size > 0;
@@ -129,6 +146,8 @@ function listingNamesSession(listing: string, session: string): boolean {
 /**
  * Why a Rex session must not get a new tab now, or null when it may. `listing` reads the processes
  * (`inboxProcessListing` unless a test stands in); `runs` is the agent's own check against it (Pi's claims).
+ * Right after a boot, a listing with no agent program at all (`programs`: more names, as for
+ * `inboxListingSessionAgents`) means nothing can still run the session, so there is no wait.
  */
 export async function inboxRexResumeHeld(input: {
   session: string | null | undefined;
@@ -136,10 +155,13 @@ export async function inboxRexResumeHeld(input: {
   bootAt: number;
   listing?: () => Promise<string | null>;
   runs?: (listing: string, session: string) => boolean;
+  programs?: readonly string[];
 }): Promise<InboxRexHeld | null> {
-  if (input.now - input.bootAt < INBOX_REX_RESUME_AFTER_BOOT_MS) return "may_run";
-  if (!input.session) return null;
+  const early = input.now - input.bootAt < INBOX_REX_RESUME_AFTER_BOOT_MS;
+  if (!input.session && !early) return null;
   const listing = await (input.listing ?? inboxProcessListing)();
+  if (early && (listing === null || inboxListingRunsAgent(listing, input.programs))) return "may_run";
+  if (!input.session) return null;
   if (listing === null) return "still_runs";
   return inboxListingRunsSession(listing, input.session) || input.runs?.(listing, input.session) === true ? "still_runs" : null;
 }

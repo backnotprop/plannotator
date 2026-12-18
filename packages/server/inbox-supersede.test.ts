@@ -118,7 +118,7 @@ describe("send_message supersedes earlier questions", () => {
     expect(states).toEqual(["open", "superseded"]);
   });
 
-  test("an id that names no open question of the thread refuses the whole send with invalid_supersedes, listing the open keys", async () => {
+  test("an id that names no question of the thread refuses the whole send with invalid_supersedes, listing the open keys", async () => {
     const w = await world();
     const first = structured<Sent>(await w.call("send_message", { body: WORKER }));
     const [q1, q2] = first.questions;
@@ -130,6 +130,39 @@ describe("send_message supersedes earlier questions", () => {
     expect(lines.startsWith("invalid_supersedes:")).toBe(true);
     // Nothing landed.
     expect((await w.thread(first.thread_id)).messages.length).toBe(1);
+  });
+
+  test("naming an answered question sends anyway: the result says it was left as it is, before the new refs, with any hint last", async () => {
+    const w = await world();
+    const first = structured<Sent>(await w.call("send_message", { body: WORKER }));
+    const q2 = (await w.thread(first.thread_id)).messages[0]!.questions![1]!;
+    const ref = `${first.message_id}/${q2.key}`;
+    await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q2.key, revision: 0, answer: { v: 1, key: q2.key, kind: q2.kind, prompt: q2.prompt, selected: ["Yes"] } }] });
+    expect((await w.post(`/api/inbox/messages/${first.message_id}/reply`, { idempotency_key: "s1", questions: [{ key: q2.key, revision: 1 }] })).status).toBe(200);
+
+    const bodies = [{ body: QUEUE, supersedes: [ref] }, { body: QUEUE.replace(":::question\n", `:::question\nReplaces: ${ref}\n`) }];
+    for (const [i, args] of bodies.entries()) {
+      const result = await w.call("send_message", { ...args, reply_to: first.message_id, idempotency_key: `k${i}` });
+      const sent = structured<Sent & { skipped: { id: string; was: string; new_question: string | null }[]; hint?: string }>(result);
+      const newRef = `${sent.message_id}/${sent.questions[0]!.key}`;
+      expect(sent.superseded).toEqual([]);
+      expect(sent.skipped).toEqual([{ ref, id: ref, was: "answered", new_question: newRef }]);
+      const lines = (result as { content: { text: string }[] }).content[0]!.text.split("\n");
+      const skipLine = lines.indexOf(`${ref} was already answered, so it was left as it is. Your new question ${newRef} is open on its own.`);
+      const refLine = lines.findIndex((line) => line.startsWith(`- ${newRef}: `));
+      expect(skipLine).toBeGreaterThan(0);
+      expect(refLine).toBeGreaterThan(skipLine);
+      expect(lines.at(-1)).toBe(sent.hint ?? lines[refLine]);
+      const retry = await w.call("send_message", { ...args, reply_to: first.message_id, idempotency_key: `k${i}` });
+      const replayed = structured<{ replayed: boolean; message_id: string; skipped: unknown }>(retry);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.message_id).toBe(sent.message_id);
+      expect(replayed.skipped).toEqual(sent.skipped);
+      expect((retry as { content: { text: string }[] }).content[0]!.text.split("\n")).toContain(lines[skipLine]!);
+    }
+    const old = (await w.thread(first.thread_id)).messages[0]!.questions![1]!;
+    expect(old.state).toBe("sent");
+    expect(old.answer?.selected).toEqual(["Yes"]);
   });
 
   test("submit_guide and the agent tool built from tools/list take supersedes", async () => {
@@ -144,7 +177,7 @@ describe("send_message supersedes earlier questions", () => {
   });
 });
 
-describe("the window's routes refuse to answer a superseded question (422 question_superseded)", () => {
+describe("a superseded question: its pick is refused (422 question_superseded), a Send leaves its answer out and goes", () => {
   test("picks and Send", async () => {
     const w = await world();
     const first = structured<Sent>(await w.call("send_message", { body: WORKER }));
@@ -152,21 +185,23 @@ describe("the window's routes refuse to answer a superseded question (422 questi
     const answer = (label: string) => ({ v: 1, key: q1.key, kind: q1.kind, prompt: q1.prompt, selected: [label] });
     const picked = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 0, answer: answer("Fail the job and send it to the dead-letter queue") }] });
     expect(picked.status).toBe(200);
-    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}`] });
+    // Replaced on purpose, at the revision the pick is at (a plain ref to a picked question is refused).
+    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}@1`] });
 
     const repick = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 1, answer: answer("Retry with the same idempotency key") }] });
     expect(repick.status).toBe(422);
     expect(((await repick.json()) as { code: string }).code).toBe("question_superseded");
 
+    // The owner, 2026-12-17: a stale answer never blocks the reply. The words go; the answer is left out and named.
     const send = await w.post(`/api/inbox/messages/${first.message_id}/reply`, { idempotency_key: "s1", words: "Dead-letter it.", questions: [{ key: q1.key, revision: 1 }] });
-    expect(send.status).toBe(422);
-    const body = (await send.json()) as { code: string; superseded_by: { message_id: string; key: string | null } };
-    expect(body.code).toBe("question_superseded");
-    expect(body.superseded_by.key).not.toBeNull();
+    expect(send.status).toBe(200);
+    const body = (await send.json()) as { reply: { body: string }; dropped: { key: string; reason: string }[] };
+    expect(body.reply.body).toContain("Dead-letter it.");
+    expect(body.dropped).toEqual([expect.objectContaining({ key: q1.key, reason: "superseded" })]);
 
-    // The pick stays visible on the card, never sent; nothing was written.
+    // The pick stays visible on the card, never sent.
     const after = (await w.thread(first.thread_id)).messages;
-    expect(after.length).toBe(2);
+    expect(after.length).toBe(3);
     expect(after[0]!.questions![0]!.answer?.selected).toEqual(["Fail the job and send it to the dead-letter queue"]);
     expect(after[0]!.questions![0]!.state).toBe("superseded");
   });

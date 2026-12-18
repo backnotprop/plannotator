@@ -242,15 +242,15 @@ test.skipIf(!hasDom)('the toggle flips light and dark, keeps the choice across a
   await until(() => themeOnDisk()?.mode === 'dark', 'config.json to say dark');
 
   act(() => settingsRow(again).click());
-  await until(() => window.location.hash === '#settings', 'the Settings page');
-  expect(again.querySelector('[aria-label="Settings"]')).not.toBeNull();
+  await until(() => window.location.hash === '#settings', 'the Settings address');
+  await until(() => again.querySelector('[aria-label="Settings"]') !== null, 'the Settings page');
 });
 
 test.skipIf(!hasDom)("Settings' Match system goes back to following this computer", async () => {
   startPage('dark');
   writeThemeOnDisk({ mode: 'dark' });
   osLight = true;
-  const el = await renderApp('#settings');
+  const el = await renderApp('#settings/appearance');
   await until(() => el.querySelector('[data-settings-theme="dark"]') !== null, 'the Appearance block on Dark');
   expect(shownLight()).toBe(false);
 

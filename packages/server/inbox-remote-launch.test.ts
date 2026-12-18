@@ -11,6 +11,7 @@
  *  1. Each machine's health says it takes launches from its linked machines.
  *  2. A press in A's window starts Claude Code on B through the forward: B's fake runs `--bg` in B's folder, A's
  *     runs nothing, and B's launch records that A started it. The thread lives on B; A reads its run line.
+ *     A file New message uploaded to A goes with the launch: B's root carries it, the same bytes.
  *  3. An agent's bare call through the forward is refused (`window_only`), nothing is held, nothing starts; so is
  *     a machine's own call at the door without the window's mark. A Stop pressed in A's window stops B's session;
  *     a bare Stop is refused.
@@ -29,10 +30,11 @@
  *     the forward, which B refuses in words that name A.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { NO_BROWSER } from "../../tests/helpers/no-browser";
 
 type Json = Record<string, any>;
 
@@ -61,6 +63,7 @@ const env = (m: Machine) => ({
   PLANNOTATOR_INBOX_NOTES: "0",
   NO_ANON_PING: "1",
   NO_BROWSER: "1",
+  PLANNOTATOR_BROWSER: NO_BROWSER,
 });
 const base = (m: Machine) => `http://127.0.0.1:${registry(m.w).port}`;
 
@@ -207,6 +210,23 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
     }
   }, 60_000);
 
+  test("2c. a new session on the other machine takes the files New message uploaded here: its root carries them, the same bytes", async () => {
+    for (const [here, there] of both()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const uploaded = await fetch(`${base(here)}/api/inbox/uploads?${new URLSearchParams({ name: "trace.log", serverSession })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: `409 twice from ${here.name}\n` });
+      expect(uploaded.status).toBe(200);
+      const upload = ((await uploaded.json()) as Json).upload.upload_id as string;
+      const before = startsIn(there, there.project.root).length;
+      const sent = await windowPost(here, `/api/inbox/m/${there.id}/messages`, { ...launchBody(`k-files-${here.name}`, there.project.id), uploads: [upload] });
+      expect(sent.status).toBe(200);
+      const answer = (await sent.json()) as Json;
+      const root = ((await getJson(there, `/api/inbox/threads/${answer.thread_id}`)).thread.messages as Json[])[0]!;
+      expect((root.attachments as Json[]).map((f) => f.name)).toEqual(["trace.log"]);
+      expect(readFileSync(root.attachments[0].path, "utf8")).toBe(`409 twice from ${here.name}\n`);
+      await waitFor(`--bg on ${there.name}`, async () => startsIn(there, there.project.root).length === before + 1);
+    }
+  }, 60_000);
+
   test("3. only a press in a window starts or stops an agent on another machine: never an agent's bare call", async () => {
     for (const [here, there] of both()) {
       const starts = there.fake.starts().length;
@@ -226,11 +246,34 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       await Bun.sleep(500);
       expect(there.fake.starts().length).toBe(starts);
 
-      // Stop: refused bare, done from the window.
+      // Stop and Open: refused bare, done from the window.
       const thread = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-stop-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
       const own = await getJson(there, `/api/inbox/threads/${thread.thread_id}`);
       const launchId = (own.thread.messages as Json[])[0]!.launch.id as string;
       await waitFor("it started", async () => (await getJson(there, `/api/inbox/threads/${thread.thread_id}`)).thread.messages[0].launch.session_ref !== null);
+      // A permission card's Continue in Terminal: it opens on the computer the agent runs on, only for a press in a window.
+      const opened = [here.fake.osascript().length, there.fake.osascript().length];
+      const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
+      expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
+      // Another site's page in a browser here, and this machine's token without the window's mark.
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const site = await fetch(`${base(here)}${open}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example", "Sec-Fetch-Site": "cross-site" }, body: JSON.stringify({ serverSession, idempotency_key: `k-site-open-${here.name}` }) });
+      expect([site.status, ((await site.json()) as Json).code]).toEqual([403, "cross_origin"]);
+      const doorOpen = (key: string) => fetch(`${base(there)}/api/inbox/device/launch/${launchId}/open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(here, there)}` },
+        body: JSON.stringify({ idempotency_key: key }),
+      });
+      const unmarked = await doorOpen(`k-door-open-${here.name}`);
+      expect([unmarked.status, ((await unmarked.json()) as Json).code]).toEqual([403, "window_only"]);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual(opened);
+      const ran = () => there.fake.calls().filter((c) => c.argv[0] !== "agents" && c.argv[0] !== "--version").length;
+      const ranBefore = ran();
+      expect((await windowPost(here, open, { idempotency_key: `k-open-${here.name}` })).status).toBe(200);
+      // It starts, restarts and stops nothing: the window that opens attaches to the session there.
+      expect(ran()).toBe(ranBefore);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual([opened[0]!, opened[1]! + 1]);
+      expect(there.fake.osascript().at(-1)!.at(-1)).toContain("claude attach ");
       const stopsBefore = there.fake.calls().filter((c) => c.argv[0] === "stop").length;
       const bareStop = await barePost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-bare-stop-${here.name}` });
       expect(bareStop.status).toBe(403);
@@ -246,9 +289,80 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const stop = await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-stop-press-${here.name}` });
       expect(stop.status).toBe(200);
       expect(((await stop.json()) as Json).run.state).toBe("stopped");
+      // Stopped, there is no window to bring up: nothing opens, and nothing starts it.
+      const late = await windowPost(here, open, { idempotency_key: `k-open-late-${here.name}` });
+      expect(((await late.json()) as Json).code).toBe("open_unavailable");
+      expect(there.fake.osascript().length).toBe(opened[1]! + 1);
       expect(there.fake.calls().filter((c) => c.argv[0] === "stop").length).toBe(stopsBefore + 1);
-      // Open in Terminal is this computer's: never a route through the forward.
-      expect((await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/open`, { idempotency_key: `k-open-${here.name}` })).status).toBe(404);
+    }
+  }, 90_000);
+
+  test("3b. Open from the other machine needs proof that this very session runs now", async () => {
+    for (const [here, there] of both()) {
+      const sent = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-proof-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
+      const launched = async () => (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages[0].launch as Json;
+      await waitFor("it started", async () => (await launched()).session_ref !== null);
+      const launch = await launched();
+      const row = () => there.fake.agents().find((a) => a.id === launch.session_ref)!;
+      await waitFor("its process is listed", async () => !!row().pid);
+      const windows = () => there.fake.osascript().length;
+      const before = windows();
+      let presses = 0;
+      const press = async () => {
+        const res = await windowPost(here, `/api/inbox/m/${there.id}/launch/${launch.id}/open`, { idempotency_key: `k-proof-${here.name}-${++presses}` });
+        return [res.status, ((await res.json()) as Json).code, windows() - before];
+      };
+      expect((await windowPost(here, `/api/inbox/m/${there.id}/launch/${launch.id}/stop`, { idempotency_key: `k-proof-stop-${here.name}` })).status).toBe(200);
+      // What the list can say of it. The pid is nobody's: the fake's Stop and the cleanup signal what is listed.
+      const file = join(there.fake.state, "agents", `${row().sessionId}.json`);
+      const listed = JSON.parse(readFileSync(file, "utf8")) as Json;
+      const alive = { ...listed, pid: 999_999_999, status: "waiting", state: "blocked" };
+      const other = "0badc0de-0000-4000-8000-000000000001";
+      const second = join(there.fake.state, "agents", `${other}.json`);
+      const said: [string, Json, Json | null][] = [
+        ["done", { ...listed, pid: null, status: null, state: "done" }, null],
+        ["stopped", { ...listed, pid: null, status: null, state: "stopped" }, null],
+        ["failed", { ...listed, pid: null, status: null, state: "failed" }, null],
+        ["no state", { ...listed, pid: null, status: null, state: null }, null],
+        ["no process", { ...alive, pid: null, status: null }, null],
+        ["a word it doesn't know", { ...alive, state: "paused" }, null],
+        ["another session under its short id", { ...alive, sessionId: other }, null],
+        ["two sessions under its short id", alive, { ...alive, sessionId: other }],
+      ];
+      const answers: unknown[] = [];
+      for (const [name, first, more] of said) {
+        writeFileSync(file, JSON.stringify(first));
+        if (more) writeFileSync(second, JSON.stringify(more));
+        answers.push([name, ...(await press())]);
+      }
+      expect(answers).toEqual(said.map(([name]) => [name, 409, "open_unavailable", 0]));
+      rmSync(second);
+      writeFileSync(file, JSON.stringify(alive));
+      expect(await press()).toEqual([200, undefined, 1]);
+      expect(there.fake.osascript().at(-1)!.at(-1)).toEndWith(`claude attach ${launch.session_ref}`);
+      writeFileSync(file, JSON.stringify({ ...listed, pid: null }));
+    }
+  }, 90_000);
+
+  test("3c. Open from the other machine while the agent is being stopped: nothing opens on an answer that is past", async () => {
+    for (const [here, there] of both()) {
+      const sent = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-past-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
+      const launched = async () => (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages[0].launch as Json;
+      await waitFor("it started", async () => (await launched()).session_ref !== null);
+      const launch = await launched();
+      await waitFor("its process is listed", async () => !!there.fake.agents().find((a) => a.id === launch.session_ref)?.pid);
+      const windows = there.fake.osascript().length;
+      const path = `/api/inbox/m/${there.id}/launch/${launch.id}`;
+      there.fake.configure({ agentsDelayMs: 1_500 });
+      try {
+        const open = windowPost(here, `${path}/open`, { idempotency_key: `k-past-open-${here.name}` });
+        await Bun.sleep(500);
+        expect((await windowPost(here, `${path}/stop`, { idempotency_key: `k-past-stop-${here.name}` })).status).toBe(200);
+        expect((await open).status).toBe(409);
+        expect(there.fake.osascript().length).toBe(windows);
+      } finally {
+        there.fake.configure({ agentsDelayMs: 0 });
+      }
     }
   }, 90_000);
 

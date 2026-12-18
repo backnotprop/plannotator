@@ -4,7 +4,8 @@
  * source test (shortcutHints.test.ts) fails on a `<kbd` or an
  * `aria-keyshortcuts` literal anywhere else in the Inbox.
  *
- * - Show keys on buttons off: no keycap is drawn; `aria-keyshortcuts` stays.
+ * - Show keys on buttons off (the default): no keycap is drawn on a button; `aria-keyshortcuts` stays, and a
+ *   tooltip or a place that lists the keys (`listing`: the Help menu's `?`) still draws its key.
  * - Single-key shortcuts off: a single key's keycap and its
  *   `aria-keyshortcuts` both go (the key does nothing); chords stay.
  * - A phone: no keycaps (there is no keyboard to read them for).
@@ -14,6 +15,7 @@ import type { ReactNode } from 'react';
 import { formatShortcutBindingTokens, getShortcutPlatform, type ShortcutScopeDefinition } from '@plannotator/ui/shortcuts';
 import { isTouchPhone, usePhone, useTouchPhone } from '../phone';
 import { inboxAppShortcuts } from './app.shortcuts';
+import { inboxDecisionShortcuts } from './decision.shortcuts';
 import { isBareBinding } from './guards';
 import { shortcutPrefs, useShortcutPrefs, type ShortcutPrefs } from './prefs';
 
@@ -34,9 +36,9 @@ export function bindingOf(ref: ShortcutRef): string {
   return binding;
 }
 
-/** The one single key a touch phone keeps: `?`, so a hardware keyboard still opens the map (design §5.4). */
+/** The single keys a touch phone keeps, for a hardware keyboard: `?` (design §5.4) and decision mode's 1–9. */
 function touchPhoneKey(ref: Pick<ShortcutRef, 'scope' | 'action'>): boolean {
-  return ref.scope === inboxAppShortcuts && ref.action === 'openMap';
+  return (ref.scope === inboxAppShortcuts && ref.action === 'openMap') || ref.scope === inboxDecisionShortcuts;
 }
 
 /**
@@ -109,23 +111,23 @@ export function useShortcutAria(ref: Omit<ShortcutRef, 'binding'> & { only?: num
 }
 
 /** Whether the action's keycap is drawn now (for a note around the keycap that goes with it). */
-export function useShortcutHintShown(ref: ShortcutRef): boolean {
+export function useShortcutHintShown(ref: ShortcutRef, listing = false): boolean {
   const prefs = useShortcutPrefs();
   const phone = usePhone();
-  return hintShown(ref, { prefs, phone }) !== null;
+  return hintShown(ref, { prefs: listing ? { ...prefs, hints: true } : prefs, phone }) !== null;
 }
 
 /**
  * A keycap on a button, from the registry: `<kbd data-shortcut-hint="scope.action" data-keycap="R">`.
  * `className` keeps each place's own look (`ib-kbd`, the toast's, the chip's). `touchOnly`: hidden on a touch phone
  * only, so a narrow desktop window (the phone layout, a mouse and keys) still shows it (the toast's Undo, break 15 of
- * design record "inbox-toasts-break-fixes").
+ * design record "inbox-toasts-break-fixes"). `listing`: drawn with Show keys on buttons off too.
  */
-export function ShortcutHint({ className = 'ib-kbd', touchOnly = false, ...ref }: ShortcutRef & { className?: string; touchOnly?: boolean }) {
+export function ShortcutHint({ className = 'ib-kbd', touchOnly = false, listing = false, ...ref }: ShortcutRef & { className?: string; touchOnly?: boolean; listing?: boolean }) {
   const prefs = useShortcutPrefs();
   const phone = usePhone();
   const touchPhone = useTouchPhone();
-  const text = hintShown(ref, { prefs, phone: touchOnly ? touchPhone : phone });
+  const text = hintShown(ref, { prefs: listing ? { ...prefs, hints: true } : prefs, phone: touchOnly ? touchPhone : phone });
   if (text === null) return null;
   return (
     // The keycap's text is drawn by CSS from `data-keycap` (inbox.css), so it is no part of the button's own text: a
@@ -154,11 +156,11 @@ export function KeyCaps({ bindings, className }: { bindings: readonly string[]; 
 
 const TIP_KBD = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border/60 bg-muted px-1 font-mono text-[10px] leading-none text-foreground/80';
 
-/** A tooltip's keycaps, one per key of the binding (⌘ ⇧ X), from the registry. */
+/** A tooltip's keycaps, one per key of the binding (⌘ ⇧ X), from the registry; drawn with Show keys on buttons off too. */
 export function TipKeys(ref: ShortcutRef) {
   const prefs = useShortcutPrefs();
   const phone = usePhone();
-  if (hintShown(ref, { prefs, phone }) === null) return null;
+  if (hintShown(ref, { prefs: { ...prefs, hints: true }, phone }) === null) return null;
   const binding = bindingOf(ref);
   const tokens = binding.includes(' ') ? [hintText(ref)] : formatShortcutBindingTokens(binding).map((token) => KEYCAP[token] ?? token);
   return (

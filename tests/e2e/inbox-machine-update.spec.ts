@@ -68,7 +68,7 @@ const errors: string[] = [];
 
 function build(version: string, name: string): string {
   const out = join(builds, name);
-  const run = spawnSync('bun', ['build', 'apps/hook/server/index.ts', '--compile', '--define', `__CLI_VERSION__="${version}"`, '--outfile', out], { cwd: repo, encoding: 'utf8', timeout: 180_000 });
+  const run = spawnSync('bun', ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json', '--define', `__CLI_VERSION__="${version}"`, '--outfile', out], { cwd: repo, encoding: 'utf8', timeout: 180_000 });
   expect(run.status, run.stderr).toBe(0);
   return out;
 }
@@ -103,7 +103,6 @@ function machine(name: string, bin: string): Machine {
       PLANNOTATOR_UPDATE_CHECK: '0',
       NO_ANON_PING: '1',
       PLANNOTATOR_MINIMAL: '1',
-      PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL: '1',
       PLANNOTATOR_RELAY_URL: CLOSED,
       PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
       PLANNOTATOR_UPDATE_API_URL: `${mirrorUrl}/api/latest`,

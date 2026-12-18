@@ -2,8 +2,9 @@
  * A paired cloud agent can do what a local agent can, with the same tool call and the same checks (the owner,
  * 2026-11-21: "Whatever I can do locally, I should be able to do from a cloud instance"), through the agent door
  * (inbox-agent-door.ts) on a store, with no Inbox running and no server: the door's own handler, a stub device and
- * pairing. The failures these guard: a cloud agent's project_path, attachment path, body picture path, localhost
- * prototype, routine files or walkthrough refused, or handled by a rule a local agent does not get; a picture it sent
+ * pairing. Its files are the bytes it sent (inbox-no-local-reads.ts; inbox-agent-door-content.test.ts guards what it
+ * cannot reach). The failures these guard: a cloud agent's project_path naming a project, a web prototype or a
+ * walkthrough in its project refused; a path it attaches read from the person's disk; a picture it sent
  * as bytes shown from a file of the same name on the person's disk; a place on the person's computer left out of what
  * it reads; a card call aimed at the agent's own place instead of the card's project; a repository's git address not
  * finding its project (or making a new one); a command's window route not reached, or reached beyond its routes.
@@ -114,32 +115,28 @@ describe("a folder and a file on the person's computer, named as a local agent n
     expect(w.error(await w.call("send_message", { project: "ledger", project_path: w.ledger.root, body: "Both." }))).toStartWith("validation_error:");
   });
 
-  test("an attachment path is read on the person's computer by the local agent's rule, beside files sent as bytes, in the order given", async () => {
+  test("an attachment is a file sent as bytes; a path, in a project or not, is refused by its place in the agent's own list", async () => {
     const w = world();
-    const sent = await w.call("send_message", { project: "ledger", body: "The code and the notes.", attachments: ["src/pay.ts", { name: "notes.md", data: Buffer.from("# n\n").toString("base64") }, join(w.ledger.root, "secret.png")] });
+    const sent = await w.call("send_message", { project: "ledger", body: "The notes.", attachments: [{ name: "notes.md", data: Buffer.from("# n\n").toString("base64") }] });
     expect(w.error(sent)).toBeNull();
-    const message = w.store.message(sent.structuredContent!.message_id as string)!;
-    expect(message.attachments!.map((a) => a.name)).toEqual(["pay.ts", "notes.md", "secret.png"]);
-    expect(readFileSync(message.attachments![0]!.path, "utf8")).toBe("export const pay = 1;\nexport const refund = 2;\n");
-    // The refusals a local agent gets, and no other: a .env file, a folder, a file that is not there.
-    writeFileSync(join(w.ledger.root, ".env"), "TOKEN=1\n");
-    for (const path of [".env", "src", "gone.txt"]) expect([path, w.error(await w.call("send_message", { project: "ledger", body: "No.", attachments: [path] }))?.split(":")[0]]).toEqual([path, "validation_error"]);
-    // A refusal names the path by its place in the agent's own list, bytes before it counted.
+    expect(w.store.message(sent.structuredContent!.message_id as string)!.attachments!.map((a) => a.name)).toEqual(["notes.md"]);
     const bytes = { name: "a.txt", data: Buffer.from("a").toString("base64") };
-    expect(w.error(await w.call("send_message", { project: "ledger", body: "No.", attachments: [bytes, "src/pay.ts", "gone.txt"] }))).toStartWith("validation_error: attachments[2]: ");
+    for (const path of ["src/pay.ts", join(w.ledger.root, "secret.png"), "gone.txt"]) {
+      expect(w.error(await w.call("send_message", { project: "ledger", body: "No.", attachments: [bytes, path] }))).toBe("validation_error: attachments[1]: not a file sent to this computer.");
+    }
   });
 
-  test("a picture the body names by a path is read from the person's disk, a guide's intent too", async () => {
+  test("a picture the body names by a path is not read from the person's disk, a guide's intent too", async () => {
     const w = world();
     const sent = await w.call("send_message", { project: "ledger", body: `See ![scan](${join(w.ledger.root, "secret.png")}) and ![rel](secret.png)` });
     expect(w.error(sent)).toBeNull();
-    expect(w.store.message(sent.structuredContent!.message_id as string)!.inline_images!.map((image) => [image.name, image.size])).toEqual([["secret.png", PNG.length], ["secret.png", PNG.length]]);
+    expect(w.store.message(sent.structuredContent!.message_id as string)!.inline_images ?? []).toEqual([]);
     const guide = await w.call("submit_guide", { project: "ledger", guide: guideWith("How pay works. ![scan](secret.png)"), patch: PATCH });
     expect(w.error(guide)).toBeNull();
-    expect(w.store.message(guide.structuredContent!.message_id as string)!.inline_images!.map((image) => image.name)).toEqual(["secret.png"]);
+    expect(w.store.message(guide.structuredContent!.message_id as string)!.inline_images ?? []).toEqual([]);
   });
 
-  test("a running app on the person's computer as a question's prototype is checked there, as for a local agent", async () => {
+  test("a running app on the person's computer as a question's prototype is not checked; a web page is, as for a local agent", async () => {
     const checked: string[] = [];
     const w = world({
       checkPrototypeApps: async (apps) => {
@@ -147,9 +144,10 @@ describe("a folder and a file on the person's computer, named as a local agent n
         return [];
       },
     });
-    const body = [":::question", "Which checkout?", "- [ ] A · Classic", "    Prototype: http://localhost:4000/checkout", "- [ ] B · Total first", ":::"].join("\n");
-    expect(w.error(await w.call("send_message", { project: "ledger", body }))).toBeNull();
-    expect(checked).toEqual(["http://localhost:4000/checkout"]);
+    const question = (target: string) => [":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${target}`, "- [ ] B · Total first", ":::"].join("\n");
+    expect(w.error(await w.call("send_message", { project: "ledger", body: question("http://localhost:4000/checkout") }))).toEndWith("this Inbox shows no running app.");
+    expect(w.error(await w.call("send_message", { project: "ledger", body: question("https://example.com/checkout") }))).toBeNull();
+    expect(checked).toEqual(["https://example.com/checkout"]);
   });
 });
 
@@ -211,11 +209,12 @@ describe("pictures from the cloud agent's own disk, sent by plannotator inbox ca
 describe("what a cloud agent reads", () => {
   test("its results and reads carry the paths on the person's computer, as a local agent's do", async () => {
     const w = world();
-    const sent = await w.call("send_message", { project: "ledger", body: "Notes.", attachments: ["src/pay.ts"] });
-    expect(w.error(sent)).toBeNull();
-    const path = w.store.message(sent.structuredContent!.message_id as string)!.attachments![0]!.path;
-    const full = await w.call("read_thread", { thread_id: sent.structuredContent!.thread_id, format: "full" });
-    const windowed = await w.call("read_thread", { thread_id: sent.structuredContent!.thread_id });
+    const files = await recordInboxAttachments(w.store.dir, ["src/pay.ts"], { base: w.ledger.root, at: new Date().toISOString() });
+    // A local agent's file, in a thread the cloud agent reads.
+    const message = w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "agent", host: "pi", session: "ses-pi", name: "Pi" }, body: "Notes.", subject: "Notes", attachments: files }).message;
+    const path = message.attachments![0]!.path;
+    const full = await w.call("read_thread", { thread_id: message.thread_id, format: "full" });
+    const windowed = await w.call("read_thread", { thread_id: message.thread_id });
     expect(full.structuredContent!.thread.messages[0].attachments[0].path).toBe(path);
     expect(full.structuredContent!.thread.project.root).toBe(w.ledger.root);
     expect(windowed.content[0]!.text).toContain(`(${w.ledger.root})`);
@@ -259,7 +258,7 @@ describe.if(INBOX_CARD_ACTION_ON)("a cloud agent's cards", () => {
 });
 
 describe("routines and walkthroughs", () => {
-  test("a routine reaches the routine tool while the person has Routines on, a create with no folder in a new scratch folder; its files go to it as paths, as a local agent's", async () => {
+  test("a routine reaches the routine tool while the person has Routines on, a create with no folder in a new scratch folder; a file by its path is refused", async () => {
     const created: Record<string, unknown>[] = [];
     const scheduled = {
       list: () => [],
@@ -276,8 +275,11 @@ describe("routines and walkthroughs", () => {
     expect(created.map((input) => input.folder)).toEqual([{ scratch: true }]);
     await w.call("routine", { op: "create", name: "Triage", prompt: "Triage.", agent: "claude-code", project: "ledger" });
     expect(created.at(-1)!.folder).toEqual({ path: w.ledger.root });
-    await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", project_path: w.ledger.root, attachments: [join(w.ledger.root, "src", "pay.ts")] });
-    expect([created.at(-1)!.folder, created.at(-1)!.attachments]).toEqual([{ path: w.ledger.root }, [join(w.ledger.root, "src", "pay.ts")]]);
+    await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", project_path: w.ledger.root });
+    expect(created.at(-1)!.folder).toEqual({ path: w.ledger.root });
+    const made = created.length;
+    expect(w.error(await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", project_path: w.ledger.root, attachments: [join(w.ledger.root, "src", "pay.ts")] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(created.length).toBe(made);
   });
 
   test("a walkthrough reads the named project's checkout on this computer, by project or project_path; elsewhere it fails as a local agent's does", async () => {

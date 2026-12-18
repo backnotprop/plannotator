@@ -19,7 +19,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
+import { INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
@@ -45,10 +45,10 @@ async function until(check: () => boolean) {
   expect(check()).toBe(true);
 }
 
-type OpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] };
+type OpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[]; place?: string };
 const opened: InboxRexOpened = { opened: true, session: "session:x", window: "window:y", block: "block:z", line: "Rex · my-app / Fake Agent" };
 
-function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequest) => Promise<InboxRexOpened>; attached?: boolean; scratch?: boolean; headless?: boolean; shared?: boolean } = {}) {
+function setup(options: { startIn?: "inbox" | "rex"; reportsPlace?: boolean; answer?: (request: OpenRequest) => Promise<InboxRexOpened>; attached?: boolean; scratch?: boolean; headless?: boolean; shared?: boolean; sessions?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-rex-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -62,11 +62,12 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
   const clock = { now: Date.parse("2026-11-18T09:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "my-app", root: folder });
-  const fake = fakeLaunchHost();
+  const fake = fakeLaunchHost({ reportsPlace: options.reportsPlace });
   const opens: OpenRequest[] = [];
   const statuses = new Map<string, InboxRexStatus>();
   // This computer's processes as `ps` lists them (a Rex tab's agent shows up here while it runs).
-  const processes = { listing: "  1     0 /sbin/launchd\n" as string | null };
+  // Some agent runs here (this one's `ps` line doesn't name a session), so right after a restart a reply waits.
+  const processes = { listing: "  1     0 /sbin/launchd\n  700     1 claude\n" as string | null };
   // How often Rex was asked whether its app is attached (each ask is a connection to the person's Rex).
   const asked = { attached: 0 };
   // Rex's word on a pane (null: no answer), whether it closes one, and the panes it was asked about or to close.
@@ -77,47 +78,57 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
   const kills = { ok: true };
   // Where live sessions say they run (their polls' place hints).
   const places = new Map<string, { kind: "rex"; session: string; block: string }>();
-  const launch = createInboxLaunch({
-    store,
-    live: { runStateOf: () => null },
-    dataDir,
-    serverSession: "srv",
-    homeDir: home,
-    platform: "darwin",
-    // The person's login shell puts its own folder on PATH: the Rex tab gets it too.
-    loginEnv: async () => ({ HOME: home, PATH: loginBin }),
-    ownEnv: () => ({ HOME: home, PATH: "" }),
-    installDirs: [],
-    displayFolder: (path) => path,
-    readBody: async (req) => (await req.json()) as Record<string, unknown>,
-    json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
-    selfCommand: ["plannotator"],
-    hosts: () => [fake.host],
-    rex: {
-      open: async (request) => (opens.push(request), (options.answer ?? (async () => opened))(request)),
-      appAttachedNow: async () => (asked.attached++, options.attached ?? true),
-      ...(options.headless ? { headless: true } : {}),
-      ...(options.shared !== undefined ? { shared: () => options.shared === true } : {}),
-      paneGone: async (place) => (panes.asked.push(`${place.session}/${place.block}`), await panes.hold, panes.gone),
-      closePane: async (place) => (panes.closed.push(`${place.session}/${place.block}`), panes.closes),
-    },
-    placeOf: (session) => places.get(session) ?? null,
-    rexStatus: (session) => statuses.get(session) ?? null,
-    processListing: async () => processes.listing,
-    endProcess: (pid) => (ended.push(pid), kills.ok),
-    now: () => clock.now,
-  });
+  // `restart`: the Inbox started again over the same data (a new engine: what it heard and its boot time start over).
+  const make = () =>
+    createInboxLaunch({
+      store,
+      live: { runStateOf: () => null },
+      dataDir,
+      serverSession: "srv",
+      homeDir: home,
+      platform: "darwin",
+      // The person's login shell puts its own folder on PATH: the Rex tab gets it too.
+      loginEnv: async () => ({ HOME: home, PATH: loginBin }),
+      ownEnv: () => ({ HOME: home, PATH: "" }),
+      installDirs: [],
+      displayFolder: (path) => path,
+      readBody: async (req) => (await req.json()) as Record<string, unknown>,
+      json: (body, status = 200) => Response.json(body, { status }),
+      onChange: () => {},
+      selfCommand: ["plannotator"],
+      hosts: () => [fake.host],
+      rex: {
+        open: async (request) => (opens.push(request), (options.answer ?? (async () => opened))(request)),
+        appAttachedNow: async () => (asked.attached++, options.attached ?? true),
+        ...(options.headless ? { headless: true } : {}),
+        ...(options.shared !== undefined ? { shared: () => options.shared === true } : {}),
+        paneGone: async (place) => (panes.asked.push(`${place.session}/${place.block}`), await panes.hold, panes.gone),
+        closePane: async (place) => (panes.closed.push(`${place.session}/${place.block}`), panes.closes),
+        // "Starts in"'s list of Rex sessions (the Send's check of a pick), the person's own.
+        ...(options.sessions ? { sessions: async () => options.sessions!.map((id) => ({ id, label: "ledger-ops", inbox: false, project: false })) } : {}),
+      },
+      placeOf: (session) => places.get(session) ?? null,
+      rexStatus: (session) => statuses.get(session) ?? null,
+      processListing: async () => processes.listing,
+      endProcess: (pid) => (ended.push(pid), kills.ok),
+      now: () => clock.now,
+    });
+  let launch = make();
   restore.push(() => launch.stop());
+  const restart = () => {
+    launch.stop();
+    launch = make();
+    return launch;
+  };
   const post = (id: string, action: string, body: Record<string, unknown> = {}) =>
     launch.route(
       new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv", ...body }) }),
       `/api/inbox/launch/${id}/${action}`,
       "local",
     );
-  // `background`: a routine's run.
-  const send = async (words = "Tidy the changelog, then tell me.", background = false) => {
-    const target = launch.target({ launch: options.scratch ? { agent: FAKE, scratch: true } : { agent: FAKE, project_id: project.id } })!;
+  // `background`: a routine's run. `place`: a pick in New message's "Starts in".
+  const send = async (words = "Tidy the changelog, then tell me.", background = false, place?: Record<string, unknown>) => {
+    const target = launch.target({ launch: options.scratch ? { agent: FAKE, scratch: true } : { agent: FAKE, project_id: project.id, ...(place ? { start_in: "rex", place } : {}) } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body: words, resolveProject: async () => project, background });
     const message = store.startPersonThread({ project_id: project.id, body: words, to: prepared.to, idempotency_key: `send-${words.length}`, thread_name: "Tidy", launch: prepared.launch }).message;
     launch.begin(message);
@@ -130,7 +141,10 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
       "/api/inbox/launch/settings",
       "local",
     );
-  return { store, clock, project, fake, launch, opens, statuses, processes, asked, panes, places, ended, kills, post, send, setStartIn, loginBin, dataDir };
+  // `launch`: the engine now (after `restart`, the new one).
+  return { store, clock, project, fake, get launch() {
+    return launch;
+  }, restart, opens, statuses, processes, asked, panes, places, ended, kills, post, send, setStartIn, loginBin, dataDir };
 }
 
 describe("Start in Rex", () => {
@@ -509,6 +523,109 @@ describe("Start in Rex", () => {
     await until(() => store.message(root.id)!.launch!.rex?.block === "block:new");
   });
 
+  /**
+   * Started in `where`, connected and answered, then ended (`ended`) or stopped by a coordinator (`stopped`), its Rex tab
+   * gone either way. Days later the person resumed it in a shell of theirs, picked from Claude Code's resume list, so
+   * its `ps` line is `claude --resume` alone. The Inbox has just restarted and hasn't heard from it yet.
+   */
+  async function resumedByHand(where: "rex" | "inbox", before: "ended" | "stopped") {
+    const s = setup({ startIn: where, reportsPlace: true });
+    const { clock, fake, store, panes, processes, send } = s;
+    const { root } = await send();
+    const session = store.message(root.id)!.to!.session;
+    fake.poll(session, false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session, name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-picker" }).message;
+    if (before === "stopped") await s.launch.stopThread(root.id);
+    fake.ended(session);
+    panes.gone = true;
+    processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
+    clock.now += 5 * 24 * 60 * 60_000;
+    const launch = s.restart();
+    clock.now += 6_000;
+    const resumes = () => fake.calls.filter((call) => call === "rexCommand resume" || call === "rexCommand fresh" || call.startsWith("resume ")).length;
+    return { ...s, launch, root, session, answer, resumes };
+  }
+
+  test.each<{ where: "rex" | "inbox"; before: "ended" | "stopped"; reports: "another pane" | "no pane" }>([
+    { where: "rex", before: "ended", reports: "another pane" },
+    { where: "inbox", before: "ended", reports: "another pane" },
+    { where: "rex", before: "stopped", reports: "no pane" },
+    { where: "inbox", before: "stopped", reports: "no pane" },
+  ])("started $where, $before (by a coordinator when stopped), then resumed by hand (`claude --resume`, no id in `ps`) where its connection reports $reports: a reply right after an Inbox restart starts no second process", async ({ where, before, reports }) => {
+    const { clock, fake, store, places, session, answer, resumes } = await resumedByHand(where, before);
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-picker-1" });
+    await Bun.sleep(30);
+    expect(resumes()).toBe(0);
+    // It polls again from its own pane, or from a terminal outside Rex: it takes the replies itself.
+    clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+    if (reports === "another pane") places.set(session, { kind: "rex", session: "session:mine", block: "block:mine" });
+    fake.poll(session, false, clock.now);
+    store.sendReply(answer.id, { words: "And the second one.", idempotency_key: "reply-picker-2" });
+    await Bun.sleep(30);
+    expect(resumes()).toBe(0);
+  });
+
+  test("in the background, a reply held after an Inbox restart: the line says it may still run, and once the wait is over the reply starts it once", async () => {
+    const { clock, fake, store, launch, root, answer, resumes } = await resumedByHand("inbox", "ended");
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-picker-1" });
+    await Bun.sleep(30);
+    expect(resumes()).toBe(0);
+    expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "stopped", held: "may_run" });
+    clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+    launch.sweep(false);
+    await until(() => resumes() > 0);
+    await Bun.sleep(30);
+    expect(resumes()).toBe(1);
+    expect((await launch.runOf(root.thread_id))?.held).toBeUndefined();
+  });
+
+  test.each<{ where: "rex" | "inbox" }>([{ where: "rex" }, { where: "inbox" }])("started $where and ended, then right after an Inbox restart no agent runs on this computer at all: a reply starts it again at once", async ({ where }) => {
+    const { store, processes, answer, resumes } = await resumedByHand(where, "ended");
+    processes.listing = "  1     0 /sbin/launchd\n";
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-none-running" });
+    await until(() => resumes() > 0);
+    expect(resumes()).toBe(1);
+  });
+
+  test.each<{ where: "rex" | "inbox" }>([{ where: "rex" }, { where: "inbox" }])("started $where, stopped by the person, then right after an Inbox restart: the line keeps their Stop, and their reply starts it again at once", async ({ where }) => {
+    const s = setup({ startIn: where, reportsPlace: true });
+    const { clock, fake, store, panes, processes, send, post } = s;
+    const { root, id } = await send();
+    const session = store.message(root.id)!.to!.session;
+    fake.poll(session, false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session, name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-stopped" }).message;
+    expect((await post(id, "stop"))!.status).toBe(200);
+    fake.ended(session);
+    panes.gone = true;
+    processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
+    clock.now += 60 * 60_000;
+    const launch = s.restart();
+    clock.now += 6_000;
+    store.sendReply(answer.id, { words: "Go on.", idempotency_key: "reply-stopped" });
+    await until(() => fake.calls.some((call) => call === "rexCommand resume" || call === "rexCommand fresh" || call.startsWith("resume ")));
+    const run = await launch.runOf(root.thread_id);
+    expect(run?.held).toBeUndefined();
+    expect(run?.rex?.held).toBeUndefined();
+  });
+
+  test("Claude Code's tab closed, and the person resumed it in a terminal outside Rex, whose connection reports no pane: a reply starts no second process", async () => {
+    const { clock, fake, store, panes, processes, send } = setup({ reportsPlace: true });
+    const { root } = await send();
+    const session = store.message(root.id)!.to!.session;
+    fake.poll(session, false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session, name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-outside" }).message;
+    panes.gone = true;
+    processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
+    clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+    fake.poll(session, false, clock.now);
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-outside" });
+    await Bun.sleep(50);
+    expect(fake.calls).toEqual(["rexCommand new"]);
+  });
+
   test("a session started in Rex counts as not connected (its tab is where it is) until it connects, for a quarter of an hour at most; stopped, or connected once and ended: no longer", async () => {
     const { clock, fake, launch, send } = setup();
     await send();
@@ -577,6 +694,8 @@ describe("Start in Rex", () => {
     expect(fake.calls).not.toContain("resume session-r1");
     await until(() => opens.length === 2);
     expect(opens[1]!.command).toContain("--session session-r1");
+    // No pick ("Starts in"): the Inbox's own session for the project, as before the pick existed.
+    expect(opens.every((request) => !("place" in request))).toBe(true);
   });
 
   test("a reply while Rex is not here: no background restart of a Rex session; the failed line says Rex isn't open", async () => {
@@ -595,6 +714,112 @@ describe("Start in Rex", () => {
     expect(fake.calls).not.toContain("resume session-r1");
     clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
     expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "failed", again: true, cause: INBOX_REX_NOT_HERE_AGAIN });
+  });
+});
+
+/**
+ * "Starts in": a Rex session picked for the message, or a new one. Its first start (and that start's Try again) goes
+ * there or nowhere; a restart goes to the session it ran in, and when the person closed that one, to a new session as
+ * a closed Inbox session does (never a conversation that fails on every reply).
+ */
+describe("Starts in Rex: a pick's restart", () => {
+  const LEDGER = "session:22222222-2222-4222-8222-222222222222";
+  /** A Rex that opens a tab in the session asked for, makes `session:new-N` for "new", and has closed `closed`. */
+  const rexWith = (closed: Set<string>, made = { n: 0 }) => async (request: OpenRequest): Promise<InboxRexOpened> => {
+    if (request.place && closed.has(request.place)) return { opened: false, sent: false, gone: true };
+    const session = request.place === "new" ? `session:new-${++made.n}` : (request.place ?? "session:x");
+    return { opened: true, session, window: "window:y", block: `block:${session}`, line: "Rex · ledger-ops / Fake Agent" };
+  };
+  /** The agent took the person's last message (`took`) and answered, then its tab's process ended; the person replies. */
+  const endThenReply = (t: ReturnType<typeof setup>, took: string, n: number): string => {
+    t.fake.poll("session-r1", false, t.clock.now);
+    t.store.recordDelivery(took, { host: FAKE, session: "session-r1" });
+    const answer = t.store.sendMessage({ project_id: t.project.id, author: { kind: "agent", host: FAKE, session: "session-r1", name: "Fake Agent" }, body: `Done ${n}.`, reply_to: took, idempotency_key: `answer-${n}` }).message;
+    t.fake.ended("session-r1");
+    t.clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS + 10_000;
+    return t.store.sendReply(answer.id, { words: `One more thing ${n}.`, idempotency_key: `reply-${n}` }).reply.id;
+  };
+
+  test('a "new" pick: a reply starts it again in the session its first start made while that session is open, never another new one', async () => {
+    const t = setup({ answer: rexWith(new Set()) });
+    const { root } = await t.send("Keep the rollback steps.", false, { rex_new_session: true });
+    expect(t.opens[0]!.place).toBe("new");
+    expect(t.store.message(root.id)!.launch!.rex).toMatchObject({ place: "new", session: "session:new-1" });
+    endThenReply(t, root.id, 1);
+    await until(() => t.opens.length === 2);
+    expect(t.opens[1]).toMatchObject({ place: "session:new-1", command: expect.stringContaining("--session session-r1") });
+    await Bun.sleep(20);
+    expect(t.opens).toHaveLength(2);
+    expect(t.store.message(root.id)!.launch!.rex).toMatchObject({ place: "new", session: "session:new-1" });
+  });
+
+  test('a "new" pick whose first start Rex never answered (no session recorded): a reply starts it in a new session', async () => {
+    const t = setup({ answer: async (request) => (t.opens.length === 1 ? { opened: false, sent: true } : rexWith(new Set())(request)) });
+    const { root } = await t.send("Keep the rollback steps.", false, { rex_new_session: true });
+    expect(t.store.message(root.id)!.launch!.rex).toEqual({ place: "new" });
+    endThenReply(t, root.id, 1);
+    await until(() => t.opens.length === 2);
+    expect(t.opens[1]!.place).toBe("new");
+    await until(() => t.store.message(root.id)!.launch!.rex?.session === "session:new-1");
+  });
+
+  for (const [what, pick, first] of [
+    ['a "new" pick', { rex_new_session: true }, "session:new-1"],
+    ["a picked session", { rex_session: LEDGER }, LEDGER],
+  ] as const) {
+    test(`${what}: the session it ran in closed, a reply starts it in a new session, recorded, and the next reply goes there`, async () => {
+      const closed = new Set<string>();
+      const made = { n: 0 };
+      const t = setup({ sessions: [LEDGER], answer: rexWith(closed, made) });
+      const { root } = await t.send("Keep the Thursday window.", false, pick);
+      expect(t.store.message(root.id)!.launch!.rex?.session).toBe(first);
+      // The person closed that session once the agent ended.
+      closed.add(first);
+      const reply = endThenReply(t, root.id, 1);
+      await until(() => t.opens.length === 3);
+      expect(t.opens[1]!.place).toBe(first);
+      expect(t.opens[2]).toMatchObject({ place: "new", command: expect.stringContaining("--session session-r1") });
+      const now = `session:new-${made.n}`;
+      await until(() => t.store.message(root.id)!.launch!.rex?.session === now);
+      // The pick stays on the record; the run did not fail, and nothing started in the background.
+      expect(t.store.message(root.id)!.launch).toMatchObject({ error: null, rex: { place: first === LEDGER ? LEDGER : "new", session: now, block: `block:${now}` } });
+      expect(t.fake.calls.filter((call) => call.startsWith("resume "))).toEqual([]);
+      expect(await t.launch.runOf(root.thread_id)).toMatchObject({ state: "starting", again: true, rex: { line: "Rex · ledger-ops / Fake Agent" } });
+      // The next reply: the new session, open, takes it.
+      endThenReply(t, reply, 2);
+      await until(() => t.opens.length === 4);
+      expect(t.opens[3]!.place).toBe(now);
+      await Bun.sleep(20);
+      expect(t.opens).toHaveLength(4);
+    });
+  }
+
+  test("a restart of a pick with Rex not here fails as a restart with no pick does, and nothing is asked anew", async () => {
+    let here = true;
+    const t = setup({ sessions: [LEDGER], answer: async (request) => (here ? rexWith(new Set())(request) : { opened: false, sent: false }) });
+    const { root } = await t.send("Keep the Thursday window.", false, { rex_session: LEDGER });
+    here = false;
+    endThenReply(t, root.id, 1);
+    await until(() => t.fake.calls.includes("rexCommand resume"));
+    await until(() => t.opens.length === 2);
+    await Bun.sleep(20);
+    expect(t.opens).toHaveLength(2);
+    expect(t.fake.calls).not.toContain("resume session-r1");
+    t.clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+    expect(await t.launch.runOf(root.thread_id)).toMatchObject({ state: "failed", again: true, cause: INBOX_REX_NOT_HERE_AGAIN });
+  });
+
+  test("a first start whose picked session closed fails, and its Try again asks the same session again: never a new one", async () => {
+    const t = setup({ sessions: [LEDGER], answer: rexWith(new Set([LEDGER])) });
+    const { root, id } = await t.send("Keep the Thursday window.", false, { rex_session: LEDGER });
+    expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: INBOX_REX_REFUSED_AGAIN });
+    t.clock.now += 1_000;
+    const before = t.store.message(root.id)!.launch!.error!.at;
+    expect((await t.post(id, "retry")).status).toBe(200);
+    await until(() => t.store.message(root.id)!.launch!.error?.at !== before && !!t.store.message(root.id)!.launch!.error);
+    expect(t.store.message(root.id)!.launch!.error).toMatchObject({ text: INBOX_REX_REFUSED_AGAIN });
+    expect(t.opens.map((request) => request.place)).toEqual([LEDGER, LEDGER]);
+    expect(t.store.message(root.id)!.launch!.rex).toEqual({ place: LEDGER });
   });
 });
 
