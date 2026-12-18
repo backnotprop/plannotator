@@ -1,0 +1,13 @@
+/* The comment box under a picture or a film, on a computer: the words on a full-width row of their own, the files
+   under them, then one row of the time, the frame, the quiet buttons and Comment at the right. Focused, its one edge
+   is the border, in both themes. A phone keeps its own box (inbox.css, the phone block). */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-imgcompose .ib-ccard { flex-wrap: wrap; align-items: center; row-gap: 2px; }
+  .ib-imgcompose .ib-ccard:focus-within { box-shadow: var(--ib-float-s, 0 10px 30px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12)); }
+  .pn-inbox .ib-imgcompose .ib-ccard > .ib-crowfield { order: -2; flex: 0 0 100%; }
+  .ib-imgcompose .ib-ccard > .ib-cfiles { order: -1; }
+  .ib-imgcompose .ib-ccard > .ib-csave { margin-left: auto; }
+  .ib-imgcompose .ib-ccard > .ib-vtime { height: 26px; margin-left: 3px; }
+  .ib-imgcompose .ib-ccard > .ib-vframe { width: 46px; height: 26px; }
+  .pn-inbox .ib-imgcompose .ib-ccard .ib-cbtn[aria-pressed="true"] { background: var(--muted); }
+}
