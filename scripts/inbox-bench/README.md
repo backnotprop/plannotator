@@ -23,6 +23,8 @@ paired differences, including the range and direction across passes.
 When a change appears, repeat on its immediate parent and the merge.
 
 `--cpu=6` slows the page's CPU sixfold (`BENCH_CPU`) for any fixture.
+`--pairs=8` runs eight pairs instead of three; `--size=xlarge` takes a
+16-CPU machine.
 
 The default is a coordinator with 1,000 workers. Append `--workers=20`
 for a smaller coordinator. Use `--ordinary` for the default Inbox with
