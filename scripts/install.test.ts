@@ -3557,8 +3557,9 @@ describe("install.cmd encoded fetcher blob", () => {
 test("PowerShell scanner coverage must not silently vanish on CI", () => {
   // The M7 scanner tests skip when no PowerShell is on the host, which is
   // fine for contributor laptops - but a CI image change dropping pwsh
-  // must fail loudly instead of quietly shrinking coverage.
-  if (process.env.CI) {
+  // must fail loudly instead of quietly shrinking coverage. GitHub's runners
+  // only: a lane run elsewhere with CI=true (an offload machine) has no pwsh.
+  if (process.env.GITHUB_ACTIONS === "true") {
     expect(
       pwshBin,
       "CI has no pwsh/powershell on PATH; the attestation scanner tests would silently skip. Restore PowerShell in the CI image.",

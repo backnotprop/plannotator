@@ -239,15 +239,21 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     // The newest message's face about halfway down the window.
     const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
     await expect(slot).toBeAttached();
-    // Scrolled until it stays there (the thread may still place itself as it opens).
+    // Scrolled until it stays there (the thread may still place itself as it opens), or as near as the thread's scroll
+    // reaches: a thread too short to bring it to 440 px kept this loop going to the test's limit.
     await page.waitForFunction(() => {
       const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
       const last = slots[slots.length - 1]!;
       const off = last.getBoundingClientRect().top - 440;
       if (Math.abs(off) < 2) return true;
-      last.closest<HTMLElement>('.ib-pbody')!.scrollTop += off;
-      return false;
-    });
+      const body = last.closest<HTMLElement>('.ib-pbody')!;
+      const was = body.scrollTop;
+      body.scrollTop += off;
+      return Math.abs(body.scrollTop - was) < 1 && Math.abs(last.getBoundingClientRect().top - 440) >= 2;
+    }, undefined, { timeout: 15_000 }).catch(() => { throw new Error('the newest message\'s face never settled near 440 px'); });
+    const faceTop = await slot.evaluate((el) => el.getBoundingClientRect().top);
+    expect(faceTop, 'the face is mid-window').toBeGreaterThan(250);
+    expect(faceTop, 'the face is mid-window').toBeLessThan(650);
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
     await nameWith(page, 'ship', '🚢', '/br');
     const head = await cardWhereHeaderWasCovered(page);
