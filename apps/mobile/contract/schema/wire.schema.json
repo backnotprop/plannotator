@@ -5640,6 +5640,10 @@
         "super": {
           "$ref": "#/$defs/InboxListRowSuper"
         },
+        "swarm": {
+          "type": "boolean",
+          "const": true
+        },
         "combining": {
           "type": "boolean",
           "const": true

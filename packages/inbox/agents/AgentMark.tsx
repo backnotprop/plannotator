@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { inboxMarkFaceHost, isInboxMarkFace, type InboxAgent } from '@plannotator/core/inbox-types';
 import { HostMark } from '../icons';
@@ -47,7 +47,7 @@ function SideRexMark({ mark, seed, button }: { mark: ShownMark; seed: string; bu
   return <RexMark mark={mark} seed={seed} size={24} side open={useKeyboardOn(button)} />;
 }
 
-export function AgentMark({
+export const AgentMark = memo(function AgentMark({
   id,
   host: ownHost,
   name,
@@ -329,4 +329,13 @@ export function AgentMark({
       )}
     </>
   );
-}
+}, (a, b) => {
+  // A poll replaces the agent object even when only its clock moved. The picker needs its
+  // identity and earlier sessions. Its live face and status have their own subscriptions.
+  const old = a.agent?.continues;
+  const next = b.agent?.continues;
+  return a.id === b.id && a.host === b.host && a.name === b.name &&
+    a.picks === b.picks && a.statusMarks === b.statusMarks && a.size === b.size && a.place === b.place &&
+    a.agent?.id === b.agent?.id && a.agent?.session === b.agent?.session &&
+    (old === next || (!!old && old.length === next?.length && old.every((id, i) => id === next[i])));
+});

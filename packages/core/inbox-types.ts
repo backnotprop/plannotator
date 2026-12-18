@@ -3095,6 +3095,8 @@ export interface InboxListRow extends InboxThreadSummary {
   scheduled_running?: true;
   /** Super Thread metadata for rows surfaced by an event-triggered or unified Super Thread (inbox-super-types.ts). */
   super?: InboxListRowSuper;
+  /** The thread has a swarm, on or turned off (inbox-swarm-types.ts): the list filter's Swarm threads. Absent otherwise and from an older Inbox. */
+  swarm?: true;
   /**
    * The window's own drawing (approval "inbox-multi-select"): the thread is in a Combine still waiting for its new
    * thread, so the row says "Combining…". No server sends it.
