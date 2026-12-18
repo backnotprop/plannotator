@@ -247,8 +247,9 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     await nameWith(page, 'ship', '🚢', '/br');
     const first = await headerBand(page);
     const face = (await faceTop(page)) + first.target - first.cardTop;
-    await page.reload();
-    await faceAt(page, face);
+    for (let i = 0; i < 3 && (await page.locator('[data-reaction-tray]').count()) > 0; i++) await page.keyboard.press('Escape');
+    await expect(page.locator('[data-reaction-tray]')).toHaveCount(0);
+    await faceAt(page, Math.round(face));
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
     await nameWith(page, 'ship', '🚢', '/br');
     const band = await headerBand(page);
