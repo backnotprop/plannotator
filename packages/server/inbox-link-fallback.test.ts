@@ -25,6 +25,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxOpenInRoute, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import { bodyFileLinks, linksNotFound, linksNotFoundText } from "./inbox-links-not-found";
 import { sendAgentMessage, type InboxMcpContext } from "./inbox-mcp";
+import { windowPress } from "../../tests/helpers/window-press";
 
 type Json = Record<string, any>;
 
@@ -126,8 +127,9 @@ function world(options: { door?: boolean; pulls?: Pulls } = {}) {
   const hover = async (message: At, path: string, extra: From = {}): Promise<Json> => (await (await call(new Request(`http://127.0.0.1/api/inbox/open-in/file?${query(message, path, extra)}`))).json()) as Json;
   /** The hover's code window: `GET /open-in/file/code`. */
   const code = async (message: At, path: string, extra: From = {}): Promise<Json> => (await (await call(new Request(`http://127.0.0.1/api/inbox/open-in/file/code?${query(message, path, extra)}`))).json()) as Json;
+  /** The person's press in the window: the page's Origin and session. */
   const post = async (url: string, body: Json): Promise<Json> =>
-    (await (await call(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: "srv", ...body }) }))).json()) as Json;
+    (await (await call(new Request(url, windowPress("http://127.0.0.1", "srv", body)))).json()) as Json;
   /** A comment's attach (the annotate route). */
   const attachRef = (message: At, path: string) => post("http://127.0.0.1/api/inbox/open-in/file/attach", { thread: message.thread_id, message: message.id, path });
   /** Open in's launch. */

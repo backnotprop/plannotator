@@ -7,7 +7,7 @@
 import { modalOpen } from '../shortcuts/guards';
 import { actedSince, inputMark, lastInput } from '../lastInput';
 import { backFocusTargets, focusKept, focusLost } from '../backFocus';
-import { focusFirst } from '../focusLanding';
+import { focusFirst, stillDrawing } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf } from './writeRoute';
 
@@ -62,9 +62,29 @@ export function placeFocusAfterTraverse(from: Route, listRow: string | null = nu
       return;
     }
     const returning = (from.page === 'settings' || from.page === 'accounts') && to.page === 'inbox' && !to.thread;
-    if ((returning && focusReturningList(listRow)) || focusFirst(backFocusTargets(to, from))) placed = true;
+    const targets = backFocusTargets(to, from);
+    // The page or file pane it went to is still arriving (its own chunk): its target, not one behind it.
+    if (stillDrawing() && !focusFirst(targets.slice(0, 1))) return;
+    if ((returning && focusReturningList(listRow)) || focusFirst(targets)) placed = true;
   };
   requestAnimationFrame(() => requestAnimationFrame(() => place(true)));
   setTimeout(() => place(false), 300);
   setTimeout(() => place(false), 1000);
+  // Not placed by then: the page is still arriving. Placed as soon as it is drawn, as long as nothing else has happened.
+  if (typeof MutationObserver === 'undefined') return;
+  const watch = new MutationObserver(() => {
+    if (!placed) place(false);
+    if (placed || lastInput() === 'pointer' || actedSince(mark) || hashOf(readRoute()) !== destination) stop();
+  });
+  const limit = setTimeout(stop, TRAVERSE_LIMIT_MS);
+  setTimeout(() => {
+    if (!placed) watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy', 'hidden'] });
+    else stop();
+  }, 1000);
+  function stop() {
+    watch.disconnect();
+    clearTimeout(limit);
+  }
 }
+
+const TRAVERSE_LIMIT_MS = 10_000;

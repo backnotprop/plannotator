@@ -17,6 +17,7 @@ import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { windowPress } from "../../tests/helpers/window-press";
 
 // Real git and real processes, many of them, on a busy runner.
 setDefaultTimeout(30_000);
@@ -77,7 +78,7 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
   const wake = createInboxCodexWake({
     store,
     environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
-    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }),
+    commandOf: (item, session) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: store.withStepNotice(item, session, item.body), url: "" }),
     deliver: (session, text, item) => launch.deliver("codex", session, text, item),
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
@@ -154,6 +155,23 @@ async function conversation(t: Awaited<ReturnType<typeof setup>>) {
   await until("the failure's note", () => (t.look(), t.thread().some((m) => m.body.includes("overloaded"))));
   return { seen, thread: t.thread() };
 }
+
+test("a correction reaches Codex on boat with the next reply, once", async () => {
+  const t = await setup(true, {}, "Read the notes.");
+  await t.said("Read the notes.");
+  await t.idle();
+  const session = t.store.message(t.first.id)!.to!.session;
+  const agent = { kind: "agent" as const, host: "codex", session, name: "Codex" };
+  const input = { thread_id: t.first.id, agent };
+  t.store.setThreadSteps({ ...input, steps: [{ step: "Release", status: "waiting" }] });
+  t.store.setThreadSteps({ ...input, steps: [{ step: "Release", status: "done" }], correction: { by: "Desk", why: "Published today." } });
+  expect(t.fake.turnTexts()).toHaveLength(1);
+  await t.reply("Check.");
+  expect(t.fake.turnTexts().at(-1)).toContain("Published today.");
+  await t.idle();
+  await t.reply("Check again.");
+  expect(t.fake.turnTexts().at(-1)).not.toContain("Published today.");
+}, 20_000);
 
 test("a whole conversation reads the same on boat as here", async () => {
   const here = await setup(false);
@@ -270,7 +288,7 @@ test("deleting the agent deletes its machine", async () => {
   const t = await setup(true);
   await t.said("Please APPROVE this.");
   const id = t.first.launch!.id;
-  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/delete`, "local");
+  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, windowPress("http://127.0.0.1", "srv")), `/api/inbox/launch/${id}/delete`, "local");
   expect(res!.status).toBe(200);
   await until("the machine is gone", () => t.boat.machines.size === 0);
   expect(existsSync(join(t.dataDir, "inbox", "launch", id))).toBe(false);

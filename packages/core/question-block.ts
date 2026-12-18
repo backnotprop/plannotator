@@ -522,7 +522,8 @@ const DECISION_LINK_RE = /^\[([^\]]+)\]\((\S+)\)\.?$/;
 // question key, or a bare key), so a prose line that happens to start with
 // "Replaces:" stays prose.
 const REPLACES_KEY = String.raw`q-[0-9a-f]{8}(?:-\d{1,3})?`;
-const REPLACES_TOKEN = String.raw`(?:msg_[0-9A-HJKMNP-TV-Z]{26}(?:/${REPLACES_KEY})?|${REPLACES_KEY})\.?`;
+// A full id may name the revision the person's pick is at (`msg_…/q-…@1`): the only way to replace a picked question.
+const REPLACES_TOKEN = String.raw`(?:msg_[0-9A-HJKMNP-TV-Z]{26}(?:/${REPLACES_KEY}(?:@\d{1,9})?)?|${REPLACES_KEY})\.?`;
 const REPLACES_RE = new RegExp(String.raw`^\s*replaces\s*:\s*(${REPLACES_TOKEN}(?:[\s,;]+${REPLACES_TOKEN})*)[\s,;]*$`, 'i');
 // `For: msg_…/q-…` (or a coordinator's inbox id, `i4101`) on a line of its own. Anything that starts as an id is read,
 // so a mistyped one is refused by the host and never shown to the person as a line of prose.
@@ -1006,6 +1007,74 @@ const readChangeValue = (raw: string): QuestionChangeValue | null => {
 /** A quoted line's text: the `>` and one space after it taken off. */
 const unquote = (line: string): string => line.replace(/^\s*>\s?/, '').trimEnd();
 
+// A bold title squeezed before a change label on its line (`**Wider list.** Where: Settings`).
+const SQUEEZED_CHANGE_RE = /^(\s*\*\*[^*\n]+\*\*)\s+(?=(?:[*_]{1,2})?(?:where|before|after|source)(?:[*_]{1,2})?\s*:)/i;
+// A line that is a label of its own (`Why: …`, `Note:`): it ends a value written under a bare label.
+// A bold title with more on its line (`**Shorter header.** Where: …`): the title, and the rest.
+const TITLE_THEN_MORE_RE = /^(\s*)(\*\*[^*\n]+\*\*)\s+(\S.*)$/;
+const LABEL_OF_ITS_OWN_RE = /^(?:[*_]{1,2})?[a-z][a-z' -]{0,30}(?:[*_]{1,2})?\s*:(?:\s|$)/i;
+const FENCE_MARKER_RE = /^(`{3,}|~{3,})/;
+
+/**
+ * A bare `Before:` / `After:` (line `at`) whose value is written on the lines
+ * under it: a picture (blank lines before it allowed), words with a picture
+ * (the words its caption), or a fenced block (its lines, as text). The value
+ * runs to the next label, choice, bullet, a second picture, a fence's end, or
+ * a blank line followed by anything but a picture. Lines indented less than
+ * `minIndent` end it. Null when it holds no picture and no fence: words
+ * alone, or `> ` quoted lines, read as they always did.
+ */
+const bareValueBelow = (
+  lines: ReadonlyArray<string>,
+  at: number,
+  minIndent: number,
+  optionLines: boolean,
+): { end: number; value: QuestionChangeValue } | null => {
+  const picture = (text: string) => {
+    const read = readChangeValue(text);
+    return read?.kind === 'image' ? read : null;
+  };
+  const ends = (text: string) =>
+    CHOICE_RE.test(text) || PLAIN_BULLET_RE.test(text) || readChangeLine(text) !== null || SQUEEZED_CHANGE_RE.test(text)
+    || (optionLines && readOptionLine(text) !== null) || RECOMMENDED_RE.test(text) || ARROW_RE.test(text)
+    || LABEL_OF_ITS_OWN_RE.test(text) || /^(?:#{1,6}\s|:::|<)/.test(text);
+  const words: string[] = [];
+  let image: (QuestionChangeValue & { kind: 'image' }) | null = null;
+  let end = -1;
+  for (let j = at + 1; j < lines.length; j++) {
+    const text = lines[j]!.trim();
+    if (!text) {
+      let next = j;
+      while (next < lines.length && !lines[next]!.trim()) next++;
+      if (next === lines.length || indentWidth(lines[next]!) < minIndent) break;
+      if (end !== -1 && !picture(lines[next]!.trim())) break;
+      j = next - 1;
+      continue;
+    }
+    if (indentWidth(lines[j]!) < minIndent || ends(text)) break;
+    const fence = text.match(FENCE_MARKER_RE)?.[1];
+    if (fence) {
+      if (end !== -1) break;
+      const close = lines.findIndex((l, k) => k > j && l.trim() === l.trim().match(FENCE_MARKER_RE)?.[1] && l.trim()[0] === fence[0] && l.trim().length >= fence.length);
+      if (close === -1) return null;
+      const body = lines.slice(j + 1, close);
+      const cut = Math.min(...body.filter((l) => l.trim()).map(indentWidth), Infinity);
+      const code = body.map((l) => l.slice(Number.isFinite(cut) ? cut : 0).trimEnd()).join('\n').replace(/^\n+|\n+$/g, '');
+      return code ? { end: close, value: { kind: 'text', text: code } } : null;
+    }
+    if (end === -1 && QUOTE_LINE_RE.test(text)) return null;
+    const read = picture(text);
+    if (read) {
+      if (image) break;
+      image = read;
+    } else words.push(text);
+    end = j;
+  }
+  if (!image) return null;
+  const caption = [...words, ...(image.caption ? [image.caption] : [])].join(' ');
+  return { end, value: { kind: 'image', alt: image.alt, src: image.src, ...(caption ? { caption } : {}) } };
+};
+
 /**
  * A change line as read, with where the default parse put its text: the
  * context lines (`ctx`, by index) or the pieces of its choice's description
@@ -1013,11 +1082,12 @@ const unquote = (line: string): string => line.replace(/^\s*>\s?/, '').trimEnd()
  * the lines that continue it (`quoted`: `> ` lines under a bare label).
  */
 type TrackedChangeLine =
-  | { field: 'where'; value: string; ctx: number[]; parts: number[] }
-  | { field: 'before' | 'after'; lines: string[]; quoted: boolean; ctx: number[]; parts: number[] };
+  | { field: 'where'; value: string; ctx: number[]; parts: number[]; title?: string }
+  | { field: 'before' | 'after'; lines: string[]; quoted: boolean; ctx: number[]; parts: number[]; title?: string; below?: QuestionChangeValue };
 
 /** A Before / After line's value, or null when it has none (a bare label with no `> ` line under it). */
 const trackedValue = (event: TrackedChangeLine & { field: 'before' | 'after' }): QuestionChangeValue | null => {
+  if (event.below) return event.below;
   const joined = event.lines.join('\n').replace(/^\n+|\n+$/g, '');
   if (!joined.trim()) return null;
   return event.lines.length === 1 ? readChangeValue(joined) : { kind: 'text', text: joined };
@@ -1060,6 +1130,8 @@ interface AcceptedChange {
   groups: QuestionChangeGroup[];
   /** Context lines the drawn places took (the block's, and a choice's written unindented). */
   context: number[];
+  /** Context lines that keep only the title squeezed before their label. */
+  titles: Array<{ index: number; text: string }>;
   choices: Array<{ places: QuestionChangeGroup[]; parts: Set<number> }>;
 }
 
@@ -1079,9 +1151,13 @@ const acceptChangeLines = (
   choiceEvents: ReadonlyArray<ReadonlyArray<TrackedChangeLine>>,
 ): AcceptedChange => {
   const context: number[] = [];
+  const titles: Array<{ index: number; text: string }> = [];
   const take = (events: TrackedChangeLine[], parts?: Set<number>) => {
     for (const event of events) {
-      context.push(...event.ctx);
+      if (event.title !== undefined && event.ctx.length > 0) {
+        titles.push({ index: event.ctx[0]!, text: event.title });
+        context.push(...event.ctx.slice(1));
+      } else context.push(...event.ctx);
       if (parts) for (const part of event.parts) parts.add(part);
     }
   };
@@ -1116,7 +1192,7 @@ const acceptChangeLines = (
     where = groups[0]!.where;
     delete groups[0]!.where;
   }
-  return { ...(where !== undefined ? { where } : {}), groups, context, choices };
+  return { ...(where !== undefined ? { where } : {}), groups, context, titles, choices };
 };
 
 /** A question's own `Prototype:` (or `Try:`) line at the block's indent:
@@ -1345,7 +1421,9 @@ export interface ParseQuestionBlockOptions {
    *  `change`, and `Where:` / `Before:` / `After:` indented under a `- [ ]`
    *  choice into that choice's `before` / `after` (and `places`). A value is the rest of the line (text,
    *  one `![alt](src)` picture, or `none`), or, with nothing after the colon,
-   *  the `> ` quoted lines right under it. Default false: every such line
+   *  the `> ` quoted lines right under it, or the picture (words above it its
+   *  caption) or fenced block on the lines under it (`bareValueBelow`). A bold
+   *  title squeezed before a label (`**Title.** Where: …`) stays as text. Default false: every such line
    *  stays where it always went (context, or the choice's description), as
    *  it does in every older reader. A line is read only where the default
    *  parse would have kept it as a context line of its own (never the
@@ -1439,6 +1517,8 @@ const parseQuestionBlockWith = (
   let keyText: string | undefined;
   let keyTextLine = -1;
   let keyTextContext = -1;
+  // The whole prompt line when a card line written after its bold title was split off (the key's text).
+  let promptKeyText: string | undefined;
   const contextLines: string[] = [];
   const choices: QuestionChoice[] = [];
   const raws: string[] = [];
@@ -1493,8 +1573,12 @@ const parseQuestionBlockWith = (
   // (`numberedLists`), they change nothing the loop does.
   const lineContext = new Map<number, number>();
   let currentLine = -1;
+  // A bare `Before:` / `After:` whose value is written on the lines under it
+  // (`bareValueBelow`), up to line `end`: where the default parse puts those lines is recorded.
+  let valueBelow: { event: TrackedChangeLine; owner: number; from: number; end: number } | null = null;
   const numberedStarts: { line: number; delimiter: string; column: number; text: string }[] = [];
   const pushContext = (line: string) => {
+    if (valueBelow && currentLine > valueBelow.from && currentLine <= valueBelow.end) valueBelow.event.ctx.push(contextLines.length);
     lineContext.set(currentLine, contextLines.length);
     contextLines.push(line);
   };
@@ -1570,6 +1654,12 @@ const parseQuestionBlockWith = (
       continue;
     }
     if (standsForLine?.index === i) {
+      // Above the prompt it stays the key's text, as an id label does: a parse without option lines (the Inbox's
+      // stored key, `findQuestionBlocks`) reads this line as the prompt, and the card's key must be that one.
+      if (!prompt && keyText === undefined) {
+        keyText = line.trim().replace(/^#{1,6}\s+/, '');
+        keyTextLine = i;
+      }
       lastChoice = -1;
       openBullet = null;
       recommendationOpen = false;
@@ -1612,6 +1702,18 @@ const parseQuestionBlockWith = (
       continue;
     }
     if (!prompt) {
+      // A bold title with a card line after it (`**Shorter header.** Where: …`): the title is the
+      // prompt and the rest is read as its own line. The key stays the whole line's, as before.
+      const titled = line.match(TITLE_THEN_MORE_RE);
+      const rest = titled?.[3];
+      if (rest && ((readChangeLines && readChangeLine(rest)) || (readContractLines && readContractLine(rest)))) {
+        prompt = titled![2]!;
+        promptKeyText = line.trim();
+        promptLine = i;
+        lines[i] = titled![1]! + rest;
+        i--;
+        continue;
+      }
       // A heading marker on the prompt line (`### Which…?`) is dropped.
       prompt = line.trim().replace(/^#{1,6}\s+/, '');
       promptLine = i;
@@ -1733,11 +1835,14 @@ const parseQuestionBlockWith = (
           if (changeLine && changeLine.field === 'where' && text) {
             trackChange(lastChoice, { field: 'where', value: text, ctx: [], parts: [part] });
           } else if (changeLine && (changeLine.field === 'before' || changeLine.field === 'after')) {
-            const event = { field: changeLine.field, lines: text ? [text] : [], quoted: !text, ctx: [], parts: [part] };
+            const below = text ? null : bareValueBelow(lines, i, indentWidth(line), readOptionLines);
+            const event: TrackedChangeLine & { field: 'before' | 'after' } = { field: changeLine.field, lines: text ? [text] : [], quoted: !text && !below, ctx: [], parts: [part], ...(below ? { below: below.value } : {}) };
             trackChange(lastChoice, event);
             openValue = { event, owner: lastChoice, inDescription: true, lastLine: i };
+            if (below) valueBelow = { event, owner: lastChoice, from: i, end: below.end };
           }
         }
+        if (valueBelow && i <= valueBelow.end && valueBelow.owner === lastChoice && !valueBelow.event.parts.includes(part)) valueBelow.event.parts.push(part);
       }
       descParts[lastChoice]!.push(extra);
       if (c.description) c.description = `${c.description} ${extra}`;
@@ -1788,17 +1893,23 @@ const parseQuestionBlockWith = (
         pushContext(line.trimEnd());
         continue;
       }
-      const changeLine = readChangeLine(line);
+      // A bold title squeezed before the label (`**Wider list.** Where: …`):
+      // the label is read, and the title stays as text when the place is drawn.
+      const squeezed = line.match(SQUEEZED_CHANGE_RE);
+      const changeLine = readChangeLine(squeezed ? line.slice(squeezed[0].length) : line);
+      const title = squeezed ? { title: squeezed[1]!.trim() } : {};
       if (changeLine) {
         const text = changeLine.value.trim();
         if (changeLine.field === 'where' && text) {
-          trackChange(-1, { field: 'where', value: text, ctx: [at], parts: [] });
-        } else if (changeLine.field === 'source' && text && !changeSource) {
+          trackChange(-1, { field: 'where', value: text, ctx: [at], parts: [], ...title });
+        } else if (changeLine.field === 'source' && text && !changeSource && !squeezed) {
           changeSource = { value: text, contextIndex: at };
         } else if (changeLine.field === 'before' || changeLine.field === 'after') {
-          const event = { field: changeLine.field, lines: text ? [text] : [], quoted: !text, ctx: [at], parts: [] };
+          const below = text ? null : bareValueBelow(lines, i, indentWidth(line), readOptionLines);
+          const event: TrackedChangeLine & { field: 'before' | 'after' } = { field: changeLine.field, lines: text ? [text] : [], quoted: !text && !below, ctx: [at], parts: [], ...title, ...(below ? { below: below.value } : {}) };
           trackChange(-1, event);
           openValue = { event, owner: -1, inDescription: false, lastLine: i };
+          if (below) valueBelow = { event, owner: -1, from: i, end: below.end };
         }
         pushContext(line.trimEnd());
         continue;
@@ -1955,6 +2066,7 @@ const parseQuestionBlockWith = (
       groups: accepted.groups,
     };
     for (const index of accepted.context) dropContext.add(index);
+    for (const { index, text } of accepted.titles) contextLines[index] = text;
     if (shownWithPicture) dropContext.add(changeSource!.contextIndex);
   }
   // The first choice's place once the dropped lines are gone.
@@ -2074,7 +2186,7 @@ const parseQuestionBlockWith = (
     ...(recommendation ? { recommendation } : {}),
     ...(suggestedText ? { suggestedText } : {}),
     ...(markedAt.length > 0 ? { recommendedMarker: true as const } : {}),
-    key: questionKey(kind, keyText ?? prompt),
+    key: questionKey(kind, keyText ?? promptKeyText ?? prompt),
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
     ...(standsForLine ? { standsFor: standsForLine.id } : {}),
@@ -2832,7 +2944,9 @@ export const buildQuestionAnswerAnnotation = (
 
 /**
  * The syntax reference as one string, for a host's agent prompts. Plannotator
- * writes its own skill text from this same source.
+ * writes its own skill text from this same source. The "In the Inbox: Asking about a screen" line is INBOX_SCREEN_RULE
+ * (packages/shared/inbox/connection.ts) word for word. It stands after the `- [x]` line on purpose: Claude Code may cut
+ * the tool description that carries this guide at 2,048 characters, and the `body` field, never cut, opens with the rule.
  */
 export const QUESTION_AUTHORING_GUIDE = `## Asking the reviewer questions
 
@@ -2864,5 +2978,6 @@ Recommended: Local only, purged after 30 days
 - \`- [x]\` marks a settled choice. On resubmit, check the chosen answer, or drop the block and state the decision in prose.
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (\`### Q2. <question> (line N)\`) as \`Answer: <choice>\`, marked \`(your recommendation)\` when the reviewer took yours, or as \`Other: …\`, free text in a quote, or \`Skipped\`, plus any \`Note:\`. A question you marked \`- [x]\` is settled and only comes back if the reviewer changed it or added a note.
-- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
+- In the Inbox: Asking about a screen? Put its pictures inside \`:::question\`: each look to pick is a picture choice, \`- [ ] A · Label — ![Label](path) what changes\`, with today's screen at most once, as its own choice when keeping it is an option, else as \`Shows: ![Today](path)\`. Only one small change asked yes or no uses \`Where:\` in words with \`Before: ![Old](path)\` and \`After: ![New](path)\` per changed place, never above several choices.
+- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list. One the person has picked on is refused: reply instead, or use the \`@<n>\` id the refusal gives when your work changed the question.
 `;

@@ -28,6 +28,12 @@ import { hideKeysWords } from '../pulls/hiddenPulls';
 /** Combine… with one thread picked: greyed, and its tooltip says why. */
 export const COMBINE_NEEDS_TWO = 'Pick two or more threads to combine';
 
+const SomeMark = () => (
+  <svg className="ib-ic" viewBox="0 0 24 24" width={12} height={12} aria-hidden="true" focusable="false">
+    <path d="M6 12h12" />
+  </svg>
+);
+
 /** A box that picks: a row's, a group's, or the whole list's (half filled while only some of it is picked). */
 export function PickBox({ state, label, onPick, row }: { state: BoxState; label: string; onPick: (event: ReactMouseEvent) => void; row?: boolean }) {
   return (
@@ -46,22 +52,16 @@ export function PickBox({ state, label, onPick, row }: { state: BoxState; label:
         onPick(event);
       }}
     >
-      {state === 'some' ? (
-        <svg className="ib-ic" viewBox="0 0 24 24" width={12} height={12} aria-hidden="true" focusable="false">
-          <path d="M6 12h12" />
-        </svg>
-      ) : (
-        <Icon name="check" size={12} />
-      )}
+      {state === 'some' ? <SomeMark /> : <Icon name="check" size={12} />}
     </button>
   );
 }
 
-/** The mark inside a phone's row: the row is what a tap picks, so this is only its picture. */
-export function PickMark({ on }: { on: boolean }) {
+/** The mark inside a phone's row, or a line that is itself the checkbox: the row is what a press picks, so this is only its picture. */
+export function PickMark({ on, some = false }: { on: boolean; some?: boolean }) {
   return (
-    <span className="ib-pick-box ib-pick-mark" data-on={on ? '' : undefined} aria-hidden="true">
-      <Icon name="check" size={12} />
+    <span className="ib-pick-box ib-pick-mark" data-on={on || some ? '' : undefined} aria-hidden="true">
+      {some ? <SomeMark /> : <Icon name="check" size={12} />}
     </span>
   );
 }

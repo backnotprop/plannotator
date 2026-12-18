@@ -24,6 +24,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
 const repo = resolve(__dirname, '../..');
@@ -477,6 +478,7 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       expect(measured.text).toBe(measured.shape === 'ib-row' && measured.list >= 1150 ? 'Draft · 2 picks' : 'Draft');
       expect(measured.full).toBe('Draft · 2 picks');
       if (measured.shape === 'ib-row') {
+        await expectWordsColumnsPlain(page, where);
         expect(measured.sameLine).toBe(true);
         expect(measured.gap, `count runs into the time ${where}`).toBeGreaterThanOrEqual(8);
       } else {
@@ -663,7 +665,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   for (const a of [codexA, opencodeA]) await a!.send({ project_path: ops, reply_to: plain.thread_id, body: 'Joined.' });
   // One agent: the shortest run, beside the widest at a narrow width below.
   const solo = await claudeA!.send({ project_path: ops, thread: 'one-mark', subject: 'One agent', body: ask('One tile?') });
-  // The words that must stay (the longest, "Answered", on the widest run, and a draft) and the Undelivered pill, put
+  // The words that must stay (the longest, "Working", on the widest run, and a draft) and the Undelivered pill, put
   // on rows the server sent: each needs a live session or the reply box to arise for real (as inbox-row-badges.spec.ts does).
   const listRoute = '**/api/inbox/threads?archived=exclude*';
   await page.route(listRoute, async (route) => {
@@ -671,7 +673,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
     const response = await route.fetch({ url: route.request().url().replace(/&since=[^&]*/, '') });
     const model = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
     for (const row of model.sections.flatMap((s) => s.threads)) {
-      if (row.thread_id === trio.thread_id) row.answered_not_sent = true;
+      if (row.thread_id === trio.thread_id) row.run = 'working';
       if (row.thread_id === plain.thread_id) row.delivery = { kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_waiting', at: null, host: 'claude-code', name: 'Claude Code', waiting_since: new Date(Date.now() - 14 * 60_000).toISOString(), steerable: false, auto_send_at: null };
       if (row.thread_id === solo.thread_id) row.unsent = { reply_at: new Date().toISOString(), picks: 2, comments: 3 };
     }
@@ -773,7 +775,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   // The narrowest desktop windows (780, 768: a list of 500 to 512px), with and without the pin's column: the tiles and
   // "+N" stay whole on one line, its counts and time stay in line down the list, and nothing runs past the row. The
   // words column gives way first: a row without words that must stay keeps a 96px title, and the pill leaves at 72px
-  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Answered" stay whole, whatever the
+  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Working" stay whole, whatever the
   // run; that row's title gives way for them, only as far as they need, down to 56px.
   const narrowRows = async (label: string) => {
     for (const width of [780, 768]) {
@@ -823,7 +825,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         expect(r.marksTop, where).toBeGreaterThanOrEqual(r.rowTop);
         expect(r.marksBottom, where).toBeLessThanOrEqual(r.rowBottom);
       }
-      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Answered', 'Draft']);
+      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Draft', 'Working']);
       const waiting = rows.find((r) => r.id === plain.thread_id)!;
       expect(waiting.pillShown, `${label} at ${width}: the pill at ${waiting.wordsWidth}px`).toBe(waiting.wordsWidth > 72);
       expect(waiting.clock, `${label} at ${width}: the clock`).toBe(true);
@@ -846,7 +848,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toContainText(/Undelivered 1[345] min/);
   await page.mouse.move(5, 5);
   // A wide sidebar with the pin's column on: down to 496px the list keeps its wide rows with the words whole; under it
-  // the rows go three-line, so no column runs off. "Draft" and "Answered" are drawn whole either way.
+  // the rows go three-line, so no column runs off. "Draft" and "Working" are drawn whole either way.
   for (const [width, sidebarWidth, wide] of [[1000, 448, true], [1000, 520, false], [900, 448, false], [900, 520, false], [768, 520, false]] as const) {
     await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(sidebarWidth), url: world.url }]);
     await page.setViewportSize({ width, height: 900 });
@@ -867,7 +869,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         };
       }),
     );
-    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Answered', 'Draft']);
+    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Draft', 'Working']);
     for (const r of rows) {
       expect(r.cut ?? false, `${where}: "${r.words}" is cut`).toBe(false);
       expect(r.blob, `${where}: a pill too small to read`).toBe(false);

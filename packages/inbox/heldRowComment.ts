@@ -47,7 +47,7 @@ export function rowWrote(save: RowSave | undefined, annotation: Annotation, caus
  * What a row starts with: its kept draft (the file closed and opened again), else the held comment the box still
  * held (a reload). Words of a comment listed meanwhile are spent.
  */
-export function heldRowStart<D extends Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: HeldRow['files'] }>(file: string, waiting: D | null, listed: readonly Annotation[]): D | HeldRow | null {
+export function heldRowStart<D extends Pick<HeldRow, 'text' | 'markup' | 'time' | 'mark'> & { files?: HeldRow['files'] }>(file: string, waiting: D | null, listed: readonly Annotation[]): D | HeldRow | null {
   const held = heldComments(file).filter((one) => one.row.on === undefined);
   const isListed = (one: HeldComment) => listed.some((annotation) => annotation.id === one.annotation.id);
   if (waiting) return held.filter(isListed).reduce<D | null>((row, one) => (row ? rowAfter(row, one.row) : null), waiting);

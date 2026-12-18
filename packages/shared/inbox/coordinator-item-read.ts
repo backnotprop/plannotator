@@ -6,9 +6,11 @@
  * Unlike the watch's news (one state a thread), each thing is an item of its own: two questions asked between two
  * looks are two, and a report written after the work finished is not hidden by the finish.
  *
- * Left out: a permission prompt, the coordinator's own words, its own answers and its own stop.
+ * Left out: a permission prompt, the coordinator's own words and its own stop. Its own answers are items (`by: "you"`,
+ * with its why), so what was decided in its threads is in one place, whoever decided it.
  */
 import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxRun } from "@plannotator/core/inbox-types";
+import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "./coordinator-items";
 import { activePulls, answeredAt, questionId, waiting, type CoordinatorThreadIn } from "./coordinator-view";
@@ -58,6 +60,19 @@ export function reportPoint(body: string): string | null {
   return whole ? cut(whole, COORDINATOR_SAID_MAX) : null;
 }
 
+/** The longest part of an answer an item quotes: a pick, the person's words or note, the coordinator's why. */
+const ANSWER_PART = 120;
+
+/** What an answer said, each part of it quoted: the picks, words or skip, then the note. */
+function answerWords(q: InboxQuestion): string | null {
+  if (q.answered_in_reply) return `in their reply: ${quoted(q.answered_in_reply.quote, ANSWER_PART)}`;
+  const a: QuestionAnswer | null = q.answer;
+  if (!a) return null;
+  const said = a.skipped ? ["skipped"] : [...(a.selected ?? []), a.other, a.text].filter((w): w is string => !!w?.trim()).map((w) => quoted(w, ANSWER_PART));
+  const note = a.note?.trim() ? `. Note: ${quoted(a.note, ANSWER_PART)}` : "";
+  return said.length || note ? `${said.join(", ") || "no pick"}${note}` : null;
+}
+
 /** A subagent of the thread's agent that ended (packages/server/inbox-subagent-ends.ts). */
 export interface CoordinatorSubagentEnd {
   address: string;
@@ -97,14 +112,34 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
   const prWords = pulls.slice(0, 3).map((p) => `PR ${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`).join("; ") + (pulls.length > 3 ? `; ${pulls.length - 3} more PRs` : "");
   const where = [steps, prWords].filter(Boolean).join(", ");
   const items: CoordinatorItemInput[] = [];
-  const add = (kind: CoordinatorItemKind, key: string, at: number, detail: string, message?: InboxMessageWire, words?: string | null) => {
+  const add = (kind: CoordinatorItemKind, key: string, at: number, detail: string, message?: InboxMessageWire, words?: string | null, decision: Pick<CoordinatorItemInput, "answer" | "by"> = {}) => {
     if (at <= since || look.has(kind, key)) return;
     const said = message ? reportPoint(message.body ?? "") : null;
-    items.push({ kind, key, at, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail, ...(said ? { said } : {}), ...(message ? { message: message.id } : {}), ...(words?.trim() ? { words } : {}) });
+    items.push({ kind, key, at, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail, ...(said ? { said } : {}), ...(message ? { message: message.id } : {}), ...(words?.trim() ? { words } : {}), ...decision });
   };
   const asked = (q: InboxQuestion, m: InboxMessageWire, action: boolean) => {
     if (waiting(q)) add(q.stopped ? "blocked" : "question", questionId({ message_id: q.message_id ?? m.id, key: q.key }), ms(m.alerted?.at ?? m.created_at), `${action ? "to do: " : ""}${q.prompt}`);
-    else if (!action && (q.state === "sent" || q.state === "answered_in_reply") && !(q.answer?.skipped && q.sent_reply_id === null) && !isInboxCoordinatorPick(q.picked_by)) add("answered", questionId(q), ms(answeredAt(t, q)), q.prompt);
+    if (!action) decided(q);
+  };
+  /**
+   * What was decided on a question: one `answered` item per answer, keyed by the question (as before the answer was in
+   * it, so one kept then is not told again), and a take-back of one it was told of. Each take-back and each answer after
+   * one has a key of its own, counted from the items it has, so every turn is told once.
+   */
+  const decided = (q: InboxQuestion) => {
+    const id = questionId(q);
+    let back = 0;
+    while (look.has("answered", `${id} taken back ${back + 1}`)) back += 1;
+    const key = back ? `${id} again ${back}` : id;
+    if ((q.state === "sent" || q.state === "answered_in_reply") && !(q.answer?.skipped && q.sent_reply_id === null)) {
+      const own = q.state === "sent" && isInboxCoordinatorPick(q.picked_by);
+      const why = own ? messages.find((m) => m.id === q.sent_reply_id)?.coordinator_note?.why : null;
+      const reason = typeof why === "string" && why.trim() ? ` because ${quoted(why, ANSWER_PART)}` : "";
+      const said = answerWords(q);
+      add("answered", key, ms(answeredAt(t, q)), q.prompt, undefined, undefined, { ...(said || reason ? { answer: `${said ?? "answered"}${reason}` } : {}), ...(own ? { by: "you" as const } : {}) });
+    } else if (waiting(q) && look.has("answered", key)) {
+      add("answered", `${id} taken back ${back + 1}`, now, q.prompt, undefined, undefined, { answer: "taken back" });
+    }
   };
   for (const m of messages) {
     if (permissionPrompt(m) || m.alert_held_until) continue;

@@ -1,6 +1,6 @@
 /**
  * The Inbox's side of a question's things to look at (ui blocks/QuestionLooks.tsx): in a thread a row opens its file
- * beside the thread and the open one is marked; in Decision mode a row opens the viewer beside the question inside
+ * over the whole window and the open one is marked; in Decision mode a row opens the viewer beside the question inside
  * the dialog (decisions/DecisionLook.tsx), which steps through the list and closes, while a file the question does not
  * list still opens as before (the dialog tucks away and the file opens beside the thread). The viewer's keys, focus and
  * what it shows for each kind of thing: questionLooksViewer.test.tsx.
@@ -22,16 +22,16 @@ const { listenVideoStart } = (hasDom ? await import('./components/videoStart') :
 afterEach(cleanup);
 
 describe.skipIf(!hasDom)('things to look at in a thread', () => {
-  test('a tap opens that file beside the thread, and the file open there is the marked row', () => {
+  test('a tap opens that file over the whole window, and the open file is the marked row', () => {
     const opened: string[] = [];
     const draw = (openFile: string | null) => (
-      <MessageBody message={message} projectRoot={ROOT} onOpenAttachment={(a) => opened.push(a.id)} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} openFile={openFile} />
+      <MessageBody message={message} projectRoot={ROOT} onOpenAttachment={(a, _start, view) => opened.push(`${a.id}:${view ?? 'as chosen'}`)} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} openFile={openFile} />
     );
     const el = mount(draw(null));
     expect(rows(el).length).toBe(4);
     act(() => rows(el)[2]!.click());
     act(() => rows(el)[0]!.click());
-    expect(opened).toEqual(['att_log', 'att_png']);
+    expect(opened).toEqual(['att_log:full', 'att_png:full']);
     expect(el.querySelector('[data-question-looks] [aria-current]')).toBeNull();
     rerender(draw('att_log'));
     expect(rows(el).map((row) => row.getAttribute('aria-current'))).toEqual([null, null, 'true', null]);

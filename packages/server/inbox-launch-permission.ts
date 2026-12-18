@@ -146,7 +146,8 @@ export function createLaunchQuestions(options: {
     options.forget?.(messageId);
     const message = store.message(messageId);
     if (!message || message.author.kind !== "agent") return;
-    if (!store.questionsOf(messageId).some((q) => q.state === "open" || q.state === "picked")) return;
+    const live = store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
+    if (live.length === 0) return;
     try {
       store.sendMessage({
         project_id: message.project_id,
@@ -154,7 +155,9 @@ export function createLaunchQuestions(options: {
         permission: true,
         body: text,
         reply_to: messageId,
-        supersedes: [messageId],
+        // Each question at its revision: the prompt is gone, so a pick on it must not be sent later. A plain ref to a
+        // picked question is refused (an agent's resend must not drop a pick); this withdrawal drops it on purpose.
+        supersedes: live.map((q) => `${messageId}/${q.key}@${q.revision}`),
         idempotency_key: `perm-withdraw-${messageId}`,
       });
       log(`Inbox launch: permission question ${messageId} withdrawn (${text})`);

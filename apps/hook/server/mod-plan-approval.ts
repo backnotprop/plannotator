@@ -34,6 +34,8 @@ import { resolveClaudePlan } from "./claude-plan";
 export const MOD_PLAN_APPROVALS_DIR = "plan-approvals";
 /** The record's version. */
 export const MOD_PLAN_APPROVAL_VERSION = 1;
+/** A hand-over's version ("Decide in Claude Code instead"): one an older hook skips, never an approval to it. */
+export const MOD_PLAN_HANDOVER_VERSION = 2;
 /** A record older than this is left alone: the call it was written for is long gone. */
 export const MOD_PLAN_APPROVAL_MAX_AGE_MS = 10 * 60_000;
 
@@ -52,6 +54,11 @@ export interface ModPlanApprovalRecord {
   permissionMode?: string;
   /** When the mod wrote it, ms since the epoch. */
   at: number;
+  /**
+   * Not an approval: the person picked "Decide in Claude Code instead". The
+   * hook gives no decision, so Claude Code shows its own plan dialog.
+   */
+  hostDialog?: true;
 }
 
 /** The mod's path segment rule (`launchDirOf` in `hooks/mod/launch.ts`). */
@@ -81,7 +88,7 @@ function parseRecord(text: string): ModPlanApprovalRecord | null {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
     if (!value || typeof value !== "object") return null;
-    if (value.v !== MOD_PLAN_APPROVAL_VERSION) return null;
+    if (value.v === MOD_PLAN_APPROVAL_VERSION ? value.hostDialog !== undefined : value.v !== MOD_PLAN_HANDOVER_VERSION || value.hostDialog !== true) return null;
     if (typeof value.hash !== "string" || typeof value.plan !== "string" || typeof value.at !== "number") return null;
     if (value.permissionMode !== undefined && typeof value.permissionMode !== "string") return null;
     return value as unknown as ModPlanApprovalRecord;
@@ -98,13 +105,15 @@ export interface ModPlanApprovalDecision {
 
 /**
  * The allow for an ExitPlanMode PermissionRequest whose plan the mod already
- * approved in this session, taking (deleting) the record; null otherwise, and
- * the classic review runs as before.
+ * approved in this session, taking (deleting) the record; `toHostDialog` for a
+ * plan the person left to Claude Code's own dialog (the hook then prints
+ * nothing where that dialog can be seen); null otherwise, and the classic
+ * review runs as before.
  */
 export function takeModPlanApproval(
   event: Record<string, any>,
   options: { dataDir: string; now: number },
-): ModPlanApprovalDecision | null {
+): ModPlanApprovalDecision | { toHostDialog: true } | null {
   if (event.hook_event_name !== "PermissionRequest" || event.tool_name !== "ExitPlanMode") return null;
   // A subagent's ExitPlanMode keeps the classic flow (the mod never passes one).
   if (event.agent_id) return null;
@@ -146,6 +155,7 @@ export function takeModPlanApproval(
       if (!wanted.has(record.hash)) continue;
       // Taken once: whoever deletes it answers.
       unlinkSync(path);
+      if (record.hostDialog === true) return { toHostDialog: true };
       return {
         behavior: "allow",
         // Claude Code drops an ExitPlanMode allow without updatedInput

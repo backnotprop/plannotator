@@ -44,7 +44,8 @@ import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardR
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE,
+  INBOX_BROWSER_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
 import { inboxAckReaction } from "@plannotator/shared/inbox/connection";
 import { assistantRelayAuthor, coordinatorReplyAuthor } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -144,6 +145,8 @@ export interface AgentMessage {
   body_bytes?: number;
   questions?: AgentQuestion[];
   attachments?: { name: string; kind: string; size: number; path: string }[];
+  /** The pictures the body shows whose place on this computer it doesn't say: `ref` as the body has it. */
+  pictures?: { ref: string; kind: string; size: number; path: string }[];
   /** In place of `attachments` for a cloud agent (`ThreadReadInput.filesOf`): each file with its path and the command that fetches it. */
   files?: AgentFile[];
   /** The person's reaction (approval "inbox-reaction-tray"): always `reaction`, 👍 Looks good included. */
@@ -329,6 +332,10 @@ export function agentAuthor(author: InboxMessageWire["author"], caller: string |
   // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
   if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
   if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
+  // Another agent's start or words by command (inbox-agent-command.ts): an agent's of that host, under its host's name,
+  // never the person's. The session it names is its own claim, which no connection proved: it never reads as `you`.
+  if (author.kind === "person" && note?.agent) return { kind: "agent", name: note.name };
+  if (author.kind === "person" && note?.kind === "made") return { kind: "agent", name: note.name };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -510,6 +517,12 @@ function addressee(message: InboxMessageWire, caller: string | null, names?: Ses
   return { host: message.to.host, session: message.to.session, ...(name ? { name } : {}), you };
 }
 
+/** The pictures a message's text shows, by the path that opens them here, where the text itself doesn't give it (one an agent on boat sent by its name there). */
+function picturesField(message: InboxMessageWire): Pick<AgentMessage, "pictures"> {
+  const pictures = (message.inline_images ?? []).filter((image) => image.ref !== (image.named_path ?? image.path)).map((image) => ({ ref: image.ref, kind: image.kind, size: image.size, path: image.path }));
+  return pictures.length ? { pictures } : {};
+}
+
 export function agentMessage(message: InboxMessageWire, form: AgentMessageForm = "window", caller: string | null = null, names?: SessionNameOf, filesOf?: ThreadReadInput["filesOf"], settled = false): AgentMessage {
   const source = settled ? settledNoteBody(message, form) : form === "window" ? withoutSkillSections(message) : message.body;
   const total = byteLength(message.body);
@@ -527,6 +540,7 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
     ...(body !== message.body ? { body_bytes: total } : {}),
     ...(message.questions?.length ? { questions: agentQuestions(message.questions) } : {}),
     ...(filesOf ? filesField(filesOf(message)) : message.attachments?.length ? { attachments: message.attachments.map((a) => ({ name: a.name, kind: a.kind, size: a.size, path: a.path })) } : {}),
+    ...(filesOf ? {} : picturesField(message)),
     ...(ack ? { ack: { label: ack.label, at: ack.at, reaction: agentReaction(ack.reaction) } } : {}),
     ...(message.guide ? { guide: { title: message.guide.title } } : {}),
     ...(message.to ? { to: addressee(message, caller, names) } : {}),
@@ -558,7 +572,7 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
 export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
   const author = message.author as { kind?: unknown } | undefined;
   const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
-  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan")) return message;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan" && !note?.agent && note?.kind !== "made")) return message;
   return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 
@@ -614,6 +628,7 @@ const CARRIED_SECTIONS = new Map([
   [`# ${INBOX_ATTACHMENT_FEEDBACK_TITLE}`, "feedback on the attached files"],
   [`# ${INBOX_GUIDE_FEEDBACK_TITLE}`, "feedback on the guided review"],
   ["# Feedback on your running app", "feedback on your running app"],
+  [`# ${INBOX_BROWSER_FEEDBACK_TITLE}`, "feedback on web pages"],
 ]);
 
 /** The sections a person's reply carries after its words, as a Send appends them (each heading after a blank line). */
@@ -649,7 +664,7 @@ export function windowedThread(
   threadId: string,
   input: ThreadReadInput,
   url: string,
-): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number } {
+): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number; whole: Set<string> } {
   // With the reader, so a reply that tags it reads `tagged_you` (approval "inbox-tag-agents").
   const thread = store.agentThread(threadId, input.caller ?? null, input.heldBack);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
@@ -818,7 +833,23 @@ export function windowedThread(
   const shownIds = new Set(order);
   const unshown = all.filter((m) => !shownIds.has(m.id) && owedHere(m)).map((m) => seq.get(m.id)!);
   const stop = unshown.length > 0 ? Math.min(...unshown) - 1 : Number.POSITIVE_INFINITY;
-  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1) };
+  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1), whole: shownWhole(store, all, messages) };
+}
+
+/**
+ * The messages a read handed over whole, as their wake would carry them (inbox-codex-unqueue.ts): shown in full with
+ * the body as sent (not cut, no section left out), each question it answered shown in full with it, and a review
+ * batch's lead with every comment of its batch. A message shown as one line, or only in part, is not.
+ */
+function shownWhole(store: InboxStore, all: readonly InboxMessageWire[], messages: readonly AgentMessage[]): Set<string> {
+  const intact = new Set(messages.filter((m) => m.body_bytes === undefined).map((m) => m.id));
+  const needs = new Map<string, string[]>();
+  for (const m of all) {
+    for (const q of store.questionsOf(m.id)) if (q.sent_reply_id) needs.set(q.sent_reply_id, [...(needs.get(q.sent_reply_id) ?? []), m.id]);
+    const lead = m.review_batch && !m.review_batch.lead ? all.find((o) => o.review_batch?.lead && o.review_batch.id === m.review_batch!.id) : undefined;
+    if (lead) needs.set(lead.id, [...(needs.get(lead.id) ?? []), m.id]);
+  }
+  return new Set([...intact].filter((id) => (needs.get(id) ?? []).every((other) => intact.has(other))));
 }
 
 /**
@@ -922,6 +953,7 @@ export function messageText(message: AgentMessage, context: TranscriptContext): 
   if (message.attachments?.length) {
     lines.push(`Files: ${message.attachments.map((a) => `${a.name} (${a.kind}, ${sizeText(a.size)}): ${a.path}`).join("; ")}`);
   }
+  if (message.pictures?.length) lines.push(`Pictures in the text: ${message.pictures.map((p) => `${p.ref} (${p.kind}, ${sizeText(p.size)}): ${p.path}`).join("; ")}`);
   if (message.guide) lines.push(`Guided review: ${message.guide.title}`);
   if (message.ack) lines.push(ackLineText(message.ack));
   // Compose's Board chip: the request, once, after the words and files (the wake's order), and the cards

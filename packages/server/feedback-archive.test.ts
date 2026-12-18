@@ -504,8 +504,9 @@ describe("plan decisions are archived", () => {
       const retry = await submit("deny");
       const late = await submit("approve");
       expect(readOnlyIndex(dataDir).map((r) => r.decision)).toEqual(["denied"]);
-      expect(await retry.json()).toEqual({ ok: true, duplicate: true });
-      expect(await late.json()).toEqual({ ok: true, duplicate: true });
+      // A late decision is told what settled the review, so its tab shows that.
+      expect(await retry.json()).toEqual({ ok: true, duplicate: true, decision: "denied" });
+      expect(await late.json()).toEqual({ ok: true, duplicate: true, decision: "denied" });
     } finally {
       await server.stop();
     }

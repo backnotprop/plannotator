@@ -28,7 +28,7 @@ import { usePhone } from '../phone';
 import { shortProjectNames } from '../projectLabels';
 import { shownProjects, type ProjectAction } from '../projectMenu';
 import { projectSortControl, setProjectSort, sortProjects, useProjectSort, type ProjectSort } from '../projectSort';
-import { selfMachineId } from '../inboxUrl';
+import { hasMachineMark, selfMachineId } from '../inboxUrl';
 import { ProjectRow } from './ProjectRow';
 import type { ProjectIconPick } from '../projectPictures';
 import { newSessionTip } from '../compose/model';
@@ -43,7 +43,7 @@ import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
 import { useWhatsNewSeen } from '../whatsNewSeen';
-import { AccountsRow } from './AccountsPage';
+import { UsageRing } from './UsageRing';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -233,7 +233,6 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
-  canEnableUsage?: boolean;
   /**
    * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
    * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
@@ -292,8 +291,11 @@ export function Sidebar(props: SidebarProps) {
   // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
   // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
-  // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
+  // A project is renamed, combined, given a picture on the machine whose project it is (mark `project-writes`), and
+  // combined only with another project of that machine.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
+  const editable = (project: ProjectFolder) => hasMachineMark(local(project) ? null : project.machine, 'project-writes');
+  const sameMachine = (a: ProjectFolder, b: ProjectFolder) => (local(a) ? local(b) : a.machine === b.machine);
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.
   const held = props.page === 'inbox' ? props.projectId : null;
   // Each project by the window's one name for it (windowProjectNames, App.tsx), as the rows name it.
@@ -518,6 +520,7 @@ export function Sidebar(props: SidebarProps) {
   );
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
+  const usageShown = shows('usage');
   /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
   const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
     switch (item) {
@@ -650,13 +653,14 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <AccountsRow threads={props.agentRows} canEnable={props.canEnableUsage} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
+        // Usage is the icon in the Settings bar below (components/UsageRing.tsx), not a row: hidden in Customize, it is gone.
+        return null;
       case 'settings':
-        // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
-        // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
-        // and the last flips light and dark. A phone's sheet draws the same row with 44 px targets.
+        // One bar (settingsBar.css), controls side by side, never one inside the other: the wide row opens Settings, then
+        // Usage (components/UsageRing.tsx), "?" opens the Help menu (components/HelpMenu.tsx) and the last flips light and
+        // dark. A phone's sheet draws the same row with 44 px targets.
         return (
-          <div className="ib-setrow" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
+          <div className="ib-setrow" data-bar="" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
             <button
               type="button"
               className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
@@ -666,6 +670,7 @@ export function Sidebar(props: SidebarProps) {
               <Icon name="settings" />
               Settings
             </button>
+            {usageShown && <UsageRing threads={props.agentRows} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />}
             {helpShown && (
               <HelpMenu
                 phone={phone}
@@ -953,14 +958,9 @@ export function Sidebar(props: SidebarProps) {
                     setOpenMobile(false);
                     props.onProjectAction?.(project.id, action);
                   }}
-                  // Another machine's project keeps the name that machine gives it. The sheet stays open on a phone: the field is in it.
-                  onRename={
-                    props.onProjectRename && (!project.machine || project.machine === selfMachineId())
-                      ? (name) => props.onProjectRename!(project.id, name)
-                      : undefined
-                  }
-                  // A picture is kept by the Inbox that has the project: this machine's projects only.
-                  onPicture={props.onProjectPicture && local(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
+                  // The sheet stays open on a phone: the field is in it.
+                  onRename={props.onProjectRename && editable(project) ? (name) => props.onProjectRename!(project.id, name) : undefined}
+                  onPicture={props.onProjectPicture && editable(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
                   newSession={
                     props.onProjectNewSession
                       ? (() => {
@@ -980,10 +980,10 @@ export function Sidebar(props: SidebarProps) {
                       : undefined
                   }
                   announce={props.announce}
-                  // This machine's projects only: combining never crosses machines.
-                  others={local(project) ? props.projects.filter((p) => p.id !== project.id && local(p)).map((p) => ({ ...p, name: props.projectNames?.get(p.id) ?? p.name })) : []}
+                  // The project's own machine's projects only: combining never crosses machines.
+                  others={editable(project) ? props.projects.filter((p) => p.id !== project.id && sameMachine(project, p)).map((p) => ({ ...p, name: props.projectNames?.get(p.id) ?? p.name })) : []}
                   onCombine={
-                    props.onProjectCombine && local(project)
+                    props.onProjectCombine && editable(project)
                       ? async (into) => {
                           combinedInto.current = { from: project.id, into: into.id };
                           setOpenMobile(false);

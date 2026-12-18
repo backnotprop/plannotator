@@ -5,11 +5,13 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { useInboxQueryClient } from '../data/client';
 import { putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
-import { PrototypeWindow, openingOption, type PrototypeOption } from '../components/PrototypeWindow';
+import { PrototypeWindow } from '../components/prototypeWindowLazy';
+import { openingOption, type PrototypeOption } from '../components/prototypeOptions';
 import { questionPrototypePages } from '../prototypes';
 import { choiceLetters } from '../optionSets';
 import { emptyAnswerFor } from '../thread/helpers';
@@ -69,7 +71,7 @@ export function DecisionPrototype({
   const { pages, shared } = questionPrototypePages(q, message, thread.project.root);
   const options: PrototypeOption[] = q.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: c.recommended, page: pages[i] ?? null }));
   if (!options.some((o) => o.page)) return null;
-  const locked = message.author.kind !== 'agent' || (q.state !== 'open' && q.state !== 'picked');
+  const locked = message.author.kind !== 'agent' || !inboxStillAnswerable(q);
   return (
     <PrototypeWindow
       key={`${message.id}/${q.key}`}

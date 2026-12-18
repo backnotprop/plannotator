@@ -97,6 +97,7 @@
 @import "../../packages/ui/components/plan-card/planCard.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
+@import "../../packages/inbox/browser/browser.css";
 /* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */
 @import "../../packages/inbox/threadPane/workDecisionsIntro.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
@@ -133,6 +134,8 @@
 @import "../../packages/inbox/pressFeedback.css";
 /* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */
 @import "../../packages/inbox/helpMenu.css";
+/* The sidebar's foot bar and its Usage icon and panel (components/UsageRing.tsx). */
+@import "../../packages/inbox/settingsBar.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
@@ -149,6 +152,8 @@
 @import "../../packages/inbox/threadRefs/threadRefs.css";
 /* A local space's page frame (packages/inbox/spaces/); the shared space parts' styles come with its chunk (SpacesPage.tsx). */
 @import "../../packages/inbox/spaces/spaces.css";
+/* The panes' heads on a computer: one height, one line, one title size (lean headers). */
+@import "../../packages/inbox/leanHeaders.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:
