@@ -37,13 +37,17 @@ export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number
   // The width last read with each value of `unmeasured`. Going back to one
   // (Back beside a thread) renders its answer in the same commit, so the rows
   // change once, not after a forced layout of the old ones at the new width.
-  // The read before paint corrects it if the window changed meanwhile.
+  // The read before paint corrects it if the window changed meanwhile. Not
+  // while focus is elsewhere: removing it (the pane Back closes) forces a
+  // style pass mid-commit, and the new rows would be styled twice.
   const widths = useRef(new Map<boolean, number>());
   const [mode, setMode] = useState(unmeasured);
   if (mode !== unmeasured) {
     setMode(unmeasured);
     const width = widths.current.get(unmeasured);
-    if (drawn && width !== undefined && (width < min) !== narrower) change(width < min);
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    const focusHere = !active || active === document.body || !!ref.current?.contains(active);
+    if (drawn && focusHere && width !== undefined && (width < min) !== narrower) change(width < min);
   }
   useLayoutEffect(() => {
     current.current = narrower;

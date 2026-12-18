@@ -381,9 +381,9 @@ test('a jump far down the list beside a thread gets the new layout and keeps key
   await expect.poll(shapesInView).toMatchObject({ narrow: 0 });
 });
 
-test('Back after a direct link and a long scroll leaves the rows usable when the browser skips none', async () => {
-  // A fresh tab starts with every row narrow. Exercise the fallback even
-  // in Chromium, which normally skips most of this list.
+test('Back after a direct link and a jump far down, with a visibility check that calls every row visible: the rows in view change, and a row far down when reached, and it opens', async () => {
+  // A fresh tab starts with every row narrow. The skip events stand in for the check, as in an engine whose check
+  // reports every row visible while it skips their layout.
   const tab = await context.newPage();
   try {
     await tab.addInitScript(() => {
@@ -402,8 +402,15 @@ test('Back after a direct link and a long scroll leaves the rows usable when the
     await expect(far).toBeInViewport();
     await tab.keyboard.press('Escape');
     await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveCount(0);
-    await expect(tab.locator('.ib-lbody .ib-row[data-thread-id]')).toHaveCount(ROWS);
     await expect(buttons).toHaveCount(ROWS);
+    const narrowInView = () => tab.evaluate(() => [...document.querySelectorAll('.ib-lbody button.ib-nrow[data-thread-id]')].filter((button) => {
+      const box = button.closest('.ib-rw')!.getBoundingClientRect();
+      return box.height > 0 && box.bottom > 0 && box.top < innerHeight;
+    }).length);
+    await expect.poll(narrowInView).toBe(0);
+    await far.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+    await expect(far).toHaveClass(/ib-row/);
+    await expect.poll(narrowInView).toBe(0);
     await far.click();
     await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveAttribute('data-thread-id', world.order[1400]!);
   } finally {
