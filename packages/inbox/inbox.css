@@ -3636,10 +3636,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-tmeta-rest { display: inline-flex; flex-wrap: wrap; align-items: center; gap: inherit; min-width: 0; max-width: 100%; }
 /* every message an article; an open message's head row sits where its folded line was. A hairline only where an open
    message meets its neighbour: folded lines in a row are one list, held apart by their own height (each keeps its 1 px,
-   clear, so nothing moves when one opens). */
+   clear, so nothing moves when one opens), and the fold's own line stands for the one under it. */
 .ib-pbody.ib-folding .ib-message { margin: 0; padding: 0 0 20px; border-top: 1px solid var(--ib-hair); scroll-margin-top: 12px; }
 .ib-pbody.ib-folding .ib-message.ib-folded { padding: 0; }
-.ib-pbody.ib-folding :is(.ib-message.ib-folded, .ib-mfold) + .ib-message.ib-folded { border-top-color: transparent; }
+.ib-pbody.ib-folding .ib-message.ib-folded + .ib-message.ib-folded, .ib-pbody.ib-folding .ib-mfold + .ib-message { border-top-color: transparent; }
 .ib-pbody.ib-folding .ib-tmeta + .ib-message { border-top: 0; }
 .ib-pbody.ib-folding .ib-newdiv + .ib-message { border-top: 0; }
 
