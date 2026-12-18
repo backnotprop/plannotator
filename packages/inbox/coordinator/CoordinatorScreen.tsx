@@ -361,10 +361,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 else show(target);
               } } : null}>
               <ReviewCaptions.Provider value={review.captions}>{cloneElement(pane, {
-                onOpenFile: review.enabled ? (file, options) => {
-                  if (file && !options?.replace && review.picture(file.id)) return;
-                  pane.props.onOpenFile?.(file, options);
-                } : pane.props.onOpenFile,
                 notice, firstCard, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
@@ -389,9 +385,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
           showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
-            if (narrow) back(false);
             setFromReview(false);
-            review.show(true);
+            if (narrow) { review.returnAfterBack(); back(false); } else review.show(true);
           } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
