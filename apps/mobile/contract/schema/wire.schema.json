@@ -10642,6 +10642,25 @@
           ],
           "additionalProperties": true
         },
+        "message_window": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "gap": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "total"
+          ],
+          "additionalProperties": true
+        },
         "coordinator_chat": {
           "type": "boolean",
           "const": true

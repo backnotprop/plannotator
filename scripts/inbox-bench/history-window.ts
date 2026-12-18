@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { launchRawChromium } from "../../tests/e2e/raw-cdp.ts";
 
-const { size, origin, probes, unseenAfter, long, pictures, probeSessions } = JSON.parse(readFileSync(0, "utf8")) as {
-  size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[];
+const { size, origin, probes, unseenAfter, long, pictures, probeSessions, chats } = JSON.parse(readFileSync(0, "utf8")) as {
+  size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[]; chats: { thread: string; coordinator: string }[];
 };
 const phone = size === "phone";
 // BENCH_FRAMES=1: pictures instead of timings' only purpose: a 1900-wide window, the sidebar closed, and a frame
@@ -52,6 +52,8 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
           const hit = [...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => inView(el) && (${JSON.stringify(contains)} === null || el.textContent.includes(${JSON.stringify(contains)})));
           if (hit) {
             out.ms = now - start;
+      out.rows = document.querySelectorAll('[data-co-chat] [data-message-article]').length;
+      out.unbuilt = document.querySelectorAll('[data-co-chat] [data-message-article][inert]').length;
             seenAt = now;
             const pane = ${JSON.stringify(paneSelector)} && document.querySelector(${JSON.stringify(paneSelector)});
             if (pane) {
@@ -328,8 +330,80 @@ async function benchmark() {
   facts.storageKiB = Math.round((await page.evaluate<number>("navigator.storage.estimate().then((e) => e.usage ?? 0)")) / 1024);
 }
 
+/**
+ * BENCH_CHAT: cold opens of a coordinator chat from the sidebar, a new chat each time with storage cleared, then 20 keys
+ * typed in its reply box at once. `chatMs` ends when a chat message is in view. `chatGapMs` is the longest frame gap
+ * from the press to 300 ms after that, `chatMissed` the frames missed in that time. `chatKeyMs` is each key's wait until
+ * its letter is in the box, `chatKeyBackfillMs` the same for keys pressed while older rows were still unbuilt.
+ * `chatInitialKiB`: decoded chat reads that ended before it was readable.
+ */
+const chatWatch = (chat: string) => `(() => {
+  const start = performance.now();
+  const out = { ms: -1, gapMs: 0, missed: 0, typingGapMs: 0, initialKiB: 0, doneMs: -1, rows: 0, unbuilt: 0 };
+  const inView = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
+  let last = start;
+  window.__chat = out;
+  const frame = (now) => {
+    const gap = now - last;
+    last = now;
+    if (out.ms < 0 || now - start <= out.ms + 300) {
+      out.gapMs = Math.max(out.gapMs, gap);
+      out.missed += Math.max(0, Math.round(gap / 16.7) - 1);
+    } else out.typingGapMs = Math.max(out.typingGapMs, gap);
+    if (out.ms < 0 && [...document.querySelectorAll('[data-co-chat] .ib-body[data-message-id]')].some(inView)) {
+      out.ms = now - start;
+      out.rows = document.querySelectorAll('[data-co-chat] [data-message-article]').length;
+      out.unbuilt = document.querySelectorAll('[data-co-chat] [data-message-article][inert]').length;
+      for (const e of performance.getEntriesByType('resource')) {
+        if (e.startTime >= start && e.name.includes('/api/inbox/threads/${chat}') && e.responseEnd <= now) out.initialKiB += (e.decodedBodySize || 0) / 1024;
+      }
+    }
+    if (out.ms >= 0 && out.doneMs < 0 && !document.querySelector('[data-co-chat] [data-message-article][inert]')) out.doneMs = now - start;
+    if (!window.__chatStop) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})()`;
+
+async function chatBenchmark() {
+  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu, "chat");
+  const box = "[data-co-chat] .ib-rbox textarea";
+  for (const { thread, coordinator } of chats) {
+    const nav = '[data-coordinator-nav="' + coordinator + '"]';
+    await page.goto("about:blank");
+    await page.call("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+    await page.goto(origin + "/");
+    await page.evaluate(`new Promise((resolve, reject) => { const t = performance.now(); const f = () => document.querySelector(${JSON.stringify(nav)}) ? resolve() : performance.now() - t > 30000 ? reject(Error('No coordinator')) : requestAnimationFrame(f); f(); })`, 45_000);
+    await sleep(2000);
+    await page.evaluate(chatWatch(thread));
+    await click(nav);
+    await page.evaluate(`new Promise((resolve, reject) => { const t = performance.now(); const f = () => window.__chat.ms >= 0 && document.querySelector(${JSON.stringify(box)}) ? resolve() : performance.now() - t > 30000 ? reject(Error('Chat not readable')) : requestAnimationFrame(f); f(); })`, 45_000);
+    await page.evaluate(`document.querySelector(${JSON.stringify(box)}).focus()`);
+    let typed = "";
+    for (const ch of "The preview is ready") {
+      const start = performance.now();
+      for (const type of ["keyDown", "keyUp"] as const) await page.call("Input.dispatchKeyEvent", type === "keyDown" ? { type, key: ch, text: ch, unmodifiedText: ch } : { type, key: ch });
+      typed += ch;
+      const unbuilt = await page.evaluate<number>(`new Promise((resolve) => { const f = () => document.querySelector(${JSON.stringify(box)}).value.endsWith(${JSON.stringify(typed)}) ? resolve(document.querySelectorAll('[data-co-chat] [data-message-article][inert]').length) : requestAnimationFrame(f); f(); })`);
+      const ms = Math.round(performance.now() - start);
+      (samples.chatKeyMs ??= []).push(ms);
+      if (unbuilt) (samples.chatKeyBackfillMs ??= []).push(ms);
+      await sleep(60);
+    }
+    await sleep(3000);
+    const out = await page.evaluate<Record<string, number>>("window.__chatStop = true, window.__chat");
+    for (const [k, v] of Object.entries(out)) (samples["chat" + k[0]!.toUpperCase() + k.slice(1)] ??= []).push(Math.round(v));
+    console.log(size, "chat", JSON.stringify(out));
+  }
+  const keys = samples.chatKeyMs ?? [];
+  const sorted = [...keys].sort((a, b) => a - b);
+  facts.chatKeyP95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1] ?? -1;
+  facts.chatKeyMaxMs = sorted.at(-1) ?? -1;
+  facts.chatKeyBackfillMaxMs = Math.max(-1, ...(samples.chatKeyBackfillMs ?? []));
+  facts.chatKeysDuringBackfill = samples.chatKeyBackfillMs?.length ?? 0;
+}
+
 try {
-  await benchmark();
+  await (chats.length ? chatBenchmark() : benchmark());
   const summary: Record<string, number> = { ...facts };
   for (const [key, xs] of Object.entries(samples)) {
     if (key.includes(".")) { if (xs.some((x) => x > 0)) summary[key] = key.endsWith("blank") || key.endsWith("anchorLost") ? xs.reduce((a, b) => a + b, 0) : key.endsWith("readMs") || key.endsWith("readKiB") ? median(xs) : Math.max(...xs); }
