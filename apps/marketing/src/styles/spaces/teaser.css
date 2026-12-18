@@ -299,6 +299,8 @@ html:root.pn-os-linux body {
   position: relative;
   box-sizing: border-box;
   flex: 0 0 268px;
+  /* WebKit sizes the max-content track from each card's width, not its flex basis: without this the loop is 1296 px long and jumps. */
+  width: 268px;
   height: 156px;
   margin-right: 12px;
   padding: 14px 18px;
