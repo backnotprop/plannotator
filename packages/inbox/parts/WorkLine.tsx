@@ -89,7 +89,9 @@ function NowStep({ step }: { step: InboxRunStep }) {
 
 function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   const id = useId();
-  const current = latestRunStep(turn.steps);
+  // The step still open is read above the list, so the list holds what came before it.
+  const current = turn.steps.findLast((step) => step.end === undefined);
+  const before = current ? { ...turn, count: turn.count - 1, steps: turn.steps.filter((step) => step !== current) } : turn;
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = ref.current?.querySelector('ol');
@@ -103,8 +105,7 @@ function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   return (
     <div className="ib-work-history" ref={ref}>
       {current && <NowStep step={current} />}
-      <strong>Recent actions</strong>
-      <StepList steps={turn} now={now} id={id} />
+      {before.count > 0 && <><strong>Recent actions</strong><StepList steps={before} now={now} id={id} /></>}
     </div>
   );
 }
