@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 import { formatShortcutBindingTokens, getShortcutPlatform, type ShortcutScopeDefinition } from '@plannotator/ui/shortcuts';
 import { isTouchPhone, usePhone, useTouchPhone } from '../phone';
 import { inboxAppShortcuts } from './app.shortcuts';
+import { inboxDecisionShortcuts } from './decision.shortcuts';
 import { isBareBinding } from './guards';
 import { shortcutPrefs, useShortcutPrefs, type ShortcutPrefs } from './prefs';
 
@@ -35,9 +36,9 @@ export function bindingOf(ref: ShortcutRef): string {
   return binding;
 }
 
-/** The one single key a touch phone keeps: `?`, so a hardware keyboard still opens the map (design §5.4). */
+/** The single keys a touch phone keeps, for a hardware keyboard: `?` (design §5.4) and decision mode's 1–9. */
 function touchPhoneKey(ref: Pick<ShortcutRef, 'scope' | 'action'>): boolean {
-  return ref.scope === inboxAppShortcuts && ref.action === 'openMap';
+  return (ref.scope === inboxAppShortcuts && ref.action === 'openMap') || ref.scope === inboxDecisionShortcuts;
 }
 
 /**

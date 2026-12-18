@@ -1160,7 +1160,7 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
   await expect(map, '? opens the map').toBeVisible();
   await expect(map.locator('[data-map-row="inbox-app.openMap"]'), 'the map lists ?').toHaveCount(1);
   const caps = await map.locator('[data-map-row] kbd').allInnerTexts();
-  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here').toEqual([]);
+  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '1', '9', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here (1–9 pick in decision mode)').toEqual([]);
   for (const action of ['inbox-thread.reply', 'inbox-thread.markRead', 'inbox-thread.undo', 'inbox-thread.nextThread']) {
     await expect(map.locator(`[data-map-row="${action}"]`), `no ${action} row`).toHaveCount(0);
   }
