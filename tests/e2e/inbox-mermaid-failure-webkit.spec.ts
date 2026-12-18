@@ -67,7 +67,7 @@ test.afterAll(async () => {
 
 let dbg: string[] = [];
 test.afterEach(async ({}, info) => {
-  if (dbg.length && (info.status !== info.expectedStatus || process.env.DBG_ALL)) console.log(`DBG ---- ${info.status} ${info.title.slice(0, 40)} repeat ${info.repeatEachIndex}\n${dbg.join('\n')}`);
+  if (dbg.length && (info.status !== info.expectedStatus || dbg.some((l) => l.includes("HUNG")) || process.env.DBG_ALL)) console.log(`DBG ---- ${info.status} ${info.title.slice(0, 40)} repeat ${info.repeatEachIndex}\n${dbg.join('\n')}`);
   dbg = [];
 });
 
@@ -87,13 +87,20 @@ const outside = (page: Page) =>
  * Mermaid, as a fence Pele cannot draw does. Pele's core is the one chunk
  * that names its error class.
  */
+const pending = new Map<string, string>();
 const withoutPele = (page: Page) =>
   page.route(/\/assets\/[^/]+\.js$/, async (route) => {
+    const name = route.request().url().replace(/^.*\/assets\//, '');
+    const key = `${name}#${Math.random().toString(36).slice(2, 6)}`;
+    pending.set(key, 'fetch');
     const response = await route.fetch();
+    pending.set(key, 'text');
     const body = await response.text();
     const answer = body.includes('PeleError') ? { status: 404, contentType: 'text/plain', body: 'Not found' } : { response, body };
+    pending.set(key, 'fulfill');
     // The window fetches its parts ahead while idle: one asked for as the page closes has nobody left to answer.
-    await route.fulfill(answer).catch(() => {});
+    await route.fulfill(answer).catch((e) => dbg.push(`DBG fulfill threw ${name}: ${String(e).slice(0, 120)}`));
+    pending.delete(key);
   });
 
 const openOnIpad = async (browser: import('@playwright/test').Browser) => {
@@ -159,7 +166,8 @@ test('a diagram chunk whose download breaks off once draws on the automatic re-a
   page.on('console', (m) => note(`console.${m.type()} ${m.text().slice(0, 300)}`));
   page.on('pageerror', (e) => note(`pageerror ${String(e).slice(0, 300)}`));
   page.on('requestfailed', (r) => note(`requestfailed ${r.url().replace(url, '')} ${r.failure()?.errorText}`));
-  page.on('request', (r) => { if (/sequenceDiagram|\/assets\/index|^[^?]*\/$/.test(r.url()) || r.isNavigationRequest()) note(`request ${r.method()} ${r.url().replace(url, '')}`); });
+  page.on('request', (r) => note(`request ${r.method()} ${r.url().replace(url, '')}`));
+  page.on('requestfinished', (r) => note(`finished ${r.url().replace(url, '')}`));
   page.on('framenavigated', (f) => { if (f === page.mainFrame()) note(`navigated ${f.url().replace(url, '')}`); });
   page.on('load', () => note('load'));
   try {
@@ -185,7 +193,8 @@ test('a diagram chunk whose download breaks off once draws on the automatic re-a
   } finally {
     const close = closeIpad({ context, page });
     const done = await Promise.race([close.then(() => 'closed'), new Promise((r) => setTimeout(() => r('close HUNG 20s'), 20_000))]);
-    note(`closeIpad: ${done}`);
+    note(`closeIpad: ${done}; handlers still running: ${[...pending].map(([k, v]) => `${k}@${v}`).join(', ') || 'none'}`);
+    pending.clear();
   }
 });
 
