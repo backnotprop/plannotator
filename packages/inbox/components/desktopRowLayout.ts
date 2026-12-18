@@ -74,6 +74,9 @@ export function useSkippedRows(body: React.RefObject<HTMLDivElement | null>, ena
     if (!enabled || measured.current || !body.current || typeof ResizeObserver === 'undefined') return;
     measured.current = true;
     const ids = new Set<string>();
+    // An engine that lays out every row skips none: no need to check a thousand buttons.
+    const first = body.current.querySelector('.ib-group > .ib-rw');
+    if (!('contentVisibility' in document.body.style) || (first && getComputedStyle(first).contentVisibility === 'visible')) return setSkipped(ids);
     for (const button of body.current.querySelectorAll<HTMLButtonElement>('button[data-thread-id]')) {
       if (button !== document.activeElement && (hidden.has(button.parentElement!) || button.checkVisibility?.({ contentVisibilityAuto: true }) === false)) {
         ids.add(button.dataset.threadId!);
