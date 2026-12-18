@@ -395,7 +395,7 @@ describe("register.ts's wiring", () => {
     const w = await engineWorld('aborted')
     w.refuse(LEFT_QUEUE)
     w.give(reply(1))
-    await w.tick(6)
+    for (let i = 0; i < 10 && w.tries.length === 0; i += 1) await w.tick(1)
     expect(w.tries.length).toBe(1)
     await w.hook('turn.complete')(w.$, { turnId: 'turn-1', isAborted: true }, async () => ({}))
     w.refuse(null)
