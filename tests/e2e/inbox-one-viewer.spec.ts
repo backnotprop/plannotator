@@ -88,6 +88,7 @@ const BODY = [
 
 test.setTimeout(600_000);
 test.describe.configure({ mode: 'serial' });
+test.use({ actionTimeout: 20_000 });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -183,7 +184,9 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
     const { page, close } = await open(browser);
     try {
       let q = await openDecide(page, m, plain.thread);
-      await choice(q, 'Tuesday').click();
+      // By keys: a click on a pick-one choice answers the card and the next one rises.
+      await checked(q, 'Tuesday').focus();
+      await page.keyboard.press('Space');
       await expect(checked(q, 'Tuesday')).toBeChecked();
       if (side === 'laptop') await shot(page, 'decide-01-card');
       for (const leave of ['Escape', 'Back', 'close'] as const) {
