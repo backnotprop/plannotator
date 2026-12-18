@@ -36,9 +36,10 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-scheduled-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const env = { PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR, PLANNOTATOR_ANTIGRAVITY_LAUNCH: process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH };
+  // What this test changes in the process's own env, put back afterwards (no child env is built here).
+  const before = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_ANTIGRAVITY_LAUNCH"].map((key) => [key, process.env[key]] as const);
   cleanup.push(() => {
-    for (const [key, value] of Object.entries(env)) {
+    for (const [key, value] of before) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
