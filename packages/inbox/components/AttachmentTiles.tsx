@@ -16,7 +16,7 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
-import { fileMarkLine, markOfFile, setTrashed, useThreadMarks } from '../data/artifactMarks';
+import { fileMarkLine, markOfFile, setTrashed, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -113,8 +113,10 @@ export function ImageGallery({
   openIn,
   onOpenAs,
   pinOf,
+  marks = [],
 }: {
   images: readonly InboxAttachmentState[];
+  marks?: readonly ThreadArtifactMark[];
   replacesTile?: boolean;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
@@ -128,9 +130,25 @@ export function ImageGallery({
     <div className="ib-gallery" data-image-gallery="">
       {images.map((image, index) => (
         // A picture sent from this window keeps its `<img>` when the Inbox's message takes the drawn one's place (its id changes).
-        <GalleryImage key={localPictureOf(image) ? `sent-${index}` : image.id} replacesTile={replacesTile} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
+        <GalleryImage key={localPictureOf(image) ? `sent-${index}` : image.id} replacesTile={replacesTile} image={image} mark={markOfFile(marks, image.id)} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
+  );
+}
+
+/** "In trash · Restore" or "Removed Dec 18": a file's line once trashed. */
+function MarkLine({ mark, fileId, name, threadId, id }: { mark: ThreadArtifactMark; fileId: string; name: string; threadId?: string; id?: string }) {
+  return (
+    <span className="ib-kd ib-att-mark" id={id} data-file-mark="">
+      {mark.removed_at || !threadId ? fileMarkLine(mark, fileId) : (
+        <>
+          In trash ·
+          <button type="button" onClick={() => void setTrashed(threadId, mark.key, name, false)} data-artifact-restore-line={mark.key}>
+            Restore
+          </button>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -160,8 +178,10 @@ function GalleryImage({
   openIn,
   onOpenAs,
   pin,
+  mark,
 }: {
   image: InboxAttachmentState;
+  mark: ThreadArtifactMark | null;
   replacesTile: boolean;
   count: number;
   onOpen: (attachment: InboxAttachmentState) => void;
@@ -194,6 +214,22 @@ function GalleryImage({
   const frame = wide
     ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
     : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  // In trash or removed: the same box, no picture, the tile's own line.
+  if (mark?.trashed_at || mark?.removed_at) {
+    return (
+      <div className="ib-gal-w" style={frame} data-gallery-image={image.id} data-gallery-gone="">
+        <div className="ib-gal-item ib-att-gone">
+          <span className="ib-gal-frame ib-gal-gone" style={{ aspectRatio: String(shown) }}>
+            <Icon name="photo" size={20} />
+          </span>
+          <span className="ib-gal-cap">
+            <FileName name={image.name} className="ib-nm" />
+            <MarkLine mark={mark} fileId={image.id} name={image.name} threadId={pin?.threadId} />
+          </span>
+        </div>
+      </div>
+    );
+  }
   const item = (
     <button
       type="button"
@@ -349,7 +385,7 @@ export function AttachmentTiles({
           {plural(attachments.length, 'attachment')}
         </div>
       ))}
-      <ImageGallery images={images} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
         {tiles.map((attachment, index) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
@@ -371,7 +407,7 @@ export function AttachmentTiles({
           const detailLong = `${marked ?? changedLong ?? sizeLine(attachment)}${counted}`;
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
-          const icon = isImage ? (
+          const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
             <span className="ib-fi ib-thumb">
               <img src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
             </span>
@@ -456,12 +492,7 @@ export function AttachmentTiles({
                 {icon}
                 <span className="ib-att-text">
                   <FileName name={attachment.name} className="ib-nm" />
-                  <span className="ib-kd ib-att-mark" id={detailId} data-file-mark="">
-                    In trash ·
-                    <button type="button" onClick={() => void setTrashed(threadId, mark.key, attachment.name, false)} data-artifact-restore-line={mark.key}>
-                      Restore
-                    </button>
-                  </span>
+                  <MarkLine mark={mark} fileId={attachment.id} name={attachment.name} threadId={threadId} id={detailId} />
                 </span>
               </div>,
             );

@@ -37,6 +37,8 @@
 .pn-inbox .ib-att-mark button { color: var(--foreground); font-weight: 550; }
 .pn-inbox .ib-att-mark button:hover { text-decoration: underline; }
 .ib-att-gone > .ib-fi, .ib-att-gone .ib-nm { opacity: 0.55; }
+.pn-inbox .ib-gal-gone, .pn-inbox .ib-gal-item.ib-att-gone:hover .ib-gal-frame { display: grid; place-items: center; color: var(--muted-foreground); border-color: transparent; box-shadow: none; }
+.ib-gal-gone > svg { opacity: 0.55; }
 
 @media (hover: none) {
   .pn-inbox .ib-wall-restore { opacity: 1; }

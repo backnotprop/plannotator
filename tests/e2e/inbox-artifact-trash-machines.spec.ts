@@ -7,7 +7,9 @@
  *  2. Trashed from Studio's window: the mark is on Laptop's disk, not Studio's; restored from Laptop's own Trash.
  *  3. Trashed again from Studio; Empty trash on Laptop: Laptop's blob is gone, the message there says Removed.
  *  4. Laptop away: a trash from Studio waits, and is applied once when Laptop is back.
- *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files offer no Move to trash, nothing errors.
+ *     Studio's thread then shows the trashed picture's box with no picture; Restore brings it back, nothing moves.
+ *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files show once, never as key, archived or in
+ *     trash, offer no Move to trash, and nothing errors.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -258,7 +260,24 @@ test('4. Laptop away: a trash from Studio waits and is applied once when Laptop 
   expect(errors).toEqual([]);
 });
 
-test('5. An older linked computer: its files offer no Move to trash, and nothing errors', async () => {
+test("4b. Studio's thread: the trashed picture keeps its box with no picture, and Restore brings it back", async () => {
+  const board = far.byName['board.png']!;
+  await page.goto(`${studio.url}#thread=${far.thread}`);
+  const preview = page.locator(`[data-gallery-image="${board}"]`);
+  await expect(preview).toHaveAttribute('data-gallery-gone', '', { timeout: 20_000 });
+  await expect(preview.locator('img')).toHaveCount(0);
+  await expect(preview).toContainText('In trash');
+  const gallery = page.locator('[data-image-gallery]').first();
+  const height = (await gallery.boundingBox())!.height;
+  await page.screenshot({ path: join(shots, 'thread-trashed-picture.png') });
+  await preview.locator('[data-artifact-restore-line]').click();
+  await expect.poll(async () => (await markOn(laptop, board))?.trashed, { timeout: 15_000 }).toBeUndefined();
+  await expect(page.locator(`[data-gallery-image="${board}"] img`)).toHaveCount(1, { timeout: 15_000 });
+  expect(Math.abs((await gallery.boundingBox())!.height - height)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});
+
+test('5. An older linked computer: its file shows once, in no Key, Archived or Trash, offers no Move to trash, and nothing errors', async () => {
   test.skip(older === null, 'needs PLANNOTATOR_E2E_OLDER_BINARY, a real release from before Trash');
   const mini = machine('Mini', older!);
   stillOlder = mini;
@@ -273,12 +292,18 @@ test('5. An older linked computer: its files offer no Move to trash, and nothing
   await page.goto(`${studio.url}#artifacts`);
   await page.reload();
   const tile = wallTile(page, key);
-  await expect(tile).toBeVisible({ timeout: 30_000 });
+  await expect(tile).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator(`[data-wall-key] [data-wall-artifact="${key}"]`)).toHaveCount(0);
   await tile.hover();
   await expect(tile.locator('[data-artifact-trash]')).toHaveCount(0);
-  await page.locator('[data-wall-filter]').click();
-  await page.locator('[data-wall-open="trash"]').click();
-  await expect(page.locator('[data-artifacts-shelf="trash"]')).toBeVisible();
+  for (const shelf of ['archived', 'trash']) {
+    await page.goto(`${studio.url}#artifacts`);
+    await page.locator('[data-wall-filter]').click();
+    await page.locator(`[data-wall-open="${shelf}"]`).click();
+    await expect(page.locator(`[data-artifacts-shelf="${shelf}"]`)).toBeVisible();
+    await page.waitForTimeout(1_500);
+    await expect(wallTile(page, key)).toHaveCount(0);
+  }
   await page.screenshot({ path: join(shots, 'older-peer-no-trash.png') });
   expect(errors).toEqual([]);
 });
