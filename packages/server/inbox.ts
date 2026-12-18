@@ -12667,7 +12667,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
-    artifactMarksOf: (threadId: string) => artifactMarkBook.all().filter((mark) => mark.thread_id === threadId),
+    artifactMarksOf: (threadId: string) => artifactMarkBook.all().filter((mark: { thread_id: string }) => mark.thread_id === threadId),
     // A deleted thread or project ends its own start, as archiving does.
     onThreadsGone: () => {
       ownStarts.threadsGone();

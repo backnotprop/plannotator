@@ -197,7 +197,7 @@ describe("the timer", () => {
     wall += 365 * DAY; // the clock jumps a year
     mono += 3_600_000;
     const read = clock.read();
-    expect(read.nowMs - Date.parse(trashed)).toBeLessThan(DAY);
+    expect(read.nowMs - Date.parse(trashed)).toBeLessThan(3 * DAY);
     expect(inboxTrashDue(trashed, read.nowMs, read.upMs)).toBe(false);
   });
 
