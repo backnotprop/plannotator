@@ -73,7 +73,7 @@ const shot = async (page: Page, name: string) => {
 const body = (page: Page) => page.locator('section.ib-pane .ib-pbody');
 /** Where the latest message's head sits in the thread's view, in px from the view's top. */
 const latestOffset = (page: Page) =>
-  page.locator(`[data-message-article="${world.latest}"] [data-fold-head]`).evaluate((head) => Math.round(head.getBoundingClientRect().top - head.closest('.ib-pbody')!.getBoundingClientRect().top));
+  page.locator(`[data-message-article="${world.latest}"] [data-fold-head]`).evaluate((head) => Math.round(head.getBoundingClientRect().top - head.closest('.ib-pbody')!.getBoundingClientRect().top) || 0);
 /** The thread's scroll, once it has stopped moving (the landing scrolls smoothly). */
 async function settled(page: Page): Promise<number> {
   let last = -1;
