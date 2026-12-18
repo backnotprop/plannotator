@@ -1,0 +1,248 @@
+/**
+ * Key, archive and trash on artifacts. What can regress: emptying removes bytes another live record still uses (a
+ * second message, a draft's or a waiting message's file, a trashed file that may come back), an agent trashing or
+ * marking what is not its own, the timer emptying early (a restored store, a clock that jumps), a newer send losing
+ * its file's marks, a deleted thread's marks outliving it, and a newer Plannotator's file being written over.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inboxTrashClock, inboxTrashDue, INBOX_TRASH_KEEP_MS, INBOX_TRASH_START_GRACE_MS } from "@plannotator/core/inbox-artifact-marks";
+import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { INBOX_ARTIFACT_MARKS_FILE, InboxArtifactMarkBook, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
+import { inboxBlobPath } from "./attachments";
+import { InboxError } from "./schema";
+import { InboxStore } from "./store";
+import { receiveInboxUpload } from "./uploads";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const DAY = 86_400_000;
+const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: "Claude Code" });
+const person = { kind: "person" } as const;
+
+function open(at = Date.parse("2026-12-18T10:00:00.000Z")) {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-artifact-marks-"));
+  roots.push(dir);
+  const work = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-artifact-work-")));
+  roots.push(work);
+  const clock = { t: at };
+  const now = () => new Date((clock.t += 1000));
+  const store = InboxStore.open(dir, { now });
+  const project = store.ensureProject({ name: "harbor", root: work });
+  const book = new InboxArtifactMarkBook(store, { now });
+  /** A file on the agent's disk and its sent blob. */
+  const file = (name: string, text: string): InboxAttachment => {
+    const path = join(work, name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+    const sha = createHash("sha256").update(text).digest("hex");
+    mkdirSync(join(store.dir, "blobs"), { recursive: true });
+    writeFileSync(inboxBlobPath(store.dir, sha), text);
+    const iso = new Date(clock.t).toISOString();
+    return { id: inboxId("att"), path, named_path: null, name, kind: "markdown", sent_sha256: sha, size: text.length, sent_at: iso, sent_mtime: iso };
+  };
+  const send = (session: string, attachments: InboxAttachment[], reply_to?: string) => store.sendMessage({ project_id: project.id, author: agent(session), body: "Files", attachments, ...(reply_to ? { reply_to } : {}) }).message;
+  const blob = (a: InboxAttachment) => existsSync(inboxBlobPath(store.dir, a.sent_sha256));
+  return { dir, work, clock, store, project, book, file, send, blob };
+}
+
+function code(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof InboxError) return error.code;
+    throw error;
+  }
+  return "ok";
+}
+
+function heard(): { removed: InboxRemovedBlob[][]; stop: () => void } {
+  const removed: InboxRemovedBlob[][] = [];
+  return { removed, stop: onBlobsRemoved((list) => removed.push(list.map((b) => ({ ...b })))) };
+}
+
+describe("emptying the trash", () => {
+  test("removes a blob only no live record uses, and says which with its attachment ids", () => {
+    const w = open();
+    const shared = w.file("shared.md", "the same bytes");
+    const alone = w.file("alone.md", "only here");
+    const root = w.send("ses_a", [shared, alone]);
+    // The same bytes sent again in another thread: another live record.
+    const again = { ...w.file("elsewhere/shared.md", "the same bytes"), id: inboxId("att") };
+    w.send("ses_b", [again]);
+    w.book.set(root.thread_id, shared.id, { trashed: true }, person);
+    w.book.set(root.thread_id, alone.id, { trashed: true }, person);
+    const hook = heard();
+    const done = w.book.empty(null);
+    hook.stop();
+    expect(done.artifacts).toBe(2);
+    expect(hook.removed).toEqual([[{ sha256: alone.sent_sha256, attachment_ids: [alone.id] }]]);
+    expect(w.blob(shared)).toBe(true);
+    expect(w.blob(alone)).toBe(false);
+    // The agent's own file on its disk is never touched.
+    expect(readFileSync(alone.path, "utf8")).toBe("only here");
+    expect(w.book.get(alone.id)?.removed).toBeDefined();
+    // Running it again is harmless: nothing is said twice.
+    const twice = heard();
+    expect(w.book.empty(null).blobs).toEqual([]);
+    twice.stop();
+    expect(twice.removed).toEqual([]);
+  });
+
+  test("keeps a blob a draft's or a waiting message's file holds, and one a trashed file that is not emptied uses", async () => {
+    const w = open();
+    const held = w.file("held.md", "held by a draft");
+    const other = w.file("other.md", "trashed but kept");
+    const root = w.send("ses_a", [held]);
+    const twin = { ...w.file("twin.md", "trashed but kept"), id: inboxId("att") };
+    const second = w.send("ses_a", [other, twin], root.id);
+    // A file the person added to a draft (or to Send later, or the outbox) is a pending record naming its blob, at any age.
+    await receiveInboxUpload(w.store.dir, "held.md", new Response("held by a draft").body, { at: new Date(0).toISOString() });
+    w.book.set(root.thread_id, held.id, { trashed: true }, person);
+    w.book.set(second.thread_id, other.id, { trashed: true }, person);
+    w.book.set(second.thread_id, twin.id, { trashed: true }, person);
+    w.book.empty([held.id, other.id]);
+    expect(w.blob(held)).toBe(true);
+    // `twin` is still in the trash and may be restored: the bytes it shares stay.
+    expect(w.blob(other)).toBe(true);
+    expect(w.book.get(twin.id)?.trashed).toBeDefined();
+  });
+
+  test("restore brings back every version, and a newer send keeps the family's marks", () => {
+    const w = open();
+    const v1 = w.file("design/plan.md", "version 1");
+    const root = w.send("ses_a", [v1]);
+    w.book.agentMarks(root.thread_id, "ses_a", { key: [v1.path] });
+    writeFileSync(v1.path, "version 2");
+    const v2 = { ...w.file("design/plan.md", "version 2"), id: inboxId("att") };
+    w.send("ses_a", [v2], root.id);
+    // One artifact under its first key, still key after the newer send.
+    expect(w.book.get(v1.id)?.key_set).toBeDefined();
+    w.book.set(root.thread_id, v2.id, { trashed: true }, person);
+    expect(w.book.get(v1.id)?.trashed).toBeDefined();
+    w.book.set(root.thread_id, v1.id, { trashed: false }, person);
+    expect(w.book.empty(null)).toEqual({ artifacts: 0, blobs: [] });
+    expect(w.blob(v1) && w.blob(v2)).toBe(true);
+  });
+});
+
+describe("who may mark", () => {
+  test("an agent never trashes or restores, and marks only its own session's files", () => {
+    const w = open();
+    const mine = w.file("mine.md", "mine");
+    const theirs = w.file("theirs.md", "theirs");
+    const root = w.send("ses_a", [mine]);
+    w.send("ses_b", [theirs], root.id);
+    const upload = w.file("person.md", "the person's file");
+    w.store.sendMessage({ project_id: w.project.id, author: person, body: "Mine", attachments: [upload], reply_to: root.id });
+    expect(code(() => w.book.set(root.thread_id, mine.id, { trashed: true }, { kind: "agent", session: "ses_a" }))).toBe("not_allowed");
+    expect(code(() => w.book.set(root.thread_id, mine.id, { trashed: false }, { kind: "agent", session: "ses_a" }))).toBe("not_allowed");
+    expect(code(() => w.book.set(root.thread_id, upload.id, { archived: true }, { kind: "agent", session: "ses_a" }))).toBe("artifact_not_yours");
+    expect(code(() => w.book.set(root.thread_id, theirs.id, { key_set: true }, { kind: "agent", session: "ses_a" }))).toBe("artifact_not_yours");
+    const done = w.book.agentMarks(root.thread_id, "ses_a", { archive: [upload.path, theirs.id, join(w.work, "never-sent.md")] });
+    expect(done.not_yours).toEqual([upload.path, theirs.id]);
+    expect(done.not_found).toEqual([join(w.work, "never-sent.md")]);
+    expect(w.book.all()).toEqual([]);
+  });
+
+  test("a resend or `key` clears archived; key wins over archive in one send; a sent path matches after the file is gone, through a symlink too", () => {
+    const w = open();
+    const log = w.file("tmp/replay.log", "log");
+    const plan = w.file("plan.md", "plan");
+    const root = w.send("ses_a", [log, plan]);
+    w.book.agentMarks(root.thread_id, "ses_a", { archive: [log.path] });
+    expect(w.book.get(log.id)?.archived).toBeDefined();
+    const again = { ...w.file("tmp/replay.log", "log 2"), id: inboxId("att") };
+    w.send("ses_a", [again], root.id);
+    w.book.agentMarks(root.thread_id, "ses_a", { sent: [again.id] });
+    expect(w.book.get(log.id)?.archived).toBeUndefined();
+    const both = w.book.agentMarks(root.thread_id, "ses_a", { key: [plan.id], archive: [plan.id] });
+    expect(both.kept_key).toEqual([plan.id]);
+    expect(w.book.get(plan.id)).toMatchObject({ key_set: expect.anything() });
+    expect(w.book.get(plan.id)?.archived).toBeUndefined();
+    // Gone from disk, named through a symlinked folder: still the file that was sent.
+    const link = join(mkdtempSync(join(tmpdir(), "plannotator-artifact-link-")), "work");
+    roots.push(join(link, ".."));
+    symlinkSync(w.work, link);
+    rmSync(plan.path);
+    const archived = w.book.agentMarks(root.thread_id, "ses_a", { key: [], archive: [inboxSentPathOf(join(link, "plan.md"), null)] });
+    expect(archived.archived).toEqual([plan.id]);
+  });
+});
+
+describe("the timer", () => {
+  test("never in the first minutes after a start, never before 30 days by the trash record's own time", () => {
+    const now = Date.parse("2026-12-18T10:00:00.000Z");
+    const old = new Date(now - 40 * DAY).toISOString();
+    expect(inboxTrashDue(old, now, INBOX_TRASH_START_GRACE_MS - 1)).toBe(false);
+    expect(inboxTrashDue(old, now, INBOX_TRASH_START_GRACE_MS)).toBe(true);
+    expect(inboxTrashDue(new Date(now - INBOX_TRASH_KEEP_MS + 60_000).toISOString(), now, DAY)).toBe(false);
+    expect(inboxTrashDue(new Date(now + DAY).toISOString(), now, DAY)).toBe(false);
+  });
+
+  test("a wall clock that jumps forward while running brings no removal closer", () => {
+    let wall = Date.parse("2026-12-18T10:00:00.000Z");
+    let mono = 0;
+    const clock = inboxTrashClock(() => wall, () => mono);
+    const trashed = new Date(wall - 2 * DAY).toISOString();
+    wall += 3_600_000;
+    mono += 3_600_000;
+    expect(inboxTrashDue(trashed, clock.read().nowMs, mono)).toBe(false);
+    wall += 365 * DAY; // the clock jumps a year
+    mono += 3_600_000;
+    const read = clock.read();
+    expect(read.nowMs - Date.parse(trashed)).toBeLessThan(DAY);
+    expect(inboxTrashDue(trashed, read.nowMs, read.upMs)).toBe(false);
+  });
+
+  test("a store put back from a backup: nothing goes at start; only what was trashed 30 days ago by its record goes after", () => {
+    const w = open();
+    const old = w.file("old.md", "old");
+    const fresh = w.file("fresh.md", "fresh");
+    const root = w.send("ses_a", [old, fresh]);
+    const now = w.clock.t;
+    writeFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), JSON.stringify({ v: 1, marks: [
+      { key: old.id, thread_id: root.thread_id, trashed: { by: "person", at: new Date(now - 45 * DAY).toISOString() } },
+      { key: fresh.id, thread_id: root.thread_id, trashed: { by: "person", at: new Date(now - 29 * DAY).toISOString() } },
+    ] }));
+    const book = new InboxArtifactMarkBook(w.store);
+    expect(book.emptyDue({ nowMs: now, upMs: 60_000 }).artifacts).toBe(0);
+    expect(w.blob(old)).toBe(true);
+    expect(book.emptyDue({ nowMs: now, upMs: INBOX_TRASH_START_GRACE_MS }).artifacts).toBe(1);
+    expect(w.blob(old)).toBe(false);
+    expect(w.blob(fresh)).toBe(true);
+  });
+});
+
+describe("the file", () => {
+  test("a deleted thread's marks go with it", () => {
+    const w = open();
+    const a = w.file("a.md", "a");
+    const b = w.file("b.md", "b");
+    const one = w.send("ses_a", [a]);
+    const two = w.send("ses_a", [b]);
+    w.book.set(one.thread_id, a.id, { archived: true }, person);
+    w.book.set(two.thread_id, b.id, { archived: true }, person);
+    w.store.deleteThread(one.thread_id);
+    expect(w.book.all().map((m) => m.key)).toEqual([b.id]);
+    expect(JSON.parse(readFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), "utf8")).marks.map((m: { key: string }) => m.key)).toEqual([b.id]);
+  });
+
+  test("a newer Plannotator's file is left alone", () => {
+    const w = open();
+    const a = w.file("a.md", "a");
+    const root = w.send("ses_a", [a]);
+    const newer = JSON.stringify({ v: 2, marks: [{ key: a.id, thread_id: "msg_gone" }] });
+    writeFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), newer);
+    const book = new InboxArtifactMarkBook(w.store);
+    expect(code(() => book.set(root.thread_id, a.id, { trashed: true }, person))).toBe("artifact_marks_newer");
+    w.store.deleteThread(root.thread_id);
+    expect(readFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), "utf8")).toBe(newer);
+  });
+});
