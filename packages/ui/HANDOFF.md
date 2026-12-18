@@ -3913,3 +3913,7 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 
 - **`QuestionLooksLead`** (a context exported from `components/blocks/QuestionLooks`, default `false`): when a host provides `true`, the first listed look, if it is a picture or a recording, gets `data-question-look-lead` on its `<li>`, and a recording draws its first frame (`<video preload="metadata">`) in the preview. The host sizes it with CSS. Without the provider nothing changes.
 
+
+## `ImageLightbox`: its keys are heard from the moment it shows (next ui release; every host, no API change)
+
+- The key listener is installed in a layout effect. Before, an Escape between the first paint and the passive effect (the chunk's first arrival) reached the page under the picture. Pinned by `components/ImageLightbox.single.test.tsx`.
