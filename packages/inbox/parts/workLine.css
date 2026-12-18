@@ -79,7 +79,11 @@
 .ib-st-also .ib-work-window { display: grid; flex: 0 1 auto; height: auto; color: inherit; }
 .ib-st-also .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; line-height: 1.25; }
 .ib-st-also .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
-.pn-inbox .ib-btn.ib-st-line:has(> .ib-st-also) { max-width: min(100%, 46rem); }
+.pn-inbox .ib-btn.ib-st-line:has(.ib-st-also) { max-width: min(100%, 46rem); }
+/* Beside a checklist on a computer: a few letters with its "·", or gone whole to the step line's hidden second line;
+   the step's name takes the room first. */
+.ib-st-words > .ib-st-also { flex: 1 0 4.5em; max-width: max-content; }
+.ib-st-words:has(> .ib-st-also) > .ib-st-lead { flex-grow: 1000; }
 /* Under the steps in the checklist's panel: who works on it, the newest open with its last steps. */
 .ib-stp-subs { margin-top: 10px; }
 /* Opened, a subagent's name (what it was asked) is said once, whole, on its own line; in the checklist's panel the open

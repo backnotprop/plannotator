@@ -215,8 +215,10 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                 +{more}
               </span>
             )}
+            {/* On a computer its subagents' words wrap away whole too, never cut to a sliver; the phone fit reads this line's own words. */}
+            {!phone && also?.words}
           </span>
-          {also?.words}
+          {phone && also?.words}
           {!phone && (
             <span className="ib-oq-chev" aria-hidden="true">
               <Icon name="chevU" size={13} />
