@@ -117,6 +117,13 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const moved = commit("split the file");
   expect(checkChange(repo, approved, moved, [yes], map).takenBack).toEqual([]);
 
+  // A line that only gained words is not taken back, but is shown: what it gained may hide it.
+  git("reset", "-q", "--hard", approved);
+  write(box, [...old, ...added.map((line) => line.replace("= ", "= wide && "))]);
+  const grown = checkChange(repo, approved, commit("only when wide"), [yes], map);
+  expect(grown.takenBack).toEqual([]);
+  expect(grown.addedTo.map((a) => a.was)).toEqual(added);
+
   git("reset", "-q", "--hard", approved);
   write(box, old);
   write("packages/inbox/other/New.tsx", ["export const nothing = 1;"]);
@@ -128,6 +135,13 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const before = git("rev-parse", `${approved}^1`).trim();
   expect(checkChange(repo, before, removed, [yes], map).takenBack.map((t) => t.approval.id)).toEqual(["msg_1"]);
   expect(check.unknown).toEqual(["packages/inbox/other/New.tsx"]);
+  // A release cut off main's line already lacks them: main removing them too takes nothing from it.
+  git("switch", "-qc", "release", approved);
+  write(box, old);
+  const release = commit("cut");
+  git("switch", "-q", "main");
+  git("merge", "-q", "--no-ff", "release", "-m", "back");
+  expect(checkChange(repo, release, git("rev-parse", "HEAD").trim(), [yes], map).takenBack).toEqual([]);
   // Another project's pull request of the same number is not this one.
   git("remote", "add", "origin", "git@github.com:acme/other.git");
   expect(checkChange(repo, approved, removed, [yes], map).takenBack).toEqual([]);

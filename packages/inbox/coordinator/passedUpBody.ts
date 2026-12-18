@@ -14,6 +14,7 @@ import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { questionFooter } from '../thread/questionFooter';
 import type { MessageHeadData } from '../parts/MessageHead';
 import type { CopyMenuHost } from '../components/CopyMenus';
+import type { FileView } from '../fileView';
 import { agentName, fullTime, whenTime } from '../format';
 
 const NONE: InboxQuestion[] = [];
@@ -22,7 +23,8 @@ const nothing = () => {};
 export interface PassedUpWiring {
   /** A question of the message changed: saved on the worker's question. */
   change: (key: string, answer: QuestionAnswer | null) => void;
-  openFile?: (file: { id: string; name: string }) => void;
+  /** `view`: the file opens in this view, not the person's choice (a card's Based on: full). */
+  openFile?: (file: { id: string; name: string }, view?: FileView | null) => void;
   tryPrototype: (key: string) => void;
   /** Opens the worker's thread (on the question). */
   openThread: () => void;
@@ -35,7 +37,7 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     openFromReply: nothing,
     jumpTo: () => wire.openThread(),
     noteChips: () => ({}),
-    openFromMessage: (file) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }),
+    openFromMessage: (file, view) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }, view),
     // A passed-up card's picture choices open the lightbox.
     openOptionSet: null,
     setPageStart: nothing,
@@ -121,7 +123,7 @@ export function passedUpHeadData({ message, threadName, phone, acts, copy }: {
     message, phone, one: true, isNew: false, revealed: false,
     time: whenTime(message.created_at), fullWhen: fullTime(message.created_at),
     name, nameSaid: name, nameTip: name, named: null, kind: null, authorLabel: null, nameMenu: null,
-    folder: threadName, toLabel: 'you', ended: false, tagNames: null,
+    folder: threadName, home: '', toLabel: 'you', soloTo: false, ended: false, tagNames: null,
     fileCount: 0, filesOpen: false, changed: 0,
     live: true, face: null, acts, copy,
   };

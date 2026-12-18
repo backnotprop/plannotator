@@ -20,6 +20,7 @@ import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
 
 /** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
 function useWorker(line: CoordinatorLine, visible: boolean) {
@@ -161,11 +162,13 @@ interface WorkerProps {
   onFocus: () => void;
   close: () => void;
   file: CoordinatorFile | null;
+  namedFile: OpenFileRef | null;
   openFile: (file: CoordinatorFile | null, name?: string) => void;
+  openNamedFile: (ref: OpenFileRef | null, name?: string) => void;
 }
 
-/** A worker owns its draft, attachments, answers and keys. Named files and guides open in the full Inbox. */
-export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
+/** A worker owns its draft, attachments, answers and keys. Guides open in the full Inbox. */
+export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, namedFile, openFile, openNamedFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
@@ -216,7 +219,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
           artifacts={view !== null} onArtifacts={(open) => setView(open ? 'artifacts' : null)}
           links={view === 'links'} onLinks={(on) => setView(on ? 'links' : 'artifacts')}
-          onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
+          namedFile={namedFile} onOpenNamedFile={(ref) => openNamedFile(ref, ref ? ref.path.split(/[\\/]/).pop() || ref.path : undefined)}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}
           onInboxLink={host.inboxLink} onToast={host.showToast} />

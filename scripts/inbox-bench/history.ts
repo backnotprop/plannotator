@@ -100,6 +100,27 @@ async function run(size: string) {
   const pictures = thread(101, "Pictures: layout check", PICTURES, (_i, m) => "Screenshot " + m + " of the layout.\n\n![screen " + m + "](" + pictureFiles[m - 1] + ")" + (m === PICTURES ? "\n\n:::question\nDo the screens look right?\n\n- [ ] Yes\n- [ ] No\n:::" : ""));
   const unseenAfter = Array.from({ length: UNSEEN_AFTER }, (_, k) => thread(200 + k, "Later change " + (k + 1), 12));
   const probes = Array.from({ length: PROBES }, (_, k) => thread(k + 1, "Change " + (k + 1) + ": review", 12, (i, m) => asking(i, m, 12)));
+  // BENCH_CHAT=1000 (or 1000:200, the last 200 not seen yet): one coordinator chat of that many reports per open (README.md).
+  const [chatSize = 0, chatNew = 0] = (process.env.BENCH_CHAT || "").split(":").map(Number);
+  const chats: { thread: string; coordinator: string }[] = [];
+  if (chatSize) {
+    const report = (m: number) => paragraph(300, m) + "\n\n```ts\nexport const step" + m + " = await check(" + m + ", { widths: [390, 1440] });\n```\n\n| Check | Result |\n|---|---|\n| Phone | ok |\n| Desktop | ok |";
+    for (const k of [0, 1, 2, 3]) {
+      let id: string | null = null;
+      let seen = 0;
+      for (let m = 1; m <= chatSize; m++) {
+        const { message } = store.sendMessage({ author: author(300 + k), project_id: project.id, subject: id ? null : "Release coordinator " + (k + 1), reply_to: id, thread: null, body: report(m) });
+        id ??= message.id;
+        if (m === chatSize - chatNew) seen = store.messageCursor(message.id)!;
+      }
+      chats.push({ thread: id!, coordinator: "coo_01KBZ0000000000000000000A" + "BCDE"[k] });
+      if (chatNew) store.markSeen(id!, seen);
+      else store.markSeen(id!);
+    }
+    writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: chats.map((chat, k) => ({
+      id: chat.coordinator, thread_id: chat.thread, created_at: new Date().toISOString(), name: "Release coordinator " + (k + 1), managed: [], welcome: "done",
+    })) }));
+  }
   console.log("Seeded", size, "in", Date.now() - seeded, "ms");
   const server = await startInboxServer({ dataDir, htmlContent, phones: false, binaryPath: null });
   try {
@@ -116,7 +137,7 @@ async function run(size: string) {
     const rows = (JSON.parse(list).sections as { threads: unknown[] }[]).flatMap((s) => s.threads).length;
     const longRead = await (await fetch(origin + "/api/inbox/threads/" + long, { headers: { "Sec-Fetch-Site": "same-origin" } })).text();
     console.log("Fixture ready", size, JSON.stringify({ rows, listBytes: list.length, longBytes: longRead.length }));
-    const fixture = { size, origin, probes, unseenAfter, long, pictures, probeSessions: probes.map((_, k) => "probe-" + (k + 1)), rows };
+    const fixture = { size, origin, probes, unseenAfter, long, pictures, probeSessions: probes.map((_, k) => "probe-" + (k + 1)), rows, chats };
     const browser = Bun.spawn([process.env.BENCH_NODE!, "scripts/inbox-bench/history-window.ts"], {
       stdin: new TextEncoder().encode(JSON.stringify(fixture)), stdout: "inherit", stderr: "inherit", windowsHide: true,
     });
@@ -141,7 +162,8 @@ if (import.meta.main) {
           windowsHide: true, stdout: "inherit", stderr: "inherit",
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),
-            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "", BENCH_THREADS: process.env.BENCH_THREADS ?? "", BENCH_FRAMES: process.env.BENCH_FRAMES ?? "", BENCH_VIEW: process.env.BENCH_VIEW ?? "",
+            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "", BENCH_THREADS: process.env.BENCH_THREADS ?? "", BENCH_FRAMES: process.env.BENCH_FRAMES ?? "", BENCH_VIEW: process.env.BENCH_VIEW ?? "", BENCH_CHAT: process.env.BENCH_CHAT ?? "",
+            PLANNOTATOR_EXPERIMENTAL: process.env.BENCH_CHAT ? "coordinator" : "",
             BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_NET: process.env.BENCH_NET ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",
             PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",

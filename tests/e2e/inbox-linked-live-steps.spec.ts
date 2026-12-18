@@ -190,7 +190,7 @@ test('each linked computer’s window shows the other’s agent: its steps as it
     }
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
-    await expect(list).toHaveCount(6);
+    await expect(list).toHaveCount(5);
     await expect(list.nth(1)).toContainText(`Read ${there.name}Berths.ts`);
     await expect(list.nth(3)).toContainText('Ran bun test berths');
     await expect(list.nth(3)).toHaveAttribute('data-failed', '');

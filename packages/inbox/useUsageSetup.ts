@@ -36,14 +36,14 @@ function subscribe(read: () => void) {
 }
 
 const empty: readonly InboxListRow[] = [];
-export function useUsageSetup(groups: OverviewGroup[], threads: readonly InboxListRow[] = empty, canEnable = false) {
+export function useUsageSetup(groups: OverviewGroup[], threads: readonly InboxListRow[] = empty) {
   const later = useSyncExternalStore(subscribe, folded, () => false);
   const { view, machines } = useAccounts();
   const usage = useUsageReads();
   const agents = useInboxAgents();
   const self = selfMachineId();
   const activity = useMemo(() => usageActivity(threads, agents, self), [threads, agents, self]);
-  const steps = useMemo(() => usageSteps({ activity, view, machines, usage, canEnable }), [activity, view, machines, usage, canEnable]);
+  const steps = useMemo(() => usageSteps({ activity, view, machines, usage }), [activity, view, machines, usage]);
   const shown = useMemo(() => withoutSetupRows(groups, steps), [groups, steps]);
   // The usage store can still hold a previous window's readers at mount. Never advertise
   // setup before this window has heard back about Claude or while its first rows are landing.

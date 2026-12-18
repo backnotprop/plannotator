@@ -16,6 +16,8 @@
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after?, workers?, cloud? }, instructions?, welcome?: "done" }` (an earlier window's `max_open` is ignored).
  * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | null }`: the Tot its face shows (coordinator-tot.ts); null: the automatic one.
+ * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask, hidden }`: the person hides a thread or a goal in its
+ *   panel, or shows it again (their view only).
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
@@ -33,7 +35,7 @@ import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorAskDet
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorLinked, coordinatorOpens, coordinatorWelcomeOf, coordinatorInstructionsOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { ASK_DETAILS_READ_CHARS, ASK_DETAILS_READ_KEYS, askDetailsKeysOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { ASK_DETAILS_READ_CHARS, ASK_DETAILS_READ_KEYS, ASK_KEY_ERROR, askDetailsKeysOf, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -125,10 +127,10 @@ const STATUS: Record<string, number> = {
   machine_offline: 503,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "hide", "restart", "switch"] as const;
 export type CoordinatorAction = (typeof ACTIONS)[number];
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|hide|restart|switch)$/;
 const ASKS_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/;
 
 /** As much of each ask's details as a window draws. */
@@ -185,7 +187,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const seen = options.brought?.(view(c)) ?? view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
     const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}), ...(seen.settings.linked ? { linked: seen.settings.linked.filter((one) => isLinked(one.machine)) } : {}) } } : {};
-    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(options.stuck && !c.ended_at ? { stuck_threads: options.stuck(c) } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
+    return { ...seen, ...settings, hidden: seen.hidden ?? [], ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(options.stuck && !c.ended_at ? { stuck_threads: options.stuck(c) } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
   };
 
   const turns = new Map<string, Promise<void>>();
@@ -337,6 +339,12 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       return options.coordinators.setTot(id, body.tot);
     }
     if (action === "clear") return options.coordinators.clearLines(id, clearLinesOf(body.lines));
+    if (action === "hide") {
+      if (typeof body.hidden !== "boolean") throw new InboxError("validation_error", "hidden: true or false.", { field: "hidden" });
+      if (body.ask !== undefined && !isAskKey(body.ask)) throw new InboxError("validation_error", ASK_KEY_ERROR, { field: "ask" });
+      const what = typeof body.ask === "string" ? { kind: "ask" as const, id: body.ask } : { kind: "thread" as const, id: threadIdOf(body.thread_id) };
+      return options.coordinators.setHidden(id, what, body.hidden);
+    }
     // restart
     const c = options.coordinators.get(id);
     if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");

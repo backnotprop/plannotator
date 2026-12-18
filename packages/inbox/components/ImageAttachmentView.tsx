@@ -23,6 +23,7 @@ import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
 import { useCommentFiles } from '../commentFiles';
+import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
 
 /** A fresh annotation id. */
@@ -206,6 +207,10 @@ export function ImageAttachmentView({
     setNatural(null);
     setFailed(false);
   }, [version]);
+
+  // A picture that could not arrive (the line was down, the Inbox stopped for a moment) is asked for again, and drawn
+  // in place of the notice once it comes.
+  useAskAgain(failed ? src : null, () => pictureArrives(src), () => setFailed(false));
 
   // The pane's follow swipe asks the image whether it pans first, and whether a drag down closes.
   const modeRef = useRef(mode);
@@ -633,4 +638,14 @@ export function ImageAttachmentView({
       </OverWindow>
     </div>
   );
+}
+
+/** Resolves once the picture at `src` has arrived (it is then in the browser's memory, so the stage draws it at once). */
+function pictureArrives(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error('The picture did not arrive.'));
+    img.src = src;
+  });
 }

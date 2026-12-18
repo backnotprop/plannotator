@@ -102,6 +102,7 @@ export function checkWords(check: ApprovalCheck, read: Read): string {
   out.push(check.takenBack.length ? "TAKES BACK something they said yes to:" : "Takes back nothing they said yes to.");
   for (const t of check.takenBack) out.push(`  ${line(t.approval)}`, ...t.files.flatMap((f) => [`      ${f.lines} approved line${f.lines === 1 ? "" : "s"} gone from ${f.file}`, ...f.gone.map((l) => `        - ${l}`)]));
   if (check.takenBack.length) out.push("  If they asked for the new version, record that it replaces this one: approvals link <new> --replaces <old>.");
+  if (check.addedTo.length) out.push("Approved lines that only gained something (not counted; check nothing now hides them):", ...check.addedTo.slice(0, 5).flatMap((a) => [`  ${a.file}`, `    was: ${a.was}`, `    now: ${a.now}`]), ...(check.addedTo.length > 5 ? [`  and ${check.addedTo.length - 5} more (--json lists them)`] : []));
   out.push(check.screens.length ? `Screens touched: ${check.screens.join(", ")}` : "Screens touched: none named.");
   if (check.uncovered.length) out.push(`Changed with no yes of its own: ${check.uncovered.join(", ")}`);
   if (check.named.length) out.push("What they said about these screens, newest first:", ...check.named.slice(0, 20).map((e) => `  ${line(e)}`), ...(check.named.length > 20 ? [`  and ${check.named.length - 20} more`] : []));

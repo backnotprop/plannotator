@@ -46,6 +46,7 @@ import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { createReloadHold } from "./inbox-reload-hold";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
@@ -527,6 +528,8 @@ export function createInboxLiveSessions(options: {
   onLabel?: (session: string, label: string | null, title: string | null) => void;
   /** The Rex session that holds a pane its program named by block alone (inbox-rex.ts `heldBy`); null: not known (yet). */
   rexSessionOf?: (block: string) => string | null;
+  /** Whether this session's reload after an update waits until it is written to (inbox-reload-hold.ts). Absent: never. */
+  reloadsOnlyWhenWritten?: (session: string) => boolean;
   /** Where each session's first-seen time is kept across restarts (inbox-first-seen.ts); absent: in memory only. */
   firstSeen?: InboxFirstSeen;
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
@@ -1585,14 +1588,27 @@ export function createInboxLiveSessions(options: {
     return outdated?.fix === "restart" ? { installed: outdated.installed ?? null } : null;
   };
 
+  const reloadHold = createReloadHold(now);
+
   /**
-   * What a poll answer carries about auto reload: `{ reload: offer }` only to
-   * a connection that said it reloads itself (INBOX_AUTO_RELOAD_POLL_FIELD
-   * `true` in the poll body) while reloadOfferFor has an offer; else nothing.
+   * What a poll answer carries about auto reload, only to a connection that
+   * said it reloads itself (INBOX_AUTO_RELOAD_POLL_FIELD `true` in the poll
+   * body): `{ reload: offer }` while reloadOfferFor has one and it may run
+   * now, and how long to keep what waits back for it (inbox-reload-hold.ts).
    */
-  const reloadAnswerFor = (session: string, body: Record<string, unknown>): { [INBOX_RELOAD_FIELD]?: { installed: string | null } } => {
+  const reloadAnswerFor = (session: string, body: Record<string, unknown>, waiting = false): { answer: { [INBOX_RELOAD_FIELD]?: { installed: string | null } }; holdMs: number | null; first: boolean } => {
     const offer = body[INBOX_AUTO_RELOAD_POLL_FIELD] === true ? reloadOfferFor(session) : null;
-    return offer ? { [INBOX_RELOAD_FIELD]: offer } : {};
+    if (!offer) {
+      reloadHold.clear(session);
+      return { answer: {}, holdMs: null, first: false };
+    }
+    const step = reloadHold.next(session, {
+      version: offer.installed ?? "",
+      waiting,
+      busy: sessions.get(session)?.busy === true,
+      onlyWhenWritten: () => options.reloadsOnlyWhenWritten?.(session) === true,
+    });
+    return { answer: step.offer ? { [INBOX_RELOAD_FIELD]: offer } : {}, holdMs: step.holdMs, first: step.first };
   };
 
   /**

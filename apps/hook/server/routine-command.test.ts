@@ -319,15 +319,15 @@ describe("runRoutineCommand", () => {
   });
 
   test("the agent refusal (a shell that names no session, a create without --agent) says to ask the person, under the server's words", async () => {
-    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe." }] }));
+    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity." }] }));
     const refused = await run(["create", "--name", "Dependency check", "--cron", "0 9 * * 1-5", "--prompt", "Check deps."], stand);
-    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.\n${ROUTINE_AGENT_HINT}\n` });
+    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.\n${ROUTINE_AGENT_HINT}\n` });
     expect(ROUTINE_AGENT_HINT).toContain("--agent");
     expect(ROUTINE_AGENT_HINT).toContain("Ask the person");
     // Every agent the Inbox can start is named wherever an agent is told which ones a routine takes: one left out is
     // one the agent never offers the person.
     const told = { hint: ROUTINE_AGENT_HINT, help: ROUTINE_OP_USAGE.create, skill: CREATE_ROUTINE_SKILL.body, tool: TOOL_GUIDE.routine.lines.join("\n") };
-    for (const agent of COORDINATOR_START_AGENTS) {
+    for (const agent of [...COORDINATOR_START_AGENTS, "antigravity"]) {
       for (const [where, words] of Object.entries(told)) expect({ where, names: new RegExp(`\\b${agent}\\b`).test(words) }).toEqual({ where, names: true });
     }
   });

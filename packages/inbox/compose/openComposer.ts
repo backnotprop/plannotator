@@ -9,6 +9,7 @@
 import { useEffect, useRef } from 'react';
 import type { ComposeHeld, ComposeRequest, ComposeSent } from './ComposeDialog';
 import type { ComposeProjectRequest } from './model';
+import type { DraftView } from '../api';
 import { makeSentCoordinator, type CoordinatorSentToast } from '../coordinator/makeSentCoordinator';
 
 export interface ComposerPrefill {
@@ -36,6 +37,8 @@ export interface ComposerPrefill {
    * makes the new thread a coordinator (coordinator/makeSentCoordinator.ts) and opens its chat.
    */
   coordinator?: true;
+  /** A New message draft to reopen as it was (Send later's Edit), in place of the fields above. */
+  draft?: DraftView;
 }
 
 export const OPEN_COMPOSER_EVENT = 'plannotator-inbox:open-composer';
@@ -58,6 +61,8 @@ export function composeRequestOf(prefill: ComposerPrefill, lastAgent: string | n
         told?.(sent);
         if (!('held' in sent) && sent.coordinator) void makeSentCoordinator(sent.threadId, toast, sent.coordinatorScope, sent.coordinatorLinked, sent.madeCoordinator);
       };
+  // A draft reopens as the Drafts page opens it: its own words, files, To and start.
+  if (prefill.draft) return { body: prefill.draft.body, draft: prefill.draft, ...(onSent ? { onSent } : {}) };
   return {
     body: prefill.body,
     ...(prefill.subject ? { threadName: prefill.subject } : {}),

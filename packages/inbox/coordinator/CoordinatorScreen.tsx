@@ -26,6 +26,7 @@ import { WorkerLinks } from './workerLinks';
 import { sendAlongWith } from '../thread/replyQueue';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -36,7 +37,7 @@ interface ScreenProps {
 
 type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine' | 'firstCard'>;
 
-export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
+export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; ref?: OpenFileRef; fileName?: string };
 
 /** The chat's file tab: none; open (the route's `file` or `ref`, in front); behind (closed by another tab coming to the front, its tab kept). */
 type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFile);
