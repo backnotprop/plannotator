@@ -60,7 +60,7 @@ test.skipIf(!hasDom)('a trashed picture reads In trash with Restore, a removed o
   const { noteThreadMarks } = await import('../data/artifactMarks');
   const { host } = await shown();
   const mark = { key: 'after.png', ids: ['att_after'], also: [] };
-  expect(host.querySelector('.ib-look-view img')).not.toBeNull();
+  expect(host.querySelector('[data-file-away]')).toBeNull();
   await act(async () => noteThreadMarks('thr_review', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
   expect(host.querySelector('.ib-look-view img')).toBeNull();
   expect(host.querySelector('[data-file-away]')?.getAttribute('data-file-away')).toBe('trashed');

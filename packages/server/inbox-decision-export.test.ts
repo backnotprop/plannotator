@@ -129,6 +129,10 @@ test("a trashed or removed picture is never embedded: its file's name and the wi
   const author = { kind: "agent" as const, host: "claude-code", session: "ses-a", name: null };
   const body = ":::question\nWhich berth?\n\n- [ ] North — ![North berth](mock/dock.png)\n- [ ] South — ![South berth](mock/map.png)\n:::";
   const sent = store.sendMessage({ project_id: p.id, author, body, thread: "t", idempotency_key: "k1", subject: "Berths", inline_images: [dock, map] }).message;
+  const q = store.questionsOf(sent.id)[0]!;
+  store.savePicks(sent.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["North"] } }]);
+  const picked = store.questionsOf(sent.id)[0]!;
+  store.sendReply(sent.id, { questions: [{ key: picked.key, revision: picked.revision }], idempotency_key: "r1" });
   const book = new InboxArtifactMarkBook(store, { now: () => new Date("2026-12-18T10:00:00Z") });
   for (const file of [dock, map]) book.set(sent.thread_id, file.id, { trashed: true }, { kind: "person" });
   book.empty([map.id]);
