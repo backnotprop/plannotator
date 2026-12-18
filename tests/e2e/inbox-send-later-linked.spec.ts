@@ -54,7 +54,8 @@ function machine(name: string, bin = binary, agents = false): Machine {
   return {
     name, root, dataDir, id: '', url: '', bin, folders, fake,
     env: {
-      PATH: `${binDir}:/usr/bin:/bin`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
+      PATH: `${binDir}:/usr/bin:/bin`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir, // The sandbox would hide the stand-in Claude Code on Laptop (tests/agent-cli-stubs.test.ts OWN_FAKES).
+      ...(fake ? {} : { PLANNOTATOR_TEST_SANDBOX: root }), PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
       PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0',
       PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`,
       PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`, PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
@@ -127,8 +128,9 @@ async function windowOn(browser: Browser, m: Machine): Promise<{ context: Browse
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => void (message.type() === 'error' && errors.push(`console: ${message.text()}`)));
+  page.on('pageerror', (error) => void (!error.message.includes('due to access control checks') && errors.push(error.message)));
+  // WebKit reports a read cut off by the page's own navigation as an access control error: not the page's.
+  page.on('console', (message) => void (message.type() === 'error' && !message.text().includes('due to access control checks') && errors.push(`console: ${message.text()}`)));
   await page.goto(m.url);
   await page.locator('[data-thread-id]').first().waitFor();
   if (await page.locator('[data-state="expanded"]:has(> [data-sidebar]), [data-state="expanded"][data-collapsible]').count()) {
@@ -295,7 +297,7 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
   await expect(line(s.page)).toHaveCount(1);
   expect(s.errors).toEqual([]);
   await s.context.close();
-  const [record] = await later(laptop);
+  const record = (await later(laptop)).find((r) => r.state === 'waiting');
   await press(laptop, `/api/inbox/later/${record!.id}`, { op: 'edit', send_at: new Date(Date.now() + 3_000).toISOString() });
   await expect.poll(() => mine(laptop, thread, '(at its time)'), { timeout: 60_000 }).toBe(1);
   await l.page.waitForTimeout(4_000);
