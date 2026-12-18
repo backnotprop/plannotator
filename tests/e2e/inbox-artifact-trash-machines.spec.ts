@@ -204,7 +204,10 @@ test("2. Trashed from Studio: kept on Laptop; restored from Laptop's own Trash",
   // Studio's Trash lists it, naming Laptop.
   await page.goto(`${studio.url}#artifacts=trash`);
   await expect(page.locator(`[data-artifacts-shelf="trash"] [data-artifact-restore="${notes}"]`)).toBeAttached({ timeout: 20_000 });
-  await expect(page.locator('[data-artifacts-shelf="trash"]')).toContainText('Laptop');
+  // The computer's name on its own line under size and days, never cut.
+  const where = page.locator(`[data-artifacts-shelf="trash"] [data-wall-machine]`).first();
+  await expect(where).toHaveText('Laptop');
+  expect(await where.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: join(shots, 'studio-trash-laptop-file.png') });
   // Restore on Laptop's own window.
   const laptopPage = await context.newPage();

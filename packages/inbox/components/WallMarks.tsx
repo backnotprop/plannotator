@@ -121,15 +121,16 @@ function machineName(threadId: string): string | null {
   return machine && machine !== selfMachineId() ? (linkedMachineFacts(machine)?.name ?? null) : null;
 }
 
-const TrashTile = memo(function TrashTile({ row }: { row: InboxArtifactRow }) {
+/** `lined`: some file of the page is a linked computer's, so every tile keeps that line and the rows stay level. */
+const TrashTile = memo(function TrashTile({ row, lined }: { row: InboxArtifactRow; lined: boolean }) {
   const name = nameOf(row);
   const pages = usePdfPages(row.attachment);
   const days = row.mark?.days_left ?? INBOX_TRASH_DAYS;
   const where = machineName(row.thread_id);
-  const sub = [row.attachment ? formatBytes(row.attachment.size) : null, days === 0 ? 'Removed today' : `${plural(days, 'day')} left`, where].filter(Boolean).join(' · ');
+  const sub = [row.attachment ? formatBytes(row.attachment.size) : null, days === 0 ? 'Removed today' : `${plural(days, 'day')} left`].filter(Boolean).join(' · ');
   return (
     <>
-      <div className="ib-wall-tile" aria-label={`${name}, ${sub}`}>
+      <div className="ib-wall-tile" aria-label={[name, sub, where].filter(Boolean).join(', ')}>
         <span className="ib-wall-stage">
           <WallFace row={row} guide={null} pages={pages} />
         </span>
@@ -140,6 +141,11 @@ const TrashTile = memo(function TrashTile({ row }: { row: InboxArtifactRow }) {
           <span className="ib-wall-cap-sub" data-trash-left="">
             {sub}
           </span>
+          {lined && (
+            <span className="ib-wall-cap-sub ib-wall-cap-machine" data-wall-machine="" aria-hidden={where ? undefined : true}>
+              {where ?? '\u00a0'}
+            </span>
+          )}
         </span>
       </div>
       <button type="button" className="ib-wall-restore" onClick={() => void setTrashed(row.thread_id, row.key, name, false)} data-artifact-restore={row.key}>
@@ -172,5 +178,6 @@ export function ArtifactsTrash({ read = inboxApi.artifacts }: { read?: typeof in
       )}
     </div>
   );
-  return <Shelf title="Trash" bar={bar} rows={rows} none="The trash is empty." render={(row) => <TrashTile row={row} />} />;
+  const lined = !!rows?.some((row) => machineName(row.thread_id));
+  return <Shelf title="Trash" bar={bar} rows={rows} none="The trash is empty." render={(row) => <TrashTile row={row} lined={lined} />} />;
 }

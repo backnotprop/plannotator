@@ -349,6 +349,9 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
             Loading the artifacts…
           </p>
         )
+      ) : page.rows.length === 0 && !keyRows?.length && type !== null && ((pinned ? counts?.pinned : counts?.all) ?? 0) > 0 ? (
+        // Only the kind filter is empty: no first-run words for a view that has artifacts.
+        <div className="ib-art-empty" data-wall-empty="filtered" />
       ) : page.rows.length === 0 && !keyRows?.length ? (
         <div className="ib-art-empty" data-wall-empty="">
           <span className="ib-art-empty-ic">

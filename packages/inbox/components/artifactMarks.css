@@ -24,6 +24,8 @@
 .pn-inbox .ib-wall-tmore::after { content: ''; position: absolute; inset: -8px; }
 
 /* The Trash page. */
+/* A linked computer's name: its own line under size and days, wrapped, never cut. */
+.ib-wall-cap-sub.ib-wall-cap-machine { white-space: normal; overflow-wrap: anywhere; }
 .pn-inbox .ib-wall-back { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted-foreground); }
 .pn-inbox .ib-wall-back:hover { color: var(--foreground); background: var(--muted); }
 .ib-wall-trashbar { display: flex; align-items: center; gap: 14px; margin: 0 0 18px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
