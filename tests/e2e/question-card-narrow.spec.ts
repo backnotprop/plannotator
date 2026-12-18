@@ -556,12 +556,13 @@ test('the Inbox: a thread full width, beside a file, on a phone, and the Decide 
       check(await footerProblems(page, { scope: pane }), 'Inbox thread, full width').toEqual([]);
       await page.locator(`${pane} ${CARD}`).first().scrollIntoViewIfNeeded();
       await shot(page, `inbox-full-${value}`, `${pane} ${CARD} >> nth=0`);
-      // The thread's cards in narrow columns. At 300 px the footer fits and keeps one row. At 280 px it does not:
-      // the Inbox's own footer wraps in reverse (#2206), so Accept recommended goes above Add note and Skip there,
-      // as on main; the reading-order check is off for that.
-      for (const width of [300, 280]) {
+      // The thread's cards in narrow columns. At 320 px the footer fits and keeps one row (on a computer Add note and
+      // Skip are filled 28 px pills: the footer's parts need 287 px, a 300 px card holds 270). At 300 and 280 px it does not: the
+      // Inbox's own footer wraps in reverse (#2206), so Accept recommended goes above Add note and Skip there, whole;
+      // the reading-order check is off for that.
+      for (const width of [320, 300, 280]) {
         await cardWidth(page, width, pane, true);
-        check(await footerProblems(page, { scope: pane, oneRow: width >= 300, order: false }), `Inbox thread, cards ${width} px wide`).toEqual([]);
+        check(await footerProblems(page, { scope: pane, oneRow: width >= 320, order: false }), `Inbox thread, cards ${width} px wide`).toEqual([]);
         await page.locator(`${pane} ${CARD}`).first().scrollIntoViewIfNeeded();
         await shot(page, `inbox-card-${width}-${value}`, `${pane} ${CARD} >> nth=0`);
       }
