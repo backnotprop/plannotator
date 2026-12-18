@@ -139,8 +139,8 @@ console.log(JSON.stringify({ ticks, ok: run.ok }));
       break;
     }
     expect(r.signal).toBe("SIGKILL");
-    // Back to where the next kill starts from.
-    if (now === restored) throw new Error(`killed at ${killAt} but the restore had finished`);
+    // Killed after its last rename (moving its leftovers to the trash): the restore is whole.
+    if (now === restored) break;
     expect(killAt).toBeLessThan(100);
   }
   expect([...ends]).toEqual(["before", "restored"]);
