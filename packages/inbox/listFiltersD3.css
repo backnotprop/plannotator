@@ -1,0 +1,21 @@
+/* Proposal d3 (components/ViewSwitchDesigned.tsx): one word beside the list's title names the view and opens the four
+   (its arrow at its right end). No line of its own, except on a phone, whose header has no room. */
+.ib-lf-d3 { display: flex; flex: none; align-items: center; min-width: 0; }
+.ib-lf-d3.ib-lf-head { margin-left: -2px; }
+.ib-lf-d3 .ib-lf-w { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px 0 9px; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); white-space: nowrap; cursor: pointer; transition: color 120ms ease, background-color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-lf-d3 .ib-lf-w[data-on] { color: var(--foreground); font-weight: 550; }
+.ib-lf-d3 .ib-lf-w[data-popup-open] { background: color-mix(in oklch, var(--foreground) 8%, transparent); color: var(--foreground); }
+.ib-lf-d3 .ib-lf-w:active { transform: scale(0.97); }
+.ib-lf-d3 .ib-lf-w:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-lf-d3 .ib-lf-w > svg.ib-ic { flex: none; margin-top: 1px; color: var(--muted-foreground); opacity: 0.8; }
+.ib-lf-d3 .ib-lf-n { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .ib-lf-d3 .ib-lf-w:hover { background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); } }
+.ib-listcol.ib-narrow .ib-lf-d3 .ib-lf-w { font-size: var(--ib-fs-13, 13px); }
+.ib-pm.ib-pc-menu.ib-lf-wm { min-width: 216px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-lf-d3.ib-lf-under { height: 44px; padding: 0 10px; }
+  .ib-lf-d3 .ib-lf-w { height: 34px; padding: 0 9px 0 10px; font-size: var(--ib-fs-15, 15px); border-radius: 9px; }
+  .ib-lf-d3 .ib-lf-w::before { content: ""; position: absolute; inset: -5px 0; }
+  .ib-lf-d3 .ib-lf-n { font-size: var(--ib-fs-13, 13px); }
+}
+@media (prefers-reduced-motion: reduce) { .ib-lf-d3 .ib-lf-w { transition: color 120ms ease, background-color 120ms ease; } .ib-lf-d3 .ib-lf-w:active { transform: none; } }

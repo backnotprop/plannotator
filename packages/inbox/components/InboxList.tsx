@@ -1011,6 +1011,7 @@ export function InboxList(props: InboxListProps) {
         )}
         {/* The button's description, outside the h1 so the heading reads only the name. */}
         {props.onRefresh && <span id={refreshHintId} hidden>Refresh the list</span>}
+        {props.listFilter && <ViewSwitchBar head source={props.listFilter} picking={pick.on} narrow={props.narrow === true} phone={isMobile} />}
         {/* The filter: the funnel alone, at every width (listFilter.ts). */}
         {props.listFilter && <ListFilterButton source={props.listFilter} phone={isMobile} />}
         {headerCompose && !folded && <ListHeadSearchCompose phone={isMobile} onSearch={props.onSearch} onCompose={props.onCompose} />}
@@ -1036,7 +1037,7 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
-      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
+      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} narrow={props.narrow === true} phone={isMobile} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}

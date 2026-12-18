@@ -132,6 +132,11 @@
 @import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
 @import "../../packages/inbox/recentView.css";
+/* Proposal: the designed takes on the views' bar (components/ViewSwitchDesigned.tsx). */
+@import "../../packages/inbox/listFiltersD1.css";
+@import "../../packages/inbox/listFiltersD2.css";
+@import "../../packages/inbox/listFiltersD3.css";
+@import "../../packages/inbox/listFiltersD4.css";
 /* A press shows at once on a touch screen (packages/inbox/pressFeedback.css). */
 @import "../../packages/inbox/pressFeedback.css";
 /* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */

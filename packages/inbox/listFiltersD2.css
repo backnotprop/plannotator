@@ -1,0 +1,41 @@
+/* Proposal d2 (components/ViewSwitchDesigned.tsx): quiet chips under the header. At rest an icon, a word and a count in
+   muted ink with no ground; the one on has a soft ground, full ink and an x at its right end. Every chip keeps the x's
+   room, so one turning on moves none of the others. */
+.ib-lf-d2 { flex: none; padding: 2px 10px 4px; }
+.ib-lf-d2 .ib-lf-set { display: flex; align-items: center; height: 30px; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }
+.ib-lf-d2 .ib-lf-set::-webkit-scrollbar { display: none; }
+.ib-lf-d2 .ib-lf-i { position: relative; display: inline-flex; flex: none; align-items: center; height: 26px; border-radius: var(--ib-rl-sm-s, 7px); transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-lf-d2 .ib-lf-i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in oklch, var(--foreground) 9%, transparent); opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.ib-lf-d2 .ib-lf-i[data-on]::before { opacity: 1; }
+.ib-lf-d2 .ib-lf-i:has(.ib-lf-b:active) { transform: scale(0.97); }
+.ib-lf-d2 .ib-lf-b { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 28px 0 9px; border: 0; border-radius: inherit; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; transition: color 120ms ease; }
+.ib-lf-d2 .ib-lf-b > svg.ib-ic { flex: none; width: 15px; height: 15px; }
+.ib-lf-d2 .ib-lf-b[aria-pressed="true"] { color: var(--foreground); font-weight: 550; }
+.ib-lf-d2 .ib-lf-b:focus-visible, .ib-lf-d2 .ib-lf-x:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-lf-d2 .ib-lf-n { margin-left: -1px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ib-lf-d2 .ib-lf-x { position: absolute; top: 4px; right: 5px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); opacity: 0; transform: scale(0.9); pointer-events: none; cursor: pointer; transition: opacity 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1), color 120ms ease, background-color 120ms ease; }
+.ib-lf-d2 .ib-lf-x > svg.ib-ic { width: 12px; height: 12px; }
+.ib-lf-d2 .ib-lf-i[data-on] .ib-lf-x { opacity: 1; transform: none; pointer-events: auto; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-lf-d2 .ib-lf-i:not([data-on]):hover::before { opacity: 0.55; }
+  .ib-lf-d2 .ib-lf-b:hover { color: var(--foreground); }
+  .ib-lf-d2 .ib-lf-x:hover { background: color-mix(in oklch, var(--foreground) 10%, transparent); color: var(--foreground); }
+}
+.ib-listcol.ib-narrow .ib-lf-d2 .ib-lf-b { padding: 0 26px 0 8px; gap: 6px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-lf-d2 { padding: 0 12px 2px; }
+  .ib-lf-d2 .ib-lf-set { height: 46px; padding: 0 2px; }
+  .ib-lf-d2 .ib-lf-i { height: 34px; border-radius: 9px; }
+  .ib-lf-d2 .ib-lf-b { height: 34px; padding: 0 32px 0 11px; font-size: var(--ib-fs-15, 15px); }
+  .ib-lf-d2 .ib-lf-b::before { content: ""; position: absolute; inset: -5px 0; }
+  .ib-lf-d2 .ib-lf-b > svg.ib-ic { width: 17px; height: 17px; }
+  .ib-lf-d2 .ib-lf-n { font-size: var(--ib-fs-13, 13px); }
+  .ib-lf-d2 .ib-lf-x { top: 5px; right: 4px; width: 24px; height: 24px; }
+  .ib-lf-d2 .ib-lf-x::before { content: ""; position: absolute; inset: -10px -6px -10px -4px; }
+  .ib-lf-d2 .ib-lf-x > svg.ib-ic { width: 14px; height: 14px; }
+}
+@media (max-width: 419px) {
+  .ib-lf-d2 .ib-lf-b { padding: 0 30px 0 10px; }
+  .ib-lf-d2 .ib-lf-b > svg.ib-ic { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ib-lf-d2 .ib-lf-i, .ib-lf-d2 .ib-lf-x { transition: opacity 120ms ease; transform: none; } }

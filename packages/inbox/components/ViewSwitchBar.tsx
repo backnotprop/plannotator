@@ -12,6 +12,7 @@ import { formatCount } from '../format';
 import { LIST_VIEWS, anyViewOn, switchListView, useNotSeenCount, useViewsOn } from '../listViewSwitch';
 import { shownCount } from './RowBadge';
 import type { ListFilterSource } from './ListFilter';
+import { DesignedViews, designedTake } from './ViewSwitchDesigned';
 
 /** A name that keeps its bold width (recentView.css `.ib-vsw-t`): drawn twice, the bold copy hidden and flat. */
 const Name = ({ text, className }: { text: string; className: string }) => (
@@ -20,7 +21,14 @@ const Name = ({ text, className }: { text: string; className: string }) => (
   </span>
 );
 
-export function ViewSwitchBar({ source, picking }: { source: ListFilterSource; picking: boolean }) {
+export function ViewSwitchBar({ source, picking, narrow = false, phone = false, head = false }: { source: ListFilterSource; picking: boolean; narrow?: boolean; phone?: boolean; head?: boolean }) {
+  const take = designedTake();
+  if (take) return <DesignedViews take={take} slot={head ? 'head' : 'under'} source={source} picking={picking} narrow={narrow} phone={phone} />;
+  if (head) return null;
+  return <Plain source={source} picking={picking} />;
+}
+
+function Plain({ source, picking }: { source: ListFilterSource; picking: boolean }) {
   const on = useViewsOn(source);
   if (picking) return null;
   return <Bar source={source} on={on} />;
