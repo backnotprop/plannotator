@@ -255,3 +255,15 @@ test("deleting a thread deletes its ghost thread and its swarm record with it, n
     expect(reader.ghostParentOf(otherGhost)).toBe(other);
   }
 });
+
+test("the list row says the thread has a swarm (the list filter's Swarm threads): at once, turned off, and after a restart", () => {
+  const { store, project, thread, open } = world();
+  const other = store.sendMessage({ project_id: project.id, author: AGENT, body: "Tide tables.", subject: "Tide tables" }).message.id;
+  const swarmed = () => store.listRows().filter((r) => r.swarm === true).map((r) => r.thread_id);
+  expect(swarmed()).toEqual([thread]);
+  startSwarm(store, other);
+  expect(swarmed().sort()).toEqual([thread, other].sort());
+  setSwarmOn(store, other, false);
+  expect(store.listRow(other)?.swarm).toBe(true);
+  expect(open().listRows().filter((r) => r.swarm === true).length).toBe(2);
+});
