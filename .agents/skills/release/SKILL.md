@@ -214,6 +214,14 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
 
 ## Phase 4: Commit, Tag, and Release
 
+Before the bump, check that the release takes nothing back that the owner said yes to (`<last>` is the last release tag):
+
+```bash
+plannotator inbox approvals check --range <last>..HEAD
+```
+
+It reads the Inbox's own record. Exit 3 names the yes and the lines gone. If the owner asked for the new version, record it (`plannotator inbox approvals link <new> --replaces <old>`); otherwise put the screen back, or show the owner before tagging. Any other failure, or no Inbox, does not stop a release.
+
 1. **Commit the version bump:**
    ```
    chore: bump version to X.Y.Z
@@ -342,6 +350,7 @@ Before tagging, verify:
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed
+- [ ] `plannotator inbox approvals check --range <last>..HEAD` takes nothing back the owner did not ask for
 - [ ] The notes start with a `### TL;DR` of 3 to 5 labelled lines, directly under "What's New in vX.Y.Z"
 - [ ] `bun run build:review` succeeded
 - [ ] `bun run build:hook` succeeded
