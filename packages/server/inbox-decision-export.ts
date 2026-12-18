@@ -10,6 +10,8 @@
  */
 import { homedir } from "node:os";
 import { inboxThreadPullWire } from "@plannotator/core/inbox-types";
+import { inboxFileAwayWords } from "@plannotator/core/inbox-artifact-marks";
+import { inboxFileTrashMark } from "@plannotator/shared/inbox/artifact-marks";
 import {
   buildDecisionExport,
   DECISION_EXPORT_PICTURE_MAX_BYTES,
@@ -24,7 +26,7 @@ import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
-import { contentDisposition, readInboxMessagePicture, removedPicture } from "./inbox-message-images";
+import { contentDisposition, readInboxMessagePicture } from "./inbox-message-images";
 
 export const INBOX_DECISION_EXPORT_ROUTE = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/decisions$/;
 
@@ -42,7 +44,7 @@ async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionEx
   for (const source of pictures) {
     const message = store.message(source.message_id);
     const project = message ? store.project(message.project_id) : null;
-    if (!message || !project || removedPicture(store, message, source.src)) continue;
+    if (!message || !project) continue;
     // As the window shows it: a cloud agent's question shows only the pictures it sent as bytes.
     const read = await readInboxMessagePicture(store.dir, message, project.root, source.src);
     if (!read.ok) continue;
@@ -72,13 +74,27 @@ export function threadDecisionExport(store: InboxStore, threadId: string, option
     const wire = inboxThreadPullWire(pull);
     return { ref: wire.ref, url: wire.url, title: wire.title };
   });
-  return buildDecisionExport(input, {
+  const { doc, pictures } = buildDecisionExport(input, {
     now: options.now?.() ?? new Date(),
     tz: options.tz,
     generator: `Plannotator ${options.version}`,
     pulls,
     home: process.env.HOME || homedir(),
   });
+  return { doc, pictures: pictures.filter((source) => !awayPicture(doc, source, store)) };
+}
+
+/** A picture whose file is in the trash or removed is never embedded: its name and the window's words stand in. */
+function awayPicture(doc: DecisionExportV1, source: DecisionExportPictureSource, store: InboxStore): boolean {
+  const message = store.message(source.message_id);
+  const image = message?.inline_images?.find((each) => each.ref === source.src);
+  const mark = message && image ? inboxFileTrashMark(store, message.thread_id, image.id) : null;
+  const words = mark && inboxFileAwayWords({ trashed_at: mark.trashed?.at, removed_at: mark.removed?.at }, doc.tz);
+  if (!image || !words) return false;
+  for (const item of [...doc.decisions, ...doc.others]) {
+    for (const picture of [item.shows?.image, ...item.choices.map((choice) => choice.image)]) if (picture?.ref === source.ref) picture.alt = `${image.name} · ${words}`;
+  }
+  return true;
 }
 
 /**
