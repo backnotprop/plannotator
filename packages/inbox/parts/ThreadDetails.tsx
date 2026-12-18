@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { cutMiddle } from '../pulls/PullDetails';
 import { Icon } from '../icons';
@@ -29,6 +29,9 @@ function Words({ words }: { words: FactWords }) {
 export function ThreadDetailsItem(props: ThreadFactsInput) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const factsRef = useRef<HTMLDivElement>(null);
+  // Opened at the foot of a phone's sheet, its facts would sit below the fold.
+  useEffect(() => { if (open) factsRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [open]);
   const facts = threadFacts(props);
   if (facts.length === 0) return null;
   return (
@@ -41,7 +44,7 @@ export function ThreadDetailsItem(props: ThreadFactsInput) {
           <Icon name={open ? 'chevU' : 'chevD'} size={13} />
         </span>
       </Menu.Item>
-      <div id={id} className="ib-tdx-facts" hidden={!open} data-thread-details="">
+      <div id={id} ref={factsRef} className="ib-tdx-facts" hidden={!open} data-thread-details="">
         {facts.map((fact, i) => (
           <div key={i} data-thread-fact="" data-path={fact.some((part) => typeof part !== 'string' && part.path) ? '' : undefined}>
             <Words words={fact} />
