@@ -4,7 +4,7 @@
  * and Empty trash.
  */
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import { INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import { INBOX_TRASH_DAYS } from '@plannotator/core/inbox-artifact-marks';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
@@ -46,8 +46,18 @@ export function WallTrashButton({ row }: { row: InboxArtifactRow }) {
   );
 }
 
+let hoverQuery: MediaQueryList | null = null;
+const hoverNone = () => (hoverQuery ??= typeof window === 'undefined' || !window.matchMedia ? null : window.matchMedia('(hover: none)'));
+const noHover = () => !!hoverNone()?.matches;
+const onHoverChange = (listener: () => void) => {
+  hoverNone()?.addEventListener('change', listener);
+  return () => hoverNone()?.removeEventListener('change', listener);
+};
+
 /** Pin and Move to trash on a touch screen, where nothing hovers: one ⋯ per tile, a 44 px target (artifactMarks.css). */
 export function WallTileMore({ row, name }: { row: InboxArtifactRow; name: string }) {
+  // Drawn only where artifactMarks.css shows it: a closed menu on every tile slowed the page's first tiles.
+  if (!useSyncExternalStore(onHoverChange, noHover, () => false)) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<button type="button" className="ib-wall-tmore" aria-label={`More: ${name}`} data-wall-tile-more={row.key} />}>
