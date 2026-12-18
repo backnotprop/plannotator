@@ -117,13 +117,15 @@ describe.skipIf(!hasDom)("a question's pictures above its choices", () => {
     expect(note.value).toBe('Charlie Dunn wants .ogg too');
   });
 
-  test('a picture that fails keeps its caption over a quiet fill, never a broken image', async () => {
+  test('a picture that fails leaves the frame for its row under "Based on", never a broken image', async () => {
     const el = mount(OWNER);
     act(() => captions(el)[2]!.click());
     await settle([...frame(el).querySelectorAll('img')].find((img) => img.alt === 'A file that will not load')!, 'error');
-    expect([...frame(el).querySelectorAll('img')].map((img) => img.alt)).not.toContain('A file that will not load');
-    expect(captions(el)[2]!.textContent).toContain('A file that will not load');
-    expect(frame(el).className).toContain('var(--foreground)_5%');
+    expect([...el.querySelectorAll('img')].map((img) => img.alt)).not.toContain('A file that will not load');
+    expect(captions(el).map((c) => c.textContent)).toEqual(['Playinga call playing', 'Commentinga comment on a stretch']);
+    expect(el.querySelector('[aria-current="true"]')).not.toBeNull();
+    const rows = [...el.querySelectorAll('[data-question-group="based-on"] [data-question-look]')].map((row) => row.textContent);
+    expect(rows.some((row) => row?.includes('A file that will not load'))).toBe(true);
   });
 
   test('one picture: its caption under it, no list', () => {

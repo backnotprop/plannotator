@@ -1013,7 +1013,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
   ) : null;
   const contextNode = seen.length
-    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
+    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} onFailed={markPictureFailed} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
     : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions

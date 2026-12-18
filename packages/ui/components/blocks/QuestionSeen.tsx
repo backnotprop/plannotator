@@ -16,6 +16,8 @@ interface Props {
   /** The question's prompt: names the list of captions. */
   labelledBy: string;
   onImageClick?: (url: string, alt: string) => void;
+  /** A picture that will not load leaves the frame and becomes its row under "Based on". */
+  onFailed?: (url: string) => void;
 }
 
 // The whole picture inside its frame, never cut: set here because the host sizes pictures by their own width.
@@ -26,22 +28,23 @@ const LAYER = 'absolute inset-0 block border-0 bg-transparent p-0 transition-opa
 
 type Settled = ReadonlyMap<string, 'ok' | 'failed'>;
 
-export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) {
+export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed }: Props) {
   const host = useContext(QuestionLooksHost);
-  // `want`: the caption pressed. `last`: the picture on screen when it was pressed, kept until `want` has decoded.
-  const [want, setWant] = useState(0);
-  const [last, setLast] = useState(0);
+  // By place in `looks`, so a picture that fails and leaves `items` moves no other caption. `want`: the caption pressed.
+  // `last`: the picture on screen when it was pressed, kept until `want` has decoded.
+  const [want, setWant] = useState(items[0]!.index);
+  const [last, setLast] = useState(items[0]!.index);
   const [settled, setSettled] = useState<Settled>(() => new Map());
-  const clamp = (i: number) => Math.min(i, items.length - 1);
-  const at = (i: number) => items[clamp(i)]!;
-  const shownIndex = clamp(settled.has(at(want).url) ? want : last);
-  const settle = (url: string, how: 'ok' | 'failed') => setSettled((was) => (was.has(url) ? was : new Map(was).set(url, how)));
-  const press = (i: number) => { setLast(shownIndex); setWant(i); };
+  const at = (index: number) => items.find((item) => item.index === index) ?? items[0]!;
+  const wanted = at(want).index;
+  const shownIndex = settled.has(at(want).url) ? wanted : at(last).index;
+  const settle = (url: string, how: 'ok' | 'failed') => { setSettled((was) => (was.has(url) ? was : new Map(was).set(url, how))); if (how === 'failed') onFailed?.(url); };
+  const press = (index: number) => { setLast(shownIndex); setWant(index); };
   const openOf = (item: QuestionSeenItem) => host?.open?.(item.index, looks) ?? (item.clip || !onImageClick ? null : () => onImageClick(item.url, lookName(item.look)));
 
-  const layer = (i: number) => {
-    const item = at(i);
-    const on = i === shownIndex && settled.get(item.url) === 'ok';
+  const layer = (index: number) => {
+    const item = at(index);
+    const on = index === shownIndex && settled.get(item.url) === 'ok';
     const style = { opacity: on ? 1 : 0 };
     const cls = `${LAYER} ${on ? '' : 'pointer-events-none'}`;
     if (settled.get(item.url) === 'failed') return null;
@@ -70,7 +73,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
   );
   const shownOk = settled.get(at(shownIndex).url) === 'ok';
   // The picture leaving stays under the one arriving until it has faded out: no blank frame between them.
-  const layers = [...new Set([clamp(last), clamp(want)])];
+  const layers = [...new Set([at(last).index, wanted])];
   const frame = (
     <div className={`relative aspect-[16/10] w-full overflow-hidden rounded-[8px] transition-colors duration-150 motion-reduce:transition-none ${shownOk ? 'bg-transparent' : 'bg-[color-mix(in_oklab,var(--foreground)_5%,transparent)]'}`} data-question-seen-frame="">
       {layers.map(layer)}
@@ -83,10 +86,10 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
       {one ? <div className="@min-[520px]/qcard:w-[var(--q-seen-w)]">{caption(items[0]!)}</div> : (
         <div className="relative min-h-0 min-w-0">
           <ul aria-labelledby={labelledBy} className="m-0 flex max-h-[13.75rem] min-w-0 list-none flex-col gap-0.5 overflow-y-auto overscroll-contain p-0 @min-[520px]/qcard:absolute @min-[520px]/qcard:inset-0 @min-[520px]/qcard:max-h-none" data-question-seen-list="">
-            {items.map((item, i) => (
+            {items.map((item) => (
               <li key={item.index} className="min-w-0">
-                <button type="button" onClick={() => press(i)} aria-current={i === want ? 'true' : undefined} data-question-seen-pick=""
-                  className={`flex w-full min-w-0 cursor-pointer items-start rounded-md border-0 px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 ${i === want ? 'bg-[var(--ib-sel,var(--muted))]' : 'bg-transparent hover:bg-muted'}`}>
+                <button type="button" onClick={() => press(item.index)} aria-current={item.index === wanted ? 'true' : undefined} data-question-seen-pick=""
+                  className={`flex w-full min-w-0 cursor-pointer items-start rounded-md border-0 px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 ${item.index === wanted ? 'bg-[var(--ib-sel,var(--muted))]' : 'bg-transparent hover:bg-muted'}`}>
                   {caption(item)}
                 </button>
               </li>
