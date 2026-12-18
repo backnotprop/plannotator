@@ -154,8 +154,9 @@ async function closeUp(page: Page, name: string, parts: string[]): Promise<void>
 }
 async function openReply(page: Page, thread: string): Promise<void> {
   await openRow(page, thread);
-  // Reply, or Edit draft once a Cancel put words back.
-  await page.locator('.ib-pfoot [data-reply-button]').click();
+  // Reply, or Edit draft once a Cancel put words back (a draft may open the box by itself).
+  await page.locator('.ib-pfoot [data-reply-button], .ib-rbox textarea').first().waitFor();
+  if (!(await page.locator('.ib-rbox textarea').count())) await page.locator('.ib-pfoot [data-reply-button]').click();
   await expect(page.locator('.ib-rbox textarea')).toBeVisible();
 }
 async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
@@ -328,7 +329,13 @@ test("b. a New message scheduled from Studio for Laptop's agent: its row in both
   // One that goes: at its time Laptop starts its agent once, and the row leaves both lists.
   // Asked from Laptop's window, as New message asks (inbox-send-later-new.spec.ts `startable`).
   const offered = () => l.page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: { agent: string }[] } }).launch?.agents.some((a) => a.agent === 'claude-code') ?? false);
-  await expect.poll(offered, { timeout: 60_000 }).toBe(true);
+  try {
+    await expect.poll(offered, { timeout: 60_000 }).toBe(true);
+  } catch (error) {
+    console.log('SESSIONS', JSON.stringify(await l.page.evaluate(async () => (await (await fetch('/api/inbox/sessions')).json()) as unknown)).slice(0, 3000));
+    console.log('FAKE CALLS', JSON.stringify(laptop.fake!.calls()).slice(0, 2000));
+    throw error;
+  }
   const goes = await schedule('new-later-2', 'Write the release note for the retry worker and send it to Bob Tully.');
   for (const page of [s.page, l.page]) await expect(page.locator(`.ib-rw[data-row="${goes.id}"]`)).toBeVisible({ timeout: 40_000 });
   expect(laptop.fake!.starts()).toEqual([]);
@@ -408,7 +415,8 @@ test("d. Laptop away: the box says it cannot be reached, keeps the words, and no
   await shot(s.page, 'L-3-laptop-away');
   expect((await later(studio)).filter((r) => String(r.words).includes('Hold the rollout'))).toEqual([]);
   expect(((await read(studio, '/api/inbox/outbox')).waiting as { route: string }[]).filter((w) => w.route.startsWith('later'))).toEqual([]);
-  expect(readFileSync(join(laptop.dataDir, 'inbox', 'later.jsonl'), 'utf8')).not.toContain('Hold the rollout');
+  const kept = join(laptop.dataDir, 'inbox', 'later.jsonl');
+  expect(existsSync(kept) ? readFileSync(kept, 'utf8') : '').not.toContain('Hold the rollout');
   await s.context.close();
 });
 
