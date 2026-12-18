@@ -105,18 +105,21 @@ export function QuestionRidesOn({
   stakesId,
   flat,
   irreversible,
+  roomy,
 }: {
   question: ParsedQuestion;
   inline: Inline;
   stakesId: string;
   flat?: boolean;
   irreversible: React.ReactNode;
+  /** Under pictures shown first (QuestionSeen): more room above, so the stack before the choices does not crowd. */
+  roomy?: boolean;
 }) {
   return (
     <div
-      className={flat
-        ? 'mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1.5 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
-        : 'mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}
+      className={`${roomy ? 'mt-3.5' : flat ? 'mt-2' : 'mt-2.5'} ${flat
+        ? 'grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1.5 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
+        : 'grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}`}
       data-question-group="rides-on"
     >
       {question.goal && <Row flat={flat} part="goal" icon={QUESTION_BADGE_ICONS.goal} tone="primary" word="Goal">{inline(question.goal)}</Row>}

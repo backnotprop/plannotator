@@ -562,6 +562,7 @@ packages/inbox/tableCodeWrapScope.test.tsx
 packages/ui/components/blocks/QuestionGoal.test.tsx
 packages/ui/components/blocks/QuestionGroups.test.tsx
 packages/ui/components/blocks/QuestionLooks.test.tsx
+packages/ui/components/blocks/QuestionSeen.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
 packages/ui/hooks/usePinpoint.links.test.tsx
