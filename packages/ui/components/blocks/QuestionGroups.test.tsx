@@ -101,13 +101,7 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     const el = mount(STAKES_ONLY);
     const context = el.querySelector('[data-question-part="prompt"]')!.nextElementSibling!;
     expect(context.getAttribute('data-question-part')).toBe('context');
-    // The pictures it shows, under that sentence.
-    const seen = context.nextElementSibling!;
-    expect([...seen.querySelectorAll('[data-question-seen-pick]')].map((b) => b.textContent)).toEqual([
-      'Traffic, last 14 days0 requests to the old addresses',
-      'November billthe $5 it costs each month',
-    ]);
-    const rides = seen.nextElementSibling!;
+    const rides = context.nextElementSibling!;
     expect(rides.getAttribute('data-question-group')).toBe('rides-on');
     expect([...rides.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['stakes']);
     expect(rides.querySelector('[data-question-badge]')!.textContent).toBe('Stakes');
@@ -139,7 +133,13 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     // The context sentence (no Holds up line, no Details lines) right under the question, then what rides on it.
     const context = el.querySelector('[data-question-part="prompt"]')!.nextElementSibling!;
     expect(context.textContent).toBe('The last 14 days show 0 requests to the old addresses.');
-    const rides = context.nextElementSibling!;
+    // The pictures it shows, under that sentence.
+    const seen = context.nextElementSibling!;
+    expect([...seen.querySelectorAll('[data-question-seen-pick]')].map((b) => b.textContent)).toEqual([
+      'Traffic, last 14 days0 requests to the old addresses',
+      'November billthe $5 it costs each month',
+    ]);
+    const rides = seen.nextElementSibling!;
     expect(rides.getAttribute('data-question-group')).toBe('rides-on');
     expect([...rides.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['goal', 'stakes', 'holds-up']);
     expect([...rides.querySelectorAll('[data-question-badge]')].map((b) => [b.textContent, b.getAttribute('data-question-badge')])).toEqual([

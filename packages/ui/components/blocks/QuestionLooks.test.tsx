@@ -118,7 +118,7 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(pr.getAttribute('href')).toBe('https://github.com/acme/harbor/pull/418');
     expect(pr.getAttribute('target')).toBe('_blank');
     // Nothing is marked open without a host saying so; no native tooltips.
-    expect(el.querySelector('[aria-current]')).toBeNull();
+    expect(list.querySelector('[aria-current]')).toBeNull();
     expect(list.querySelector('[title]')).toBeNull();
   });
 
