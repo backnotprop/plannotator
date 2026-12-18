@@ -87,8 +87,8 @@ const QUESTION = (prompt: string, lines: string[], choices: string[]) => [':::qu
 const BODY = [
   'The release notes are done.', '', '![Result](Finished.png)', '',
   QUESTION('Which day should the harbor release go out?', ['Shows: ![Finished notes](Finished.png) — what Bob Tully signed off', 'Shows: [Dock notes](dock-notes.md) — what Charlie Dunn asked for'],
-    ['Tuesday — ![Tuesday](Tuesday.png) Early in the week.', 'Thursday — ![Thursday](Thursday.png) After the second test run.']),
-  '', 'Recommended: Thursday', '',
+    ['Tuesday — ![Tuesday](Tuesday.png) Early in the week.', 'Thursday — ![Thursday](Thursday.png) After the second test run.']).replace(/\n:::$/, '\nRecommended: Thursday\n:::'),
+  '',
   QUESTION('Which file type does finance want?', [], ['CSV', 'JSON']),
 ].join('\n');
 
@@ -222,12 +222,12 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await press(page, tabs, where, 'picture choice zoom', pics.locator('[data-question-zoom]').nth(1), true);
       await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true);
-      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       await press(page, tabs, where, 'picture in the message', message(page, thread, id).locator('img[alt="Result"]').first(), true);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await expect(checked(words, 'CSV')).toBeChecked();
       await expect(words.locator('textarea').last()).toHaveValue('Charlie Dunn reads it in a spreadsheet.');
       await expect(review(page)).toHaveCount(0);
+      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       expect(errors).toEqual([]);
     } finally {
       await close();
