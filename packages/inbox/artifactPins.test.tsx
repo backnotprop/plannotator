@@ -244,6 +244,8 @@ test.skipIf(!hasDom)('the Wall: Pinned, a type chip and Show more reach its read
   resetArtifactPinsForTest([]);
   const reads: Record<string, unknown>[] = [];
   const read = (async (query: Record<string, unknown>) => {
+    // The Key artifacts band has its own read: none here.
+    if (query.view === 'key') return { serverSession: 's', artifacts: [], next_cursor: null, total: 0, counts: { all: 0, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 0, other: 0 } } };
     reads.push(query);
     const rows = query.pinned ? [] : query.cursor ? [wallRow(3, false)] : [wallRow(1, false), wallRow(2, false)];
     const page: InboxArtifactsPage & { serverSession: string } = { serverSession: 's', artifacts: rows, next_cursor: query.pinned || query.cursor ? null : '2', total: 3, counts: { all: 3, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 3, other: 0 } } };
@@ -278,6 +280,7 @@ test.skipIf(!hasDom)('the Wall: a pin landing as a type chip is pressed reloads 
   resetArtifactPinsForTest([]);
   const reads: Record<string, unknown>[] = [];
   const read = (async (query: Record<string, unknown>) => {
+    if (query.view === 'key') return { serverSession: 's', artifacts: [], next_cursor: null, total: 0, counts: { all: 0, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 0, other: 0 } } };
     reads.push(query);
     const rows = query.type === 'videos' ? [wallRow(1, false)] : [wallRow(1, false), wallRow(2, false), wallRow(3, false)];
     return { serverSession: 's', artifacts: rows, next_cursor: null, total: rows.length, counts: { all: 3, pinned: 0, types: { images: 0, videos: 1, pages: 0, documents: 2, other: 0 } } };
