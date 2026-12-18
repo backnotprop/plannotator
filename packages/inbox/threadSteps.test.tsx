@@ -900,8 +900,9 @@ test.skipIf(!hasDom)('the checklist\'s row styles never reach the foot\'s status
   }
 });
 
-// Break-ui #2: on a phone every done time read "2:…". A time never shrinks; a note does.
-test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way', async () => {
+// Break-ui #2: on a phone every done time read "2:…". A time never shrinks; a note does, except the step in hand's,
+// which goes under its name in full (the status line's press, 2026-12-18).
+test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way, and the doing step\'s note is whole', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
   const style = document.createElement('style');
   style.textContent = css;
@@ -911,9 +912,11 @@ test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way', as
   await openPanel();
   try {
     const done = rows().find((r) => r.dataset.stepStatus === 'done')!.querySelector<HTMLElement>('.ib-st-m')!;
-    const noted = rows().find((r) => r.dataset.stepStatus === 'doing')!.querySelector<HTMLElement>('.ib-st-m')!;
+    const noted = rows().find((r) => r.dataset.stepStatus === 'dropped')!.querySelector<HTMLElement>('.ib-st-m')!;
+    const doing = getComputedStyle(rows().find((r) => r.dataset.stepStatus === 'doing')!.querySelector<HTMLElement>('.ib-st-m')!);
     expect(getComputedStyle(done).flexShrink).toBe('0');
     expect(getComputedStyle(noted).flexShrink).toBe('1');
+    expect([doing.flexBasis, doing.whiteSpace]).toEqual(['100%', 'normal']);
     // The step's own words read in their own direction (an Arabic step starts at its right).
     expect(rows()[0]!.querySelector('.ib-st-t')!.getAttribute('dir')).toBe('auto');
   } finally {
