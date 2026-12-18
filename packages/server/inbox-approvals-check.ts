@@ -210,12 +210,11 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   const touching = new Set(lines(tried(cwd, "log", "--full-history", "--format=%H", "--no-renames", head, "--", ...new Set(steps.flatMap((s) => s.files)))));
   const changedBy = once((c) => lines(tried(cwd, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", c)));
   const touched = known.map((b) => ({ ...b, files: new Set([...b.commits].filter((c) => touching.has(c)).flatMap(changedBy)) })).filter((b) => b.files.size);
-  const atHead = new Map<string, Set<string>>();
-  const headLines = (file: string) => {
-    let set = atHead.get(file);
-    if (!set) atHead.set(file, (set = new Set((tried(cwd, "show", `${head}:${file}`) ?? "").split("\n").map((l) => l.trim()))));
-    return set;
-  };
+  const linesAt = (commit: string) => once((file) => new Set((tried(cwd, "show", `${commit}:${file}`) ?? "").split("\n").map((l) => l.trim())));
+  const headLines = linesAt(head);
+  const fromLines = linesAt(from);
+  // A release cut off main's line can already lack what a step on main removes: that step takes nothing from it.
+  const inRange = new Set(lines(git(cwd, "rev-list", `${from}..${head}`)));
   const added = new Set((tried(cwd, "diff", "-U0", "--no-renames", from, head) ?? "").split("\n").flatMap((l) => (l.startsWith("+") && !l.startsWith("+++") ? [l.slice(1).trim()] : [])));
 
   /** What the approved commits added: a step that removes none of it needs no blame. */
@@ -249,6 +248,7 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
           const was = owner.get(n);
           if (!was || !commits.has(was.commit) || !says(was.text)) continue;
           if (moved.has(was.text) || added.has(was.text) || headLines(file).has(was.text)) continue;
+          if (!inRange.has(was.commit) && !fromLines(file).has(was.text)) continue;
           const now = grownInto(file, was.text);
           if (now) {
             grown.set(`${approval.id}\n${file}\n${was.text}`, { approval, file, was: was.text.slice(0, 120), now: now.slice(0, 160) });
