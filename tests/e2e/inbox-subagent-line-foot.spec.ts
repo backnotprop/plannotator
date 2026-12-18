@@ -91,8 +91,27 @@ test('a subagent’s work shows in the checklist beside Reply, or in its place, 
     expect(await foot.innerText()).not.toMatch(/subagent|\d+ s\b/i);
     if (checklist) {
       // The step is read first; the action after it, quieter.
-      const [step, doing] = await Promise.all([foot.locator('.ib-st-words').boundingBox(), words.boundingBox()]);
+      const [step, doing] = await Promise.all([foot.locator('.ib-st-name').boundingBox(), words.boundingBox()]);
       expect(doing!.x).toBeGreaterThan(step!.x + step!.width - 1);
+    }
+    if (checklist && !options?.isMobile) {
+      // Squeezed 2 px at a time, the words show after the step's whole name with a few letters and their "·", or leave
+      // the line whole: never a sliver, and never at the cost of the name.
+      const slivers = await page.evaluate(() => {
+        const line = document.querySelector<HTMLElement>('section.ib-pane .ib-pfoot [data-steps-button]')!;
+        const [also, words, name] = [line.querySelector('.ib-st-also')!, line.querySelector('.ib-st-words')!, line.querySelector('.ib-st-name')!];
+        const text = document.createRange();
+        text.selectNodeContents(name);
+        const bad: string[] = [];
+        for (let w = Math.ceil(line.getBoundingClientRect().width); w > 80; w -= 2) {
+          line.style.maxWidth = `${w}px`;
+          const [a, t] = [also.getBoundingClientRect(), words.getBoundingClientRect()];
+          if (a.top < t.bottom - 1 && a.width > 0.5 && (a.width < 40 || text.getBoundingClientRect().width > name.getBoundingClientRect().width + 1)) bad.push(`${w}: ${Math.round(a.width)}`);
+        }
+        line.style.maxWidth = '';
+        return bad;
+      });
+      expect(slivers).toEqual([]);
     }
     await bridge('event', { type: 'subagents', steps: [act(id, 2, 'Bash', { command: 'bun test berths' })] });
     await expect(words).toContainText('Running the tests');
