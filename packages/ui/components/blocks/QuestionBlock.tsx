@@ -22,6 +22,7 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
+import { QuestionSeen, seenIsClip, type QuestionSeenItem } from './QuestionSeen';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
@@ -959,6 +960,15 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
+  // The pictures and recordings it shows go above the choices (QuestionSeen.tsx); files and links stay under "Based on".
+  // With picture choices the pictures are the choices: its `Shows:` stay where they were.
+  const seen: QuestionSeenItem[] = [];
+  if (!showTiles && basedOnLooks) basedOnLooks.forEach((look, index) => {
+    const clip = seenIsClip(look);
+    const url = clip || lookIsPicture(look) ? pictureSrc(look.src) : null;
+    if (url) seen.push({ look, index, url, clip });
+  });
+  const belowLooks = seen.length && basedOnLooks ? basedOnLooks.filter((_, index) => !seen.some((item) => item.index === index)) : basedOnLooks;
   const ridesOn = questionRidesOn(question);
   const ledger = layout === 'ledger';
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
@@ -1005,10 +1015,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     waits: question.waits,
     scenarios: question.kind !== 'text' ? question.scenarios : undefined,
   });
-  const contextNode = context ? (
+  const firstBreak = seen.length && context ? context.indexOf('\n\n') : -1;
+  const contextFirst = firstBreak > 0 && !/^\s*(?:[-*#|>]|\d+\.|```|!\[)/.test(context!) ? context!.slice(0, firstBreak) : null;
+  const contextOf = (markdown: string | null | undefined, id: string) => markdown ? (
     <QuestionContext
-      id={contextId}
-      markdown={context}
+      id={id}
+      markdown={markdown}
       imageBaseDir={imageBaseDir}
       onImageClick={onImageClick}
       onOpenLinkedDoc={onOpenLinkedDoc}
@@ -1018,6 +1030,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       repoHost={repoHost}
     />
   ) : null;
+  const seenNode = seen.length ? <QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} /> : null;
+  const contextNode = seenNode
+    ? <>{contextFirst && contextOf(contextFirst, contextId)}{seenNode}{contextOf(contextFirst ? context!.slice(firstBreak).trim() : context, contextFirst ? `${contextId}-rest` : contextId)}</>
+    : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
       items={question.assumes}
@@ -1567,10 +1583,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       )}
 
       {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
-      {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
-        <QuestionBasedOn caption={!ledger || !!basedOnLooks || !!heldChip || !!heldWhyOnly}>
-          {basedOnLooks && (
-            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+      {grouped && (belowLooks?.length || heldChip || heldWhyOnly || question.details) && (
+        <QuestionBasedOn caption={!ledger || !!belowLooks?.length || !!heldChip || !!heldWhyOnly}>
+          {!!belowLooks?.length && (
+            <QuestionLooks looks={belowLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.
