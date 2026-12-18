@@ -16,6 +16,7 @@ cpu=-
 threads=-
 frames=-
 view=-
+chat=-
 mode=full
 fixture=coordinator
 for option in "${@:3}"; do
@@ -29,11 +30,12 @@ for option in "${@:3}"; do
     --threads=*) threads="${option#--threads=}" ;;
     --frames) frames=1 ;;
     --view=*) view="${option#--view=}" ;;
-    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history [--net=60,20] [--cpu=4] [--threads=50] [--frames] [--view=list]]" >&2; exit 2 ;;
+    --chat=*) chat="${option#--chat=}" ;;
+    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history [--net=60,20] [--cpu=4] [--threads=50] [--frames] [--view=list] [--chat=1000]]" >&2; exit 2 ;;
   esac
 done
 if [ "$fixture" = ordinary ] && [ "$workers" != 1000 ]; then echo "Use --ordinary without --workers=20" >&2; exit 2; fi
-printf '%s %s %s %s %s %s %s %s\n' "$workers" "$mode" "$fixture" "$net" "$cpu" "$threads" "$frames" "$view" > "$work/mode"
+printf '%s %s %s %s %s %s %s %s %s\n' "$workers" "$mode" "$fixture" "$net" "$cpu" "$threads" "$frames" "$view" "$chat" > "$work/mode"
 git -C "$work" add revisions changes.patch run.ts window.ts history.ts history-window.ts raw-cdp.ts mode
 
 cat > "$work/boat.sh" <<'BOAT'
@@ -57,8 +59,8 @@ for rev in "$before" "$after"; do
     bun run --cwd apps/inbox build >/tmp/build.log
   )
 done
-read -r workers kind scenario net cpu threads frames view < mode
-export BENCH_NET="${net#-}" BENCH_CPU="${cpu#-}" BENCH_THREADS="${threads#-}" BENCH_FRAMES="${frames#-}" BENCH_VIEW="${view#-}"
+read -r workers kind scenario net cpu threads frames view chat < mode
+export BENCH_NET="${net#-}" BENCH_CPU="${cpu#-}" BENCH_THREADS="${threads#-}" BENCH_FRAMES="${frames#-}" BENCH_VIEW="${view#-}" BENCH_CHAT="${chat#-}"
 args=()
 if [ "$kind" = navigation ]; then args+=(--navigation-only); fi
 if [ "$scenario" = ordinary ]; then args+=(--ordinary); fi

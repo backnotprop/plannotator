@@ -128,6 +128,11 @@ context values that change in those same actions; `BENCH_CPU=4` slows the CPU; `
 threads, an ordinary Inbox; `BENCH_FRAMES=1` (`--frames`) opens a 1900 × 1000 window with the sidebar closed and
 prints `FRAME` lines (a JPEG every 200 ms) of the second reopen, a thread-link reopen and a switch. `--cpu=4` is
 `BENCH_CPU=4`; `BENCH_VIEW=list` (`--view=list`) starts the Inbox on Simple list.
+`BENCH_CHAT=1000` (`--chat=1000`) replaces the pass with four cold opens of a caught-up coordinator chat of that many
+reports, from the sidebar with the site's storage cleared, then 20 keys typed in its reply box at once: `chatMs`
+(press to a chat message in view), `chatGapMs` and `chatMissed` (longest frame gap and missed frames through 300 ms
+after it), `chatInitialKiB` (decoded chat reads before then), `chatDoneMs` (no unbuilt older row left),
+`chatKeyMs` and `chatKeyBackfillMs` (each key's wait, and only those pressed while older rows were still unbuilt).
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s
 `sha256_256mb_ms`): compare revisions only within one job. The same build run
