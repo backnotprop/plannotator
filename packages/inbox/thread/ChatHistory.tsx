@@ -47,19 +47,19 @@ export class ChatHistory extends Component<Props, State, Anchor> {
   }
 
   // Short messages may not fill a screen. A scroll or a jump can also catch up
-  // with the idle work. Never leave an unbuilt row in the reading area.
+  // with the idle work. Never leave an unbuilt row in the reading area, and
+  // build only those: the row above an unread landing starts at its edge.
   watch(body: HTMLElement) {
     if (!this.state.pending.length) return;
     const check = () => {
       if (!this.state.pending.length || !body.clientHeight) return;
       const edge = body.getBoundingClientRect();
+      const near = new Set<string>();
       for (const row of body.querySelectorAll<HTMLElement>('[data-message-article][inert]')) {
         const top = row.getBoundingClientRect().top;
-        if (top >= edge.top - 80 && top <= edge.bottom + 80) {
-          this.setState({ pending: [] });
-          return;
-        }
+        if (top >= edge.top - 80 && top <= edge.bottom + 80) near.add(row.dataset.messageArticle!);
       }
+      if (near.size) this.setState(({ pending }) => ({ pending: pending.filter((id) => !near.has(id)) }));
     };
     check();
     body.addEventListener('scroll', check, { passive: true });
