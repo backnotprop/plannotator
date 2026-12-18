@@ -1657,11 +1657,14 @@ export function register(on: On) {
         // The reminder session.start set stays.
       }
     }
-    const result = await next(e)
-    if (inbox) await inbox.onCompactEnd().catch(() => undefined)
-    // A timer the engine ended around the compaction: the self-heal is armed again (never a second one).
-    if (main && allowed && healTimer) void startSelfHeal($).catch(() => undefined)
-    return result
+    try {
+      return await next(e)
+    } finally {
+      // Also when the compaction failed: a start left open would count every later refusal as the compaction's.
+      if (inbox) await inbox.onCompactEnd().catch(() => undefined)
+      // A timer the engine ended around the compaction: the self-heal is armed again (never a second one).
+      if (main && allowed && healTimer) void startSelfHeal($).catch(() => undefined)
+    }
   })
 
   // Matched by name: an unmatched hook makes the engine credit Plannotator on every plugin's command answer.
@@ -2065,6 +2068,7 @@ export function register(on: On) {
     if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
+      if (e.isAborted === true) await mod.inbox?.onMainTurnAborted().catch(() => undefined)
     }
     // The session goes idle: a self-heal timer the engine ended is armed again (never a second one).
     if (allowed && healTimer) void startSelfHeal($).catch(() => undefined)

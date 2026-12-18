@@ -58,7 +58,7 @@
 
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
-import { COMPACT_DROP_WINDOW_MS, holdAfterCompaction, holdAfterDrop, type WakeHold } from './inbox-wake-hold'
+import { COMPACT_DROP_WINDOW_MS, COMPACTING_MAX_MS, holdAfterCompaction, holdAfterDrop, holdAfterStop, type WakeHold } from './inbox-wake-hold'
 import { SubagentFeed } from './subagents'
 import { isAbsolutePath } from './paths'
 import { statFailureText } from './folder-stat'
@@ -1707,6 +1707,8 @@ export class InboxLink {
   /** A compaction running since (`onCompactStart`), and when the last one ended. */
   private compactingSince: number | null = null
   private compactEndedAt: number | null = null
+  /** The person stopped a main turn (`turn.complete` with `isAborted`) and has not given input since. */
+  private personStopped = false
   private inboxOff = false
   private lastOff = false
   /** When this link started (the session, near enough), and the turn state last told the Inbox (step 8). */
@@ -1935,6 +1937,7 @@ export class InboxLink {
   onForeignPrompt(prompt: { turnId?: string; originKind?: string }): void {
     if (!prompt.turnId) this.idleTicks = 0
     this.hold = null
+    this.personStopped = false
     if (prompt.originKind === 'composer') void this.touch()
   }
 
@@ -2150,6 +2153,8 @@ export class InboxLink {
    * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
    */
   private startDelivery(): void {
+    // A run of retries belongs to the replies it waited on: none left, it ends.
+    if (this.pending.size === 0 && this.hold?.kind === 'retry') this.hold = null
     if (this.disposed || !this.leader || this.delivering || this.inboxOff || this.pending.size === 0) return
     // For one subagent: it goes there at once, whatever the session itself does.
     const direct = [...this.pending.values()].find((command) => this.goesDirect(command))
@@ -2251,6 +2256,15 @@ export class InboxLink {
   /** A main-loop turn started: whatever held this session's input has let go. */
   onMainTurnStart(): void {
     this.hold = null
+    this.personStopped = false
+  }
+
+  /** The person stopped a main turn: a refusal from now until their input waits for it, whatever its reason. */
+  async onMainTurnAborted(): Promise<void> {
+    this.personStopped = true
+    const before = this.hold
+    this.hold = holdAfterStop(this.hold, await this.host.now())
+    if (this.hold !== before) this.host.debug(`inbox: the person stopped the turn; the reply Claude Code refused (${before?.reason}) waits for their next input`)
   }
 
   /** Only the person's input lifts it: the Inbox says "Stopped" for this one, never for a hold that retries. */
@@ -2260,7 +2274,12 @@ export class InboxLink {
 
   /** Claude Code began installing a compaction (`session.compact`). */
   async onCompactStart(): Promise<void> {
-    this.compactingSince ??= await this.host.now()
+    const now = await this.host.now()
+    if (!this.compacting(now)) this.compactingSince = now
+  }
+
+  private compacting(now: number): boolean {
+    return this.compactingSince !== null && now - this.compactingSince <= COMPACTING_MAX_MS
   }
 
   /** The compaction is installed: a wake it refused goes again now. */
@@ -2726,12 +2745,12 @@ export class InboxLink {
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
         const now = Math.max(this.tickAt, since)
-        const compaction = this.compactingSince !== null || (this.compactEndedAt !== null && this.compactEndedAt >= since - COMPACT_DROP_WINDOW_MS)
-        const hold = holdAfterDrop(error.reason, compaction, this.hold, now)
+        const compaction = this.compacting(now) || (this.compactEndedAt !== null && this.compactEndedAt >= since - COMPACT_DROP_WINDOW_MS)
+        const hold = holdAfterDrop(error.reason, { compaction, stopped: this.personStopped }, this.hold, now)
         this.hold = hold
         if (hold.kind === 'retry') {
           this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}${compaction ? '; a compaction ran' : ''}); tried again in ${Math.round((hold.retryAt - now) / 1000)} s (try ${hold.tries + 1})`)
-        } else if (hold.gaveUp) {
+        } else if (hold.cause === 'gave_up') {
           this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}) after every retry; it waits for the person's next input`)
           void this.breadcrumbs.write('wake_retry_gave_up', { id: command.id, session: this.agent.session, reason: error.reason })
         } else {
