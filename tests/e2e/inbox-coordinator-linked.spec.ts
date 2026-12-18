@@ -1488,7 +1488,7 @@ for (const direction of ['laptop', 'studio']) {
       const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
       await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
       const chat = view.locator('[data-co-chat]');
-      const rows = chat.locator('.ib-message');
+      const rows = chat.locator('.ib-message:not([data-co-first])');
       const box = chat.locator('.ib-rbox textarea').first();
       const earlier = chat.locator('[data-fold-step]').first();
       await expect(rows.last()).toContainText('Update 48.');
