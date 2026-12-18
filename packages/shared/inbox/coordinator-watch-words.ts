@@ -81,6 +81,12 @@ const name = (t: CoordinatorWatchThread) => quoted(t.name || t.id, 80);
 /** At most this many of the person's messages named by id in the asks line. */
 export const COORDINATOR_ASKS_LINE_IDS = 5;
 
+/** Agents still on an older Plannotator: the Inbox reloads each when something is next sent to it. */
+export function coordinatorOldPluginLine(threads: readonly string[]): string {
+  const more = threads.length > 8 ? ` and ${threads.length - 8} more` : "";
+  return `On an older Plannotator: ${threads.slice(0, 8).join(", ")}${more}. Each reloads by itself right before your next message to it.`;
+}
+
 /**
  * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,
  * and get reminders if it needs them, that the user still has asks that are in progress"): the person's messages since

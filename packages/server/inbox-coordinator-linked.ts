@@ -79,6 +79,7 @@ export interface LinkedThreadReading {
   run: InboxRun | null;
   own_stop: boolean;
   taken_over: boolean;
+  old_plugin?: boolean;
 }
 
 /** What a thread deleted on that computer reads as, the same as one deleted on this one: no thread, no agent. */
