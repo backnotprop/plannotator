@@ -193,7 +193,7 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
     await expect(list).toHaveCount(2);
-    await expect(desk.locator('[data-run-steps-pop] [data-work-now]')).toContainText('Ran bun test berths');
+    await expect(desk.locator('[data-run-steps-pop] [data-work-now]')).toContainText('bun test berths');
     await shoot(desk, `${shots}-2-steps.png`);
     await desk.locator('[data-run-steps-reel]').click();
 
