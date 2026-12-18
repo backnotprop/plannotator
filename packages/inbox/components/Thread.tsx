@@ -4891,8 +4891,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 landed={landing?.messageId === message.id || landedOn.current === `${thread.thread_id}/${message.id}`} stopHold={stopHold} onOpenRow={(jump) => openSentRow(jump, allFiles, acts)}>{children}</PersonMessage>
             : children;
           const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
-          const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
-            && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
             <article
               className="ib-message"
@@ -4911,7 +4909,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               ref={arms.ref(message.id)}
             >
               <ArmScope arms={arms} id={message.id}>
-              <ReceiptDetails.Provider value={coordinatorChat ? (routine ? delivered.text : earlier ?? '') : null}>
+              <ReceiptDetails.Provider value={coordinatorChat ? '' : null}>
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
@@ -5059,12 +5057,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {!coordinatorChat && earlier !== null && <DeliveredLine text={earlier} />}
+                {earlier !== null && <DeliveredLine text={earlier} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {!routine && message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
