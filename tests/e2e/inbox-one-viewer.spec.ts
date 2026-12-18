@@ -29,6 +29,7 @@ let chat = '';
 let worker = { thread: '', message: '', key: '' };
 let plain = { thread: '', message: '' };
 let far = { thread: '', message: '' };
+let pocket = { thread: '', message: '' };
 const errors: string[] = [];
 
 function machine(name: string): Machine {
@@ -123,6 +124,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   plain = { thread: other.thread_id, message: other.message_id };
   const another = await say('ses-fern-api', 'Fern api release day', BODY);
   far = { thread: another.thread_id, message: another.message_id };
+  const third = await say('ses-quill-site', 'Quill site release day', BODY);
+  pocket = { thread: third.thread_id, message: third.message_id };
 });
 
 test.afterAll(async () => {
@@ -306,8 +309,8 @@ for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up
 test('a phone: Decide\'s picture choice opens the viewer with its name and Pick; Back to the thread returns to the card', async ({ browser }) => {
   const { page, close } = await open(browser, true);
   try {
-    await goto(page, laptop, plain.thread);
-    const pane = paneOf(page, plain.thread);
+    await goto(page, laptop, pocket.thread);
+    const pane = paneOf(page, pocket.thread);
     if (!(await page.locator('[data-open-questions-list]').isVisible())) await pane.locator('[data-open-questions]').first().tap();
     await page.locator('[data-thread-decide]').tap();
     await expect(dialogOf(page)).toBeVisible();
