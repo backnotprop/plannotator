@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { InboxLookItem, InboxLooksWire } from '@plannotator/core/inbox-looks';
 import type { InboxThread, InboxListRow } from '@plannotator/core/inbox-types';
@@ -69,19 +69,21 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     if (active && key && !chosen) set(s => ({ ...s, place: { key }, order: shown.map(i => i.key) }));
   }, [active, key, chosen, place, shown]);
   // Escape (the map's "Close, one layer at a time") and the browser's Back leave it, from wherever in it the person is.
+  const stepping = useRef(false);
   useEffect(() => {
     if (!active) return;
     const close = () => set(s => ({ ...s, open: false }));
+    const popped = () => (stepping.current ? (stepping.current = false) : close());
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || isComposingKey(event) || ownsEscape(keyTarget(event))) return;
       event.preventDefault();
       close();
     };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('popstate', close);
+    window.addEventListener('popstate', popped);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('popstate', close);
+      window.removeEventListener('popstate', popped);
     };
   }, [active]);
   const change = (id: string, patch: Partial<ReviewDraft>) => set(s => ({
@@ -115,6 +117,8 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     return { matches, captions };
   }, [items, chat.messages, live]);
   return {
+    /** Back to Review from a tab its source opened: the chat's own Back that comes with it is not the person's. */
+    returnAfterBack: () => { stepping.current = true; show(true); },
     enabled: !!id, active, count, questions, deciding, cards, queue, groups, strip, current, result, show, select, captions: pictures?.captions ?? null,
     draft: current && session.drafts.get(current.id) || blank(), change,
     complete: (item: InboxLookItem) => set(s => {
