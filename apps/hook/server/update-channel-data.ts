@@ -19,7 +19,7 @@
  * lock is released (a leftover trash folder goes at the next channel command). A restored store carries on its
  * seq from the highest one the store it replaced handed out (`inbox/seq.json`), so a reader's cursor is never ahead.
  */
-import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import { normalizeStableVersion } from "@plannotator/shared/update-check";
@@ -133,6 +133,11 @@ export function emptyTrash(dataDir: string): void {
     } catch {
       // Left for the next run.
     }
+  }
+  try {
+    rmdirSync(root);
+  } catch {
+    // Not empty (another run's trash) or gone.
   }
 }
 

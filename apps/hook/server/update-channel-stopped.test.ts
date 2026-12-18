@@ -98,7 +98,8 @@ test("a restore killed at any step: the lock is free again, and the data ends al
   // The backup holds one state; the data then moves on (changed, added and removed files).
   writeFileSync(join(dataDir, "state.json"), '{"seen":1}\n');
   const backup = backupData(dataDir, "0.29.44", Date.UTC(2026, 11, 17, 12)).name;
-  const restored = contents(dataDir);
+  // Restored, its seq carries on from the highest the replaced store handed out (3), never back to 1.
+  const restored = contents(dataDir).replace('inbox/seq.json={"seq":1}', 'inbox/seq.json={"seq":3}');
   writeFileSync(join(dataDir, "inbox", "projects", "harbor", "messages.jsonl"), '{"v":1,"seq":1}\n{"v":1,"seq":2}\n');
   mkdirSync(join(dataDir, "inbox", "projects", "fern-api"));
   writeFileSync(join(dataDir, "inbox", "projects", "fern-api", "messages.jsonl"), '{"v":1,"seq":3}\n');

@@ -161,15 +161,16 @@ function processGroup(): number | null {
 
 /**
  * update.lock, as `plannotator update` takes it: no installer (auto-update or the person's) runs while a switch or a
- * restore does, and neither starts while one installs. It names this process's group and machine (as the installer's
- * wrapper does), so a switch that crashed or was killed releases it at once. Answers its release, or null when an
- * install holds it.
+ * restore does, and neither starts while one installs. Run as its group's leader (from a terminal), it names that group
+ * and the machine (as the installer's wrapper does), so a switch that crashed or was killed releases it at once.
+ * Answers its release, or null when an install holds it.
  */
 export function takeUpdateLock(dataDir: string): (() => void) | null {
   const lock = autoUpdatePaths(dataDir).lock;
-  const group = processGroup();
+  // Only as its group's leader (a terminal's job): a group this process merely joined may outlive it, and a holder
+  // line whose group lives keeps the lock past the hour. Otherwise the bare pid and the hour's rule, as before.
   const m = thisLockMachine();
-  const holder = group ? `pid=${process.pid} group=${group} host=${m.host} boot=${m.boot} pidns=${m.pidns}` : String(process.pid);
+  const holder = processGroup() === process.pid ? `pid=${process.pid} group=${process.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}` : String(process.pid);
   if (!acquireUpdateLock(lock, holder)) return null;
   return () => {
     try {
