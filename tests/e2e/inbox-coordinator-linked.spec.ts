@@ -1374,7 +1374,7 @@ for (const direction of ['laptop', 'studio']) {
     try {
       await view.addInitScript(() => {
         const sample = () => {
-          const rows = document.querySelectorAll('[data-co-chat] .ib-message');
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
           if (!rows.length) return void requestAnimationFrame(sample);
           const state = document.documentElement.dataset;
           const y = rows[0]!.getBoundingClientRect().top;
@@ -1387,7 +1387,7 @@ for (const direction of ['laptop', 'studio']) {
       });
       await view.goto(reader.url + '#thread=' + lead);
       await view.locator('[data-co-chat] .ib-rbox textarea').first().fill('Keep this draft');
-      await expect(view.locator('[data-co-chat] .ib-message')).toHaveCount(20);
+      await expect(view.locator('[data-co-chat] .ib-message:not([data-co-first])')).toHaveCount(20);
       await expect(view.locator('[data-co-chat] [data-co-welcome]')).toBeVisible();
       await view.waitForFunction(() => document.documentElement.dataset.setupDone === 'true');
       expect(Number(await view.locator('html').getAttribute('data-setup-shift'))).toBeLessThan(2);
@@ -1409,7 +1409,7 @@ for (const direction of ['laptop', 'studio']) {
     try {
       await view.addInitScript(() => {
         const sample = () => {
-          const rows = document.querySelectorAll('[data-co-chat] .ib-message');
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
           if (!rows.length) return void requestAnimationFrame(sample);
           document.documentElement.dataset.openingRows = String(rows.length);
           // The linked header and dock can finish loading independently. Observe
@@ -1419,7 +1419,7 @@ for (const direction of ['laptop', 'studio']) {
           let shift = 0;
           let atBottom = false;
           const track = () => {
-            const visible = document.querySelectorAll('[data-co-chat] .ib-message');
+            const visible = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
             const top = visible[atBottom ? visible.length - 1 : 0]!.getBoundingClientRect().top;
             if (visible.length > count) shift = Math.max(shift, Math.abs(top - y));
             y = top;
@@ -1442,7 +1442,7 @@ for (const direction of ['laptop', 'studio']) {
       });
       await view.goto(reader.url);
       await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
-      const rows = view.locator('[data-co-chat] .ib-message');
+      const rows = view.locator('[data-co-chat] .ib-message:not([data-co-first])');
       const box = view.locator('[data-co-chat] .ib-rbox textarea').first();
       await box.fill('Keep this draft');
       await expect(rows).toHaveCount(20);
