@@ -132,7 +132,7 @@ async function windowOn(browser: Browser, m: Machine): Promise<{ context: Browse
   const errors: string[] = [];
   page.on('pageerror', (error) => void (!error.message.includes('due to access control checks') && errors.push(error.message)));
   // WebKit reports a read cut off by the page's own navigation as an access control error: not the page's.
-  page.on('console', (message) => void (message.type() === 'error' && !message.text().includes('due to access control checks') && errors.push(`console: ${message.text()}`)));
+  page.on('console', (message) => void (message.type() === 'error' && !message.text().includes('due to access control checks') && errors.push(`console: ${message.text()} ${message.location().url}`)));
   await page.goto(m.url);
   await page.locator('[data-thread-id]').first().waitFor();
   if (await page.locator('[data-state="expanded"]:has(> [data-sidebar]), [data-state="expanded"][data-collapsible]').count()) {
