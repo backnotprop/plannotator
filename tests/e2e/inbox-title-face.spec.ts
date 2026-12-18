@@ -134,7 +134,8 @@ test('a thread on the linked computer: the face beside the title, each agent mes
     await expect(pane().locator('[data-message-article]')).toHaveCount(3);
     expect(await marks(), where).toEqual(['mark', 'none', 'mark']);
     const g = (seen[where] = await geometry());
-    expect(g.face).toMatchObject({ w: 30, h: 30 });
+    // Lean headers: the face is a 20 px mark.
+    expect(g.face).toMatchObject({ w: 20, h: 20 });
     for (const x of g.names) expect(Math.abs(x - g.title), `${where}: a name ${x} under the title ${g.title}`).toBeLessThanOrEqual(2);
   }
   expect(seen.Laptop.title).toBe(seen.Studio.title);
