@@ -254,16 +254,16 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
     keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key, counts });
     onOpen(row);
   };
-  // A pin changed (here, another window, a phone): the counts and the Pinned list follow.
-  const firstPins = useRef(true);
+  // A pin changed (here, another window, a phone): the counts and the Pinned list follow. The pins' first read is no change.
+  const pinsSeen = pins && pins.map((pin) => `${pin.machine ?? ''}:${pin.key}`).join(' ');
+  const seen = useRef({ pins: pinsSeen, marks });
   useEffect(() => {
-    if (firstPins.current) {
-      firstPins.current = false;
-      return;
-    }
+    const before = seen.current;
+    seen.current = { pins: pinsSeen, marks };
+    if ((before.pins === null || before.pins === pinsSeen) && before.marks === marks) return;
     const timer = setTimeout(() => latestLoad.current(loaded.current), 120);
     return () => clearTimeout(timer);
-  }, [pins, marks]);
+  }, [pinsSeen, marks]);
 
   const loadMore = useCallback(() => {
     if (!page?.next || more) return;
