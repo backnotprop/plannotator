@@ -716,10 +716,6 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         const p = running(ref);
         if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
-      } catch (error) {
-        // Never a go-on that fails every later start: the reply and Try again then start the session as usual.
-        goOn.delete(ref);
-        throw error;
       } finally {
         // Stopped or opened in Terminal meanwhile: the cut turn is the person's now.
         if (mark.cancel) goOn.delete(ref);
@@ -804,14 +800,13 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
      * An earlier Inbox closed (or died) during a turn of the launch's session: its next `resume` tells it to go on. Read
      * once, at the Inbox's start (the record goes as it is read, so a failed pickup is not tried again by a later start;
      * Try again and the person's reply still continue it here). Stop and Open in Terminal forget it. A turn the pickup
-     * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply. Not on
-     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before.
+     * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply.
      */
     turnCut(launch: InboxLaunchRecord): boolean {
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || record.goOn) return false;
       goOn.set(ref, { ...record, dir });
       return true;
     },

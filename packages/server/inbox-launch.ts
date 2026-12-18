@@ -3053,12 +3053,9 @@ ${result.text}`);
       const launch = root.launch!;
       const host = hostOf(launch);
       if (!host?.turnCut) continue;
-      // Every record is read once, at this start: one skipped now is never picked up by a later start.
-      const skip =
-        !launch.session_ref || !root.to || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || launch.boat || isAppOwned(launch) || inboxLaunchInRex(launch) ||
-        threadLaunch(root.thread_id)?.id !== root.id || starting.has(launch.id) || respawning.has(launch.id);
-      if (skip) clearAcpTurn(launchDir(launch.id));
-      if (skip || !host.turnCut(launch)) continue;
+      if (!launch.session_ref || !root.to || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || launch.boat || isAppOwned(launch) || inboxLaunchInRex(launch)) continue;
+      if (threadLaunch(root.thread_id)?.id !== root.id || starting.has(launch.id) || respawning.has(launch.id)) continue;
+      if (!host.turnCut(launch)) continue;
       startLog(launch.id, "The Inbox closed during a turn: it starts again and goes on");
       respawn(root, host, root.id);
     }
