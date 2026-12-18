@@ -17,7 +17,7 @@
    agent's icon. The lines touch (row-gap 0): the space between their words is the row's own above and below. Line 2's
    words share one baseline. */
 .ib-cp-to:has(> .ib-swarm-end) { --ib-swarm-ink: 8px; flex-wrap: wrap; row-gap: 0; padding-left: 72px; }
-.pn-inbox .ib-cp-to:has(> .ib-swarm-end) .ib-swarm-who > :first-child { padding-left: var(--ib-swarm-ink); }
+.pn-inbox .ib-cp-to:has(> .ib-swarm-end) .ib-swarm-who > :is(.ib-cp-toname, .ib-cp-tobtn) { padding-left: var(--ib-swarm-ink); }
 .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin { align-items: baseline; padding-left: var(--ib-swarm-ink); }
 .pn-inbox .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin > .ib-cp-tobtn { align-self: baseline; }
 .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-tol { margin-left: -56px; }
