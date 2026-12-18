@@ -1,0 +1,14 @@
+/*
+ * Words that leave the eye, not the screen reader: a message head's defaults ("in <the thread's folder>", "to you"), and
+ * at the thread's top how it started and its count and time (⋯ Details shows them). Clipped, they take no height.
+ */
+.pn-inbox .ib-fline [data-quiet],
+.pn-inbox .ib-pbody > :is([data-started-by], [data-sent-by], .ib-tmeta[data-thread-meta]:not([data-sessions])),
+.pn-inbox .ib-pbody > .ib-tmeta[data-thread-meta] > [data-thread-meta-rest] { position: absolute; inset-inline-start: 0; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pn-inbox .ib-fl-in[data-quiet] + .ib-fl-to > .ib-to-sep { display: none; }
+
+/* Details in the thread's ⋯ menu: its facts line up with the row's words (after the icon). */
+.ib-tdx-facts { display: grid; gap: 4px; max-width: 320px; padding: 2px 8px 8px 31px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); white-space: normal; overflow-wrap: anywhere; }
+.ib-tdx-facts[hidden] { display: none; }
+.ib-tdx-facts [data-path] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pm-pos[data-phone] .ib-tdx-facts { max-width: none; gap: 6px; padding: 0 12px 12px 39px; font-size: var(--ib-fs-15, 15px); }
