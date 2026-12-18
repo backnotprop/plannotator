@@ -15,8 +15,10 @@ import { VIEWS, dropLine, failed, lineBack, openThread, replyBox, startWorld, st
 const RUNS = Number(process.env.VIEW_DROP_RUNS ?? 1);
 const WORDS = 'The totals look right to me.';
 
-test.beforeAll(startWorld);
-test.afterAll(stopWorld);
+// An Inbox of its own for each test, as on a first visit: with one shared by the repeats, the second found the first's
+// thread and draft, its line was cut while the reply box opened, before the view was asked for, and it never got there.
+test.beforeEach(startWorld);
+test.afterEach(stopWorld);
 
 for (const view of VIEWS) {
   for (let run = 1; run <= RUNS; run++) {
