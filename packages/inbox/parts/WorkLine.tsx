@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
-import { latestRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
 import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
@@ -76,8 +76,20 @@ export function RollingAction({ phrase, actor, shared, shown }: { phrase: string
   );
 }
 
+/** The step running now, whole: its own description, and the command or the words it is writing, selectable. */
+function NowStep({ step }: { step: InboxRunStep }) {
+  const raw = [step.body, step.detail].filter(Boolean).join('\n\n') || (step.description ? '' : step.label);
+  return (
+    <div className="ib-work-now" data-work-now="">
+      <strong dir="auto">{chatAction(step)}</strong>
+      {raw && <div className="ib-work-raw" dir="auto" data-work-raw="">{raw}</div>}
+    </div>
+  );
+}
+
 function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   const id = useId();
+  const current = latestRunStep(turn.steps);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = ref.current?.querySelector('ol');
@@ -90,6 +102,7 @@ function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   }, []);
   return (
     <div className="ib-work-history" ref={ref}>
+      {current && <NowStep step={current} />}
       <strong>Recent actions</strong>
       <StepList steps={turn} now={now} id={id} />
     </div>
