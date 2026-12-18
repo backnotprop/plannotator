@@ -11,6 +11,7 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { parseImageRegion } from "@plannotator/core/image-region";
 import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
 import { lookViews, lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
@@ -8075,6 +8076,11 @@ export class InboxStore {
       if (mark !== undefined && readInboxVideoMark(mark) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.mark: a pin or a line, in fractions 0 to 1 of the frame.", { field: "annotation.inboxVideo" });
       }
+    }
+    // A box on a picture (`imageRegion`, @plannotator/core/image-region): only a valid one, on a picture.
+    const region = (annotation as { imageRegion?: unknown }).imageRegion;
+    if (region !== undefined && (readInboxAttachmentKind(hit.attachment.kind) !== "image" || parseImageRegion(region) === null)) {
+      throw new InboxError("validation_error", "annotation.imageRegion: a box inside the picture, in its own pixels.", { field: "annotation.imageRegion" });
     }
     if (this.closedByArchive(hit.message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     const existing = this.annotations.get(id);
