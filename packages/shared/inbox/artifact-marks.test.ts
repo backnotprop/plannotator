@@ -133,6 +133,16 @@ describe("emptying the trash", () => {
     expect(w.blob(busy)).toBe(true);
   });
 
+  test("a file sent a moment ago and emptied goes at once: the send's hold ends with its message", async () => {
+    const w = open();
+    writeFileSync(join(w.work, "fresh.md"), "sent a moment ago");
+    const files = await recordInboxAttachments(w.store.dir, ["fresh.md"], { base: w.work, at: new Date().toISOString() });
+    const root = w.send("ses_a", files);
+    w.book.set(root.thread_id, files[0]!.id, { trashed: true }, person);
+    w.book.empty(null);
+    expect(w.blob(files[0]!)).toBe(false);
+  });
+
   test("a stop between the removed line and the unlink is finished by the next timer run", () => {
     const w = open();
     const gone = w.file("gone.md", "cut off by a stop");

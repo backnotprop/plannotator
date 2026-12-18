@@ -207,7 +207,7 @@ import { checkReplyDraftConflict, projectReplyDraft, replyDraftFilesAfter, settl
 import type { InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
-import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
+import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
 import { INBOX_VIEWING_TIME, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
@@ -1442,6 +1442,8 @@ export class InboxStore {
         const addedActions = (line.record.page_actions as { added?: boolean } | undefined)?.added ? line.record.page_actions!.actions : null;
         if (addedActions) line.record = withAddedPageActions(previous?.kind === "message" ? previous.record : undefined, line.record);
         const record = line.record;
+        // Its files' bytes are a live record's now: Empty trash no longer needs to hold them for this send.
+        releaseInboxSentBlobs([...[...(record.attachments ?? []), ...(record.inline_images ?? [])].map((file) => file.sent_sha256), ...(record.guide ? [record.guide.sha256] : [])]);
         if (record.page_actions) {
           for (const a of addedActions ?? record.page_actions.actions) this.pageActionRows.set(a.id, record.id);
           if (record.page_actions.settled_at || record.taken_back_at) this.openPageRows.delete(record.id);
