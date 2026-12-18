@@ -13934,9 +13934,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-pin-sub > :not(.ib-pin-proj) { flex: none; white-space: nowrap; margin-left: 0; }
 .ib-pin-st[data-k="new"] { color: var(--primary); font-weight: 550; }
 .ib-pin-sub .ib-spill { height: auto; min-height: 18px; }
-/* The foot: one row for Settings, Feedback and light/dark; the notices and Usage keep their rows above it. Under a
-   large text size the row wraps instead of cutting a word. */
-.pn-inbox .ib-sb-sheet-in .ib-side-foot { margin: 0 -10px -12px; padding: 6px 10px 10px; border-top: 1px solid color-mix(in oklch, var(--border) 50%, transparent); }
+/* The foot's row wraps under a large text size. A line above it only while rows hide below it (data-more); 1 px kept. */
+.pn-inbox .ib-sb-sheet-in .ib-side-foot { margin: 0 -10px -12px; padding: 6px 10px 10px; border-top: 1px solid transparent; transition: border-color 160ms ease-out; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll[data-more] ~ .ib-side-foot { border-top-color: color-mix(in oklch, var(--border) 50%, transparent); }
 .pn-inbox .ib-sb-sheet-in .ib-setrow { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
 .pn-inbox .ib-sb-sheet-in .ib-setrow > .ib-nav { flex: 1 1 auto; width: auto; min-width: max-content; padding-right: 9px; }
 .pn-inbox .ib-sb-sheet-in .ib-setrow .ib-theme-tg { position: static; transform: none; flex: none; width: 44px; height: 44px; margin-left: auto; border-radius: 10px; }
