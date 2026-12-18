@@ -42,6 +42,8 @@ import {
   isSnoozed,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
+  parseCandidateVersion,
   patchUpdateState,
   plainCheckError,
   readInstallFlags,
@@ -316,7 +318,8 @@ export function deriveInboxUpdate(input: {
   result: { version: string; exitCode: number } | null;
   now: number;
 }): InboxUpdate | null {
-  const current = normalizeStableVersion(input.current);
+  // A candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one, like a release is.
+  const current = normalizeStableVersion(input.current) ?? (parseCandidateVersion(input.current) ? input.current.replace(/^v/, "") : null);
   if (!current) return null;
   const latest = knownLatestRelease(input.state);
   const base = (version: string, state: InboxUpdateState): InboxUpdate => ({
@@ -356,7 +359,9 @@ export function deriveInboxUpdate(input: {
 
 export function createInboxUpdates(options: InboxUpdatesOptions) {
   const now = options.now ?? Date.now;
-  const release = normalizeStableVersion(options.version) !== null;
+  // What's new counts from releases only; updates also run on a candidate (plannotator update --candidate).
+  const stable = normalizeStableVersion(options.version) !== null;
+  const release = isUpdatableVersion(options.version);
   const isManaged = options.isManaged ?? (() => (options.binaryPath ? isManagedBinary(options.binaryPath) : false));
   const listSessions = options.listSessions ?? defaultListSessions;
   const probe = options.probeVersion ?? probeBinaryVersion;
@@ -382,7 +387,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   // across restarts until the next update: What's new counts the releases a
   // person skipped from it, not from the version they now run.
   let previous: string | null = null;
-  if (release) {
+  if (stable) {
     try {
       const state = readUpdateState(options.dataDir);
       const before = state.inboxVersion;
@@ -425,7 +430,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
    */
   const knownVersions = (state: ReturnType<typeof readUpdateState>) => [options.version, knownLatestRelease(state)?.version, onDisk, state.pending?.version];
   const fetchableVersion = (version: string): boolean => {
-    if (!release) return false;
+    if (!stable) return false;
     const known = knownVersions(readUpdateState(options.dataDir));
     return known.some((v) => normalizeStableVersion(v) === version) || releaseListNames(options.dataDir, version);
   };
@@ -473,7 +478,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   let listInFlight: Promise<void> | null = null;
   const ensureList = (force = false): Promise<void> => {
     if (listInFlight) return listInFlight;
-    if (!release) return Promise.resolve();
+    if (!stable) return Promise.resolve();
     const job = refreshReleaseList({
       dataDir: options.dataDir,
       now,

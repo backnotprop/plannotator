@@ -147,8 +147,26 @@ export function compareStableVersions(a: string, b: string): number | null {
   return 0;
 }
 
-/** True only for a strictly newer stable release: never a downgrade or re-install. */
+/** A candidate build's version (`X.Y.Z-rc.N`, `plannotator update --candidate`): its release and number, or null. */
+export function parseCandidateVersion(value: unknown): { release: [number, number, number]; rc: number } | null {
+  if (typeof value !== "string") return null;
+  const m = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})-rc\.(\d{1,9})$/.exec(value.trim());
+  if (!m) return null;
+  return { release: [Number(m[1]), Number(m[2]), Number(m[3])], rc: Number(m[4]) };
+}
+
+/** A release or a candidate (`X.Y.Z` or `X.Y.Z-rc.N`): a build that updates. Anything else is a development build. */
+export function isUpdatableVersion(value: unknown): boolean {
+  return parseStableVersion(value) !== null || parseCandidateVersion(value) !== null;
+}
+
+/**
+ * True only for a strictly newer stable release: never a downgrade or re-install. A candidate `X.Y.Z-rc.N`
+ * is older than its release `X.Y.Z`, so the release it leads to is offered once it ships.
+ */
 export function isNewerStableVersion(latest: string, current: string): boolean {
+  const candidate = parseCandidateVersion(current);
+  if (candidate && parseStableVersion(latest)) return (compareStableVersions(latest, candidate.release.join(".")) ?? -1) >= 0;
   return compareStableVersions(latest, current) === 1;
 }
 
