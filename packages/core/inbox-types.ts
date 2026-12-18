@@ -3332,6 +3332,10 @@ export interface InboxThread {
   pull_keys?: string[];
   /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
   priority_by?: { at: string; by: InboxLineBy };
+  /** Opt-in first read only. Root at [0], then the suffix starting at zero-based
+   * `start` in the full `total` messages. `gap` lets a background read keep
+   * the same omission. A plain read restores the entire history. */
+  message_window?: { start: number; total: number; gap?: string };
   /**
    * The window's read only, with the experimental switch `coordinator` on: the thread is a live coordinator's chat, so the
    * window draws it once the coordinators' record is in (coordinator/chatReady.ts). Absent otherwise and from an older Inbox.

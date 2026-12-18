@@ -57,7 +57,9 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
   if (event.kind === 'message') {
     const record = event.message;
     if (record.thread_id !== thread.thread_id) return NONE;
-    if (isAckNote(record)) return REREAD;
+    // A replacement could belong in the omitted history. Get the complete
+    // thread before placing it or changing the size of the gap.
+    if (thread.message_window || isAckNote(record)) return REREAD;
     // The Inbox's quiet note to an agent whose questions moved: never listed in the thread (the read leaves it out).
     if (record.author.kind === 'person' && record.moved_note) return NONE;
     // The report of a command the person ran, or a secret they saved: its card shows it (the read leaves it out too).
