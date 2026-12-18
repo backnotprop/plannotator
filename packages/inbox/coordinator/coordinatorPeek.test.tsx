@@ -641,6 +641,35 @@ test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name
   expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
 });
 
+test.skipIf(!hasDom)('a long dock reserves its place on the first frame and keeps steps received before the rows mount', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const stepsBus = createStepsBus();
+  const lines = linesOf([LEDGER, ...Array.from({ length: 1000 }, (_, i) => line('msg_' + i, 'Worker ' + i, {}))]);
+  const c = { ...coordinator(), managed: lines.lines.map(l => l.entry) };
+  const reads = watch();
+  const frames: FrameRequestCallback[] = [];
+  const request = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const paint = () => act(async () => { for (const callback of frames.splice(0)) callback(performance.now()); });
+  try {
+    await render(<CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+      host={{ stepsBus } as import('../thread/slotHost').ThreadSlotHost} phone={false} compact={false} visible lines={lines} target={null} show={() => {}}
+      onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />);
+    const dock = document.querySelector('.ib-co-dock');
+    expect(dock).not.toBeNull();
+    expect(rowButton(LEDGER.id)).toBeNull();
+    await act(async () => stepsBus.emit(LEDGER.id));
+    await paint();
+    await settle();
+    expect(document.querySelector('.ib-co-dock')).toBe(dock);
+    expect(rowButton(LEDGER.id)?.textContent).toContain('2/4');
+    expect(reads.steps()).toEqual(['/api/inbox/threads/msg_ledger/steps']);
+  } finally {
+    globalThis.requestAnimationFrame = request;
+  }
+});
+
 test.skipIf(!hasDom)('only the open worker spells out its run location, with cloud taking precedence over the original computer', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
