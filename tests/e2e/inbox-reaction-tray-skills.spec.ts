@@ -198,12 +198,13 @@ test('a computer: the tray\'s / list is all on screen, above the tray near the b
 });
 
 /**
- * Scrolls the thread so the name field's card sits where the list fits above it in the whole window but not under
- * the thread's header: measured against the window (as it once was), it opened above and lay over the header's Back
- * and actions. Returns the header's bottom.
+ * Where the name field's card should sit: the list fits above it in the whole window but not under the thread's header
+ * (measured against the window, as it once was, it opened above and lay over the header's Back and actions). Returns
+ * the header's bottom, the band's middle and the card's top now.
  */
-async function cardWhereHeaderWasCovered(page: Page): Promise<number> {
-  const band = await page.evaluate(() => {
+async function headerBand(page: Page): Promise<{ head: number; fitsAboveInWindow: number; coversHeader: number; target: number; cardTop: number }> {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return page.evaluate(() => {
     const head = document.querySelector('section.ib-pane > .ib-phead')!.getBoundingClientRect().bottom;
     const card = document.querySelector('[data-name-field]')!.closest<HTMLElement>('.ib-react-pop')!;
     const menu = document.querySelector<HTMLElement>('[data-skill-menu]')!;
@@ -213,22 +214,24 @@ async function cardWhereHeaderWasCovered(page: Page): Promise<number> {
     // The list hangs off a box 2 px over the card; 6 px gap and 8 px from the edge (SkillReferenceMenu).
     const fitsAboveInWindow = tall + chrome + 14;
     const coversHeader = head + tall + chrome + 6;
-    const target = Math.round((fitsAboveInWindow + coversHeader) / 2) + 2;
-    const body = card.ownerDocument.querySelector<HTMLElement>('section.ib-pane .ib-pbody')!;
-    body.scrollTop += card.getBoundingClientRect().top - target;
-    return { head, fitsAboveInWindow, coversHeader, target };
+    return { head, fitsAboveInWindow, coversHeader, target: Math.round((fitsAboveInWindow + coversHeader) / 2) + 2, cardTop: card.getBoundingClientRect().top };
   });
-  await page.waitForFunction((target) => {
-    const card = document.querySelector('[data-name-field]')?.closest('.ib-react-pop');
-    return !!card && Math.abs(card.getBoundingClientRect().top - target) < 1.5;
-  }, band.target, { timeout: 15_000 }).catch(() => { throw new Error(`the name field's card never reached ${band.target} px`); });
-  // Two frames: the list measures again after the scroll.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const cardTop = await page.evaluate(() => document.querySelector('[data-name-field]')!.closest('.ib-react-pop')!.getBoundingClientRect().top);
-  expect(cardTop - 2).toBeGreaterThanOrEqual(band.fitsAboveInWindow);
-  expect(cardTop - 2).toBeLessThan(band.coversHeader);
-  return band.head;
 }
+
+/** Scrolls the thread until the newest message's face is at `y` (the thread may still place itself as it opens). */
+async function faceAt(page: Page, y: number): Promise<void> {
+  await expect(page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last()).toBeAttached();
+  await page.waitForFunction((y) => {
+    const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
+    const last = slots[slots.length - 1]!;
+    const off = last.getBoundingClientRect().top - y;
+    if (Math.abs(off) < 2) return true;
+    last.closest<HTMLElement>('.ib-pbody')!.scrollTop += off;
+    return false;
+  }, y, { timeout: 15_000 }).catch(() => { throw new Error(`the newest message's face never settled at ${y} px`); });
+}
+
+const faceTop = (page: Page) => page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last().evaluate((el) => el.getBoundingClientRect().top);
 
 test('a computer, the tray mid-window: the list keeps under the thread\'s header, and a real click on a row keeps the field open', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'no-preference' });
@@ -236,25 +239,22 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {
+    // The card opens where its face puts it and stays put while the thread scrolls (since #5831): opened once from mid-
+    // window to measure, then again from where its face puts the card in the band.
     await page.goto(`${world.url}#thread=${world.ledger}`);
-    // The newest message's face about halfway down the window.
-    const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
-    await expect(slot).toBeAttached();
-    // Scrolled until it stays there (the thread may still place itself as it opens), or as near as the thread's scroll
-    // reaches: when the thread could not bring it there, this loop ran to the test's limit.
-    await page.waitForFunction(() => {
-      const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
-      const last = slots[slots.length - 1]!;
-      const off = last.getBoundingClientRect().top - 440;
-      if (Math.abs(off) < 2) return true;
-      const body = last.closest<HTMLElement>('.ib-pbody')!;
-      const was = body.scrollTop;
-      body.scrollTop += off;
-      return Math.abs(body.scrollTop - was) < 1 && Math.abs(last.getBoundingClientRect().top - 440) >= 2;
-    }, undefined, { timeout: 15_000 }).catch(() => { throw new Error('the newest message\'s face never settled near 440 px'); });
+    await faceAt(page, 440);
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
     await nameWith(page, 'ship', '🚢', '/br');
-    const head = await cardWhereHeaderWasCovered(page);
+    const first = await headerBand(page);
+    const face = (await faceTop(page)) + first.target - first.cardTop;
+    await page.reload();
+    await faceAt(page, face);
+    await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
+    await nameWith(page, 'ship', '🚢', '/br');
+    const band = await headerBand(page);
+    expect(band.cardTop - 2).toBeGreaterThanOrEqual(band.fitsAboveInWindow);
+    expect(band.cardTop - 2).toBeLessThan(band.coversHeader);
+    const head = band.head;
     const mid = await allRowsShown(page);
     expect(mid.menu.y).toBeGreaterThanOrEqual(head);
     expect(mid.side).toBe('below');
