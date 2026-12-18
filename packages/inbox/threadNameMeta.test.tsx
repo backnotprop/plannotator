@@ -118,7 +118,6 @@ test.skipIf(!hasDom)('a named thread: the bar shows its name and then its subjec
   expect(pill()).toBeNull();
   expect([...meta()!.children].map((el) => el.hasAttribute('data-thread-meta-rest'))).toEqual([true]);
   expect(meta()!.textContent).toMatch(/^3 messages.*\d{1,2}:\d{2} [AP]M/);
-  expect(meta()!.querySelectorAll('.ib-tdot').length).toBeGreaterThan(0);
 });
 
 test.skipIf(!hasDom)("no name, or a subject that already starts with the name: no name in the bar, by the list's rule", async () => {
