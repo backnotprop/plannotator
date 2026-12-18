@@ -12,6 +12,7 @@ html[data-removed="a"] .ib-att-t [data-file-away="removed"] { flex-direction: ro
 html[data-removed="a"] [data-file-away="removed"] .ib-nm { font-weight: 450; color: var(--muted-foreground); text-decoration: line-through; opacity: 1; }
 html[data-removed="a"] .ib-att-t [data-file-away="removed"] > .ib-kd::before, html[data-removed="a"] .ib-gal-item[data-file-away="removed"] .ib-att-mark::before { content: "·"; margin-right: 6px; }
 html[data-removed="a"] [data-file-away="removed"] :is(.ib-kd, .ib-att-mark) { flex: none; }
+@media (hover: hover) { html[data-removed="a"] .pn-inbox .ib-att-w:has([data-file-away="removed"]):not(:hover, :focus-within) .ib-att-more:not([data-popup-open]) { opacity: 0; } }
 
 /* b: the box keeps its size and says so in its middle, on a hatched ground. */
 html[data-removed="b"] { --ib-gone-hatch: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in oklch, var(--foreground) 6%, transparent) 7px 8px); }
@@ -23,9 +24,9 @@ html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-att-mark { gri
 html[data-removed="b"] .ib-gal-item[data-file-away="removed"] .ib-nm { grid-area: 2 / 1; padding: 0 2px 18px; text-decoration: line-through; }
 html[data-removed="b"] .ib-att-t:has([data-file-away="removed"]) { border-color: transparent; background: var(--ib-gone-hatch); box-shadow: none; }
 html[data-removed="b"] .ib-att-t:has([data-file-away="removed"]) .ib-fi { background: none; opacity: 0.55; }
-html[data-removed="b"] .ib-att-t [data-file-away="removed"] .ib-nm { color: var(--muted-foreground); text-decoration: line-through; }
+html[data-removed="b"] .ib-att-t [data-file-away="removed"] .ib-nm { font-weight: 450; color: var(--muted-foreground); text-decoration: line-through; }
 html[data-removed="b"] .ib-att-t [data-file-away="removed"] .ib-kd { color: var(--foreground); }
-html[data-removed="b"] .ib-away-stage[data-file-away="removed"]::before { content: ""; position: absolute; inset: 12%; border-radius: 14px; background: var(--ib-gone-hatch); }
+html[data-removed="b"] .ib-away-stage[data-file-away="removed"]::before { content: ""; position: absolute; top: 50%; left: 50%; width: min(520px, 80%); aspect-ratio: 16 / 10; max-height: 80%; translate: -50% -50%; border-radius: 12px; background: var(--ib-gone-hatch); }
 html[data-removed="b"] .ib-away-stage[data-file-away="removed"] > svg { display: none; }
 html[data-removed="b"] .ib-away-stage[data-file-away="removed"] .ib-att-mark { position: relative; font-size: var(--ib-fs-14, 14px); color: var(--foreground); }
 
