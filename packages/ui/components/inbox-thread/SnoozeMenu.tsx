@@ -32,7 +32,7 @@ export interface SnoozeTimesProps {
 }
 
 /** A row that goes back a step: `‹ Snooze until`. */
-function BackRow({ label, onBack }: { label: string; onBack: () => void }) {
+export function BackRow({ label, onBack }: { label: string; onBack: () => void }) {
   return (
     <Menu.Item className="ib-pmi ib-zb" label={label} closeOnClick={false} onClick={onBack} data-snooze-back="">
       <Icon name="chevL" size={14} />
