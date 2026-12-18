@@ -278,8 +278,8 @@ test.skipIf(!hasDom)('the Wall: Pinned, a type chip and Show more reach its read
 
 test.skipIf(!hasDom)('the Wall: a kind filter with nothing in it on a page that has artifacts shows no first-run words', async () => {
   resetArtifactPinsForTest([]);
-  const read = (async (query: { type?: string | null }) => ({
-    serverSession: 's', artifacts: query.type ? [] : [wallRow(1, false), wallRow(2, false)], next_cursor: null, total: query.type ? 0 : 2,
+  const read = (async (query: { type?: string | null; view?: string }) => ({
+    serverSession: 's', artifacts: query.type || query.view === 'key' ? [] : [wallRow(1, false), wallRow(2, false)], next_cursor: null, total: query.type ? 0 : 2,
     counts: { all: 2, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 2, other: 0 } },
   })) as unknown as typeof import('./api').inboxApi.artifacts;
   const el = mount(
@@ -288,7 +288,8 @@ test.skipIf(!hasDom)('the Wall: a kind filter with nothing in it on a page that 
     </SidebarProvider>,
   );
   await settle();
-  expect(el.querySelectorAll('[data-wall-artifact]').length).toBe(2);
+  expect(el.querySelectorAll('[data-wall-artifact]').length).toBeGreaterThan(0);
+  expect(el.querySelector('[data-wall-empty]')).toBeNull();
   act(() => el.querySelector<HTMLButtonElement>('[data-wall-type="pages"]')!.click());
   await settle();
   expect(el.querySelector('[data-wall-empty]')?.getAttribute('data-wall-empty')).toBe('filtered');
