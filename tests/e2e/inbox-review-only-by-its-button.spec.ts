@@ -302,7 +302,7 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(pics).toBeInViewport();
     await openList();
     await list.getByRole('button', { name: 'Remove', exact: true }).first().click();
-    await expect(summary).not.toContainText(/comment/);
+    await expect(summary.filter({ hasText: /comment/ })).toHaveCount(0);
     await expect(review(page)).toHaveCount(0);
   } finally {
     await close();
