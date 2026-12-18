@@ -7343,6 +7343,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-idle .ib-st-mark .r, .ib-st-ended .ib-st-mark .r { stroke: var(--ib-st-ring); }
 .ib-st-idle .ib-st-mark .d { transform: scale(0); }
 .ib-st-ended .ib-st-mark .d { fill: var(--ib-st-ring); }
+/* An opaque guide, canvas or full-screen sheet can hide a still-intersecting label. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-marks-covered] .ib-st-name[data-steps-live] { animation-play-state: paused !important; }
+}
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }

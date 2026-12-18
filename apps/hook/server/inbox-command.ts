@@ -66,6 +66,8 @@ import {
   INBOX_START_LOCK,
   INBOX_START_LOCK_STALE_MS,
   inboxRegistryPath,
+  holdsInboxStartLock,
+  isPidAlive,
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
@@ -109,6 +111,7 @@ import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
+import { emptyOwnTrashLater, settleUnfinishedRestore, StartLockLost } from "./update-channel-data";
 import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
@@ -143,11 +146,11 @@ export function selfCommand(): string[] {
  * login session, its own systemd scope too: inbox-own-scope.ts), output to
  * inbox/inbox.log. Answers the pid it spawned.
  */
-function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undefined {
+function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] = selfCommand()): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
-  const [command, ...args] = detachedInboxArgv([...selfCommand(), "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
+  const [command, ...args] = detachedInboxArgv([...self, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
   const child = spawn(command!, args, {
     detached: true,
     // Never the starter's folder: a long-lived process would hold the agent's
@@ -266,12 +269,13 @@ async function outOfReach(status: InboxStatus): Promise<{ pid: number; error: In
  * holds it) only wait for what that starter starts. A detached child of this
  * process.
  */
-async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean): Promise<InboxRegistryEntry> {
+async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean, own: { command?: string[]; stopIfNotUp?: boolean } = {}): Promise<InboxRegistryEntry> {
   const trace = inboxStartTrace(dataDir, "starter");
   trace.step(release ? "lock_taken" : "lock_wait");
+  let child: number | undefined;
   if (release) {
     try {
-      const pid = spawnDetachedInbox(dataDir, tailscale);
+      const pid = (child = spawnDetachedInbox(dataDir, tailscale, own.command));
       trace.step("spawned", pid !== undefined ? { child: pid } : {});
     } catch (error) {
       release();
@@ -281,12 +285,27 @@ async function startDetachedInbox(dataDir: string, release: (() => void) | null,
   try {
     const running = await waitUntilRunning(dataDir);
     if (!running) {
+      // A switch puts the old binary and data back next: an Inbox still booting must not come up on them.
+      if (own.stopIfNotUp && child !== undefined) await stopPid(child);
       const words = existsSync(join(inboxDir(dataDir), INBOX_DB_FILE)) ? `${inboxReturnFailedWords(dataDir)} Details: ` : "The Plannotator Inbox did not start; see ";
       throw new Error(`${words}${join(inboxDir(dataDir), INBOX_LOG_FILE)}.`);
     }
     return running;
   } finally {
     release?.();
+  }
+}
+
+/** SIGTERM, then SIGKILL after 5 s: the process is gone when this answers. */
+async function stopPid(pid: number): Promise<void> {
+  for (const [signal, waitMs] of [["SIGTERM", 5_000], ["SIGKILL", 5_000]] as const) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      return;
+    }
+    for (const until = Date.now() + waitMs; Date.now() < until && isPidAlive(pid); ) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!isPidAlive(pid)) return;
   }
 }
 
@@ -473,6 +492,15 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${unreachable.error.message}\n`);
       process.exit(1);
     }
+    // A restore killed partway is undone first, so this Inbox never opens half old, half restored data.
+    try {
+      const settled = settleUnfinishedRestore(dataDir);
+      if (settled) process.stderr.write(`${settled}\n`);
+    } catch (error) {
+      release?.();
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    }
     inbox = await startInboxServer({
       dataDir,
       version: getCliVersion() ?? "dev",
@@ -514,6 +542,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
   // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
   keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
+  // What the settle above moved to the trash goes now, the start lock released, without holding the server up.
+  void emptyOwnTrashLater(dataDir);
   const shutdown = (code: number) => {
     inbox.stop();
     process.exit(code);
@@ -787,6 +817,79 @@ async function restartCommand(dataDir: string, tailscale: boolean): Promise<numb
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   } finally {
+    if (!handedOver) release();
+  }
+}
+
+/** What `whileInboxStopped` did: refused (the Inbox could not be stopped for sure), or ran `work` and started the Inbox again when asked. */
+export type InboxStoppedRun<T> =
+  | { ok: false; line: string }
+  | { ok: true; value: T; wasRunning: boolean; tailscale: boolean; started: InboxRegistryEntry | null; startError: string | null };
+
+/**
+ * `plannotator update --candidate/--release/--restore`: stop this data dir's Inbox as `restart` does (the start
+ * lock held from before the stop, so an agent that finds it stopped waits for this start instead of starting one),
+ * run `work` only once nothing of this data dir runs, then start it as `restart` does (a run published only by
+ * `--tailscale` is published again) when it was running or `options.start` says so. The lock is kept fresh while
+ * `work` runs. `work` must not throw; it answers what it did.
+ */
+export async function whileInboxStopped<T>(
+  dataDir: string,
+  work: (keepFresh: (beforeRename?: boolean) => void) => Promise<T> | T,
+  options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] } = {},
+): Promise<InboxStoppedRun<T>> {
+  const unreachable = await outOfReach(await inboxStatus(dataDir));
+  if (unreachable) return { ok: false, line: unreachable.error.message };
+  const taken = await takeStartLock(dataDir);
+  if (!taken) return { ok: false, line: `Another Plannotator Inbox start holds the start lock (${join(inboxDir(dataDir), INBOX_START_LOCK)}) and did not finish; nothing was changed. Try again in a minute.` };
+  const owned = () => holdsInboxStartLock(dataDir);
+  // Never another start's lock: one that took it over (it went stale) releases its own.
+  const release = () => {
+    if (owned()) taken();
+  };
+  const lock = join(inboxDir(dataDir), INBOX_START_LOCK);
+  let touched = 0;
+  const touch = () => {
+    touched = Date.now();
+    try {
+      const now = new Date();
+      utimesSync(lock, now, now);
+    } catch {
+      // Best effort.
+    }
+  };
+  // Called by the timer while this waits, and by `work` itself (every file it copies, and before every rename,
+  // when it also checks this process still holds the lock), which runs without yielding.
+  const keepFresh = (beforeRename = false) => {
+    if (beforeRename && !owned()) throw new StartLockLost(`another Inbox start took over the start lock (${lock}), so this stopped and changed nothing more`);
+    if (Date.now() - touched >= 2_000) touch();
+  };
+  const fresh = setInterval(touch, 5_000);
+  let handedOver = false;
+  try {
+    const hadRecord = readInboxRegistry(dataDir) !== null;
+    const stopped = await stopInbox(dataDir, { escalate: true });
+    const report = stopReport(stopped, hadRecord);
+    if (!report.ok) return { ok: false, line: report.line };
+    if (stopped.state === "not_running" && stopped.stale?.reason === "not_ours") return { ok: false, line: `${report.line} Nothing was changed.` };
+    const wasRunning = stopped.state === "stopped";
+    const tailscale = options.tailscale ?? (stopped.state === "stopped" && stopped.tailscaleRunOnly);
+    const value = await work(keepFresh);
+    clearInterval(fresh);
+    // Lost: the start that took the lock over settles the data and starts the Inbox; this starts nothing.
+    if (!owned()) return { ok: true, value, wasRunning, tailscale, started: null, startError: "another Inbox start took over the start lock and starts the Inbox" };
+    const start = (options.start ?? wasRunning) && (options.startIf ? options.startIf(value) : true) && isInboxTurnedOn(dataDir);
+    if (!start) return { ok: true, value, wasRunning, tailscale, started: null, startError: null };
+    touch();
+    handedOver = true;
+    try {
+      const started = await startDetachedInbox(dataDir, release, tailscale, { command: options.command, stopIfNotUp: true });
+      return { ok: true, value, wasRunning, tailscale, started, startError: null };
+    } catch (error) {
+      return { ok: true, value, wasRunning, tailscale, started: null, startError: error instanceof Error ? error.message : String(error) };
+    }
+  } finally {
+    clearInterval(fresh);
     if (!handedOver) release();
   }
 }
