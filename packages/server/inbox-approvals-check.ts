@@ -98,6 +98,16 @@ export const ofRepo = (pull: string, repo: string | null): boolean => {
 
 const numberOf = (pull: string) => Number(/(?:[#!]|\/pull\/|\/merge_requests\/)(\d+)\/?$/.exec(pull)?.[1] ?? NaN);
 
+/** One git answer per commit: a long record names the same commits hundreds of times. */
+function once<T>(ask: (commit: string) => T): (commit: string) => T {
+  const known = new Map<string, T>();
+  return (commit) => {
+    let answer = known.get(commit);
+    if (answer === undefined) known.set(commit, (answer = ask(commit)));
+    return answer;
+  };
+}
+
 export interface Built {
   approval: InboxApproval;
   /** Every commit that made it, that this repository has. */
@@ -109,17 +119,14 @@ export interface Built {
 export function builtApprovals(cwd: string, head: string, approvals: readonly InboxApproval[], map: ScreensMap): Built[] {
   const merged = merges(cwd, head);
   const repo = repoOf(cwd);
-  const files = new Map<string, string[]>();
-  const filesOf = (commit: string) => {
-    let known = files.get(commit);
-    if (!known) files.set(commit, (known = lines(tried(cwd, "diff", "--name-only", `${commit}^1`, commit))));
-    return known;
-  };
+  const filesOf = once((commit) => lines(tried(cwd, "diff", "--name-only", `${commit}^1`, commit)));
+  const brought = once((commit) => broughtBy(cwd, commit));
+  const screensAt = once((commit) => screensOf(filesOf(commit), map).screens);
   return approvals.map((approval) => {
     // Named commits first; a thread's pull requests stand for an entry that names none.
     const tips = approval.commits.length ? approval.commits : approval.pulls.flatMap((p) => (ofRepo(p, repo) ? (merged.get(numberOf(p)) ?? []) : []));
-    const commits = new Set(tips.flatMap((c) => broughtBy(cwd, c)));
-    const derived = approval.screens.length ? approval.screens : screensOf(tips.flatMap((c) => (commits.size ? filesOf(c) : [])), map).screens;
+    const commits = new Set(tips.flatMap(brought));
+    const derived = approval.screens.length ? approval.screens : commits.size ? [...new Set(tips.flatMap(screensAt))].sort() : [];
     return { approval, commits, screens: derived };
   });
 }
@@ -195,8 +202,14 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   const known = built.filter((b) => b.commits.size);
   if (!known.length) return { takenBack: [], addedTo: [] };
   const drawn = (f: string) => !isTest(f) && (matches(f, map.watched) || matches(f, map.shared));
-  // Only a file an approved change touched can lose approved lines: blame nothing else.
-  const touched = known.map((b) => ({ ...b, files: new Set([...b.commits].flatMap((c) => lines(tried(cwd, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", c)))) }));
+  const steps = lines(git(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${head}`))
+    .map((step) => ({ step, files: lines(tried(cwd, "diff", "--name-only", "--no-renames", `${step}^1`, step)).filter(drawn) }))
+    .filter((s) => s.files.length);
+  if (!steps.length) return { takenBack: [], addedTo: [] };
+  // Only an approved commit that touched a file this change touches can lose lines here: one question to git finds them.
+  const touching = new Set(lines(tried(cwd, "log", "--full-history", "--format=%H", "--no-renames", head, "--", ...new Set(steps.flatMap((s) => s.files)))));
+  const changedBy = once((c) => lines(tried(cwd, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", c)));
+  const touched = known.map((b) => ({ ...b, files: new Set([...b.commits].filter((c) => touching.has(c)).flatMap(changedBy)) })).filter((b) => b.files.size);
   const atHead = new Map<string, Set<string>>();
   const headLines = (file: string) => {
     let set = atHead.get(file);
@@ -206,9 +219,10 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   const added = new Set((tried(cwd, "diff", "-U0", "--no-renames", from, head) ?? "").split("\n").flatMap((l) => (l.startsWith("+") && !l.startsWith("+++") ? [l.slice(1).trim()] : [])));
 
   /** What the approved commits added: a step that removes none of it needs no blame. */
-  const theirLines = new Set(
-    touched.flatMap((b) => [...b.commits].flatMap((c) => (tried(cwd, "diff-tree", "-r", "-p", "-U0", "--no-commit-id", "--no-renames", c) ?? "").split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim()))),
-  );
+  const theirLines = new Set<string>();
+  for (const c of new Set(touched.flatMap((b) => [...b.commits].filter((c) => touching.has(c))))) {
+    for (const l of (tried(cwd, "diff-tree", "-r", "-p", "-U0", "--no-commit-id", "--no-renames", c) ?? "").split("\n")) if (l.startsWith("+")) theirLines.add(l.slice(1).trim());
+  }
   /** Braces, blank lines and comments say nothing about what a screen shows. */
   const says = (text: string) => !/^(\/\/|\/\*|\*|\{\/\*)/.test(text) && text.replace(/[^A-Za-z0-9]/g, "").length > 3;
 
@@ -220,8 +234,8 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   };
   const found = new Map<string, { approval: InboxApproval; files: Map<string, Set<string>> }>();
   const grown = new Map<string, AddedTo>();
-  for (const step of lines(git(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${head}`))) {
-    const files = lines(tried(cwd, "diff", "--name-only", "--no-renames", `${step}^1`, step)).filter((f) => drawn(f) && touched.some((b) => b.files.has(f)));
+  for (const { step, files: changed } of steps) {
+    const files = changed.filter((f) => touched.some((b) => b.files.has(f)));
     if (!files.length) continue;
     const removals = files.map((file) => ({ file, ...removedLines(cwd, `${step}^1`, step, file) }));
     const moved = new Set(removals.flatMap((r) => r.added));
