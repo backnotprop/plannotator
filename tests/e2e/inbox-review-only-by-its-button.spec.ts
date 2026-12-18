@@ -213,6 +213,8 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       const words = question(page, thread, id, ask.words);
       await pics.scrollIntoViewIfNeeded();
       if (thread === chat) await expect(paneOf(page, chat).locator('.ib-review-icon')).toHaveAccessibleName(/^Review/);
+      // No Review caption squeezed in beside the card's "Based on" picture (it read "Finis…").
+      await expect(pics.locator('[data-review-caption]')).toHaveCount(0);
       await press(page, tabs, where, 'text choice', choice(words, 'CSV'), false);
       await expect(checked(words, 'CSV')).toBeChecked();
       const add = words.getByRole('button', { name: 'Add note', exact: true });
