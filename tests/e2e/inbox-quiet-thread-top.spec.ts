@@ -99,8 +99,9 @@ test('a plain thread has no line above its first message, and nothing there move
   await claude.send({ project_path: project, reply_to: plainRoot, body: 'April has one row with a missing height.', agent_session: 'ses-quiet-1' } as Send);
   await expect(pane(page).locator('article.ib-message')).toHaveCount(4, { timeout: 20_000 });
   expect(await firstTop(page)).toBe(before);
-  await pane(page).locator('.ib-pbody').click({ position: { x: 5, y: 5 } }).catch(() => {});
-  await page.keyboard.press('e');
+  await pane(page).locator('[data-thread-more]').first().click();
+  await page.locator('[data-thread-read-item]').click();
+  await expect(page.locator('[data-thread-read-item]')).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await firstTop(page)).toBe(before);
   await page.context().close();
