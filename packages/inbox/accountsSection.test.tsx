@@ -21,9 +21,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fakeClaudeCalls, removeFakeClaude, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from '../../tests/helpers/fake-claude-usage';
 import { INBOX_ACCOUNT_SWITCHING } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 /** The tests that switching is off run only while it is off. */
@@ -33,7 +34,6 @@ const OTHER_ROW = INBOX_ACCOUNT_SWITCHING ? 'BUTTON' : 'DIV';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 /** Usage shapes a read can send: a plan with no 5-hour window, and a 0% with no reset time. */
 const WINDOWS = {
   ultra_five_hour_absent: { sevenDay: { pct: 30.0, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '3d 23h', clock: 'Nov 5 12:00' } },
