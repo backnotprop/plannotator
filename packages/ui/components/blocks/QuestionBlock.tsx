@@ -1093,7 +1093,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     return (
       <fieldset
         ref={cardRef}
-        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3 focus-visible:outline-none"
+        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3"
         data-block-id={blockId}
         data-block-type="directive"
         data-directive-kind={question.directiveKind}
@@ -1105,7 +1105,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       >
         {/* The full card's eyebrow row height, so the prompt stays put when it opens. */}
         <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', compact.eyebrow ? COMPACT_EYEBROW : EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
-        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground focus-visible:outline-none" dir="auto" data-question-part="prompt">
+        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
           {inline(question.prompt)}
         </p>
         {renderBelowPrompt?.(indexed)}
@@ -1141,7 +1141,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       </>);
   // Each prompt keeps its own direction, independent of the card's frame.
   const promptNode = (
-    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground focus-visible:outline-none" dir="auto" data-question-part="prompt">
+    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
       {inline(question.prompt)}
     </p>
   );
@@ -1153,7 +1153,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ref={cardRef}
       data-question-layout={layout}
       className={cx(
-        'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3 focus-visible:outline-none',
+        'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3',
         // A size container: the card's own width lays out its footer (FOOT_BUTTON).
         '@container/qcard',
         // Native radios/checkboxes follow the theme's mode. ThemeProvider marks

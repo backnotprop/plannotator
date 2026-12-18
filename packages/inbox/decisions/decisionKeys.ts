@@ -9,7 +9,7 @@ import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, single
  * Focus anywhere in the dialog counts, the card's title included, and so does none (a click on blank space).
  */
 export function decisionKeyTarget(dialog: HTMLDialogElement | null, event: KeyboardEvent, layered: boolean): HTMLElement | null {
-  if (!dialog?.open || layered || event.defaultPrevented || event.repeat || isComposingKey(event) || hasCommandModifier(event) || event.shiftKey) return null;
+  if (!dialog?.open || layered || event.repeat || isComposingKey(event) || hasCommandModifier(event) || event.shiftKey) return null;
   const from = keyTarget(event);
   if (from && from !== document.body && !dialog.contains(from)) return null;
   if (isEditableTarget(from) || from?.closest('[role="menu"], [role="listbox"]')) return null;
@@ -24,12 +24,9 @@ export function decisionKeyTarget(dialog: HTMLDialogElement | null, event: Keybo
 
 /** 1–9 pick the card's choice of that number; Enter takes its Accept recommended while nothing is picked, else sends. */
 export function useDecisionKeys(dialogRef: RefObject<HTMLDialogElement | null>, layered: boolean): void {
-  const press = (event: KeyboardEvent) => decisionKeyTarget(dialogRef.current, event, layered);
-  useShortcutScope({
-    scope: inboxDecisionShortcuts,
-    handlers: {
-      pick: { when: (event) => press(event) !== null, handle: (event) => press(event)?.click() },
-      accept: { when: (event) => press(event) !== null, handle: (event) => press(event)?.click() },
-    },
-  });
+  // Found before the registry cancels the key's default, pressed after.
+  let target: HTMLElement | null = null;
+  const found = (event: KeyboardEvent) => (target = event.defaultPrevented ? null : decisionKeyTarget(dialogRef.current, event, layered)) !== null;
+  const press = () => target?.click();
+  useShortcutScope({ scope: inboxDecisionShortcuts, handlers: { pick: { when: found, handle: press }, accept: { when: found, handle: press } } });
 }

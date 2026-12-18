@@ -246,7 +246,7 @@ export function DecisionCard(props: DecisionCardProps) {
 
   return (
     <article
-      className="ib-dm-card focus-visible:outline-none"
+      className="ib-dm-card"
       aria-labelledby={kind === 'action' ? promptId : undefined}
       aria-label={kind === 'action' ? undefined : `${name}: ${q.prompt}`}
       data-decision-card={decision.id}
@@ -316,7 +316,7 @@ export function DecisionCard(props: DecisionCardProps) {
           </>
         ) : (
           <>
-            <h2 id={promptId} ref={promptRef} tabIndex={-1} className="ib-dm-prompt focus-visible:outline-none" data-decision-prompt="">
+            <h2 id={promptId} ref={promptRef} tabIndex={-1} className="ib-dm-prompt" data-decision-prompt="">
               <RefUserLinksContext.Provider value={refUserLink}>
                 <InlineMarkdown githubRepo={refRepo?.display} repoHost={refRepo?.host} text={q.prompt} />
               </RefUserLinksContext.Provider>
