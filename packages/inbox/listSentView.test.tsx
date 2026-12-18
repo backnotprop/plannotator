@@ -17,7 +17,6 @@ import type { ListModel, ProjectFolder } from './api';
 import type { MachinesModel } from './machines';
 import type { Route } from './app/route';
 import { shortTime } from './format';
-import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
