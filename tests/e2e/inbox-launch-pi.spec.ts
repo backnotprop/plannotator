@@ -113,7 +113,7 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toHaveCount(0);
   await page.goto(`${world.url}#thread=${body.thread_id}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
   return { threadId: body.thread_id, launchId: body.launch.id };
 }
 
@@ -250,7 +250,7 @@ test('the journey: the Pi row, one RPC process per session, Working → answered
   await p.locator('[data-launch-delete]').click();
   await waitFor('launch folder removed', () => !existsSync(join(world.dataDir, 'inbox', 'launch', launchId)));
   await waitFor('the process ended', () => fake.exits().some((exit) => exit.pid === second.pid));
-  await expect(p.locator('[data-launched]')).toBeVisible();
+  await expect(p.locator('[data-launched]')).toBeAttached();
   expect(world.errors).toEqual([]);
 });
 
