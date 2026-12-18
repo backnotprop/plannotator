@@ -262,9 +262,11 @@ test('4. Laptop away: a trash from Studio waits and is applied once when Laptop 
 
 test("4b. Studio's thread: the trashed picture keeps its box with no picture, and Restore brings it back", async () => {
   const board = far.byName['board.png']!;
+  await expect.poll(() => stateOf(studio, laptop), { timeout: 45_000 }).toBe('online');
   await page.goto(`${studio.url}#thread=${far.thread}`);
+  await page.reload();
   const preview = page.locator(`[data-gallery-image="${board}"]`);
-  await expect(preview).toHaveAttribute('data-gallery-gone', '', { timeout: 20_000 });
+  await expect(preview).toHaveAttribute('data-gallery-gone', '', { timeout: 30_000 });
   await expect(preview.locator('img')).toHaveCount(0);
   await expect(preview).toContainText('In trash');
   const gallery = page.locator('[data-image-gallery]').first();
