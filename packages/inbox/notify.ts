@@ -603,8 +603,11 @@ export function useInboxNotifications(options: {
     };
     // Only the tab holding a live banner can update it. Never resurrect a dismissed
     // one when an answer arrives, or take a new question from the tab in front.
+    if (!front && tabsRef.current.otherInFront?.()) return closeQueueNotice();
     const keys = added.filter((d) => !front || !tabsRef.current.onScreen?.(d.thread.id)).map((d) => d.id);
-    if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
+    if (!keys.length) {
+      // An answer in front closes the notice instead of raising a smaller count.
+      if (front && next.count < before.count) return closeQueueNotice();
       if (queueNotice.current && before.count !== next.count) show(false);
       return;
     }
@@ -693,12 +696,13 @@ export function useInboxNotifications(options: {
     };
   }, []);
 
-  // Back in front: the person sees the list, so the next notice starts a new burst.
+  // Back in front: close the queue notice. The next notice starts a new burst.
   useEffect(() => {
     const back = () => {
       if (pageInFront()) {
         burst.current.clear();
         queueBurst.current = null;
+        closeQueueNotice();
       }
     };
     window.addEventListener('focus', back);
@@ -707,7 +711,7 @@ export function useInboxNotifications(options: {
       window.removeEventListener('focus', back);
       document.removeEventListener('visibilitychange', back);
     };
-  }, []);
+  }, [closeQueueNotice]);
 
   const save = useCallback(async (change: Partial<NotificationSettings>) => {
     const current = settingsRef.current;
