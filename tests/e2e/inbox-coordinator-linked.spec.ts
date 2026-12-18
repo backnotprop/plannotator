@@ -1284,7 +1284,9 @@ for (const phone of [false, true]) {
       await chat.locator('img[alt="Result"]').first().click();
       await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();
       await expect(review).toHaveCount(0);
-      await view.keyboard.press('Escape');
+      if (phone) await view.goBack();
+      else await view.locator('[data-full-view-close]').first().click();
+      await expect(view.locator('[data-attachment-pane]')).toHaveCount(0);
       await toggle.click();
       await review.getByRole('button', { name: 'Wall' }).click();
       await review.locator('[data-review-tile]').filter({ hasText: 'Date beside the heading' }).click();

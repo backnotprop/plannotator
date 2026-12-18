@@ -27,9 +27,8 @@
 .pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
 .ib-chat-tools .ib-oq-chev { display: none; }
 .ib-chat-tools .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pn-inbox .ib-chat-tools .ib-ack { width: var(--chat-size); justify-content: center; }
-.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn) { position: relative; }
-.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn)::after { content: ''; position: absolute; inset: -4px; }
+.ib-chatbar[data-touch] .ib-chat-tools .ib-oq-btn { position: relative; }
+.ib-chatbar[data-touch] .ib-chat-tools .ib-oq-btn::after { content: ''; position: absolute; inset: -4px; }
 .ib-chatbar .ib-vmic { grid-area: 1 / 4; }
 .ib-chatbar .ib-chat-action { grid-area: 1 / 5; }
 .ib-chatbar .ib-rscroll { grid-area: 1 / 2; min-width: 0; }

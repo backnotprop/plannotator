@@ -198,6 +198,10 @@ test('nothing moves when the `Shows:` pictures above the choices load, the first
     release();
     await expect.poll(() => frame.locator('img').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     expect([await choice.boundingBox(), await frame.boundingBox()]).toEqual(before);
+    // Its name reads whole beside it, never cut.
+    const name = page.locator('section.ib-pane [data-question-seen-pick][aria-current] > span > span').first();
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect((await name.boundingBox())!.x).toBeGreaterThan(before[1]!.x + before[1]!.width - 1);
   } finally {
     release();
     await page.unroute(isPicture);

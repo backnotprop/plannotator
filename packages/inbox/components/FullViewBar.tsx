@@ -291,7 +291,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
       )}
       {!tabbed && props.decision}
       {comments && (
-        <Tip text={comments.open ? 'Close the comments' : 'Comments'} phone={phone}>
+        <Tip text={comments.open ? 'Close the comments' : 'Comments'} phone={phone} passEscape>
           <button
             type="button"
             ref={comments.buttonRef}

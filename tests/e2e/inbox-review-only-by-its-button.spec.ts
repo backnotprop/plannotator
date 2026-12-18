@@ -213,6 +213,8 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       const words = question(page, thread, id, ask.words);
       await pics.scrollIntoViewIfNeeded();
       if (thread === chat) await expect(paneOf(page, chat).locator('.ib-review-icon')).toHaveAccessibleName(/^Review/);
+      // No Review caption squeezed in beside the card's "Based on" picture (it read "Finis…").
+      await expect(pics.locator('[data-review-caption]')).toHaveCount(0);
       await press(page, tabs, where, 'text choice', choice(words, 'CSV'), false);
       await expect(checked(words, 'CSV')).toBeChecked();
       const add = words.getByRole('button', { name: 'Add note', exact: true });
@@ -221,13 +223,14 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await press(page, tabs, where, 'picture choice tile', choice(pics, 'Tuesday'), false);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await press(page, tabs, where, 'picture choice zoom', pics.locator('[data-question-zoom]').nth(1), true);
-      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true);
+      await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true, 'Back');
       await press(page, tabs, where, 'picture in the message', message(page, thread, id).locator('img[alt="Result"]').first(), true);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await expect(checked(words, 'CSV')).toBeChecked();
       await expect(words.locator('textarea').last()).toHaveValue('Charlie Dunn reads it in a spreadsheet.');
       await expect(review(page)).toHaveCount(0);
       await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
+      await expect(pics).toBeInViewport();
       expect(errors).toEqual([]);
     } finally {
       await close();
@@ -291,11 +294,15 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(viewer(page)).toContainText('quiet Friday');
     await page.waitForTimeout(700);
     await shot(page, '05c-comment-again-on-its-picture');
+    // The jump opens the picture with its comments beside it: Escape closes them first, the next Escape the viewer.
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
+    await expect(pics).toBeInViewport();
     await openList();
     await list.getByRole('button', { name: 'Remove', exact: true }).first().click();
-    await expect(summary).not.toContainText(/comment/);
+    await expect(summary.filter({ hasText: /comment/ })).toHaveCount(0);
     await expect(review(page)).toHaveCount(0);
   } finally {
     await close();
@@ -334,8 +341,14 @@ test('a phone: a tap on a picture choice opens the viewer with its name and Pick
     await expect(page.locator('[data-option-caption]')).toContainText('Tuesday');
     await page.waitForTimeout(700);
     await shot(page, '07-phone-viewer');
-    await page.keyboard.press('Escape');
+    // A phone's way out is the bar's first control, Back to the thread, in thumb reach (approvals "inbox-fullscreen-close", "inbox-image-swipe").
+    const out = page.locator('[data-full-view-exit="back"]');
+    await expect(out).toHaveAccessibleName('Back to the thread');
+    const box = (await out.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await out.tap();
     await expect(viewer(page)).toHaveCount(0);
+    await expect(pics).toBeInViewport();
   } finally {
     await close();
   }

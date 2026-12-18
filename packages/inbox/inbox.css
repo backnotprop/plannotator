@@ -412,8 +412,8 @@
     outline-offset: 2px;
   }
 }
-/* The head a Send focuses to keep the person's place (Thread.tsx `focusSent`): no ring, as after a click on Send. Cleared on blur. */
-.pn-inbox [data-fold-head][data-sent-focus]:focus-visible { outline: none; }
+/* The head a Send focuses to keep the person's place (Thread.tsx `focusSent`), and a question card or its title focused for screen readers (DecisionCard, the open-questions list): no ring, as after a click. Cleared on blur. */
+.pn-inbox :is([data-fold-head][data-sent-focus], :is([data-question-part="prompt"], fieldset[data-question-key], .ib-dm-prompt, .ib-dm-card)[tabindex="-1"]):focus-visible { outline: none; }
 .ib-mut { color: var(--muted-foreground); }
 /* A message's Reply and the hold-ups toggle: icon buttons, so the focus ring follows a radius. */
 button.ib-mut { border-radius: 6px; }
@@ -3036,7 +3036,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    It stays while the set is open, in place of the step chip, and is always one height (`--ib-optcap-h`), so the picture
    fits clear above it. Hide takes it with the rest, and so does the composer's ⌄ (the same gather). */
 .ib-view.ib-fullview { --ib-optcap-h: max(42px, calc(42px * var(--ib-type, 14) / 14)); }
-.ib-optcap { position: absolute; left: 50%; bottom: calc(22px + var(--ib-fvfoot, 0px)); transform: translateX(-50%); z-index: 8; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(640px, calc(100% - 32px)); height: var(--ib-optcap-h); padding: 0 6px; border-radius: 12px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3); pointer-events: none; transition: opacity 180ms ease 180ms; }
+.ib-optcap { position: absolute; left: 50%; bottom: calc(22px + var(--ib-fvfoot, 0px)); transform: translateX(-50%); z-index: 8; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(640px, calc(100% - 32px)); height: var(--ib-optcap-h); padding: 0 6px; border-radius: 12px; background: color-mix(in oklab, var(--popover) 78%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2); color: var(--popover-foreground); border: 0; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22); pointer-events: none; transition: opacity 180ms ease 180ms; }
 :root.light .ib-optcap { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14); }
 .ib-view.ib-fullview.ib-phone .ib-optcap { bottom: calc(80px + max(var(--ib-fvfoot, 0px), env(safe-area-inset-bottom))); max-width: calc(100% - 56px); padding: 0 14px; }
 .ib-view.ib-fullview.ib-phone[data-tools="tucked"] .ib-optcap,
@@ -3051,11 +3051,11 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view.ib-fullview:not(.ib-phone)[data-tools="pinned"]:not(:has(.ib-fcomp-pillwrap)):has(.ib-optcap) .ib-imgclear { bottom: calc(22px + var(--ib-clearfoot) + var(--ib-optcap-h)); }
 .ib-view.ib-fullview.ib-drawer:not(.ib-phone) .ib-optcap { left: var(--ib-foot-c); max-width: min(640px, var(--ib-foot-w)); }
 .ib-optcap-step { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; pointer-events: auto; }
-@media (pointer: coarse) { .ib-view.ib-fullview:not(.ib-phone) { --ib-optcap-h: max(52px, calc(52px * var(--ib-type, 14) / 14)); } .ib-optcap-step { width: 44px; height: 44px; } .ib-optcap .ib-optcap-pick { height: 38px; } }
+@media (pointer: coarse) { .ib-view.ib-fullview:not(.ib-phone) { --ib-optcap-h: max(52px, calc(52px * var(--ib-type, 14) / 14)); } .ib-optcap-step { width: 44px; height: 44px; } }
 .ib-optcap-step:hover:not([aria-disabled="true"]) { background: var(--muted); color: var(--foreground); }
 .ib-optcap-step:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
 .ib-optcap-step[aria-disabled="true"] { opacity: 0.35; cursor: default; }
-.ib-optcap-letter { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--primary); color: var(--primary-foreground); font: 700 var(--ib-fs-12-5, 12.5px)/1 var(--font-sans, system-ui); }
+.ib-optcap-letter { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 12%, transparent); color: var(--foreground); font: 700 var(--ib-fs-12-5, 12.5px)/1 var(--font-sans, system-ui); }
 .ib-optcap-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-15, 15px); font-weight: 600; }
 /* The names of the set share one cell, so the card is as wide as the widest (up to its cap) on every step; only the visible row shows. */
 .ib-optcap-body { flex: 0 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, max-content); }
@@ -3063,7 +3063,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-optcap-size { visibility: hidden; height: 0; overflow: hidden; pointer-events: none; }
 /* A cut name's full text, for a mouse that rests on it (OptionCaption reads the pointer's place: the card lets every pointer through to the picture). */
 .ib-optcap-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); max-width: min(560px, calc(100vw - 32px)); padding: 6px 10px; border-radius: 8px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25); font-size: var(--ib-fs-13, 13px); line-height: 1.35; font-weight: 500; pointer-events: none; }
-.ib-optcap-rec { flex: none; font-size: var(--ib-fs-12, 12px); font-weight: 500; color: var(--muted-foreground); } .ib-optcap-pick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 var(--ib-fs-13, 13px)/1 var(--font-sans, system-ui); cursor: pointer; pointer-events: auto; } .ib-optcap-pick[aria-pressed="true"] { padding: 0 8px; background: transparent; color: var(--foreground); cursor: default; } .ib-optcap-pick:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+.ib-optcap-rec { flex: none; font-size: var(--ib-fs-12, 12px); font-weight: 500; color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) {
   .ib-optcap,
   .ib-view.ib-fullview.ib-phone[data-tools="tucked"] .ib-optcap,
@@ -6025,11 +6025,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-gal-w[data-popup-open] .ib-gal-frame { border-color: color-mix(in oklch, var(--primary) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-att-more { transition: none; } }
 
-/* 👍 Looks good (design record "inbox-acknowledge", approved 2026-10-15): beside Reply in the
-   thread's foot, a normal gap; pressed it takes a quiet success tint. The pill under the
-   acknowledged message says it was not sent, and later that the agent saw it. */
-.pn-inbox .ib-btn.ib-ack .ib-ack-emoji { font-size: var(--ib-fs-15, 15px); line-height: 1; }
-.pn-inbox .ib-btn.ib-ack[aria-pressed="true"] { border-color: color-mix(in srgb, var(--success) 55%, transparent); background: color-mix(in srgb, var(--success) 14%, var(--card)); }
+/* The pill under a message the person reacted to says it was not sent, and later that the agent saw it. */
 .ib-ackpill { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 12px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-ackchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--success) 50%, transparent); background: color-mix(in srgb, var(--success) 12%, var(--card)); color: var(--foreground); font-weight: 500; white-space: nowrap; }
 .ib-ackwhen { min-width: 0; }
@@ -6432,39 +6428,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .question-block [data-question-tiles][data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]):not([data-question-tiles-shape="pano"]):not([data-question-tiles-shape="mixed"]):is([data-question-tiles-words="short"], [data-question-tiles-words="medium"]) > [data-question-tile]:not([data-question-tile-shape="pano"]):not([data-question-tile-no-picture]):has(> [data-question-choice-change]) [data-question-tile-caption] { grid-column: 2; grid-row: 1; padding-bottom: 6px; }
   .pn-inbox .question-block [data-question-tiles][data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]):not([data-question-tiles-shape="pano"]):not([data-question-tiles-shape="mixed"]):is([data-question-tiles-words="short"], [data-question-tiles-words="medium"]) > [data-question-tile]:not([data-question-tile-shape="pano"]):not([data-question-tile-no-picture]):has(> [data-question-choice-change]) > [data-question-choice-change] { grid-column: 2; grid-row: 2; padding-inline-start: 41px; }
 }
-/* The question, its pictures and every choice fit a 1000 px tall window: pictures give way to the window's height. */
-@media (min-width: 721px) {
-  .pn-inbox .question-block [data-question-tiles] { --ib-qpic-max: clamp(200px, 100vh - 620px, 440px); }
-  .pn-inbox .question-block [data-question-tiles][data-question-tiles-shape="tall"] { --ib-qpic-max: clamp(320px, 100vh - 520px, 560px); }
-}
-@container ib-pics (min-width: 560px) and (max-width: 899.98px) {
-  /* Three rows share what the window leaves; a row's picture box hugs its picture. */
-  .pn-inbox .question-block [data-question-tiles][data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]):not([data-question-tiles-shape="pano"]):not([data-question-tiles-shape="mixed"]):is([data-question-tiles-words="short"], [data-question-tiles-words="medium"])[data-question-tiles-count] { --ib-qpic-max: clamp(150px, (100vh - 530px) / 3, 440px); --ib-qpic-w: min(62%, calc(var(--ib-qpic-max) * 1.78)); }
-}
-/* Choices on two lines (four to six of them) share that height. */
-@media (min-width: 721px) {
-  .pn-inbox .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: clamp(150px, (100vh - 640px) / 2, 440px); }
-}
-/* The first thing under "Based on" reads where it is when it is a picture or a clip; the rest stay small rows. It is
-   smaller on a card whose choices carry pictures, which have the height first. */
-.pn-inbox .question-block [data-question-look-lead] { grid-column: 1 / -1; }
-.pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { gap: 12px; align-items: flex-start; }
-/* A box of a set size from the first frame, so a picture arriving late moves nothing. */
-.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(180px, 100vh - 720px, 360px); box-shadow: none !important; flex: none; width: min(70%, calc(var(--ib-lead) * 1.6)); height: var(--ib-lead); }
-.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] > :is(img, video) { width: 100%; height: 100%; object-fit: contain; object-position: left top; }
-.pn-inbox .question-block:has([data-question-tiles]) [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(120px, 100vh - 820px, 240px); }
-@media (max-width: 720px) {
-  .pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { flex-direction: column; }
-  .pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: 200px; width: 100%; }
-}
-/* The other pictures under "Based on": readable too, the name under each, in boxes of a set size. */
-.pn-inbox .question-block [data-question-looks] ul:has([data-question-look-lead] ~ li [data-question-look-preview]) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); row-gap: 8px; }
-.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look] > span:has(> [data-question-look-preview]) { flex-direction: column; align-items: stretch; gap: 6px; }
-.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] { width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 200px; min-height: 0; box-shadow: none !important; }
-.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] > img { object-fit: contain; object-position: left top; }
-/* In Decide, three pictured choices (and four phone screenshots) get the room to stand in a row, as they do in the
-   thread: stacked or wrapped, they never fit. */
-.ib-dm-main:has([data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]), [data-question-tiles-count="4"][data-question-tiles-shape="tall"]) { max-width: 1040px; }
 .pn-inbox .question-block label[data-question-option]:has(input:checked) { background: var(--ib-qc-opt-on-s, color-mix(in oklab, var(--primary) 12%, transparent)); }
 /* A choice with its own version (change lines) under its row: the row and the version tint as one choice. */
 .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option], .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option]:hover, .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option]:has(input:checked) { background: transparent; }
@@ -6616,7 +6579,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-btn { --ib-bt-ghost-fg-s: var(--ib-soft-buttons) var(--foreground); border-color: var(--ib-bt-line-s, var(--border)); border-radius: var(--ib-bt-r-s, 7px); background: var(--ib-bt-bg-s, var(--card)); color: var(--ib-bt-fg-s); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
 /* Off, a hovered button keeps its own rest colour (today's buttons have no hover fill). */
 .pn-inbox .ib-btn.ib-on { --ib-btn-rest: color-mix(in oklch, var(--primary) 10%, var(--card)); }
-.pn-inbox .ib-btn.ib-ack[aria-pressed="true"] { --ib-btn-rest: color-mix(in srgb, var(--success) 14%, var(--card)); }
 .pn-inbox .ib-btn:hover:not(:disabled) { background: var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card))); }
 .pn-inbox .ib-btn.ib-pri { background: var(--primary); color: var(--primary-foreground); }
 .pn-inbox .ib-btn.ib-pri:hover:not(:disabled) { background: var(--ib-bt-pri-hover-s, var(--primary)); }
@@ -7474,7 +7436,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
    the x-height centre is 0.04em lower (measured for Inter at the foot's sizes, 0.53 px at 13.5 px; not exact by
    construction, so another font may sit a few tenths of a pixel off). */
-.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji) { translate: 0 0.04em; }
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd) { translate: 0 0.04em; }
 /* The chevron and Reply's arrow draw their ink low in their box already: moved down too, they sat 0.5-0.8 px under
    the words' x-height centre (measured 12-15 px at 2x and 3x); unmoved, within 0.3 px. */
 .pn-inbox .ib-pfoot .ib-footrow :is(.ib-oq-chev > .ib-ic, .ib-ic[data-icon="reply"]) { translate: none; }
@@ -7499,33 +7461,18 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 }
 :root:not(.light) .pn-inbox .ib-pfoot { --ib-foot-send: color-mix(in oklab, var(--primary) 70%, white); }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
-.pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-ack[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
 @media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
-@media (hover: hover) and (pointer: fine) {
-  .pn-inbox .ib-pfoot .ib-footbtns { --ib-foot-reach: color-mix(in oklab, var(--foreground) 11%, transparent); }
-  .pn-inbox .ib-pfoot .ib-footbtns .ib-btn:not(.ib-rsend, [aria-pressed="true"]) { background: var(--ib-fill); }
-}
 /* Held down (a finger too): the pill deepens and the control gives a little, back at once on release. Not Reply's
    hold to talk, which has its own press. */
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):active { background: var(--ib-foot-reach-on); }
 @media (prefers-reduced-motion: no-preference) {
-  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not([data-reply-hold]) { transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [data-reply-hold]):active { scale: 0.97; }
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled):active { scale: 0.97; }
 }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[aria-expanded="true"] { color: var(--ib-ft-fg-s); }
-/* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
-.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
-.pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
-/* Apple's 👍 inks only the left ~3/4 of its advance, on its right in either direction: trim the advance to the ink, so
-   the glyph sits centred in its pill with Reply's inner gap (ReactionTray.tsx marks it; other emoji and other
-   platforms' 👍 fill their advance). A whole-pixel size keeps the bitmap on the centre line at every text size. */
-.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji[data-apple-thumb] { margin-left: -0.04em; margin-right: -0.29em; }
-@supports (font-size: round(1px, 1px)) {
-  .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { font-size: round(var(--ib-fs-15, 15px), 1px); }
-}
 /* Space groups the row (the owner's pick "No pipes, groups set apart", 2026-12-14). Every control after the first
    takes the row's gap back (`--ib-foot-gap`: the literal 8 px gap, 6 px tight; change them together), so neighbours'
    boxes meet and their pills never overlap; where they meet each pads 10 px inside its 1 px edge (the draft note has
@@ -7577,7 +7524,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot .ib-st { font-size: inherit; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn.ib-pri { flex: none; }
-  .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { min-width: 44px; }
 }
 /* (Not the phone query: written out, as `not (… or …)` does not survive the build's minifier.) */
 @media (width > 767px) and (height > 500px), (width > 1023px), (width > 767px) and (pointer: fine), (width > 767px) and (pointer: none) {
@@ -7585,8 +7531,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-pfoot > .ib-acts.ib-footrow { max-width: 48rem; }
   /* A finger on a touch computer gets 44 px without the row growing. */
   @media (pointer: coarse) {
-    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button], .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-btn.ib-ack { position: relative; }
-    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]::after, .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-btn.ib-ack::after { content: ""; position: absolute; inset: -6px 0; }
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button] { position: relative; }
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]::after { content: ""; position: absolute; inset: -6px 0; }
   }
 }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { transition: none; } }
@@ -12936,17 +12882,11 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-sysfull-phone .sys-bar > .sys-tools { grid-row: 1; grid-column: 2; }
 /* The drawing's pane and full window take the focus only as a last resort (the way back when "Open full window" is gone). */
 .ib-syspane:focus, .ib-sysfull:focus { outline: none; }
-/* ===== The reaction tray on 👍 Looks good (approval "inbox-reaction-tray"; ReactionTray.tsx, EmojiPicker.tsx). =====
+/* ===== The reaction tray on a message (approval "inbox-reaction-tray"; ReactionTray.tsx, EmojiPicker.tsx). =====
    👍, the saved emoji, the free +, then …: 46 px cells, 2 px apart, 6 px around; at most 7 cells (5 saved) is 346 px,
    so it fits a 390 px phone inside its 12 px margins. Entries ease out (cubic-bezier(0.23, 1, 0.32, 1)), exits are
    faster, all transitions so a re-hover mid-exit turns back; reduced motion keeps only the fades. */
 .ib-react { position: relative; display: inline-flex; align-items: center; }
-.pn-inbox .ib-react .ib-btn.ib-ack .ib-ack-emoji { display: inline-block; }
-/* A hold is the tray's, not the browser's: no text selection, callout or pan starting on the 👍. */
-.pn-inbox .ib-react .ib-btn.ib-ack { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
-/* The keyboard's and screen reader's way in: hidden until it has keyboard focus, then a small round chip. */
-.pn-inbox .ib-react-more { position: absolute; left: calc(100% + 4px); top: 50%; translate: 0 -50%; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); opacity: 0; pointer-events: none; }
-.pn-inbox .ib-react-more:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid var(--ring); outline-offset: 1px; }
 
 .ib-react-pos { z-index: 80; outline: none; }
 .ib-react-pop { position: relative; padding: 6px; border-radius: 16px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); outline: none; transform-origin: var(--transform-origin, bottom left); transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -13007,10 +12947,6 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) {
   .ib-react-namer button.ib-react-cell:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
 }
-/* A phone's Reply opens the tray when held (holdPress.ts): the hold is ours, not the browser's (no selection or
-   callout), and the button sinks a little while the finger rests on it. */
-.pn-inbox .ib-btn[data-reply-hold] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out; }
-.pn-inbox .ib-btn[data-reply-hold][data-holding] { transform: scale(0.95); background: var(--muted); transition: transform 450ms cubic-bezier(0.23, 1, 0.32, 1), background-color 450ms ease-out; }
 .ib-namer-in { display: block; width: 100%; height: 30px; margin: 0 0 6px; padding: 0 10px; border: 0; border-radius: 9px; background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); outline: none; animation: ib-react-in 160ms 70ms cubic-bezier(0.23, 1, 0.32, 1) both; transition: box-shadow 140ms ease-out, background-color 140ms ease-out; }
 .ib-namer-in::placeholder { color: var(--muted-foreground); }
 .ib-namer-in:focus { background: color-mix(in oklch, var(--muted) 45%, transparent); box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--ring) 75%, transparent); }
@@ -13094,7 +13030,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
   .ib-react-pop .ib-react-cell[data-highlighted] .ib-react-e, .ib-react-pop .ib-react-cell:active .ib-react-e, .ib-emo-cell:active, :is(.ib-react-a, .ib-react-done):active { transform: none; }
   .ib-react-pop[data-reaction-tray] .ib-react-cell[data-tip]::after { transition: opacity 110ms ease-out; transform: translate(-50%, 0); }
   .ib-react-kedit { transform: none; }
-  .pn-inbox .ib-btn[data-reply-hold][data-holding], .ib-react-namer button.ib-react-cell:active .ib-react-e { transform: none; }
+  .ib-react-namer button.ib-react-cell:active .ib-react-e { transform: none; }
   .ib-react-namer, .ib-react-ed, .ib-react-namer[data-starting-style], .ib-react-ed[data-starting-style] { clip-path: none; transition: opacity 120ms ease-out; }
   .ib-react-namer[data-starting-style], .ib-react-ed[data-starting-style] { opacity: 0; }
   .ib-emo, .ib-emo-pos[data-phone] .ib-emo { clip-path: none; transition: opacity 120ms ease-out; }
@@ -14121,7 +14057,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
 .pn-inbox .ib-rface { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
 .pn-inbox .ib-rface > svg { width: 16px; height: 16px; }
-.pn-inbox .ib-rface:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-rface:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-rface:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
 }
