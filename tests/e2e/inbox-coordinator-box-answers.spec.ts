@@ -107,7 +107,7 @@ async function chatIn(browser: Browser, here: Machine, phone = false): Promise<{
 }
 
 async function pick(page: Page, pane: Locator, label: string): Promise<void> {
-  const option = pane.locator('.question-block').getByText(label, { exact: true }).last();
+  const option = pane.locator('label[data-question-option]', { hasText: label }).first();
   await option.scrollIntoViewIfNeeded();
   await option.click();
   await page.waitForTimeout(400);
@@ -160,7 +160,7 @@ test('a short answer stands whole beside a long question, on a computer and a ph
   test.setTimeout(120_000);
   await ask(studio, [[LONG, ['Ship it', 'Hold until Bob Tully has read it']]]);
   const desk = await chatIn(browser, studio);
-  await expect(desk.pane.locator('.question-block').getByText('Ship it', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(desk.pane.locator('label[data-question-option]', { hasText: 'Ship it' }).first()).toBeVisible({ timeout: 30_000 });
   await desk.pane.locator('.ib-pbody').first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await desk.page.waitForTimeout(300);
   const before = await fieldTop(desk.pane);
