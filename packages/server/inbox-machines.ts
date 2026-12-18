@@ -1791,7 +1791,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
-  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+  const closeAgent = async (machine: string, session: string, waiting: string | null = null): Promise<InboxAgentClosed> => {
     const name = links.get(machine)?.name ?? "the linked computer";
     const peer = peers.get(machine);
     if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
@@ -1805,7 +1805,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let status: number;
     let body: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...(waiting ? { waiting } : {}) }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, 64 * 1024);
       body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);

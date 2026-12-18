@@ -2474,8 +2474,9 @@ ${result.text}`);
       stopping.delete(launch.id);
     }
     startLog(launch.id, `stop ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
-    // A coordinator's `close` says what ended: a stop that failed leaves the launch as it runs.
-    if (mustEnd && result.exitCode !== 0) {
+    // A coordinator's `close` says what ended: a stop that failed leaves the launch as it runs. A host that ran the
+    // process answers with its exit code (143 on SIGTERM, 1 from Claude Code): it ended all the same.
+    if (mustEnd && result.exitCode !== 0 && (pane || host.processEnded?.(launch.session_ref) !== true)) {
       memo.heldReply = null;
       throw new InboxError("close_failed", "Its agent could not be stopped. Nothing was closed.");
     }
