@@ -98,9 +98,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await tool({ reply_to: chat, body: 'The editor, its layout and the outline.', agent_host: 'pi', agent_session: PI, attachments: ['design/editor.webm', 'design/layout.ts', 'design/outline.md'] });
   await tool({ reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, and the page itself if you want to click around.', agent_host: 'pi', agent_session: PI, attachments: ['design/landing.png', 'design/landing.html'] });
   writeFileSync(join(folder, 'design', 'notes.md'), '# Landing page\n\n- The hero is shorter.\n- Three cards under it.\n');
-  await tool({ reply_to: worker, body: 'My notes on the new hero.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
   writeFileSync(join(folder, 'design', 'brief.md'), '# Hero brief\n\nOne headline, one button.\n');
-  await tool({ reply_to: worker, body: 'The brief I worked from is `design/brief.md`.', agent_host: 'pi', agent_session: 'ses-pi-landing' });
+  // One message: an older one folds once read, and its files are then out of reach.
+  await tool({ reply_to: worker, body: 'My notes on the new hero. The brief I worked from is `design/brief.md`.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
 });
 test.afterAll(async () => {
   try {
