@@ -312,9 +312,14 @@ html[data-take="b"] .tz-more {
   max-width: 1248px;
   margin: 0 auto;
   padding: 0 var(--edge) max(24px, env(safe-area-inset-bottom));
-  box-shadow: inset 0 1px 0 var(--p-line);
   font-size: 14px;
   color: var(--quiet);
+}
+.tz-ft::before {
+  content: "";
+  display: block;
+  height: 1px;
+  background: var(--p-line);
 }
 .tz-ft a {
   display: inline-flex;
@@ -376,6 +381,19 @@ html[data-take="b"] .tz-more {
   .tz-back {
     width: 100%;
     justify-content: center;
+    margin-top: 32px;
+  }
+}
+/* Phones: the form sits on the page itself, as wide as the dialog's was. */
+@media (max-width: 640px) {
+  .sg-inline {
+    background: none;
+    box-shadow: none;
+  }
+  .sg.sg-inline .ws-form-card {
+    padding: 0;
+  }
+  .tz-form {
     margin-top: 32px;
   }
 }
