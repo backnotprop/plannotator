@@ -9,6 +9,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { listFilled } from './listFilled.fixtures';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 
@@ -225,7 +226,7 @@ describe.if(hasDom)('the list beside an opened thread', () => {
         far.focus();
         reveal([{ target: far, contentRect: { width: 380 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
       });
-      expect(document.activeElement).toBe(far);
+      expectFocusOn(far);
       expect(far.classList.contains('ib-nrow')).toBe(true);
       expect(watching.has(far)).toBe(false);
       drawn = [];
