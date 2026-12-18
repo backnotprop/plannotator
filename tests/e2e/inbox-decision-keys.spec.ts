@@ -124,24 +124,26 @@ async function openDecideByKeys(page: Page, thread: string): Promise<void> {
 for (const engine of [chromium, webkit]) {
   test(`decision mode, ${engine.name()}: 1–9 and Enter act with one press from every place focus can be`, async () => {
     const { page, done } = await desk(engine);
-    const tag = engine.name();
 
     // (a) The card just appeared, its title focused for screen readers: no ring, and 2 picks at once.
     let thread = await seed();
     await openDecideByKeys(page, thread);
     expect(await ringOnTitle(page)).toBe(false);
+    const checked = () => dialog(page).locator('[data-decision-question] [data-question-control]:checked');
     await page.keyboard.press('2');
-    // (e) The next card took its place after the answer: its title has focus, no ring, and Enter takes its
-    // Accept recommended with nothing picked, then sends.
+    await expect(checked()).toHaveCount(1);
+    await expect(dialog(page).locator('[data-decision-question] [data-question-control]').nth(1)).toBeChecked();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => stateOf(thread, Q1), { timeout: 15_000 }).toBe('sent');
+    // (e) The next card took the sent one's place: its title has focus for screen readers, with no ring. Enter takes
+    // its Accept recommended while nothing is picked, and the next Enter sends.
     await expect(prompt(page)).toHaveText(Q2);
     await expect.poll(() => prompt(page).evaluate((el) => document.activeElement === el)).toBe(true);
     expect(await ringOnTitle(page)).toBe(false);
     await page.keyboard.press('Enter');
-    await expect(dialog(page).locator('[data-decision-send]')).toBeEnabled();
-    await expect(prompt(page)).toHaveCount(0);
+    await expect(checked()).toHaveCount(1);
     await page.keyboard.press('Enter');
-    await expect.poll(() => stateOf(thread, Q1), { timeout: 15_000 }).toBe('sent');
-    expect(await stateOf(thread, Q2)).toBe('sent');
+    await expect.poll(() => stateOf(thread, Q2), { timeout: 15_000 }).toBe('sent');
     const sent = await questions(thread);
     expect(sent.find((q) => q.prompt === Q1)?.answer?.selected).toEqual(['Ship the key only']);
     expect(sent.find((q) => q.prompt === Q2)?.answer?.selected).toEqual(['Three hours between 02:00 and 05:00']);
@@ -163,12 +165,12 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('Escape');
     await dialog(page).locator('[data-decision-question] [data-question-control]').first().focus();
     await page.keyboard.press('3');
-    await expect(prompt(page)).toHaveText(Q2);
+    await expect(dialog(page).locator('[data-decision-question] [data-question-control]').nth(2)).toBeChecked();
 
     // (d) A click on blank space in the card: 1 picks.
     await dialog(page).locator('[data-decision-card]').click({ position: { x: 6, y: 6 } });
     await page.keyboard.press('1');
-    await expect.poll(async () => (await questions(thread)).find((q) => q.prompt === Q2)?.answer?.selected ?? null, { timeout: 15_000 }).toEqual(['Yes, two hours']);
+    await expect.poll(async () => (await questions(thread)).find((q) => q.prompt === Q1)?.answer?.selected ?? null, { timeout: 15_000 }).toEqual(['Yes, ship both']);
     await done();
   });
 }
@@ -195,19 +197,19 @@ test('a thread: landing on a card by keys focuses it with no ring; Tab rings the
   await done();
 });
 
-test('the recording: 1 then Enter answers two questions in a row and sends', async () => {
+test('the recording: 1 then Enter, twice, answers two questions in a row', async () => {
   test.skip(!shots, 'pictures only');
   const { page, done } = await desk(chromium, join(shots!, 'video'));
   const thread = await seed();
   await openDecideByKeys(page, thread);
   await page.waitForTimeout(900);
-  await page.keyboard.press('1');
-  await expect(prompt(page)).toHaveText(Q2);
-  await page.waitForTimeout(1100);
-  await page.keyboard.press('Enter');
-  await expect(prompt(page)).toHaveCount(0);
-  await page.waitForTimeout(1100);
-  await page.keyboard.press('Enter');
+  for (const next of [Q2, null]) {
+    await page.keyboard.press('1');
+    await page.waitForTimeout(900);
+    await page.keyboard.press('Enter');
+    if (next) await expect(prompt(page)).toHaveText(next);
+    await page.waitForTimeout(1100);
+  }
   await expect.poll(() => stateOf(thread, Q2), { timeout: 15_000 }).toBe('sent');
   await page.waitForTimeout(1500);
   await done();
