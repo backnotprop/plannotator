@@ -1,7 +1,7 @@
 /**
- * Decision mode's keys act with one press from wherever focus is (the card's title after it appears, a choice, blank
- * space, the next card after an answer), a field keeps its digits and Enter, and the title focused for screen readers
- * never draws a focus ring, in Chromium and WebKit. In a thread, landing on a card from the open-questions list puts
+ * Decision mode's keys act with one press from the card's title focused when it appears and when the next card takes
+ * its place, and that title never draws a focus ring, in Chromium and WebKit (fields, choices and blank space:
+ * packages/inbox/decisions/decisionKeys.test.tsx). In a thread, landing on a card from the open-questions list puts
  * focus on the card with no ring, and Tab still rings the choice it reaches. Against the compiled binary, sandboxed.
  * With PLANNOTATOR_KEYS_SHOTS set: whole-window pictures and a recording into that folder.
  */
@@ -122,11 +122,11 @@ async function openDecideByKeys(page: Page, thread: string): Promise<void> {
 }
 
 for (const engine of [chromium, webkit]) {
-  test(`decision mode, ${engine.name()}: 1–9 and Enter act with one press from every place focus can be`, async () => {
+  test(`decision mode, ${engine.name()}: 1–9 and Enter act with one press from the title focused when a card appears`, async () => {
     const { page, done } = await desk(engine);
 
     // (a) The card just appeared, its title focused for screen readers: no ring, and 2 picks at once.
-    let thread = await seed();
+    const thread = await seed();
     await openDecideByKeys(page, thread);
     expect(await ringOnTitle(page)).toBe(false);
     const checked = () => dialog(page).locator('[data-decision-question] [data-question-control]:checked');
@@ -148,29 +148,6 @@ for (const engine of [chromium, webkit]) {
     expect(sent.find((q) => q.prompt === Q1)?.answer?.selected).toEqual(['Ship the key only']);
     expect(sent.find((q) => q.prompt === Q2)?.answer?.selected).toEqual(['Three hours between 02:00 and 05:00']);
 
-    // (b) A field has focus: digits and Enter are its own; nothing is picked.
-    thread = await seed();
-    await openDecideByKeys(page, thread);
-    await dialog(page).getByRole('button', { name: 'Add note' }).first().click();
-    const note = dialog(page).locator('[data-decision-question] textarea').first();
-    await expect(note).toBeFocused();
-    await page.keyboard.type('12');
-    await page.keyboard.press('Enter');
-    await expect(note).toHaveValue('12\n');
-    await expect(prompt(page)).toHaveText(Q1);
-    await expect(dialog(page).locator('[data-decision-question] [data-question-control]:checked')).toHaveCount(0);
-
-    // (c) A choice has focus (reached by Tab, so it rings): 3 picks the third.
-    await note.fill('');
-    await page.keyboard.press('Escape');
-    await dialog(page).locator('[data-decision-question] [data-question-control]').first().focus();
-    await page.keyboard.press('3');
-    await expect(dialog(page).locator('[data-decision-question] [data-question-control]').nth(2)).toBeChecked();
-
-    // (d) A click on blank space in the card: 1 picks.
-    await dialog(page).locator('[data-decision-card]').click({ position: { x: 6, y: 6 } });
-    await page.keyboard.press('1');
-    await expect.poll(async () => (await questions(thread)).find((q) => q.prompt === Q1)?.answer?.selected ?? null, { timeout: 15_000 }).toEqual(['Yes, ship both']);
     await done();
   });
 }
