@@ -216,7 +216,7 @@ import { useBulkWrites } from './components/useCombines';
 import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
-import { useCoveredMarks } from './agents/motion';
+import { useShellCover } from './parts/shellCover';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
 import { agentDeleteThreads } from './agents/agentDelete';
 import { type RowMenuAction } from './rowMenu';
@@ -4441,9 +4441,7 @@ function Inbox() {
   const backToCard = () =>
     close({ page: 'board', project: route.boardProject ?? null, initiative: route.boardInitiative ?? null, thread: null, board: route.board ?? 'lanes', card: fromCard });
   const guideMessage = route.guide && thread && thread.thread_id === route.thread ? (thread.messages.find((m) => m.id === route.guide && m.guide) ?? null) : null;
-  // The desktop backdrops leave the sidebar visible. Only full-screen sheets cover the shell.
-  const sheetCoversShell = phone && (searchOpen || !!compose || (decisionModeOn && !!decide && !decide.tucked));
-  useCoveredMarks(rootRef, !!guideMessage || sheetCoversShell, ':scope > .ib-shell');
+  useShellCover(rootRef, !!guideMessage, phone && (searchOpen || !!compose || (decisionModeOn && !!decide && !decide.tucked)));
   // The review is at the place the address named: the address lets it go, so a reload opens it at the top.
   const landGuide = () => {
     const now = routeRef.current;
