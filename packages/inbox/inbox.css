@@ -6304,8 +6304,9 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox [data-question-layout="ledger"] [data-question-row="stopped"] [data-question-badge] { color: var(--ib-badge-stop-fg-soft); }
 .pn-inbox [data-question-layout="ledger"] :is([data-question-row="holds-up"] [data-question-badge], [data-question-row] [data-question-irreversible]) { color: var(--ib-badge-hold-fg-soft); }
 .pn-inbox [data-question-recommendation] { font-size: var(--ib-fs-12, 12px); }
-/* Clear (the owner, 2026-12-18): the space and the choices' own boxes part them from the words above; the 1 px stays so nothing moves. */
-.pn-inbox [data-question-divider] { border-top: 1px solid transparent; }
+.pn-inbox [data-question-divider] { border-top: 1px solid color-mix(in oklab, var(--foreground) 15%, transparent); }
+/* Above picture choices the tiles' own boxes part them (the owner, 2026-12-18): no line, its 1 px kept. */
+.pn-inbox [data-question-divider="tiles"] { border-top-color: transparent; }
 /* Align the control with the fact icons, preserving the row's 9px hit area on both sides.
    Choice changes and reasons share an indent, including the larger phone controls. */
 .pn-inbox [data-question-rows] { margin-inline: -9px; --ib-qc-choice-w-s: 600; }
