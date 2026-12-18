@@ -9,14 +9,14 @@
  * ask/askWords.ts), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
  */
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import type { InboxUpload } from '@plannotator/core/inbox-types';
+import type { InboxUpload, InboxVideoMark } from '@plannotator/core/inbox-types';
 import { anchorKeyOf, keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
 
 /**
- * What the row held as it was pressed: its words, a drawing, a film's moment, the files added to it. `on`: a comment
+ * What the row held as it was pressed: its words, a drawing, a film's moment and its mark on the frame, the files added to it. `on`: a comment
  * made in a text, markdown or code file instead (heldFileComment.ts), what it is on; a row's never has one.
  */
-export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; files: readonly InboxUpload[]; on?: string };
+export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; mark?: InboxVideoMark | null; files: readonly InboxUpload[]; on?: string };
 
 /** `at`: when it was first pressed. `boxed`: the box still holds it (a reload puts it back; emptied by hand, not). */
 export type HeldComment = { annotation: Annotation; key: string; row: HeldRow; at: number; boxed: boolean };
@@ -127,7 +127,7 @@ export function holds(row: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?:
   return sameRow({ ...row, files: sent.files.length > 0 ? row.files : [] }, sent);
 }
 
-type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[]; late?: readonly unknown[]; frame?: Blob | null };
+type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time' | 'mark'> & { files?: readonly InboxUpload[]; late?: readonly unknown[]; frame?: Blob | null };
 
 /**
  * A row once `sent` landed: as it is when it does not hold it; else what did not go with it (the files a drawing's
@@ -138,15 +138,16 @@ export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
   // What it did not carry stays: its other files, and uploads still on their way.
   const files = row.files?.filter((upload) => !sent.files.some((one) => one.upload_id === upload.upload_id));
   const left = (files?.length ?? 0) > 0 || (row.late?.length ?? 0) > 0;
-  return left ? { ...row, text: '', markup: null, time: null, ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
+  return left ? { ...row, text: '', markup: null, time: null, ...('mark' in row ? { mark: null } : {}), ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
 /** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment, files, what it is on). */
-export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time' | 'on'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
+export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time' | 'mark' | 'on'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
   const ids = (files: readonly InboxUpload[] | undefined) => (files ?? []).map((file) => file.upload_id).join('\u0000');
   const sameMarkup = (a.markup?.path ?? null) === (b.markup?.path ?? null);
   const sameOn = (a.on ?? null) === (b.on ?? null);
-  return a.text.trim() === b.text.trim() && sameMarkup && sameOn && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
+  const sameMark = JSON.stringify(a.mark ?? null) === JSON.stringify(b.mark ?? null);
+  return a.text.trim() === b.text.trim() && sameMarkup && sameMark && sameOn && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
 }
 
 export function onHeldCommentLanded(listener: (file: string, landed: HeldComment) => void): () => void {

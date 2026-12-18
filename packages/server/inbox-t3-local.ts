@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { syncSection } from "./inbox-perf";
 
 /** One `t3 thread` call may take this long. */
 export const INBOX_T3_SEND_TIMEOUT_MS = 30_000;
@@ -292,7 +293,7 @@ export function createT3Local(options: {
   };
   const probeSoon = () => {
     if (probe) return;
-    probe = setInterval(look, options.probeMs ?? INBOX_T3_PROBE_MS);
+    probe = setInterval(() => syncSection("timer:t3-probe", look), options.probeMs ?? INBOX_T3_PROBE_MS);
     (probe as { unref?: () => void }).unref?.();
   };
 

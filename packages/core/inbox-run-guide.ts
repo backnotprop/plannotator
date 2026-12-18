@@ -140,3 +140,65 @@ export function inboxRunLostStoppedText(title: string, folder: string, from?: Pi
 export function inboxSecretSavedText(name: string, replaced: boolean): string {
   return `${replaced ? "Replaced" : "Saved"} ${name} on this computer. A :::run in this project that names $${name} in its command, or has \`Uses: ${name}\`, gets it; its value is never shown to you.`;
 }
+
+/** What a reply that reports an action item says of each of its commands' last runs: lines to read with the item. */
+export interface InboxActionRunLine {
+  command: string;
+  /** Its last run as the card shows it (output already hidden of secrets), or null: not run. */
+  run: {
+    state: "starting" | "running" | "done" | "stopped" | "failed";
+    exit_code: number | null;
+    signal: string | null;
+    duration_ms: number;
+    lines: readonly string[];
+    total_lines: number;
+    error: string | null;
+    interrupted: "closed" | "lost" | null;
+  } | null;
+}
+
+/** How many of a command's last lines a Done reply carries for each command. */
+export const INBOX_ACTION_RUN_REPORT_LINES = 20;
+
+/**
+ * An action item's commands as its Done, Can't do it or Skip reply carries them (the owner, 2026-12-17: "The agent can
+ * get the result when I say I'm done"): per command, whether it ran, how it ended, how long, its last lines. One
+ * paragraph (no blank line), so the window's sent reply, which draws the item apart, leaves it out with the item.
+ * Empty when the person ran none of the item's commands here.
+ */
+export function inboxActionRunsText(commands: readonly InboxActionRunLine[]): string {
+  // None ran here: the person may have done it in their own terminal, so nothing is said of them.
+  if (!commands.some((one) => one.run)) return "";
+  const out = ["Its commands, as the person ran them here (secrets hidden as ••••):"];
+  for (const { command, run } of commands) {
+    const name = `\`${commandHead(command).replace(/`/g, "'")}\``;
+    if (!run) {
+      out.push(`${name}: not run.`);
+      continue;
+    }
+    const took = seconds(run.duration_ms);
+    const how =
+      run.state === "starting" || run.state === "running"
+        ? `still running (${took} so far); not waited for.`
+        : run.interrupted === "lost"
+          ? "the Inbox stopped while it ran, so its result was not recorded."
+          : run.interrupted === "closed"
+            ? `stopped when the Inbox closed, after ${took}.`
+            : run.state === "stopped"
+              ? `stopped by the person after ${took}.`
+              : run.exit_code === null && run.error
+                ? `did not start: ${run.error}.`
+                : run.exit_code !== null
+                  ? `exit code ${run.exit_code} after ${took}.`
+                  : `ended by ${run.signal ?? "a signal"} after ${took}.`;
+    const tail = run.lines.filter((line) => line.trim() !== "").slice(-INBOX_ACTION_RUN_REPORT_LINES);
+    if (tail.length === 0) {
+      out.push(`${name}: ${how}${run.state === "running" || run.state === "starting" || run.error ? "" : " It printed nothing."}`);
+      continue;
+    }
+    const text = tail.join("\n");
+    const fence = fenceFor(text);
+    out.push(`${name}: ${how} ${tail.length < run.total_lines ? `Its last ${tail.length} of ${run.total_lines.toLocaleString("en-US")} lines:` : "Its output:"}`, `${fence}text`, text, fence);
+  }
+  return out.join("\n");
+}

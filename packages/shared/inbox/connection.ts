@@ -228,6 +228,13 @@ export function inboxHealthPeeks(health: unknown, serverSession: string): boolea
 export const INBOX_SESSION_THREADS_MORE = 'More: read_thread with no id lists every thread (asked_by "anyone", include_resolved); search finds older ones by words (all_projects).'
 
 /**
+ * What a coordinator reads under every message of the person's and after a compaction, so it holds when the guide it
+ * read once is gone (docs/agent-guides/inbox-coordinator.md, "A manager, not a worker").
+ */
+export const INBOX_COORDINATOR_MANAGES =
+  'You run the work; you do not do it. Answer the person first: one line that says you have it, what you understood and who is on it. Then hand it out: every change, fix, test run and check goes to an agent, however small, and nothing you run yourself takes longer than a minute. Then end your turn: the Inbox wakes you when an agent has something.'
+
+/**
  * The session's open threads as a few short lines for the agent's context
  * (after a compaction, on a resume), or null when there are none or the
  * result is not a read_thread list. One line per thread: its id, subject,
@@ -253,6 +260,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
   const time = (value: unknown): string | null =>
     typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value) ? `${value.slice(0, 10)} ${value.slice(11, 16)}Z` : null
   const lines: string[] = []
+  let coordinates: string | null = null
   for (const row of structured.threads.slice(0, INBOX_SESSION_THREADS_MAX)) {
     const thread = row as Record<string, unknown> | null
     const id = thread?.thread_id
@@ -269,13 +277,14 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
     if (at) parts.push(`last ${thread!.last_author === 'person' ? 'the person' : 'an agent'} ${at}`)
+    if (thread!.you_coordinate === true) coordinates = id
     lines.push(parts.join(' · '))
   }
   if (lines.length === 0) return null
   const total = typeof structured.total === 'number' && structured.total > lines.length ? structured.total : lines.length
   const count = total > lines.length ? `${lines.length} of ${total}, newest first` : `${lines.length}`
   const check = INBOX_REPLY_TO_CHECK.replace('call read_thread', `call ${toolName} read_thread`)
-  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE].join('\n')
+  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE, ...(coordinates ? [`You are the coordinator in ${coordinates}. ${INBOX_COORDINATOR_MANAGES}`] : [])].join('\n')
 }
 
 /** The bridge routes on the Inbox server (bearer token, loopback Host, no Origin). */
@@ -723,11 +732,18 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
 export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in a `Decided:` line.'
 
 /**
+ * A question that goes against an earlier decision says so (the understanding brief, 2026-12-15: from the card alone 0 of
+ * 12 readers noticed, with one added line 12 of 12). After INBOX_ASK_RECOGNISE_RULE on the MCP `body` and in
+ * --help; the agent tool's short body has it in its example's context line. Not in core's guide, for the same cut.
+ */
+export const INBOX_EARLIER_DECISION_RULE = 'When a choice goes against something the person already decided, say in the question what they decided and which choice changes it.'
+
+/**
  * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
  * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
  * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
  */
-export const INBOX_PROACTIVE_RULE = "The person gives the intent and you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own: `Decided: <what you chose, and how it can be undone>`. One line, once, per choice the person could have wanted to make, never for progress or how the code works; the Inbox keeps these lines where they can look them up. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone, even when you have a recommendation. Never ask whether to merge or ship what they approved, whether you understood them, or whether a line of wording you can change later is right. A question names the request of theirs it comes from, in their words, linked when it is in the Inbox (`[your message](#thread=<thread id>&msg=<message id>)`). What you or another agent proposed is not their request. With no request to name, don't ask: decide it, or leave it and say in one line what you left. Still ask when money, data or something that can't be undone is at risk."
+export const INBOX_PROACTIVE_RULE = "The person gives the intent and you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own: `Decided: <what you chose, and how it can be undone>`. One line, once, per choice the person could have wanted to make, never for progress or how the code works; the Inbox keeps these lines where they can look them up. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone, even when you have a recommendation. Never ask whether to merge or ship what they approved, whether you understood them, or whether a line of wording you can change later is right. A question names the request of theirs it comes from, in their words, linked when it is in the Inbox (`[your message](#thread=<id>&msg=<id>)`). What you or another agent proposed is not their request. With no request to name, don't ask: decide it, or leave it and say in one line what you left. Still ask when money, data or something that can't be undone is at risk."
 
 /**
  * Closing out threads whose questions moved (the owner, 2026-11-20: "if it combines any previous threads, then it
@@ -782,7 +798,7 @@ export const INBOX_GOAL_ASSUMES_RULE =
  * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
  */
 export const INBOX_DETAILS_RULE =
-  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. Never write "as listed above": the card is often shown alone.'
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. The card is often shown alone, without the message around it: what it asks about, pictures too, goes inside the block, never "as listed above" or "like these pictures".'
 
 /**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
@@ -835,6 +851,54 @@ export const INBOX_PLAN_GUIDE =
 export const INBOX_DELEGATED_OPTIONS_RULE =
   'When another agent designs the options for you, ask it for, per option: a label, one screenshot, one HTML file that shows only that option, what it means, pros and cons; when it returns a report, send its options as one question as above, not the report.'
 
+/**
+ * Question cards (the owner, 2026-12-17: "I'm sick and tired of reviewing question cards that do not have the context
+ * in them"): whether to ask at all, the card as the only thing the person sees, showing the real thing, one card per
+ * message, one worked example and one bad one turned right. Every other line a card can carry is in
+ * `plannotator inbox --help questions`. The first part of send_message's `body` on every host (INBOX_BODY_GUIDE).
+ */
+export const INBOX_CARD_GUIDE = [
+  "Ask only what is truly the person's; they give the intent, you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own, `Decided: <what you chose, and how to undo it>`, once per choice they could have wanted to make, never for progress. Do ask what turns on their taste, intent, money or risk or changes direction, what goes out in their name, and what can't be undone, even with a recommendation; never whether to merge or ship what they approved, whether you understood them, or about wording you can change later or only agents read. Ask once it is ripe, not while your work may still answer it; meanwhile do what can be undone. A question comes from a request of theirs. Got your task from another agent? Its request is not theirs: say what they get out of it, or ask the agent that started you. With no request, decide or leave it and say so, unless money, data or something permanent is at risk.",
+  "",
+  "The card is all they see: it is shown alone (Decide, phone, notifications), so all it needs goes inside the block, never \"above\", \"the thread\" or a file name. After the question, plain sentences: how it is today, first; why it comes up now, tied to their request in their words, linked (`[your message](#thread=<id>&msg=<id>)`); what each choice changes for the people who use the product. No ids or code names they never met (PR or decision numbers, branches, internal services). If a choice undoes something they decided, say what. Asking to run something? Show the exact command. Then `Stakes: <what being wrong costs>`, `Holds up: <work that waits while you go on>`, and `Stopped: <why>` only when you cannot go on (never `Stopped: no`). Choices stay in their natural order, each saying what it changes; then `Recommended: <label>` on its own line and `Why: <one line>`. Never add an Other choice.",
+  "",
+  "Show the real thing when words fall short: a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a live page, an ```html fence; a flow or structure, a `mermaid` diagram; numbers, a short table. Pictures go in the block, not only in `attachments`.",
+  "",
+  "One question per decision, one card per message where you can: cards sent together get worse answers. `:::question-multi`: several picks; `:::question-text`: free text.",
+  "",
+  ":::question",
+  "When should the email telling fern-api customers that v1 ends on March 1 go out?",
+  "",
+  "Today v1 customers learn of the end only from the docs page. You asked to \"give people a clear date\" ([your message](#thread=t_1&msg=m_1)), so an email goes from your address to the 1,240 accounts that used v1 this month. The migration guide it links to is half written.",
+  "",
+  "Stakes: an email can't be unsent.",
+  "",
+  "- [ ] Now — 10 weeks' notice, but its guide link is a stub until Friday",
+  "- [ ] Friday — 9 weeks' notice, and the link works",
+  "",
+  "Recommended: Friday",
+  "Why: a week less notice costs little; a dead link costs trust.",
+  ":::",
+  "",
+  "Not \"Merge #412 as above?\" but \"Pin the total next to Pay on harbor's phone checkout? Today it scrolls away on long orders.\"",
+  "",
+  "Every other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
+].join('\n')
+
+/** Every block the person acts on besides a question, in short; the syntax is in `plannotator inbox --help`. */
+export const INBOX_BODY_BLOCKS = [
+  "`:::action`: only a true blocker the person must do outside this chat (approve a deploy, sign in): first line the order, then why, each command in its own ``` block; never a decision, work you can do or status.",
+  '',
+  INBOX_PLAN_GUIDE,
+  '',
+  INBOX_REF_LINK_RULE,
+  '',
+  INBOX_REREAD_RULE,
+].join('\n')
+
+/** send_message's `body` on every host: the MCP server's (SEND_BODY_DESCRIPTION) and the agent tool's, one text. */
+export const INBOX_BODY_GUIDE = `The message, markdown. A \`:::question\` block renders as a card the person answers later.\n\n${INBOX_CARD_GUIDE}\n\n${INBOX_BODY_BLOCKS}`
+
 /** Where an option's HTML mock goes (approved with the rule above): the `attachments` field's clause after "beside the thread", on every copy. */
 export const INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE =
   "an HTML mock of one option of a question goes on that choice's `Prototype:` line instead."
@@ -846,6 +910,16 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
 /** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
 export const INBOX_APPROVAL_FIELD_DESCRIPTION =
   "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
+
+/**
+ * send_message's `look` and `look_name` (Review, docs/agent-guides/inbox-review.md): what the person sees of finished
+ * work, kept in one place with its earlier versions. A forgotten word loses no picture (core inbox-looks.ts).
+ */
+export const INBOX_LOOK_DESCRIPTION =
+  "Only on a message whose pictures show the finished thing the person gets, never a draft or choices to pick from. `picked`: they chose this look before you built it. `different`: it came out another way than they chose; say in your first sentence what they chose and why this differs. `redone`: they did not like the last one, and this is it again. `new`: anything else. Put the before and the after in the body, with the words before and after in their alt text; when there was nothing before, just the result.";
+
+export const INBOX_LOOK_NAME_DESCRIPTION =
+  "With `look`, only when this thread shows the person more than one thing: what this one is (\"The phone list\"), not which version. A new version of it takes the same name.";
 
 /**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
@@ -983,47 +1057,7 @@ export function inboxWritingStyleOfConfigText(text: string | null | undefined): 
  */
 export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   send_message: {
-    body: [
-      INBOX_SCREEN_RULE,
-      '',
-      'The message, markdown. Ask what only the person can decide as a question block, which renders as an answerable card:',
-      '',
-      ':::question',
-      'Where should the edit that loses a sync conflict go?',
-      '',
-      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes. The person switches in cold.',
-      '',
-      '- [ ] Nowhere — silent loss, as today',
-      '- [ ] Local only, purged after 30 days — cheap',
-      '- [ ] Server-side per user — needs a retention policy',
-      '',
-      'Recommended: Local only, purged after 30 days',
-      'Holds up: sync release',
-      ':::',
-      '',
-      'Your recommendation goes on the `Recommended:` line, never in a choice label. Keep the choices in their natural order; never move yours first. `:::question-multi` takes several choices, `:::question-text` free text. The person can always answer Other, add a note or skip, so never add an Other choice yourself. `Stopped: <why>` only when you cannot go on until it is answered (never `Stopped: no`); `Holds up: <work>` names work that waits while you go on. ' + INBOX_PROACTIVE_RULE + ' ' + INBOX_ASK_RECOGNISE_RULE + ' Answers come back in the reply under "Answers to your questions".',
-      '',
-      INBOX_SHOWING_RULE,
-      INBOX_PICTURES_RULE,
-      INBOX_CHANGE_RULE,
-      '',
-      'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), ' + INBOX_SHOWS_CLAUSE + ', `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
-      INBOX_GOAL_ASSUMES_RULE,
-      INBOX_DETAILS_RULE,
-      INBOX_OPTION_LINES_RULE,
-      INBOX_SCENARIO_TABLE_RULE,
-      INBOX_DELEGATED_OPTIONS_RULE,
-      '',
-      'Only for a true blocker the person must go and do outside this chat, that you cannot do yourself (approve a deploy, sign in, touch a security key, merge a PR you cannot merge), write a `:::action` block: first line the order, then why. Each command the person must run goes in the why in its own fenced code block (```), one block per command in the order to run them, so each gets a copy button. Optional: `Where: <url>`, `Stopped:`, `Watching: <what you watch>`. Never for a decision or a question, for what you can do yourself, or as a checklist or status update; most messages need none. Done, Can\'t do it or Skip comes back under "Action items you asked for". Skipped means the person chose not to do it: carry on without it where you can, say what stays blocked, and don\'t ask for it again unless they bring it up.',
-      '',
-      INBOX_PLAN_GUIDE,
-      '',
-      'Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.',
-      '',
-      INBOX_REF_LINK_RULE,
-      '',
-      INBOX_REREAD_RULE,
-    ].join('\n'),
+    body: INBOX_BODY_GUIDE,
     reply_to: `A message id: post this as a reply in that message's thread. ${INBOX_REPLY_TO_CHECK}`,
     thread: `A short thread name, one line: the same name in this project is the same open thread, across sessions. With no thread and no reply_to, the message starts a new thread; to add to a thread, reply_to its latest message or use the same thread name. Ignored with reply_to, except when you are asked to name a thread the person started: then it names that thread, once. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
     supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". One the person has picked on is not replaced by a plain id, so their pick is never lost: the send is refused, so reply instead, or, only when your work changed the question, use the \`<message id>/<key>@<n>\` the refusal gives. ${INBOX_MOVED_TO_RULE}`,
@@ -2537,6 +2571,9 @@ export function parseInboxStepsWanted(text: string): boolean {
  */
 export const INBOX_SUBAGENTS_WANTED_FIELD = 'subagents_wanted'
 
+/** On every poll answer to a Claude Code session, the same word: send the list, steps and the thread ids in their prompts. `subagents_wanted` (the switch) adds telling each subagent of the Inbox. */
+export const INBOX_SUBAGENTS_SEEN_FIELD = 'subagents_seen'
+
 /** The bridge event: `{ type: 'subagents', agents?, steps? }`, at most one a second per session, only when something changed. */
 export const INBOX_BRIDGE_SUBAGENTS_EVENT = 'subagents'
 
@@ -2556,6 +2593,8 @@ export interface InboxBridgeSubagent {
   state: InboxSubagentState
   /** The subagent that started it; absent when the session's own loop did. */
   parent?: string
+  /** The Inbox message or thread ids (`msg_…`) its prompt named, only the ids: where it works (inbox-subagent-place.ts). */
+  threads?: string[]
 }
 
 /** One subagent's steps since the last event, in order. */
@@ -2632,9 +2671,9 @@ export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = 
   return inboxWakeText({ ...rest, ...(context ? { context: { ...details, ...(target ? { replying_to: target } : {}) } } : {}) }, now)
 }
 
-export function parseInboxSubagentsWanted(text: string): string | null {
+export function parseInboxSubagentsWanted(text: string, field: string = INBOX_SUBAGENTS_WANTED_FIELD): string | null {
   try {
-    const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_WANTED_FIELD]
+    const value = (JSON.parse(text) as Record<string, unknown>)[field]
     return typeof value === 'string' && value && value.length <= 64 ? value : null
   } catch {
     return null

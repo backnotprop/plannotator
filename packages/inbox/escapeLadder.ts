@@ -12,6 +12,9 @@
  *                 words are never lost and nothing asks: they wait as the
  *                 file's draft (fileCommentDrafts.ts), back in the comment
  *                 box when the file opens again.
+ *  2b. `commenting` a video in comment mode (decision 0046) goes back to
+ *                 playing on a click; beside the thread too. A comment field
+ *                 holding words leaves first (rung 3), and keeps them.
  *  3. `field`     the key came from the file's own comment row (an image's or
  *                 a film's): focus leaves the row, its words stay in it.
  *  4. `drawer`    the comments drawer (a phone's sheet) closes.
@@ -30,10 +33,10 @@
  * its own Escape, as before.
  */
 
-export type EscapeRung = 'popover' | 'composer' | 'field' | 'drawer' | 'linked' | 'annotate' | 'leave';
+export type EscapeRung = 'popover' | 'composer' | 'commenting' | 'field' | 'drawer' | 'linked' | 'annotate' | 'leave';
 
 /** The rungs in the order a press takes them. */
-export const ESCAPE_LADDER: readonly EscapeRung[] = ['popover', 'composer', 'field', 'drawer', 'linked', 'annotate', 'leave'];
+export const ESCAPE_LADDER: readonly EscapeRung[] = ['popover', 'composer', 'commenting', 'field', 'drawer', 'linked', 'annotate', 'leave'];
 
 export interface EscapeLadderState {
   /** The file is full screen. */
@@ -42,6 +45,8 @@ export interface EscapeLadderState {
   popoverOpen: boolean;
   /** A comment popover or a diagram composer of the file is open. */
   composerOpen: boolean;
+  /** A video in comment mode that this press may leave. */
+  commenting: boolean;
   /** The key came from the file's own comment row (an image's or a film's). */
   inField: boolean;
   /** The comments drawer (a phone's sheet) is open. */
@@ -56,6 +61,7 @@ export const IDLE_LADDER: EscapeLadderState = {
   full: true,
   popoverOpen: false,
   composerOpen: false,
+  commenting: false,
   inField: false,
   panelOpen: false,
   linkedOpen: false,
@@ -64,9 +70,10 @@ export const IDLE_LADDER: EscapeLadderState = {
 
 /** What this Escape does, or null for nothing (beside the thread, with no linked page shown). */
 export function escapeRung(state: EscapeLadderState): EscapeRung | null {
-  if (!state.full) return state.linkedOpen ? 'linked' : null;
+  if (!state.full) return state.linkedOpen ? 'linked' : state.commenting ? 'commenting' : null;
   if (state.popoverOpen) return 'popover';
   if (state.composerOpen) return 'composer';
+  if (state.commenting) return 'commenting';
   if (state.inField) return 'field';
   if (state.panelOpen) return 'drawer';
   if (state.linkedOpen) return 'linked';
@@ -81,6 +88,8 @@ export function afterRung(state: EscapeLadderState, rung: EscapeRung): EscapeLad
       return { ...state, popoverOpen: false };
     case 'composer':
       return { ...state, composerOpen: false };
+    case 'commenting':
+      return { ...state, commenting: false };
     case 'field':
       return { ...state, inField: false };
     case 'drawer':
@@ -126,8 +135,9 @@ export function rungsFor(kind: LadderFileKind): readonly EscapeRung[] {
     case 'diagram':
       return ['popover', 'composer', 'drawer', 'leave'];
     case 'image':
-    case 'video':
       return ['popover', 'field', 'drawer', 'leave'];
+    case 'video':
+      return ['popover', 'commenting', 'field', 'drawer', 'leave'];
     case 'download':
       return ['popover', 'drawer', 'leave'];
   }
@@ -140,6 +150,7 @@ export function everythingOpen(kind: LadderFileKind): EscapeLadderState {
     full: true,
     popoverOpen: rungs.has('popover'),
     composerOpen: rungs.has('composer'),
+    commenting: rungs.has('commenting'),
     inField: rungs.has('field'),
     panelOpen: rungs.has('drawer'),
     linkedOpen: rungs.has('linked'),

@@ -14,18 +14,8 @@ name: Mobile contract
 # lanes, main's full run, a release's checks) runs it. It installs no more
 # than the repository's packages, on GitHub's ubuntu runners, in seconds.
 
+# No pull_request or push trigger: nightly and by hand only.
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'apps/mobile/contract/**'
-      - 'packages/core/contract/**'
-      - 'scripts/mobile/**'
-      - '.github/workflows/mobile-contract.yml'
-  push:
-    branches:
-      - main
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:

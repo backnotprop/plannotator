@@ -313,7 +313,8 @@ test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To
       <SentQuoteLine message={message} phone={false} onJump={() => {}} />
     </>,
   );
-  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([2, 0]);
+  // The quote's icon is still (inside a thread no message mark moves): the To button's mark alone.
+  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([1, 0]);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {

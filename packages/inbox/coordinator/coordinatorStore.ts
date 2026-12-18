@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
-import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorHidden, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
@@ -72,7 +72,16 @@ export function withoutCoordinators(sections: readonly InboxListSection[], ids: 
 let all: InboxCoordinator[] = [];
 /** The Tot last picked for a coordinator, until its save is answered: drawn over the record. */
 const picks = new Map<string, { tot: CoordinatorTot | null; saved: Promise<unknown> }>();
-const withPick = (coordinator: InboxCoordinator): InboxCoordinator => {
+/** Hides and Unhides not answered yet, per coordinator by `kind:id`, drawn over the record so a row never flickers back. */
+const hides = new Map<string, Map<string, { what: InboxCoordinatorHidden; hidden: boolean }>>();
+function withHides(coordinator: InboxCoordinator): InboxCoordinator {
+  const pending = hides.get(coordinator.id);
+  if (!pending?.size) return coordinator;
+  const kept = (coordinator.hidden ?? []).filter((h) => !pending.has(`${h.kind}:${h.id}`));
+  return { ...coordinator, hidden: [...kept, ...[...pending.values()].filter((p) => p.hidden).map((p) => p.what)] };
+}
+const withPick = (given: InboxCoordinator): InboxCoordinator => {
+  const coordinator = withHides(given);
   const pick = picks.get(coordinator.id);
   if (!pick) return coordinator;
   const { tot: _saved, ...rest } = coordinator;
@@ -229,7 +238,8 @@ export const coordinatorWrites = {
         ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
       },
       ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
-      ...(finish ? { welcome: 'done' } : {}),
+      // The chat's card: the person's message follows and carries it. Setup's own Save is told by a note.
+      ...(finish ? { welcome: 'done', with_message: true } : {}),
     }),
   make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
@@ -237,6 +247,8 @@ export const coordinatorWrites = {
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
+  /** The person hides a thread or goal in its panel, or shows it again: drawn at once, put back when refused. */
+  hide: (id: string, what: InboxCoordinatorHidden, hidden: boolean) => hide(id, what, hidden),
   /** The Tot its face shows (null: the automatic one): drawn at once, put back when refused. */
   tot: (id: string, tot: CoordinatorTot | null) => pickTot(id, tot),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
@@ -268,6 +280,28 @@ async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoo
       picks.delete(id);
       draw();
     }
+  }
+}
+
+async function hide(id: string, what: InboxCoordinatorHidden, hidden: boolean): Promise<InboxCoordinator> {
+  const key = `${what.kind}:${what.id}`;
+  const pending = hides.get(id) ?? new Map();
+  hides.set(id, pending);
+  const mine = { what, hidden };
+  pending.set(key, mine);
+  const draw = () => {
+    if (state.on) publish(true, all);
+  };
+  const settle = () => {
+    if (pending.get(key) !== mine) return;
+    pending.delete(key);
+    draw();
+  };
+  draw();
+  try {
+    return await write(`/coordinators/${id}/hide`, what.kind === 'ask' ? { ask: what.id, hidden } : { thread_id: what.id, hidden });
+  } finally {
+    settle();
   }
 }
 
@@ -305,5 +339,6 @@ export function resetCoordinatorsForTest(): void {
   reading = null;
   again = false;
   picks.clear();
+  hides.clear();
   publish(false, []);
 }

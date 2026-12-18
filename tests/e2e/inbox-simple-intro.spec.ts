@@ -81,7 +81,6 @@ function config(reveals: Record<string, unknown>, extra: Record<string, unknown>
     inboxRows: ['smallNames'],
     inboxRowsRev: 1,
     inboxRowsDefaults: 2,
-    favicon: 'glass',
     inboxTour: { version: 2, seen_at: past, skipped_at: past },
     inboxNotifications: { dismissed: true },
     inboxAgentNotes: { offered: true, asked: ['claude-code', 'codex', 'opencode', 'pi', 'gemini', 'qwen', 'cursor'] },

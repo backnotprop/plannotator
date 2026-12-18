@@ -11,12 +11,14 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { shownLines } from './hiddenRows';
 import { DRAW_ALL } from './VisibleRows';
 import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { useFullFileBack } from './fullFileBack';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
@@ -29,6 +31,7 @@ import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 
 import { GoalPage } from './GoalPage';
+import { goalAnswers, type GoalAnswer } from './goalAnswers';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 
 const GOAL = 'goal:';
@@ -45,7 +48,7 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   capacity: TabCapacity;
   details?: ReadonlyMap<string, string>;
 }) {
-  const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
+  const [pending, setPending] = useState<{ name: string; open: () => void; href: string; returning?: boolean } | null>(null);
   // A second key can arrive in the same task, before the strip has committed.
   const pressing = useRef(false);
   useImperativeHandle(press, () => (name: string, open: () => void) => {
@@ -79,18 +82,38 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
       if (window.location.href === pending.href) pending.open();
     });
   }, [pending]);
+  // The old panel is still painted under the selected file tab. It must
+  // not receive a press intended for the file while the route catches up.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const panel = document.getElementById(spaceTabPanelProps(props.idPrefix, active).id);
+    if (!panel || panel.inert) return;
+    panel.inert = true;
+    return () => { panel.inert = false; };
+  }, [pending, props.idPrefix, active]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
   const selected = pending ? key : active;
   return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
     onOpen={id => {
       if (pending && id === key) return;
+      // Taking the press back is not a second press on Threads (scroll to top).
+      if (pending && id === active) return setPending(null);
+      // Reopening a kept file can take a layout pass too. Keep the same
+      // cancellation window as a fresh press until the route takes over.
+      if (id === key && active !== key) {
+        const tab = strip.find(t => t.key === key);
+        if (tab) {
+          pressing.current = true;
+          return setPending({ name: tab.label, open: () => onOpen(key), href: window.location.href, returning: true });
+        }
+      }
       setPending(null);
       onOpen(id);
     }}
     onClose={id => {
       setPending(null);
-      if (!pending || id !== key) onClose?.(id);
+      if (!pending || pending.returning || id !== key) onClose?.(id);
     }} />;
 }
 
@@ -104,10 +127,14 @@ export interface TabsProps {
   obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
+  returnReview?: () => void;
+  review?: import('./useReview').Review;
   onJumpToAsk?: (messageId: string) => void;
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
   openOutside: (id: string) => void;
+  /** What a goal links: in the chat, in one of its threads, or elsewhere in the Inbox. */
+  openLink?: (target: WorkerTarget) => void;
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
@@ -123,7 +150,7 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
@@ -197,18 +224,20 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     });
   };
 
-  const closeFile = (owner: string) => {
+  const closeFile = useFullFileBack(thread.thread_id, !phone, target, show, (owner: string) => {
     const next = new Map(workerFiles);
     next.delete(owner);
     setWorkerFiles(next);
     if (id === owner) show({ id: owner });
-  };
+  });
   const chatTab = chatFile?.tab ?? null;
   useLayoutEffect(() => {
     if (!tabs.length && !chatTab) tabsByCoordinator.delete(coordinator.id);
     else tabsByCoordinator.set(coordinator.id, { tabs, workerFiles, chat: chatTab });
   }, [coordinator.id, tabs, workerFiles, chatTab]);
 
+  const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
+  const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
   // Give a newly opened chat a paint before measuring a long list. The dock already
   // reserves its width and listens for steps. Never unmount rows on a later resize or edit.
@@ -249,7 +278,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     </span>;
   };
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents?.lines.length ?? 0)}</span></span> },
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace ? shownLines(lines.lines.filter((l) => selectedPlace.threads.has(l.id)), coordinator.hidden) : shownLines(lines.lines, coordinator.hidden)).length + (subagents?.lines.length ?? 0)}</span></span> },
     ...tabs.flatMap((key): SpaceTab[] => {
       const goal = goals.get(key);
       if (goal) return [{ key, label: goal.name, closable: true, icon: <StepIcon status={goal.state === 'complete' ? 'done' : goal.state === 'open' ? 'todo' : 'doing'} /> }];
@@ -292,7 +321,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
-        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
+        {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : (compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
@@ -318,8 +347,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          {listReady && <CoordinatorList showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
-            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
+          {listReady && <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
+            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />}
         </PanelSteps.Provider>
       </div>
@@ -332,7 +361,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           <div key={key} className="ib-co-panel" hidden={!selected} {...spaceTabPanelProps(prefix, key)}>
             <RegionBoundary name="Goal" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
               <GoalPage coordinator={coordinator} goal={goal} chat={thread} lines={lines} active={selected && viewing}
-                jump={message => onJumpToAsk?.(message)} open={show} />
+                jump={message => onJumpToAsk?.(message)} open={openLink ?? show} />
             </RegionBoundary>
           </div>
         );

@@ -10,7 +10,9 @@ export interface UsageStep {
   text: string;
   wrote: boolean;
   command?: string;
-  action?: 'enable' | 'agents';
+  action?: 'agents';
+  /** Offered with no agent of that tool known there: the read itself found the CLI. */
+  agentless?: true;
 }
 
 type Activity = ReadonlyMap<string, ReadonlySet<string>>;
@@ -48,36 +50,32 @@ export interface UsageSetupInput {
   view: AccountsView | null;
   machines: MachineAccounts[];
   usage: UsageReads;
-  canEnable: boolean;
 }
 
-/** Each instruction needs both evidence of use and a specific response from that computer.
+/** Each instruction needs both evidence of use and a specific response from that computer. For Claude Code the
+ * response is enough: its accounts read answers only where Claude Code is installed.
  * A missing answer (including an offline peer) is never an invitation to sign in. */
-export function usageSteps({ activity, view, machines, usage, canEnable }: UsageSetupInput): UsageStep[] {
+export function usageSteps({ activity, view, machines, usage }: UsageSetupInput): UsageStep[] {
   const steps: UsageStep[] = [];
-  let offered = false;
   for (const { id, name, read } of [{ id: 'self', name: null, read: view }, ...machines]) {
-    const active = activity.get(id);
-    if (!active || read?.state === 'offline' || read?.state === 'unreachable') continue;
+    if (read?.state === 'offline' || read?.state === 'unreachable') continue;
+    const active: ReadonlySet<string> = activity.get(id) ?? new Set();
     const source = id === 'self' ? usage : usage.linked.find((peer) => peer.id === id);
-    const push = (tool: OverviewTool, text: string, extra: Pick<UsageStep, 'command' | 'action'> = {}, suffix = '') =>
+    const push = (tool: OverviewTool, text: string, extra: Pick<UsageStep, 'command' | 'action' | 'agentless'> = {}, suffix = '') =>
       steps.push({ tool, text, wrote: active.has('writer:' + tool), key: tool + ':' + id + suffix, computer: name, ...extra });
-    const unknown = (tool: OverviewTool, suffix = '') => {
-      if (name) push(tool, 'Couldn’t read usage. Check Settings → Agents on ' + name + '.', {}, suffix);
-      else push(tool, 'Couldn’t read usage. Check Settings → Agents.', { action: 'agents' }, suffix);
+    const unknown = (tool: OverviewTool, suffix = '', extra: Pick<UsageStep, 'agentless'> = {}) => {
+      if (name) push(tool, 'Couldn’t read usage. Check Settings → Agents on ' + name + '.', extra, suffix);
+      else push(tool, 'Couldn’t read usage. Check Settings → Agents.', { action: 'agents', ...extra }, suffix);
     };
-    if (active.has('claude-code')) {
-      // One press sets the shared preference. Never offer it for an environment override.
-      if (read?.state === 'off' && canEnable && !offered) {
-        push('claude-code', 'Show your Claude plan and its limits here.', { action: 'enable' });
-        offered = true;
-      } else if (view && view.state !== 'off' && read?.state === 'not_installed') {
-        push('claude-code', 'The Inbox can’t find Claude Code. If it’s already on this computer, restart the Inbox.');
-      } else if (view && view.state !== 'off' && read?.state === 'accounts') {
-        const main = read.accounts.find((a) => a.active);
-        if (main?.usageStatus === 'no_credentials' || main?.usageStatus === 'relogin_required') {
-          push('claude-code', 'Sign in to Claude Code in Terminal.', { command: 'claude auth login' }, ':' + main.number);
-        }
+    if (read?.state === 'not_installed') {
+      if (active.has('claude-code')) push('claude-code', 'The Inbox can’t find Claude Code. If it’s already on this computer, restart the Inbox.');
+    } else if (read?.state === 'accounts') {
+      const main = read.accounts.find((a) => a.active);
+      const extra = active.has('claude-code') ? {} : ({ agentless: true } as const);
+      if (main?.usageStatus === 'no_credentials' || main?.usageStatus === 'relogin_required') {
+        push('claude-code', 'Sign in to Claude Code in Terminal.', { command: 'claude auth login', ...extra }, ':' + main.number);
+      } else if (main && !main.usage && main.usageError) {
+        unknown('claude-code', ':' + main.number, extra);
       }
     }
     if (active.has('codex')) {
@@ -130,7 +128,6 @@ export function withoutSetupRows(groups: OverviewGroup[], steps: UsageStep[]): O
   const keys = new Set(steps.map((step) => step.key));
   return groups.flatMap((group) => {
     const rows = group.rows.filter((row) => !row.problem || row.removable || !keys.has(row.key));
-    const line = group.tool === 'claude-code' && keys.has('claude-code:self') ? null : group.line;
-    return rows.length || line ? [{ ...group, rows, line }] : [];
+    return rows.length || group.line ? [{ ...group, rows }] : [];
   });
 }

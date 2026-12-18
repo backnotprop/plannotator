@@ -544,6 +544,8 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
   }
   // Pictures sent only as attachments: the result text's advice, on stderr too.
   const attachedOnly = result?.structuredContent?.attached_images_not_in_body;
+  const threadHint = result?.structuredContent?.thread_context_hint;
+  if (typeof threadHint === "string") err(threadHint + "\n");
   if (Array.isArray(attachedOnly) && attachedOnly.length > 0) err(`${attachedImagesNotInBodyText(attachedOnly.length).trim()}\n`);
   // A pick-one block with no choices, or a `Recommended:` line naming none of the choices: the result text's advice, on stderr too.
   const noChoices = result?.structuredContent?.questions_to_check;

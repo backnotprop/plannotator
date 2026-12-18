@@ -3,6 +3,7 @@
  * says, and how a thread too long for the rail merges neighbours. The DOM half is packages/inbox/threadTickRail.test.tsx.
  */
 import { expect, test } from 'bun:test';
+import { INBOX_PERMISSION_TERMINAL, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { drawnMessages } from './drawnMessages';
 import { carriedWords, mergedMark, mergedWords, mergeTicks, railLayout, readingEntry, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
@@ -17,6 +18,25 @@ function ask(messageId: string, prompt: string, extra: Partial<InboxQuestion> = 
   return { key: `q-${messageId}`, position: 0, kind: 'single', prompt, context: null, choices: [], recommendation: null, suggested_text: null, stopped: null, holds_up: [], asked_by_agent_id: null, orphaned: false, state: 'open', answer: null, revision: 0, sent_revision: 0, picked_by: null, picked_at: null, sent_reply_id: null, message_id: messageId, superseded_by: null, ...extra } as InboxQuestion;
 }
 const picked = (q: InboxQuestion, choice: string, replyId: string): InboxQuestion => ({ ...q, state: 'sent', sent_reply_id: replyId, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [choice] } as never });
+
+test('a permission handoff names its own host on the card, on a voiced tick, and on a visible answer', () => {
+  const launch = (session: string, refused = false) => msg('start-' + session, PERSON, 'Check the build.', {
+    launch: { session, session_ref: session, rex: refused ? { refused: true } : { block: 'b' } } as InboxMessageWire['launch'],
+  });
+  const prompt = (session: string) => msg(session, { ...AGENT, session: inboxPermissionSession(session) }, '', {
+    questions: [picked(ask(session, 'Claude Code wants to run a command'), INBOX_PERMISSION_TERMINAL, 'reply-' + session)],
+  });
+  const messages = [launch('first'), launch('second', true), prompt('first'), msg('reply-first', PERSON, ''), prompt('second')];
+  const [rex, reply, terminal] = threadTickEntries(messages, (m) => !m.launch);
+  expect(rex?.sub).toBe('You continued in Rex');
+  expect(rex?.said).toContain('continued in Rex');
+  expect(reply?.title).toBe('You continued in Rex');
+  expect(terminal?.sub).toBe('You continued in Terminal');
+  expect(terminal?.said).toContain('continued in Terminal');
+  expect(JSON.stringify([rex, reply, terminal])).not.toContain(INBOX_PERMISSION_TERMINAL);
+  const ordinary = { ...prompt('other'), author: AGENT };
+  expect(threadTickEntries([ordinary])[0]?.sub).toContain(INBOX_PERMISSION_TERMINAL);
+});
 
 const caQ = ask('msg_a2', 'Which CA should issue the new edge cert?');
 const keepQ = ask('msg_a4', 'Keep the old key on disk for 24 hours?');

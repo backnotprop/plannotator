@@ -96,6 +96,16 @@ describe("exportReviewFeedback", () => {
     expect(result).not.toContain('### Line 1');
   });
 
+  it("exports file-scoped reasoning after the text and before Call Flow targets", () => {
+    const result = exportReviewFeedback([ann({
+      scope: "file",
+      reasoning: "The caller depends on this behavior.",
+      callFlowTargets: [targetWithoutInlineAnchor("src/index.ts", 200)],
+    })]);
+
+    expect(result).toContain("This looks wrong\n\n**Reasoning:** The caller depends on this behavior.\n\n\n**Selected call-flow steps:**");
+  });
+
   it("exports a source-less structural Call Flow step as general feedback", () => {
     const result = exportReviewFeedback([ann({
       scope: 'general',
