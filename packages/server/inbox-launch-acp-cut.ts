@@ -49,28 +49,44 @@ export function takeAcpTurn(launchDir: string, ref: string): AcpTurnRecord | nul
   return record?.ref === ref ? record : null;
 }
 
-/** Whether `pid` is still the process that started at `startedAt` (by its age, as `ps` tells it; POSIX). */
-export function acpProcessRuns(pid: number, startedAt: number): boolean {
-  if (process.platform === "win32") return false;
-  const ps = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C" }, stdout: "pipe", stderr: "ignore" });
-  const etime = ps.exitCode === 0 ? ps.stdout.toString().trim() : "";
-  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(etime);
-  if (!match) return false;
-  const seconds = Number(match[1] ?? 0) * 86_400 + Number(match[2] ?? 0) * 3_600 + Number(match[3]) * 60 + Number(match[4]);
-  return Math.abs(Date.now() - seconds * 1_000 - startedAt) < 3_000;
+/**
+ * Whether `pid` is still the process that started at `startedAt` (by its age, as `ps` tells it), or null when `ps`
+ * cannot tell: missing (a minimal Linux), failing, or hung past 1 s (it is killed then).
+ */
+export async function acpProcessRuns(pid: number, startedAt: number): Promise<boolean | null> {
+  try {
+    const ps = Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 1_000, killSignal: "SIGKILL" });
+    const out = new Response(ps.stdout).text();
+    const code = await ps.exited;
+    if (ps.signalCode) return null;
+    const etime = code === 0 ? (await out).trim() : "";
+    const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(etime);
+    if (!match) return false;
+    const seconds = Number(match[1] ?? 0) * 86_400 + Number(match[2] ?? 0) * 3_600 + Number(match[3]) * 60 + Number(match[4]);
+    return Math.abs(Date.now() - seconds * 1_000 - startedAt) < 3_000;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * The process that ran the cut turn is gone: waited for as `close()` lets it end (stdin closed, then 2 s), then ended
- * as `close()` ends it (SIGTERM, and SIGKILL 2 s later). Returns early once `cancelled()`.
+ * as `close()` ends it (SIGTERM to that pid, and SIGKILL 2 s later). Returns early once `cancelled()`. When `ps` cannot
+ * tell, nothing is signalled: the pickup waits the 2 s `close()` allows, then goes on.
  */
 export async function acpTurnProcessGone(record: AcpTurnRecord, cancelled: () => boolean, log: (line: string) => void): Promise<void> {
   const { pid, startedAt } = record;
   if (!pid || !startedAt) return;
-  const runs = () => acpProcessRuns(pid, startedAt);
+  let blind = false;
+  const runs = async () => {
+    if (blind) return true;
+    const state = await acpProcessRuns(pid, startedAt);
+    blind = state === null;
+    return state !== false;
+  };
   const waitGone = async (ms: number) => {
-    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (cancelled() || !runs()) return true;
-    return !runs();
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (cancelled() || !(await runs())) return true;
+    return blind || !(await runs());
   };
   const signal = (name: "SIGTERM" | "SIGKILL") => {
     log(`the process ${pid} that ran the cut turn still runs: ${name}`);
