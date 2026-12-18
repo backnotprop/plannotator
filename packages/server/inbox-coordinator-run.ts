@@ -26,7 +26,7 @@ import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { addRefusal, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
@@ -192,7 +192,7 @@ const bad = (field: string, words: string) => new InboxError("validation_error",
 /** A live entry of this coordinator's for the thread: else `thread_not_managed`. */
 function ownLive(c: InboxCoordinator, threadId: string): InboxCoordinatorThread {
   const entry = c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
-  if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+  if (!entry) throw new InboxError("thread_not_managed", notOnListWords(c, threadId));
   return entry;
 }
 
