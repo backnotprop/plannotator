@@ -17,7 +17,7 @@ import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
 import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
-import { MarkLine } from './FileAway';
+import { MarkLine, RemovedLine } from './FileAway';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -199,8 +199,10 @@ function GalleryImage({
   const frame = wide
     ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
     : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
-  // In trash or removed: the same box, no picture, the tile's own line.
-  if (mark?.trashed_at || mark?.removed_at) {
+  // Removed: only where no tile says so (the coordinator's chat; AttachmentTiles leaves it out of the foot's gallery).
+  if (mark?.removed_at) return <RemovedLine mark={mark} fileId={image.id} name={image.name} place="gallery" />;
+  // In trash: the same box, no picture, the tile's own line.
+  if (mark?.trashed_at) {
     return (
       <div className="ib-gal-w" style={frame} data-gallery-image={image.id} data-gallery-gone="">
         <div className="ib-gal-item ib-att-gone">
@@ -354,7 +356,7 @@ export function AttachmentTiles({
   const folds = drawn !== null && drawn.size > 0;
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
   const tiles = allTiles.filter(shown);
-  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a));
+  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
     <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
       {!header && allTiles.length > 0 && (folds ? (
@@ -469,6 +471,7 @@ export function AttachmentTiles({
               }
             />
           );
+          if (mark?.removed_at) return <RemovedLine key={attachment.id} mark={mark} fileId={attachment.id} name={attachment.name} id={detailId} place="tile" />;
           // In trash: the line says so and Restore brings it back; the file opens again once restored.
           if (mark?.trashed_at && !mark.removed_at && pinOf) {
             const threadId = pinOf(attachment).threadId;
