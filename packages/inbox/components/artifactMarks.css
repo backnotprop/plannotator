@@ -42,6 +42,11 @@
 .pn-inbox .ib-gal-gone, .pn-inbox .ib-gal-item.ib-att-gone:hover .ib-gal-frame { display: grid; place-items: center; color: var(--muted-foreground); border-color: transparent; box-shadow: none; }
 .ib-gal-gone > svg { opacity: 0.55; }
 
+/* The viewer of a file in the trash or removed: an empty stage, its icon and its line, nothing else. */
+.ib-away-stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--muted-foreground); }
+.ib-away-stage > svg { opacity: 0.55; }
+.ib-away-stage .ib-att-mark { font-size: var(--ib-fs-13, 13px); }
+
 @media (hover: none) {
   .pn-inbox .ib-wall-restore { opacity: 1; }
   .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty, .pn-inbox .ib-wall-restore { min-height: 44px; }

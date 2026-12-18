@@ -25,7 +25,6 @@ import { markImageComposer } from '../pageMarks';
 import { useCommentFiles } from '../commentFiles';
 import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
-import { useFileAway } from '../data/artifactMarks';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -154,7 +153,6 @@ export function ImageAttachmentView({
   }, [fit]);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  const away = useFileAway(attachment.id);
   // Words (and a drawing) the box held when this file last closed: back in it, and read again as it closes.
   const waiting = useRowDraft(() => {
     const files = commentFiles.kept();
@@ -570,7 +568,7 @@ export function ImageAttachmentView({
             </button>
           </Tip>
         </div>
-        {away !== null ? null : failed ? (
+        {failed ? (
           <div className="ib-error" role="alert" style={{ alignSelf: 'center' }}>
             This image could not be shown. Download it from the header to open it elsewhere.
           </div>

@@ -16,7 +16,8 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
-import { fileMarkLine, markOfFile, setTrashed, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
+import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
+import { MarkLine } from './FileAway';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -133,22 +134,6 @@ export function ImageGallery({
         <GalleryImage key={localPictureOf(image) ? `sent-${index}` : image.id} replacesTile={replacesTile} image={image} mark={markOfFile(marks, image.id)} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
-  );
-}
-
-/** "In trash · Restore" or "Removed Dec 18": a file's line once trashed. */
-function MarkLine({ mark, fileId, name, threadId, id }: { mark: ThreadArtifactMark; fileId: string; name: string; threadId?: string; id?: string }) {
-  return (
-    <span className="ib-kd ib-att-mark" id={id} data-file-mark="">
-      {mark.removed_at || !threadId ? fileMarkLine(mark, fileId) : (
-        <>
-          In trash ·
-          <button type="button" onClick={() => void setTrashed(threadId, mark.key, name, false)} data-artifact-restore-line={mark.key}>
-            Restore
-          </button>
-        </>
-      )}
-    </span>
   );
 }
 

@@ -116,11 +116,9 @@ import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
 import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, usePageStack, type LinkedPage, type PageStart } from './htmlPageFrame';
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
-import { useAttachmentView } from '../thread/useAttachmentView';
 import { recordKey, type FileMemory } from './fileMemory';
-import { useFileAway } from '../data/artifactMarks';
+import { useFileAway } from '../data/artifactMarks'; import { FileAwayStage } from './FileAway'; import { useAttachmentView } from '../thread/useAttachmentView';
 export { unsavedComposer, unsavedComposers };
-
 import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
 export { FOLD_PANEL_BELOW };
 
@@ -331,7 +329,8 @@ const noop = () => {};
  * HTML, with Plannotator's viewers and its annotation panel. The changed line offers the version the agent sent.
  */
 export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPaneProps>(function AttachmentPane(props, ref) {
-  const { attachment, version } = props;
+  const { attachment, version } = props, away = useFileAway(attachment.id); // Trashed or removed: its comments stay readable, none starts.
+  if (away) props = { ...props, readOnly: true, composer: null };
   const source = useInboxFileSource();
   const stage = useFileStage(source);
   const {
@@ -2075,15 +2074,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const sentAt = whenTime(attachment.sent_at);
   /** An image the message's text shows (approval "inbox-image-viewer"). */
   const inline = attachment.ref !== undefined;
-  const away = useFileAway(attachment.id);
   /** Its copy was taken the first time the thread was read (a message sent before capture), not when it was sent. */
   const onOpen = attachment.captured === 'on_open';
   const firstOpened = whenTime(attachment.captured_at ?? attachment.sent_at);
   const shown = view?.attachment ?? attachment;
   /** The version line's words (versionLineWords.ts): the line beside the thread and full screen's chip say the same. */
-  const words = kind === 'plannotator-diagram' ? null : versionLineWords({
-    unavailable: away || (currentUnavailable ? attachment.unavailable!.message : null),
-    away: away !== null,
+  const words = kind === 'plannotator-diagram' || away ? null : versionLineWords({
+    unavailable: currentUnavailable ? attachment.unavailable!.message : null,
     version: effectiveVersion,
     onOpen,
     fromPerson: props.fromPerson === true,
@@ -2332,7 +2329,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           className={`ib-docarea${isHtml ? ' ib-html' : ''}`}
           data-file-swipe={((full && phone) || touch.tablet) && multi ? swipeMode : undefined}
           data-image-peek={swipeOn && isImage && multi ? '' : undefined}
-        >
+        >{away ? <FileAwayStage away={away} attachment={attachment} /> : <>
           {held.view(error, (text) => <div className="ib-error ib-view-error" role="alert">{text}</div>, 'ib-view-held')}
           {view && isHtml && view.html !== null && !tooLarge && (
             // Kept mounted under a linked page (inert, hidden), so Back finds it as it was left.
@@ -2677,7 +2674,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onSelectAnnotation={selectMark}
             />
           )}
-        </div>
+        </>}</div>
         <div
           className="ib-apanel"
           id={sheetId}
