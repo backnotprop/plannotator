@@ -3908,3 +3908,8 @@ Pinned by `components/blocks/QuestionGoal.test.tsx` and core's `question-block.g
 - **core `ParsedQuestion`** gains optional `details { summary, body }` and `waits` (`Stopped:` / `Holds up:`), both additive: the lines stay in `context` for readers that do not draw them.
 
 Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block.details.test.ts`.
+
+## Questions: the first "Based on" picture can be drawn large (next ui release; additive, off by default)
+
+- **`QuestionLooksLead`** (a context exported from `components/blocks/QuestionLooks`, default `false`): when a host provides `true`, the first listed look, if it is a picture or a recording, gets `data-question-look-lead` on its `<li>`, and a recording draws its first frame (`<video preload="metadata">`) in the preview. The host sizes it with CSS. Without the provider nothing changes.
+
