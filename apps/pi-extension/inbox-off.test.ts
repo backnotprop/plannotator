@@ -6,6 +6,7 @@ import { setPiHost } from "./pi-host.ts";
 import { INBOX_OFF_TOOL_TEXT } from "../../packages/shared/inbox/connection.ts";
 import { clearInboxSessionsOff, setInboxSessionOff } from "../../packages/shared/inbox/session-off.ts";
 import { createInboxWorld, destroyInboxWorld, personSends, QUESTION, registry, removeStubbedHtml, startInbox, stubBuiltHtml, waitFor, type InboxWorld } from "../../tests/helpers/inbox-world.ts";
+import "../../tests/helpers/real-process-timeout";
 
 let stubs: string[] = [];
 const worlds: InboxWorld[] = [];

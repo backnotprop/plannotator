@@ -26,6 +26,7 @@ import {
   removeInboxNote,
 } from "./inbox-agent-notes";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
+import "../../tests/helpers/real-process-timeout";
 
 let fake: FakeAgents;
 let dataDir: string;

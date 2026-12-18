@@ -39,6 +39,7 @@ import { startInboxServer, type InboxServer } from "../../packages/server/inbox"
 import { createInboxWorld, destroyInboxWorld, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 import { lastMessage, startScriptedModel, type ScriptedModel } from "../../tests/helpers/scripted-model";
 import { builtInboxHtml, shootAgents } from "../../tests/helpers/reload-proof-shots";
+import "../../tests/helpers/real-process-timeout";
 
 const opencodeBin = process.env.OPENCODE2_BIN;
 const tarball = process.env.OPENCODE_PLUGIN_TARBALL;

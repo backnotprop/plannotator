@@ -16,6 +16,7 @@ import { createFakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PeerLink } from "./inbox-peer-link";
 import { INBOX_ASKER_GRACE_MS } from "./inbox-sessions";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

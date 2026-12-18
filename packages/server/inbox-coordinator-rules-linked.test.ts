@@ -17,6 +17,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/sh
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });

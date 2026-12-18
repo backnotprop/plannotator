@@ -26,6 +26,7 @@ import {
   writeJsonEntry,
   type AgentEnvironment,
 } from "./inbox-agents";
+import "../../tests/helpers/real-process-timeout";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const OURS = [...SELF, "inbox", "mcp"];

@@ -12,6 +12,7 @@ import { afterEach, expect, test } from "bun:test";
 import { inboxPlanStates } from "@plannotator/core/inbox-actions";
 import type { InboxMessageWire } from "@plannotator/core/inbox-types";
 import { doorCleanups, doorWorld } from "../../tests/helpers/inbox-agent-door-world";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());

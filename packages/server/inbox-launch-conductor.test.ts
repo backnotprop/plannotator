@@ -19,6 +19,7 @@ import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
 import { windowPress } from "../../tests/helpers/window-press";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

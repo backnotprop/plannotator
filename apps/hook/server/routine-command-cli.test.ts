@@ -26,6 +26,7 @@ import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { FAKE, fakeLaunchHost } from "../../../tests/helpers/fake-launch-host";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import "../../../tests/helpers/real-process-timeout";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const SESSION = "claude-code:ses_maya";

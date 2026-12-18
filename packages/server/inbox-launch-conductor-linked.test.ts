@@ -13,6 +13,7 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { fakeConductor, FAKE_CONDUCTOR_KEY } from "../../tests/helpers/fake-conductor";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });

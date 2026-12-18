@@ -15,6 +15,7 @@ import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

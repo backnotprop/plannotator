@@ -24,6 +24,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import { createT3LaunchHost, T3_LAUNCH_INTERRUPTED, t3AdoptableOf, t3IssuedSessionOf, t3LocalOrigin, t3StartedThreadOf, t3TurnEndedOf, type T3StartAttempt } from "./inbox-launch-t3";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

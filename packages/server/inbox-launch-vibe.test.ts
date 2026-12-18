@@ -23,6 +23,7 @@ import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
 import { VIBE_DECLINED_NOTE, vibeDecision } from "./inbox-launch-vibe-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

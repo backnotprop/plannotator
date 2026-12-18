@@ -17,6 +17,7 @@ import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { savedConfig } from "../../../tests/helpers/saved-config";
 import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import "../../../tests/helpers/real-process-timeout";
 
 const entry = resolve(import.meta.dir, "index.ts");
 let stubs: string[] = [];

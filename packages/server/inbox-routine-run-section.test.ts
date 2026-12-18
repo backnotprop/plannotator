@@ -18,6 +18,7 @@ import { lookBoundary, newSinceLook } from "@plannotator/core/inbox-folding";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxScheduled } from "./inbox-scheduled";
+import "../../tests/helpers/real-process-timeout";
 
 const restore: (() => void)[] = [];
 afterEach(() => {

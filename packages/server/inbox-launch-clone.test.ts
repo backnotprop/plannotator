@@ -15,6 +15,7 @@ import { createInboxLaunch } from "./inbox-launch";
 import { classifyGitFailure, cloneTarget, defaultCloneFolder, originKeyOf, parseGitProgress, runGitClone } from "./inbox-launch-clone";
 import { folderIdentity } from "./inbox-home-folders";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import "../../tests/helpers/real-process-timeout";
 
 const restore: (() => void)[] = [];
 afterEach(() => {

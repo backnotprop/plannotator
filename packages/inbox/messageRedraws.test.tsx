@@ -16,7 +16,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -61,7 +62,6 @@ const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 /** Agent updates after the question, with one reply of the person's every ten: a long thread with reply chains. */
 const UPDATES = 60;
 

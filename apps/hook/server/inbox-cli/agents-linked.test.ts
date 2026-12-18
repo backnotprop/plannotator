@@ -21,6 +21,7 @@ import { waitFor } from "../../../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "../../../../packages/server/inbox";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
+import "../../../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });

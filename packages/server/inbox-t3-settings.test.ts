@@ -19,6 +19,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createT3Local } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxT3Wake } from "./inbox-t3-wake";
+import "../../tests/helpers/real-process-timeout";
 
 const THREAD = "mcp:9843db4f-69c2-4891-9a2b-de6f0afaed58";
 const ENDPOINT = new URL("http://127.0.0.1:9/mcp");

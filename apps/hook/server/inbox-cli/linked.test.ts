@@ -21,6 +21,7 @@ import { startInboxServer } from "../../../../packages/server/inbox";
 import { inboxAgentRouteAction } from "../../../../packages/server/inbox-agent-routes";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
+import "../../../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

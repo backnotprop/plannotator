@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../../tests/helpers/inbox-world";
+import "../../../tests/helpers/real-process-timeout";
 
 const worlds: InboxWorld[] = [];
 let stubs: string[] = [];

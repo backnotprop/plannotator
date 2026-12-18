@@ -25,16 +25,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxCardWire } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { setPageSession } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 type World = { project: string; stopped: string };
 
 let child: ReturnType<typeof Bun.spawn> | null = null;

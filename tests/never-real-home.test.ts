@@ -20,6 +20,7 @@ import { testHomeRefusal } from "../packages/server/test-home-guard";
 import { SimAgent } from "../scripts/inbox-sim";
 import { refuseRealHome } from "./helpers/inbox-process";
 import { accountHome, isScratchDataDir } from "./helpers/real-data-dir";
+import "./helpers/real-process-timeout";
 
 const account = accountHome()!;
 const flag = { PLANNOTATOR_TEST_SANDBOX: "1" };

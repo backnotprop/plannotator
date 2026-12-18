@@ -12,6 +12,7 @@ import { ARTIFACT_ACTION_MESSAGE } from "@plannotator/core/artifact-action";
 import { scriptedTailscale } from "../../tests/helpers/scripted-tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void)[] = [];
 const saved = process.env.PLANNOTATOR_EXPERIMENTAL;

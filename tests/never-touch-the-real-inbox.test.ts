@@ -36,6 +36,7 @@ import { join, relative, resolve } from "node:path";
 import { inboxPidsUnder, provenInbox, signalProvenInbox, stopInboxesUnder } from "./helpers/inbox-process";
 import { accountHome as accountHomeOf, isRealDataDir, isScratchDataDir, realDataDirs, refuseRealDataDir } from "./helpers/real-data-dir";
 import { agentConnectFindings, agentHomeFindings, homePathFindings, inboxServerFindings, OWN_CHILD_MARK, signalFindings, unsweptInboxFindings } from "./helpers/real-inbox-scan";
+import "./helpers/real-process-timeout";
 
 const repoRoot = resolve(import.meta.dir, "..");
 

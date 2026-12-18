@@ -21,6 +21,7 @@ import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { builtinSkillContent, composeInboxSkillsBlock, withSkillsBlock } from "../inbox/skills";
 import { startInboxServer } from "./inbox";
 import { parseLinkOffer } from "./inbox-links";
+import "../../tests/helpers/real-process-timeout";
 
 const restore: (() => void)[] = [];
 afterEach(() => {

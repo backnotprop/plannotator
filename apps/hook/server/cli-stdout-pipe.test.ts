@@ -21,6 +21,7 @@ import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { stopInboxesUnder, stopInboxesUnderWhenGone } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import "../../../tests/helpers/real-process-timeout";
 
 /** What a macOS or Linux pipe holds before a writer has to wait. */
 const PIPE_CAPACITY = 65_536;

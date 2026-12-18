@@ -43,6 +43,7 @@ import { createInboxDevices, doorReachOf, takeDownInboxTailnet } from "./inbox-d
 import { doorHealth } from "./inbox-door-version";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
+import "../../tests/helpers/real-process-timeout";
 
 const DEVICE_KEYS = ["carriage", "created_at", "id", "last_seen_at", "name", "platform", "revoked_at"];
 const ONE_PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");

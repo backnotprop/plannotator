@@ -19,14 +19,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -35,9 +36,7 @@ const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import
 
 // Pairing a phone walks every step against a real Inbox: most of bun's 5 s on a quiet machine, over it on a loaded one.
 // A test that times out also makes bun end the Inbox servers this file started, so every later test fails with it.
-setDefaultTimeout(30_000);
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const SIDEBAR_COOKIE = 'plannotator-inbox-sidebar-open';
 
 interface Server {

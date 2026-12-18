@@ -18,6 +18,7 @@ import { runInboxTableCommand } from "../inbox-projects-command";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
 import { inboxToolCall } from "./tool";
+import "../../../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 type By = Record<string, string | true>;

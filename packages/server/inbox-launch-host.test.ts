@@ -27,6 +27,7 @@ import { resolveInboxLaunch } from "@plannotator/shared/config";
 import { launchStartOf } from "./inbox-launch-env";
 import { launchNoteText, launchSettingStartOf, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
+import "../../tests/helpers/real-process-timeout";
 
 const restore: (() => void)[] = [];
 afterEach(() => {

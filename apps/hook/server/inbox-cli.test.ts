@@ -33,6 +33,7 @@ import { fillInboxToolArguments, inboxCallHostSession, inboxHostSessionFromEnv, 
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import "../../../tests/helpers/real-process-timeout";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];

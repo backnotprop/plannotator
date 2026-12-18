@@ -39,6 +39,7 @@ import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxPullLinks, INBOX_PULL_LINKS_FILE } from "./inbox-pull-links";
 import { createInboxPullStates, createInboxReviewIndex, type InboxReviewIndexStore } from "./inbox-reviews";
 import type { RefRunner } from "./ref-cards";
+import "../../tests/helpers/real-process-timeout";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];

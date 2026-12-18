@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

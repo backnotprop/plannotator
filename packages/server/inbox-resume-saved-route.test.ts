@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer } from "./inbox";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

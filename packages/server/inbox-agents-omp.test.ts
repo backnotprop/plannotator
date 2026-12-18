@@ -25,6 +25,7 @@ import {
   setInboxAgentReach,
   type AgentEnvironment,
 } from "./inbox-agents";
+import "../../tests/helpers/real-process-timeout";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const PKG = "@plannotator/pi-extension";

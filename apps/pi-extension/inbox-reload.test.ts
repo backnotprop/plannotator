@@ -34,6 +34,7 @@ import { startInboxServer, type InboxServer } from "../../packages/server/inbox.
 import { createInboxWorld, destroyInboxWorld, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world.ts";
 import { lastMessage, startScriptedModel, type ScriptedModel } from "../../tests/helpers/scripted-model.ts";
 import { builtInboxHtml, shootAgents } from "../../tests/helpers/reload-proof-shots.ts";
+import "../../tests/helpers/real-process-timeout";
 
 const proofOn = process.env.PLANNOTATOR_RELOAD_PROOF === "1" && !!process.env.PI_EXTENSION_TARBALL && process.platform !== "win32";
 const tarball = process.env.PI_EXTENSION_TARBALL ?? "";

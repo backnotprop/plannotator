@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { FAKE_BOAT_KEY, fakeBoat } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
+import "../../tests/helpers/real-process-timeout";
 
 const stops: (() => void)[] = [];
 afterEach(() => {
