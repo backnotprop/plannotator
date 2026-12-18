@@ -145,13 +145,16 @@ function startOnACopy(): void {
   expect(start(['inbox', '--background'])).toBe(world.inbox);
 }
 
+/** What a window says about itself as its stream reconnects, kept in the Inbox's memory only (inbox-windows.ts, inbox-machine-run-steps.ts): no record. */
+const PRESENCE = new Set(['/api/inbox/window', '/api/inbox/machines/steps-watch']);
+
 /** Every write this page made that an Inbox took, until it navigates (a reload's new page is another page). */
 function writesTaken(page: Page): { list: string[]; reloaded: Promise<boolean> } {
   const list: string[] = [];
   const sent = new Set<Request>();
   let gone = false;
   page.on('request', (req) => {
-    if (!gone && req.method() !== 'GET') sent.add(req);
+    if (!gone && req.method() !== 'GET' && !PRESENCE.has(new URL(req.url()).pathname)) sent.add(req);
   });
   page.on('response', (res) => {
     if (sent.has(res.request()) && res.ok()) list.push(`${res.request().method()} ${new URL(res.url()).pathname} ${res.status()}`);
