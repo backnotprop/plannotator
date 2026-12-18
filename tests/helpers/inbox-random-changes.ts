@@ -113,6 +113,10 @@ export function storeChanges({ next, store: current, now, dir, seed }: ChangesCo
     "mark unread": [2, () => current().markUnread(thread())],
     "undo mark unread": [1, () => current().undoMarkUnread(thread())],
     "seen": [5, () => current().markSeen(thread())],
+    "seen up to a message": [3, () => {
+      const id = thread();
+      return current().markSeen(id, current().messageCursor(pick(current().threadMessageIds(id)))!);
+    }],
     "a thumbs up": [3, () => current().ackMessage(messageBy("agent").id, int(4) > 0)],
     "thumbs up settle": [2, () => current().settleAcks(0)],
     "actions settle": [2, () => current().settleActions(0)],

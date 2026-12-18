@@ -116,6 +116,25 @@ test.skipIf(!hasDom)('each status draws its own mark, named by the state words a
   expect(REX_MARK_WORDS.working).toBe('Working');
 });
 
+test.skipIf(!hasDom)('a mark that waits on the person always carries a sign: a pane waiting with no kind is no empty disc', () => {
+  const kinds: InboxRexMark[] = [{ state: 'blocked' }, { state: 'blocked', kind: 'question' }, { state: 'blocked', kind: 'permission' }, { state: 'blocked', kind: 'auth' }];
+  setInboxAgents(list(kinds.map((mark, i) => agent(`ses_${i}`, mark))));
+  const el = draw(
+    <>
+      {kinds.map((_, i) => (
+        <HostMark key={i} host="claude-code" agent={`ses_${i}`} />
+      ))}
+    </>,
+  );
+  const marks = [...el.querySelectorAll<HTMLElement>('.ib-rxm')];
+  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.querySelectorAll('svg:not(.ib-rxm-shape) :is(path, circle)').length > 0])).toEqual([
+    ['blocked', 'Waiting on you', true],
+    ['question', 'Asking a question', true],
+    ['permission', 'Asking for permission', true],
+    ['signin', 'Needs sign-in', true],
+  ]);
+});
+
 const wait = (ms: number) => act(async () => await new Promise((done) => setTimeout(done, ms)));
 /** The pointer comes onto `target` and rests there (the mark's tooltip mounts in the task after, then opens). */
 async function pointAt(target: Element) {
@@ -294,7 +313,8 @@ test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To
       <SentQuoteLine message={message} phone={false} onJump={() => {}} />
     </>,
   );
-  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([2, 0]);
+  // The quote's icon is still (inside a thread no message mark moves): the To button's mark alone.
+  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([1, 0]);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {

@@ -2,10 +2,11 @@
  * Skip on a question card closes that card at once and wakes no one (the owner: "People want to skip … and not tell
  * the agent"), proved in a real browser against the compiled binary under a scratch HOME and PLANNOTATOR_DATA_DIR.
  *
- *  1. Skip on the first of two cards: the card draws skipped and read-only ("Skipped · <time>", Undo in its foot) with
- *     no Send; nothing waits in the reply box (no Edit draft, no draft count); the thread holds no reply of the person's
- *     (no wake), and the question is sent with no reply. The card below moves up by what the fold took, no more.
- *  2. Undo: the card is open again, Skip back on it.
+ *  1. Skip on the first of two cards: the card reads skipped ("Skipped · <time>") and stays usable, its button now
+ *     Unskip; nothing waits in the reply box (no Edit draft, no draft count); the thread holds no reply of the person's
+ *     (no wake), and the question is sent with no reply. The card does not move.
+ *  2. Add note on that card: the skip and the note wait for the Send, which carries both.
+ *  3. Skip and Unskip on the other card: open again.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -67,7 +68,7 @@ test.afterAll(async () => {
   }
 });
 
-test('Skip closes the card at once with no Send and no wake; Undo opens it again', async () => {
+test('Skip wakes no one and leaves the card in place; a note on it goes to the agent with the Send; Unskip opens it again', async () => {
   const { page, claude, project } = world;
   const sent = await claude.send({ project_path: project, subject: 'fern-api release', body: BODY });
   const threadId = sent.thread_id as string;
@@ -76,31 +77,42 @@ test('Skip closes the card at once with no Send and no wake; Undo opens it again
   const cards = pane.locator(`[data-message-id="${sent.message_id as string}"] fieldset[data-question-key]`);
   const [first, second] = [cards.nth(0), cards.nth(1)];
   await expect(first).toHaveAttribute('data-question-status', 'open');
-  const firstBefore = (await first.boundingBox())!;
-  const secondBefore = (await second.boundingBox())!;
+  const before = (await first.boundingBox())!;
 
-  // 1 · Skip: skipped and read-only at once, nothing in the draft, no reply in the thread.
+  // 1 · Skip: skipped at once, nothing in the draft, no reply in the thread, the card where it was.
   await first.getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(first).toHaveAttribute('data-question-status', 'skipped');
-  await expect(first.getByRole('button', { name: /^(Skip|Unskip)$/ })).toHaveCount(0);
   await expect(first).toContainText('Skipped ·');
-  await expect(first.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Unskip', exact: true })).toBeFocused();
+  await expect(first.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
   await expect(second).toHaveAttribute('data-question-status', 'open');
   await expect(pane.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft', exact: true })).toHaveCount(0);
   await expect(page.locator('.ib-pfoot [data-draft-count]')).toHaveCount(0);
-  const read = async () => (await (await page.request.get(new URL(`/api/inbox/threads/${threadId}`, world.url).href)).json()).thread as { messages: { id: string; author: { kind: string }; questions?: { key: string; state: string; sent_reply_id: string | null }[] }[] };
-  const thread = await read();
-  expect(thread.messages.filter((m) => m.author.kind === 'person')).toEqual([]);
-  expect(thread.messages.find((m) => m.id === sent.message_id)!.questions!.map((q) => [q.state, q.sent_reply_id])).toEqual([['sent', null], ['open', null]]);
-  // The card below moves up by what the fold took, no more.
-  const firstAfter = (await first.boundingBox())!;
-  const secondAfter = (await second.boundingBox())!;
-  expect(Math.abs(secondBefore.y - secondAfter.y - (firstBefore.height - firstAfter.height))).toBeLessThanOrEqual(1);
+  const read = async () => (await (await page.request.get(new URL(`/api/inbox/threads/${threadId}`, world.url).href)).json()).thread as { messages: { id: string; body: string; author: { kind: string }; questions?: { key: string; state: string; sent_reply_id: string | null }[] }[] };
+  const states = async () => (await read()).messages.find((m) => m.id === sent.message_id)!.questions!.map((q) => q.state);
+  const replies = async () => (await read()).messages.filter((m) => m.author.kind === 'person');
+  await expect.poll(states).toEqual(['sent', 'open']);
+  expect(await replies()).toEqual([]);
+  expect(Math.abs((await first.boundingBox())!.y - before.y)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: join(repo, '.local/skip-open/1-skipped.png') });
 
-  // 2 · Undo: open again, Skip back on it.
-  await first.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(first).toHaveAttribute('data-question-status', 'open');
-  await expect(first.getByRole('button', { name: 'Skip', exact: true })).toBeVisible();
-  expect((await read()).messages.find((m) => m.id === sent.message_id)!.questions!.map((q) => q.state)).toEqual(['open', 'open']);
+  // 2 · A note on the skipped card: a draft, sent by the person's Send only.
+  await first.getByRole('button', { name: 'Add note', exact: true }).click();
+  await first.locator('textarea').last().fill('After the launch, please.');
+  await expect.poll(states).toEqual(['picked', 'open']);
+  expect(await replies()).toEqual([]);
+  await page.screenshot({ path: join(repo, '.local/skip-open/2-note.png') });
+  await pane.getByRole('button', { name: 'Send', exact: true }).last().click();
+  await expect.poll(async () => (await replies()).length).toBe(1);
+  expect((await replies())[0]!.body).toContain('Skipped\nNote: After the launch, please.');
+  expect(await states()).toEqual(['sent', 'open']);
+  await expect(first.getByRole('button', { name: /^(Unskip|Add note)$/ })).toHaveCount(0);
+
+  // 3 · Skip and Unskip on the other: open again.
+  await second.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect.poll(states).toEqual(['sent', 'sent']);
+  await second.getByRole('button', { name: 'Unskip', exact: true }).click();
+  await expect(second).toHaveAttribute('data-question-status', 'open');
+  await expect.poll(states).toEqual(['sent', 'open']);
   expect(world.errors).toEqual([]);
 });

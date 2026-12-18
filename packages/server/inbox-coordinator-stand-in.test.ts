@@ -296,6 +296,14 @@ describe("a link that cannot hold refuses the send", () => {
 });
 
 describe("a question sent without its link", () => {
+  test("reminds only the coordinator asking a new question without its worker thread", () => {
+    const w = setup();
+    expect(w.standIn.threadContextHint(w.ask(SINGLE))).toBeTruthy();
+    expect(w.standIn.threadContextHint(w.asked)).toBeNull();
+    expect(w.standIn.threadContextHint(w.ask("I have the numbers."))).toBeNull();
+    expect(w.standIn.threadContextHint(w.ask(`[Refunds](#thread=${w.asked.thread_id})\n\n${SINGLE}`))).toBeNull();
+    expect(w.standIn.threadContextHint(w.ask(w.plain()))).toBeNull();
+  });
   test("names the agents' questions that wait, the one that reads alike first; nothing once they are linked or answered", async () => {
     const w = setup();
     const other = w.send("Another.\n\n:::question\nShould the export keep old invoices?\n\n- [ ] Keep\n- [ ] Drop\n:::", WORKER, w.asked.id);

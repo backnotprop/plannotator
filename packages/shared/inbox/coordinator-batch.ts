@@ -33,7 +33,9 @@ const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question",
 /** An agent that cannot go on, or work that may be lost. */
 const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine"]);
 
-export const batchCauses = (items: readonly CoordinatorItem[]): CoordinatorItem[] => items.filter((i) => CAUSES.has(i.kind));
+/** Another coordinator's news waits for a batch that goes anyway; its question or answer makes one go. */
+export const causesBatch = (item: Pick<CoordinatorItem, "kind" | "letter">) => (item.kind === "coordinator" ? item.letter !== "news" : CAUSES.has(item.kind));
+export const batchCauses = (items: readonly CoordinatorItem[]): CoordinatorItem[] => items.filter(causesBatch);
 export const breaksBatchGap = (item: Pick<CoordinatorItem, "kind">) => BREAKS_GAP.has(item.kind);
 
 /** The pace as the record keeps it: full batches in a row, and how often the gap was broken lately. */
@@ -105,12 +107,14 @@ export interface CoordinatorBatch {
 
 /**
  * `rows`: the threads with something new since the last batch. `events`: how many new events those are. `older`: threads
- * not handled and not in it. `asks`: the asks line, when there is one. `silenced`: the events it chose not to hear of.
+ * not handled and not in it. `goals`: the goals to check, when there are some. `asks`: the asks line, when there is one. `silenced`: the events it chose not to hear of.
  */
-export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
+export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; goals?: string | null; /** Where it slipped since the last note (`coordinatorSlipLine`). */ slip?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
   const { rows, now } = input;
   const older = input.older ? `${n(input.older)} older ${input.older === 1 ? "thread" : "threads"} not handled.` : "";
-  if (rows.length === 0) return { body: [input.asks || `Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`, "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
+  const nothing = `Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`;
+  // The goals that look settled go right under the head line, before the threads (coordinator-goal-flags.ts).
+  if (rows.length === 0) return { body: [...(input.goals ? [nothing, input.goals, ...(input.asks ? [input.asks] : [])] : [input.asks || nothing]), ...(input.slip ? [input.slip] : []), "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
   const byLead = new Map(rows.map((row) => [row.lead.n, row]));
   const groups = grouped(inItemOrder(rows.map((row) => row.lead)).map((lead) => byLead.get(lead.n)!));
   const lines: Line[] = groups.map((group) => {
@@ -122,10 +126,11 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
   // One of each kind first, then a second of those that wait on someone, so no kind crowds the others out; then in order.
   const taken = new Map<CoordinatorItemKind, number>();
   const turns = lines.map((line) => {
-    const { kind } = line.rows[0]!.lead;
+    const { lead } = line.rows[0]!;
+    const { kind } = lead;
     const turn = (taken.get(kind) ?? 0) + 1;
     taken.set(kind, turn);
-    return { line, turn: CAUSES.has(kind) && (turn === 1 || (turn === 2 && (kind === "question" || BREAKS_GAP.has(kind)))) ? turn : 3 };
+    return { line, turn: causesBatch(lead) && (turn === 1 || (turn === 2 && (kind === "question" || BREAKS_GAP.has(kind)))) ? turn : 3 };
   });
   const picked = new Set<Line>();
   let size = 0;
@@ -136,12 +141,14 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
   }
   const shown = lines.filter((line) => picked.has(line));
   const left = lines.filter((line) => !picked.has(line)).flatMap((line) => line.rows);
-  // A plan's limit is no thread.
-  const threads = rows.filter((row) => row.lead.kind !== "limit").length;
+  // A plan's limit and another coordinator's words are no thread.
+  const threads = rows.filter((row) => row.lead.kind !== "limit" && row.lead.kind !== "coordinator").length;
   const head = `Batch since ${input.since}: ${threads ? `${n(threads)} ${threads === 1 ? "thread" : "threads"}, ` : ""}${n(input.events)} new ${input.events === 1 ? "event" : "events"}. ${itemCounts(rows.map((row) => row.lead))}.`;
   return {
     body: [
       head,
+      ...(input.goals ? [input.goals] : []),
+      ...(input.slip ? [input.slip] : []),
       ...(input.asks ? [input.asks] : []),
       "",
       ...shown.map((line) => line.text),
@@ -154,6 +161,6 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
     // Of a group only the failure they share is shown; what else its other threads did stays new.
     shown: shown.flatMap((line) => line.rows.flatMap((row, i) => (i === 0 && line.rows.length === 1 ? row.events : [row.lead]).map((item) => item.n))),
     threads: shown.flatMap((line) => line.rows.map((row) => row.thread)),
-    full: left.some((row) => CAUSES.has(row.lead.kind)),
+    full: left.some((row) => causesBatch(row.lead)),
   };
 }

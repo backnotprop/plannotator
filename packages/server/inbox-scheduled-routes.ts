@@ -3,12 +3,12 @@
  * `inboxScheduledThreads`) and the `/api/inbox/scheduled` routes. The contract is in
  * docs/agent-guides/inbox-routines.md. Off, every route answers `routines_off` and nothing is read.
  */
+import { commandByOf } from "./inbox-command-by";
 import { inboxScheduledPreview } from "@plannotator/core/inbox-scheduled";
 import type { InboxScheduledSchedule } from "@plannotator/core/inbox-scheduled-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest, INBOX_WINDOW_ONLY_BODY } from "./inbox-cross-site";
-import type { InboxLoginItem } from "./inbox-scheduled-login";
 import type { InboxScheduled } from "./inbox-scheduled";
 import { createOnce } from "./inbox-scheduled-once";
 import type { FarRoutines } from "./inbox-scheduled-machines";
@@ -21,60 +21,21 @@ export function scheduledSwitch(deps: {
   platform: NodeJS.Platform;
   saved: () => boolean | undefined;
   save: (on: boolean) => void;
-  login: InboxLoginItem;
-  /** The clock and every window follow (the capabilities frame). */
+  /** The clock and every window follow (the capabilities frame). Nothing is added at login (inbox-scheduled-login.ts). */
   changed: (on: boolean) => void;
-  log?: (line: string) => void;
-  /**
-   * Another switch that also needs the Inbox running after a reboot (Super threads' watches and polls): the login item
-   * is there while Routines OR it is on, and turning one off leaves it while the other is on. Its own change calls
-   * `syncLogin`.
-   */
-  alsoWants?: () => boolean;
 }) {
   const supported = deps.platform !== "win32";
   const on = () => supported && deps.saved() === true;
-  const wanted = () => on() || (supported && deps.alsoWants?.() === true);
-  let login: "added" | "unavailable" | null = null;
   const parse = (input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "scheduled_threads: { on: boolean }.", { field: "scheduled_threads" });
     }
     return (input as { on: boolean }).on;
   };
-  const wire = (): { scheduled_threads?: { on: boolean; login?: "added" | "unavailable" } } =>
-    supported ? { scheduled_threads: { on: on(), ...(on() && login ? { login } : {}) } } : {};
-  /**
-   * The login item follows the switch: added while on, removed when it goes off. One at a time, each reading the switch
-   * when it starts, so two turns close together (a linked computer's flip taken as the person turns it here) end as the
-   * switch is: an add that finishes late never leaves a login item behind a remove.
-   */
-  let syncing: Promise<void> = Promise.resolve();
-  const syncLogin = (): Promise<void> => {
-    const run = syncing.then(syncLoginNow);
-    syncing = run.catch(() => {});
-    return run;
-  };
-  const syncLoginNow = async (): Promise<void> => {
-    try {
-      if (wanted()) login = await deps.login.add();
-      else {
-        await deps.login.remove();
-        login = null;
-      }
-    } catch (error) {
-      deps.log?.(`Inbox routines: the login item failed (${(error as { code?: unknown })?.code ?? "error"})`);
-      login = wanted() ? "unavailable" : null;
-    }
-  };
+  const wire = (): { scheduled_threads?: { on: boolean } } => (supported ? { scheduled_threads: { on: on() } } : {});
   return {
     on,
     wire,
-    syncLogin,
-    /** The login item as the other switch's Settings row says it (`alsoWants`): null while neither switch is on. */
-    loginState: (): "added" | "unavailable" | null => (wanted() ? login : null),
-    /** At an Inbox's start: the login item is written only while Routines or `alsoWants` is on, never for the start alone. */
-    syncLoginAtStart: (): Promise<void> => (wanted() ? syncLogin() : Promise.resolve()),
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
       if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });
@@ -86,10 +47,7 @@ export function scheduledSwitch(deps: {
       const was = on();
       deps.save(next);
       if ((deps.saved() === true) !== next) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-      if (was !== on()) {
-        await syncLogin();
-        deps.changed(on());
-      }
+      if (was !== on()) deps.changed(on());
       return wire();
     },
   };
@@ -138,8 +96,10 @@ export async function scheduledRoute(
   const body = await deps.readBody(req);
   if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
   if (parts[0] === "preview" && parts.length === 1) return json(inboxScheduledPreview((body.schedule ?? null) as InboxScheduledSchedule, new Date(deps.now?.() ?? Date.now())));
-  // Every write is the person's, from their window: an agent uses the routine tool.
-  if (!isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A routine is changed in the Inbox window; an agent uses the routine tool." }, 403);
+  // Every write is the person's, from their window: an agent uses the routine tool. A command's Stop of a run and
+  // Restore of a deleted routine, which the tool has no op for, name who ran them (`by`; plannotator inbox routines).
+  const commandAsks = !!commandByOf(body) && parts.length === 2 && (parts[1] === "stop" || parts[1] === "restore");
+  if (!commandAsks && !isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A routine is changed in the Inbox window; an agent uses the routine tool." }, 403);
   const person = { kind: "person" } as const;
   if (parts.length === 0) {
     if (!creating.has(scheduled)) creating.set(scheduled, new Map());

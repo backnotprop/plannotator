@@ -18,7 +18,7 @@ import type { LocalLinkResolution } from '@plannotator/ui/components/LocalLinkCo
 import type { Block } from '@plannotator/ui/types';
 import { inboxApi, type AttachmentView, type LinkedPageView } from './api';
 import { attachmentDownloadUrl, attachmentImageUrl, attachmentVideoUrl } from './attachments';
-import { inboxUrl } from './inboxUrl';
+import { inboxUrl, machineOf } from './inboxUrl';
 
 type Version = 'current' | 'sent';
 
@@ -65,7 +65,7 @@ export interface InboxFileSource {
   downloadUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's still before it plays (`<video poster>`); absent: the film's first frame. */
   posterUrl?(attachment: InboxAttachmentState): string | null;
-  /** `signal`: a read ahead the pane no longer needs (fileStage.ts) stops. */
+  /** `signal`: a read the pane no longer needs (fileStage.ts) stops. */
   view(attachment: InboxAttachmentState, version: Version, signal?: AbortSignal): Promise<AttachmentView>;
   linkedPage(attachment: InboxAttachmentState, path: string): Promise<LinkedPageView>;
   /**
@@ -75,7 +75,8 @@ export interface InboxFileSource {
    */
   pageFrameUrl?(html: string): Promise<string | null>;
   /** Keep a drawing (a marked-up image, a film's frame): its path rides the comment's `images`. */
-  keepMarkup(blob: Blob): Promise<{ path: string; name: string }>;
+  /** `attachment`: the file the drawing is of, so it is kept on the machine that reads it. */
+  keepMarkup(blob: Blob, attachment?: InboxAttachmentState): Promise<{ path: string; name: string }>;
   /**
    * `key`: the write's idempotency key, when a press again must be the same write (a comment held for another
    * computer). `thread`: it names its thread too (a row's; a text file's refusal stays beside its box, in the pane).
@@ -108,8 +109,13 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     const answer = await inboxApi.page(html);
     return typeof answer.url === 'string' && answer.url.startsWith(inboxUrl('/pages/')) ? answer.url : null;
   },
-  keepMarkup: async (blob) => {
-    const kept = await inboxApi.uploadMarkup(blob);
+  keepMarkup: async (blob, attachment) => {
+    // A file of a linked computer: its agent reads the path there. A copy stays here too, under the same name (the
+    // bytes' hash), which is how this window shows it back.
+    const machine = attachment ? machineOf(attachment.id) : null;
+    const here = await inboxApi.uploadMarkup(blob);
+    // A computer that cannot take it (offline) still gets the comment, without the picture reaching its agent.
+    const kept = machine ? await inboxApi.uploadMarkup(blob, machine).catch(() => here) : here;
     return { path: kept.path, name: kept.name };
   },
   // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").

@@ -34,7 +34,7 @@ export interface CloudAccounts {
   linked(): InboxCloudLinked;
   /**
    * Each linked account's room now, one line each, for the coordinator to spread work by (`coordinator usage`):
-   * boat's running machines against its plan's cap and its starts left today, read from boat; Conductor's, linked.
+   * boat's running machines against its plan's cap and what its next start costs, read from boat; Conductor's, linked.
    */
   room(): Promise<string[]>;
   route(req: Request, path: string, via: string): Promise<Response | null>;
@@ -89,7 +89,7 @@ export function createCloudAccounts(options: {
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.ok) return body;
     const words = (body.userMessage ?? body.message ?? (body.error as { message?: unknown } | undefined)?.message) as unknown;
-    throw new CloudRefused(res.status === 401 ? "It did not accept this key." : typeof words === "string" && words ? words : `It answered ${res.status}.`);
+    throw new CloudRefused(res.status === 401 ? "It did not accept this key." : typeof words === "string" && words ? words : `It answered with an error (${res.status}). Try again later.`);
   };
 
   const accountName = (provider: InboxCloudProvider, me: Record<string, unknown>): string | null => {
@@ -170,13 +170,17 @@ export function createCloudAccounts(options: {
     return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
   };
 
-  /** boat runs agents the Inbox starts (`coordinator start --in boat`). */
-  const BOAT_ON = "start agents there with coordinator start --in boat";
+  /**
+   * boat runs agents the Inbox starts (`coordinator start --in boat`), only when its person said when and how: the owner,
+   * 2026-12-17, "it's up to users to decide and dictate when and how coordinators should ever use boat or any cloud agent".
+   */
+  const ONLY_WHEN_ASKED = "start agents there only when the person has said when and how";
+  const BOAT_ON = `${ONLY_WHEN_ASKED}: coordinator start --in boat`;
   const room = async (): Promise<string[]> =>
     Promise.all(
       linked().linked.map(async ({ provider, account }) => {
         const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
-        if (provider === "conductor") return `${name}: linked; the Inbox starts agents there (agent "conductor").`;
+        if (provider === "conductor") return `${name}: linked; ${ONLY_WHEN_ASKED}: coordinator start --agent conductor.`;
         try {
           const key = await vault.get(vaultAccount("boat"));
           if (!key) return `${name}: the key is no longer kept here; link boat again.`;
@@ -185,11 +189,12 @@ export function createCloudAccounts(options: {
           const cap = typeof limits.maxActiveSandboxes === "number" ? limits.maxActiveSandboxes : null;
           const starts = limits.starts as { unlimited?: unknown; day?: { remaining?: unknown } } | undefined;
           const left = starts?.unlimited === true ? null : starts?.day?.remaining;
-          const parts = [
-            up !== null ? `${up}${cap !== null ? ` of ${cap}` : ""} machines running` : null,
-            typeof left === "number" ? `${left} starts left today` : null,
-            limits.canStart === false ? "it can start no machine now" : null,
-          ].filter(Boolean);
+          const running = up !== null ? `${up}${cap !== null ? ` of ${cap}` : ""} machines running` : null;
+          // What the next start costs: 0 while the plan's starts last, then a price from the wallet; null once boat refuses it.
+          const next = limits.nextStartDollars;
+          if (limits.canStart === false || next === null) return `${name}: ${running ? `${running}, ` : ""}boat starts no more machines for now; start agents elsewhere until it does.`;
+          const paid = typeof next === "number" && next > 0 ? `each further one costs ${next < 0.01 ? "less than $0.01" : `$${next.toFixed(2)}`}` : left === 0 ? "further ones are paid" : null;
+          const parts = [running, paid ? `the included starts are used up and ${paid}` : typeof left === "number" ? `${left} included starts left today` : null].filter(Boolean);
           return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${BOAT_ON}.`;
         } catch (error) {
           return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;

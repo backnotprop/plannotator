@@ -1,10 +1,10 @@
 /**
- * Swarm ships hidden (the owner, 2026-12-02: experimental, off by default, no announcement). The window's main surfaces
+ * Swarm is off by default, and while it is off nothing of it shows but its switch. The window's main surfaces
  * with the switch off, each in the real component over a mocked fetch: New message (a computer's, with To's list
  * open, and a phone's, with its sheet open), a thread with two agents whose read still carries a swarm (made while it
  * was on) with the reply box's "to" list open, and Settings (General, Capabilities, a phone's list). What this
  * catches: anything that names Swarm or its ghost thread (text, an accessible name, a `data-swarm*` / `data-ghost*`
- * hook) drawn while it is off, other than its own row in Settings → Capabilities → Experimental. The per-surface
+ * hook) drawn while it is off, other than its own row in Settings → Capabilities. The per-surface
  * behaviour off is swarmCompose, swarmPhoneList, swarmReply, swarmThread and swarmPlanCard's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
@@ -272,7 +272,7 @@ const SETTINGS = {
   experimental: { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } },
 };
 
-test.skipIf(!hasDom)('Swarm off: Settings names it only in its own row in Capabilities → Experimental', async () => {
+test.skipIf(!hasDom)('Swarm off: Settings names it only in its own row in Capabilities', async () => {
   const { SettingsPage } = await import('../components/Settings');
   const { SidebarProvider } = await import('../shell/sidebar');
   const noop = () => {};
@@ -305,7 +305,7 @@ test.skipIf(!hasDom)('Swarm off: Settings names it only in its own row in Capabi
   expect(['phone list', swarmShown()]).toEqual(['phone list', []]);
   remount(page('capabilities'));
   await settle();
-  const row = document.querySelector('[data-settings-experimental] [data-settings-swarm]');
+  const row = document.querySelector('[data-settings-capabilities] [data-settings-swarm]');
   expect(row?.querySelector('.ib-l')?.textContent).toBe('Swarm');
   expect(['capabilities', swarmShown(row)]).toEqual(['capabilities', []]);
 });

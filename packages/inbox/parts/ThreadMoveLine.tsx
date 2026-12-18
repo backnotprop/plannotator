@@ -3,7 +3,8 @@
  * this thread to [mark] Pi · 4:20 PM · Undo", "You added [mark] Pi to this thread · 4:20 PM" (approval
  * "inbox-tag-handoff"), and "You removed [mark] webhooks from this thread · 3:04 PM" (approval
  * "inbox-remove-agent-from-thread"). In a thread of several agents an add and a removal take the quiet form: no icon
- * and no mark ("You added Retry worker · 4:20 PM", the header's names).
+ * and no mark ("You added Retry worker · 4:20 PM", the header's names). Where an agent did it by command, the line
+ * names that agent ("Codex · Mini removed …", "Codex · Mini added this thread to Priority").
  */
 import type { ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
@@ -29,27 +30,44 @@ export function ThreadMoveLine({
   undo?: { busy: boolean; error: string | null; view?: (line: string | null, error: (text: string) => ReactNode) => ReactNode; onUndo: () => void } | null;
 }) {
   if (move.kind === 'moved' || move.kind === 'back') return <CloudMovedLine move={move} time={time} />;
+  if (move.kind === 'priority') {
+    return (
+      <div className="ib-tmove" data-thread-move="priority" data-quiet="">
+        <span className="ib-tmove-t">
+          {move.by} added this thread to Priority<span className="ib-tmove-tm"> · {time}</span>
+        </span>
+      </div>
+    );
+  }
   const plain = quiet && move.kind !== 'handoff';
+  // An agent's command did it: the line names that agent, never "You".
+  const who = move.by ? `${move.by} ` : 'You ';
   return (
-    <div className="ib-tmove" data-thread-move={move.kind} data-held={held ? '' : undefined} data-quiet={plain ? '' : undefined}>
+    // One block of text: the sentence wraps as words; the time and Undo stay together, and in a narrow thread they
+    // take the next line, with no dot at its start (inbox.css).
+    <div className="ib-tmove ib-tmove-text" data-thread-move={move.kind} data-held={held ? '' : undefined} data-quiet={plain ? '' : undefined}>
       {!plain && <Icon name={move.kind === 'handoff' ? 'forward' : move.kind === 'removed' ? 'minus' : 'plus'} size={14} />}
       <span className="ib-tmove-t">
-        {move.kind === 'handoff' ? 'You handed this thread to ' : move.kind === 'removed' ? 'You removed ' : 'You added '}
-        {!plain && <HostMark host={move.host} agent={move.session} />}
+        {who}
+        {move.kind === 'handoff' ? 'handed this thread to ' : move.kind === 'removed' ? 'removed ' : 'added '}
+        {!plain && <HostMark host={move.host} agent={move.session} noStatus />}
         <b>{move.names}</b>
         {move.kind === 'removed' ? ' from this thread' : move.kind === 'added' && !plain ? ' to this thread' : ''}
-        <span className="ib-tmove-tm"> · {time}</span>
       </span>
-      {held && undo && (
-        <>
-          <span className="ib-tmove-sep" aria-hidden="true">
-            ·
-          </span>
-          <button type="button" className="ib-tmove-undo" data-handoff-undo="" disabled={undo.busy} onClick={undo.onUndo}>
-            Undo
-          </button>
-        </>
-      )}
+      <span className="ib-tmove-when">
+        <span className="ib-tmove-lead"> · </span>
+        <span className="ib-tmove-tm">{time}</span>
+        {held && undo && (
+          <>
+            <span className="ib-tmove-sep" aria-hidden="true">
+              {' · '}
+            </span>
+            <button type="button" className="ib-tmove-undo" data-handoff-undo="" disabled={undo.busy} onClick={undo.onUndo}>
+              Undo
+            </button>
+          </>
+        )}
+      </span>
       {undo?.view
         ? undo.view(undo.error, (text) => (
             <span className="ib-error" role="alert">

@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_REPORT_HEADING } from "@plannotator/core/inbox-run-guide";
+import { parseInboxActionRuns } from "@plannotator/core/inbox-action-runs";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxDoorCaller } from "./inbox-devices";
 import type { InboxRunStart, InboxRunView } from "./inbox-run";
@@ -39,6 +40,9 @@ const RUN_BODY = [":::secret", "API_TOKEN", "The deploy check needs it.", ":::",
 const SH: InboxRunShell = { kind: "posix", path: "/bin/sh", name: "sh" };
 const LOGIN = { PATH: "/usr/bin", SHELL: "/bin/sh", HOME: "/home/p", OPENAI_API_KEY: "sk-login-env-token-1234" };
 
+/** Every message of the thread, the notes no one sees (a run's report) too: what the agent is sent. */
+const all = (w: { store: InboxStore; message: { thread_id: string } }) => w.store.threadMessageIds(w.message.thread_id).map((id) => w.store.message(id)!);
+
 function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string; vault?: ReturnType<typeof memoryVault>; login?: Record<string, string>; stopLost?: InboxRunRecord | null } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "plannotator-run-routes-"));
   if (!options.dir) dirs.push(dir);
@@ -55,6 +59,7 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
   const shells: Record<string, string>[] = [];
   const changed: (readonly string[] | null)[] = [];
   const login = options.login ?? LOGIN;
+  const runViews: Record<string, InboxRunView> = {};
   const doors = new WeakMap<Request, InboxDoorCaller>();
   const routes = createInboxRunRoutes({
     store,
@@ -68,8 +73,9 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
       },
       stop: (_id: string, key: string) => (stopped.push(key), options.stopLost === undefined),
       stopLost: async () => options.stopLost ?? null,
+      input: () => false,
       recheck: () => {},
-      views: () => ({}),
+      views: () => runViews,
       running: () => 0,
       recover: async (onLost: (record: InboxRunRecord) => void) => {
         for (const record of (options.lost ?? []).map((r) => ({ ...r, message_id: r.message_id || message.id }))) onLost(record);
@@ -107,7 +113,7 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
     if (door) doors.set(req, door);
     return (await (await routes.route(req, `/api/inbox/messages/${message.id}/run`))!.json()) as Record<string, any>;
   };
-  return { dir, root, store, project, message, vault, secrets, started, stopped, clipboard, shells, changed, request, read, routes };
+  return { dir, root, store, project, message, vault, secrets, started, stopped, clipboard, shells, changed, request, read, routes, runViews };
 }
 
 const keyOf = async (w: ReturnType<typeof world>) => Object.keys((await w.read()).blocks)[0]!;
@@ -277,7 +283,7 @@ describe("what runs", () => {
       waited_for_input: false,
       view: { key, run_id: "run_1", state: "failed", exit_code: 7, signal: null, started_at: "", ended_at: "", duration_ms: 1500, lines: ["curl: (6) Could not resolve host"], total_lines: 1, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: null },
     });
-    const note = w.store.thread(w.message.thread_id)!.messages.at(-1)!;
+    const note = all(w).at(-1)!;
     expect(note.author.kind).toBe("person");
     expect(note.reply_to).toBe(w.message.id);
     expect(note.body).toContain(`${INBOX_RUN_REPORT_HEADING}: "Check the deploy"`);
@@ -288,7 +294,7 @@ describe("what runs", () => {
   test("a run the last Inbox lost reaches the agent when the routes start", async () => {
     const view = { key: "r-00000001", run_id: "run_1", state: "stopped", exit_code: null, signal: null, started_at: "", ended_at: null, duration_ms: 0, lines: [], total_lines: 0, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost" } as InboxRunView;
     const w = world(RUN_BODY, { lost: [{ message_id: "", key: "r-00000001", title: "Check the deploy", folder: "~/project", view, live: false }] });
-    const note = w.store.thread(w.message.thread_id)!.messages.at(-1)!;
+    const note = all(w).at(-1)!;
     expect(note.author.kind).toBe("person");
     expect(note.body).toContain(`${INBOX_RUN_REPORT_HEADING}: "Check the deploy", in ~/project.`);
     expect(note.body).toContain("The Inbox stopped while it ran");
@@ -376,7 +382,7 @@ describe("a secret", () => {
     expect(state.secrets).toEqual([{ name: "API_TOKEN", saved_at: expect.any(String), store: "keychain" }]);
     expect(JSON.stringify(state)).not.toContain(SENTINEL);
     expect(everything(w.dir)).not.toContain(SENTINEL);
-    const note = w.store.thread(w.message.thread_id)!.messages.at(-1)!;
+    const note = all(w).at(-1)!;
     expect(note.body).toContain("Saved API_TOKEN");
     expect(note.body).not.toContain(SENTINEL);
     if (process.platform !== "win32") expect(statSync(join(w.dir, "inbox", "secrets.json")).mode & 0o777).toBe(0o600);
@@ -506,7 +512,7 @@ describe("the review's second round", () => {
     await w.request("run", { key, op: "start", command: "pwd" });
     expect(w.started[0]!.cwd).toBe(w.dir);
     w.started[0]!.onEnd({ message_id: w.message.id, outcome: "exited", waited_for_input: false, view: { key, run_id: "r", state: "done", exit_code: 0, signal: null, started_at: "", ended_at: "", duration_ms: 10, lines: [w.dir], total_lines: 1, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: null, left_running: null } });
-    expect(w.store.thread(w.message.thread_id)!.messages.at(-1)!.body).toContain('"Up", in ~.');
+    expect(all(w).at(-1)!.body).toContain('"Up", in ~.');
   });
 
   test("the computer is 'your Mac' in its own window and its name on a phone or a linked machine", async () => {
@@ -528,7 +534,7 @@ describe("the review's second round", () => {
     const view = { key: "r-00000001", run_id: "run_1", state: "stopped", exit_code: null, signal: null, started_at: "", ended_at: null, duration_ms: 4000, lines: ["QA started"], total_lines: 1, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost", left_running: true } as InboxRunView;
     const w = world(RUN_BODY, { lost: [{ message_id: "", key: "r-00000001", title: "Check the deploy", folder: "~/project", view, live: false }] });
     await Bun.sleep(5);
-    const note = w.store.thread(w.message.thread_id)!.messages.at(-1)!.body;
+    const note = all(w).at(-1)!.body;
     expect(note).toContain("It is still running on their computer, and its card lets the person stop it.");
     expect(note).toContain("QA started");
   });
@@ -537,12 +543,12 @@ describe("the review's second round", () => {
     const view = { key: "r-00000001", run_id: "run_1", state: "stopped", exit_code: null, signal: "SIGTERM", started_at: "", ended_at: null, duration_ms: 0, lines: [], total_lines: 0, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost", left_running: false } as InboxRunView;
     const w = world(RUN_BODY, { stopLost: { message_id: "", key: "r-00000001", title: "Check the deploy", folder: "~/project", view, live: false } });
     const key = await keyOf(w);
-    const notes = () => w.store.thread(w.message.thread_id)!.messages.filter((m) => m.author.kind === "person").map((m) => m.body);
+    const notes = () => all(w).filter((m) => m.author.kind === "person").map((m) => m.body);
     expect((await w.request("run", { key, op: "stop" }))!.status).toBe(200);
     expect(notes()).toEqual(['Command you asked the person to run: "Check the deploy", in ~/project.\nThe person stopped it. It had gone on running after the Inbox stopped, so its result was never recorded. Ask them to run it again if you still need it.']);
     const quiet = world(RUN_BODY, { stopLost: null });
     await quiet.request("run", { key: await keyOf(quiet), op: "stop" });
-    expect(quiet.store.thread(quiet.message.thread_id)!.messages.filter((m) => m.author.kind === "person")).toEqual([]);
+    expect(all(quiet).filter((m) => m.author.kind === "person")).toEqual([]);
   });
 
   test("a name the person's shell sets is not waited for: no field, the run goes ahead, and their value is hidden", async () => {
@@ -727,4 +733,120 @@ test("each store, in the words the card says before and after Save", () => {
   for (const [words, store] of kept.map((words, i) => [words, ["Keychain", "system keyring", "Windows", "a file only you can read"][i]!] as const)) expect(words).toContain(store);
   for (const words of kept.slice(0, 3)) expect(words).toContain("Studio Mac");
   expect(inboxSecretKeptWords("keychain", "Mike Jones")).toContain("Mike Jones' Keychain");
+});
+
+// Agents put the commands a person must run inside action items (the guide told them to, before 2026-12-08): each
+// shell command there runs through this route as a run block, and the report names the action item.
+describe("a command in an action item", () => {
+  const ACTION_BODY = [
+    ":::action",
+    "Publish the harbor packages",
+    "The 0.9.0 build passed. Run these from the repo:",
+    "",
+    "```bash",
+    "./scripts/publish.sh",
+    "```",
+    "",
+    "```",
+    "npm view harbor version",
+    "```",
+    "",
+    "```json",
+    '{ "version": "0.9.0" }',
+    "```",
+    ":::",
+  ].join("\n");
+
+  test("each shell command is a run block in the project folder; a json block is not", async () => {
+    const w = world(ACTION_BODY);
+    const blocks = (await w.read()).blocks as Record<string, { folder: string; needs: string[] }>;
+    expect(Object.keys(blocks)).toHaveLength(2);
+    for (const view of Object.values(blocks)) expect(view.folder).toBe("~/project");
+  });
+
+  test("an action item's run sends the agent nothing by itself; the item's Done carries each command's last run", async () => {
+    const w = world(ACTION_BODY);
+    const [publish, key] = Object.keys((await w.read()).blocks);
+    expect((await w.request("run", { key, op: "start", command: "npm view harbor version" }))!.status).toBe(200);
+    expect(w.started).toHaveLength(1);
+    expect(w.started[0]!.cwd).toBe(w.root);
+    expect((await w.request("run", { key, op: "start", command: '{ "version": "0.9.0" }' }))!.status).toBe(409);
+    const view = { key: key!, run_id: "run_1", state: "done", exit_code: 0, signal: null, started_at: "", ended_at: "", duration_ms: 800, lines: ["0.9.0"], total_lines: 1, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: null } as InboxRunView;
+    const before = all(w).length;
+    w.started[0]!.onEnd({ message_id: w.message.id, outcome: "exited", waited_for_input: false, view });
+    w.runViews[key!] = view;
+    expect(all(w)).toHaveLength(before);
+    // A run that ended well is not the person's Done: the action item waits for them.
+    const item = w.store.questionsOf(w.message.id).find((q) => q.kind === "action")!;
+    expect(item).toMatchObject({ state: "open", action_result: null });
+    expect(publish).toBeDefined();
+    w.store.markAction(w.message.id, item.key, { outcome: "done" });
+    const [reply] = w.store.settleActions(0);
+    expect(reply!.body).toContain("`npm view harbor version`: exit code 0 after 0.8 s. Its output:\n```text\n0.9.0\n```");
+    expect(reply!.body).toContain("`./scripts/publish.sh`: not run.");
+    expect(all(w).filter((m) => m.author.kind === "person")).toEqual([reply]);
+  });
+
+  test("a saved secret reaches it only when it names it, and an unsaved one it names holds Run back", async () => {
+    const command = 'curl -H "Bearer $HARBOR_TOKEN" https://example.invalid';
+    const body = [":::secret", "HARBOR_TOKEN", "The deploy needs it.", ":::", "", ":::action", "Deploy harbor", "", "```sh", command, "```", "", "```sh", "echo plain", "```", ":::"].join("\n");
+    const w = world(body);
+    const before = (await w.read()).blocks as Record<string, { uses: string[]; needs: string[] }>;
+    const [named, plain] = Object.keys(before);
+    expect(before[named!]!.needs).toEqual(["HARBOR_TOKEN"]);
+    expect(before[plain!]!.needs).toEqual([]);
+    expect(((await (await w.request("run", { key: named, op: "start", command }))!.json()) as { code: string }).code).toBe("run_needs_secret");
+    await w.secrets.save(w.project.id, "HARBOR_TOKEN", SENTINEL);
+    const after = (await w.read()).blocks as Record<string, { uses: string[]; needs: string[] }>;
+    expect(after[named!]).toMatchObject({ uses: ["HARBOR_TOKEN"], needs: [] });
+    expect(after[plain!]!.uses).toEqual([]);
+  });
+
+  test("a command with a placeholder is no run block: the route will not run it", async () => {
+    const command = "gcloud config set project <project-id>";
+    const w = world([":::action", "Set the project", "", "```sh", command, "```", ":::"].join("\n"));
+    expect((await w.read()).blocks).toEqual({});
+    const key = `r-${"0".repeat(8)}`;
+    expect((await w.request("run", { key, op: "start", command }))!.status).toBe(404);
+    expect(w.started).toEqual([]);
+  });
+
+  test("once the item is done (or the thread archived), its command is refused; a Stop still goes through", async () => {
+    const w = world(ACTION_BODY);
+    const [, key] = Object.keys((await w.read()).blocks);
+    const item = w.store.questionsOf(w.message.id).find((q) => q.kind === "action")!;
+    w.store.markAction(w.message.id, item.key, { outcome: "done" });
+    const refused = (await w.request("run", { key, op: "start", command: "npm view harbor version" }))!;
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([409, "run_action_closed"]);
+    expect((await w.request("run", { key, op: "terminal", command: "npm view harbor version" }))!.status).toBe(409);
+    expect(w.started).toEqual([]);
+    expect(w.clipboard).toEqual([]);
+    expect((await w.request("run", { key, op: "stop" }))!.status).toBe(200);
+    expect(w.stopped).toEqual([key]);
+  });
+
+  test("a lost action item run, and a Stop of one, send nothing by themselves (the item's reply carries the run)", async () => {
+    const [, view] = parseInboxActionRuns(ACTION_BODY);
+    const lost = { key: view!.key, run_id: "run_1", state: "stopped", exit_code: null, signal: null, started_at: "", ended_at: null, duration_ms: 0, lines: [], total_lines: 0, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost", left_running: false } as InboxRunView;
+    const record = { message_id: "", key: view!.key, title: "Publish the harbor packages", folder: "~/project", view: lost, live: false };
+    const w = world(ACTION_BODY, { lost: [record] });
+    await Bun.sleep(5);
+    expect(all(w).filter((m) => m.author.kind === "person")).toEqual([]);
+    const s = world(ACTION_BODY, { stopLost: record });
+    expect((await s.request("run", { key: view!.key, op: "stop" }))!.status).toBe(200);
+    expect(all(s).filter((m) => m.author.kind === "person")).toEqual([]);
+  });
+
+  test("an `:::action` in the person's own message is not the agent's: the route runs nothing from it", async () => {
+    const w = world(ACTION_BODY);
+    const own = w.store.appendPersonNote(w.message.id, ACTION_BODY);
+    const [, run] = parseInboxActionRuns(ACTION_BODY);
+    const req = new Request(`http://${HOST}/api/inbox/messages/${own.id}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: HOST, Origin: `http://${HOST}` },
+      body: JSON.stringify({ key: run!.key, op: "start", command: run!.command, serverSession: SESSION }),
+    });
+    expect((await w.routes.route(req, `/api/inbox/messages/${own.id}/run`))!.status).toBe(404);
+    expect(w.started).toEqual([]);
+  });
 });

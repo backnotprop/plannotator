@@ -14,7 +14,7 @@ import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types'
 
 const hasDom = typeof document !== 'undefined';
 const { SuperSection, setSuperGroupOpen } = (hasDom ? await import('./SuperSection') : {}) as typeof import('./SuperSection');
-const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as typeof import('./SuperDialogHost');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
@@ -207,7 +207,7 @@ test.skipIf(!hasDom)('one switch: Super threads on saves nothing; “Prompt on a
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/inbox/settings' && init?.method === 'POST') {
       saves.push(JSON.parse(String(init.body)).scheduled_threads);
-      return Response.json({ scheduled_threads: { on: true, login: 'added' } });
+      return Response.json({ scheduled_threads: { on: true } });
     }
     return answer(input, init);
   }) as typeof fetch;

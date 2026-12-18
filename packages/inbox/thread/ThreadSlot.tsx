@@ -12,6 +12,7 @@ import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
+import { useSkillScope } from '../data/skillScope';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
@@ -29,16 +30,20 @@ import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
+import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { projectPlusOn } from '../compose/model';
+import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
 export type { ThreadSlotProps } from './slotHost';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
  * and its place on screen are its own, keyed by `paneId`; what it reads from the window it reads by thread id.
  */
-export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
+// A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
+export const ThreadSlot = (props: ThreadSlotProps) => (isInboxLaterId(props.threadId) ? <LaterSlot threadId={props.threadId} host={props.host} /> : <ThreadSlotOf {...props} />);
+
+function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
   const { route, routeRef, phone, stack, full, fromCard, fileOpen, settings, machines, go, leave, close, listTitle } = host;
   // A pane that stops being the active one reads its thread itself and keeps showing what it showed.
   const shown = useRef<string | null>(null);
@@ -51,10 +56,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const owner = threadId ? machines.linked.find((m) => m.id === machineOf(threadId)) : undefined;
   const away = owner ? threadAwayLine(owner) : null;
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
-  const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending;
-  useEffect(() => {
-    if (ready) shown.current = threadId;
-  });
+  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
+  const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
+  useEffect(() => void (ready && (shown.current = threadId)));
+  useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
+  // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
+  useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -68,9 +75,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   };
   const pageRef = useRef(onPage);
   useEffect(() => {
-    if (pageRef.current === onPage) return;
-    pageRef.current = onPage;
-    reportScreen();
+    if (pageRef.current !== onPage) (pageRef.current = onPage), reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
   const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;
@@ -157,16 +162,16 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ? {
                   on: stepsRead,
                   subscribe: host.stepsBus.subscribe,
-                  // The checklist head's Board icon (part 4): the card that links this thread, while the Board is on.
-                  boardCard: (() => {
-                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id) : null;
+                  // The checklist head's Board icon (part 4): the card of the checklist's session that links this thread, while the Board is on.
+                  boardCard: (session: string | null) => {
+                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id, session) : null;
                     if (!card) return null;
                     return {
                       title: card.title,
                       onOpen: () =>
                         fromCard === card.id ? host.backToCard() : go({ page: 'board', project: null, thread: null, board: 'lanes', card: card.id }),
                     };
-                  })(),
+                  },
                 }
               : null
           }
