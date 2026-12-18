@@ -52,6 +52,8 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
           const hit = [...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => inView(el) && (${JSON.stringify(contains)} === null || el.textContent.includes(${JSON.stringify(contains)})));
           if (hit) {
             out.ms = now - start;
+      out.rows = document.querySelectorAll('[data-co-chat] [data-message-article]').length;
+      out.unbuilt = document.querySelectorAll('[data-co-chat] [data-message-article][inert]').length;
             seenAt = now;
             const pane = ${JSON.stringify(paneSelector)} && document.querySelector(${JSON.stringify(paneSelector)});
             if (pane) {
@@ -337,7 +339,7 @@ async function benchmark() {
  */
 const chatWatch = (chat: string) => `(() => {
   const start = performance.now();
-  const out = { ms: -1, gapMs: 0, missed: 0, typingGapMs: 0, initialKiB: 0, doneMs: -1 };
+  const out = { ms: -1, gapMs: 0, missed: 0, typingGapMs: 0, initialKiB: 0, doneMs: -1, rows: 0, unbuilt: 0 };
   const inView = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
   let last = start;
   window.__chat = out;
@@ -350,6 +352,8 @@ const chatWatch = (chat: string) => `(() => {
     } else out.typingGapMs = Math.max(out.typingGapMs, gap);
     if (out.ms < 0 && [...document.querySelectorAll('[data-co-chat] .ib-body[data-message-id]')].some(inView)) {
       out.ms = now - start;
+      out.rows = document.querySelectorAll('[data-co-chat] [data-message-article]').length;
+      out.unbuilt = document.querySelectorAll('[data-co-chat] [data-message-article][inert]').length;
       for (const e of performance.getEntriesByType('resource')) {
         if (e.startTime >= start && e.name.includes('/api/inbox/threads/${chat}') && e.responseEnd <= now) out.initialKiB += (e.decodedBodySize || 0) / 1024;
       }
