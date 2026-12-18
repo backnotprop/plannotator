@@ -91,10 +91,12 @@ function Talk({ note, there, open, quoted }: { note: InboxCoordinatorAskDetails;
   const said = goalNote(note.text).filter(({ from: ids }, i) => !(i === 0 && quoted && ids.length > 0 && ids.every((id) => id === quoted)));
   return said.map(({ words, from: ids }, i) => {
     const lead = LEAD.exec(words);
+    // One link a name and time: the newest message of those.
+    const cites = new Map(ids.flatMap((id) => from.get(id) ?? []).map((source) => [`${source.who ?? 'You'}, ${whenTime(source.at)}`, source]));
     return <p key={i} className="ib-goal-line">
       {lead && <span className="ib-goal-lead">{lead[1]}</span>}<span dir="auto">{lead ? upper(words.slice(lead[0].length)) : words}</span>
-      {ids.flatMap((id) => from.get(id) ?? []).map((source) =>
-        <button key={source.message_id} type="button" className="ib-goal-cite" data-goal-from={source.message_id} onClick={() => open(source)}><span className="ib-sr">Show the message: </span>{source.who ?? 'You'}, {whenTime(source.at)} <Icon name="arrowUpRight" size={12} /></button>)}
+      {[...cites].map(([label, source]) =>
+        <button key={source.message_id} type="button" className="ib-goal-cite" data-goal-from={source.message_id} onClick={() => open(source)}><span className="ib-sr">Show the message: </span>{label} <Icon name="arrowUpRight" size={12} /></button>)}
     </p>;
   });
 }
@@ -158,9 +160,8 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
         {note && <Talk note={note} there={there} open={toSource} quoted={words ? asked?.id : undefined} />}
       </section>}
       {hasNews && <section className="ib-goal-news">
-        <small>{!done ? 'Where it stands' : answer && !goal.threads?.length ? 'The answer' : 'What was done'}</small>
-        {paused && <p dir="auto">Paused: {paused}</p>}
-        {stands && <p dir="auto">{stands}</p>}
+        {paused && <p className="ib-goal-line"><span className="ib-goal-lead">Paused</span><span dir="auto">{paused}</span></p>}
+        {stands && <p className="ib-goal-line"><span className="ib-goal-lead">{!done ? 'Now' : answer && !goal.threads?.length ? 'Answer' : 'Done'}</span><span dir="auto">{stands}</span></p>}
         {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
         {answer && <button type="button" className="ib-goal-answer" data-goal-answer={answer.message_id} onClick={() => (answer.thread_id === chat.thread_id ? jump(answer.message_id) : open({ id: answer.thread_id, messageId: answer.message_id }))}>
           See the answer <Icon name="arrowUpRight" size={13} /></button>}

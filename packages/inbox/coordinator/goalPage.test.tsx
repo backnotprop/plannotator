@@ -104,16 +104,17 @@ test.skipIf(!hasDom)('an unfinished goal says where it stands, and where each of
   expect(open.links()).toEqual([]);
   act(() => root!.unmount());
   const paused = await page({ state: 'open', paused: { why: 'After team accounts.', at: '' }, now: { text: 'Two sizes work.', at: '' } }, []);
-  expect(paused.text()).toContain('Paused: After team accounts.Two sizes work.');
+  expect(paused.text()).toContain('PausedAfter team accounts.NowTwo sizes work.');
   expect(paused.text()).not.toContain('No one is on it');
 });
 
 test.skipIf(!hasDom)('the conversation in short: each statement leads to the messages it comes from, never shows an id, drops one whose thread is gone, and says their words once', async () => {
   const at = new Date().toISOString();
-  const text = 'You want three sizes. [msg_said]\n\n- Mini was held back until it scrolled well. [msg_said, msg_slow, msg_fast, msg_lost]\nLeft: the phone.';
+  const text = 'You want three sizes. [msg_said]\n\n- Mini was held back until it scrolled well. [msg_said, msg_slow, msg_also, msg_fast, msg_lost]\nLeft: the phone.';
   const from = [
     { message_id: 'msg_said', thread_id: 'msg_chat', at },
     { message_id: 'msg_slow', thread_id: 'msg_grid', at, who: 'Codex' },
+    { message_id: 'msg_also', thread_id: 'msg_grid', at, who: 'Codex' },
     { message_id: 'msg_fast', thread_id: 'msg_grid', at, who: 'Coordinator' },
     { message_id: 'msg_lost', thread_id: 'msg_gone', at, who: 'Codex' },
   ];

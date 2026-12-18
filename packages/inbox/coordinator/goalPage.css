@@ -15,7 +15,6 @@
 .ib-goal-asked p { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
 .ib-goal-asked small { margin-inline-start: 4px; white-space: nowrap; }
 .ib-goal-lead { margin-inline-end: 8px; color: var(--muted-foreground); }
-.ib-goal-news small { margin-bottom: -4px; }
 .ib-goal-page small svg, .ib-goal-cite svg, .ib-goal-release svg, .ib-goal-answer svg { display: inline; vertical-align: -2px; }
 .pn-inbox button.ib-goal-answer { display: flex; align-items: center; gap: 4px; color: var(--primary); font: inherit; font-size: var(--ib-fs-14, 14px); }
 .pn-inbox a.ib-goal-release { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--primary); font-size: var(--ib-fs-14, 14px); text-decoration: none; }
