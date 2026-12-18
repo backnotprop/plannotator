@@ -5141,7 +5141,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           </div>
         )}
         {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
-          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
+          stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox
