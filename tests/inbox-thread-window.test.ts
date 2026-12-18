@@ -12,7 +12,7 @@ function caughtUp(total = 1000): ThreadModel {
       messages: Array.from({ length: total }, (_, i) => ({
         id: "m" + i, thread_id: "m0", seq: i + 1, reply_to: i ? "m0" : null,
         author: { kind: "agent", session: "writer", host: "codex" },
-        body: "Report " + i + " " + "x".repeat(2300),
+        body: "Report " + i + " " + "x".repeat(2300), created_at: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString(),
         ...(i === 0 ? { person_seen_seq: total } : {}),
       })),
     },
@@ -53,6 +53,15 @@ test("keep a complete read when the gap would hide context or change what is new
   read.thread.messages[0]!.person_seen_seq = 80;
   read.row!.unsent = { picks: 0, comments: 1, reply_at: null };
   expect(firstThreadWindow(read)).toBeNull();
+});
+
+test("a coordinator's first card never loses the message it follows", () => {
+  const read = caughtUp(80);
+  const at = (i: number) => read.thread.messages[i]!.created_at;
+  expect(firstThreadWindow(read, null, at(0))).not.toBeNull();
+  expect(firstThreadWindow(read, null, at(79))).not.toBeNull();
+  expect(firstThreadWindow(read, null, at(3))).toBeNull();
+  expect(firstThreadWindow(read, null, at(55))).toBeNull();
 });
 
 test("an update to an omitted message cannot appear at the end as a new arrival", () => {
