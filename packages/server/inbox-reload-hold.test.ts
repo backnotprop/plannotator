@@ -118,22 +118,27 @@ describe("through the Inbox's own poll", () => {
     const res = await fetch(`http://127.0.0.1:${server.port}/api/inbox/bridge/poll`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
-      body: JSON.stringify({ session, host: "claude-code", waitMs: 0, auto_reload: true, plugin: { version, root: join(cache, version), loaded_at: 1 } }),
+      body: JSON.stringify({ session, host: "claude-code", waitMs: 0, auto_reload: true, plugin: { version, root: join(cache, version), loaded_at: Date.now() } }),
     });
     const body = (await res.json()) as { commands: { id: string }[]; reload?: { installed: string } };
     return { words: body.commands.length, reload: body.reload?.installed ?? null };
   }
 
-  function thread(session: string, key: string) {
+  async function thread(session: string, key: string) {
     const project = server.store.ensureProject({ name: "ledger", root: fake.root });
     const root = server.store.startPersonThread({ project_id: project.id, body: "Fix the ledger.", to: { host: "claude-code", session }, idempotency_key: key }).message;
+    await fetch(`http://127.0.0.1:${server.port}/api/inbox/bridge/event`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ session, host: "claude-code", type: "delivered", id: root.id }),
+    });
     server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, body: "Done.", reply_to: root.id });
     return { project, id: root.id };
   }
 
   test("a finished agent is left alone, then reloads before it takes what the person writes", async () => {
     await poll("ses-done");
-    const done = thread("ses-done", "a");
+    const done = await thread("ses-done", "a");
     server.store.resolveThread(done.id, true);
     expect(await poll("ses-done")).toEqual({ words: 0, reload: null });
     server.store.startPersonThread({ project_id: done.project.id, body: "One more thing.", to: { host: "claude-code", session: "ses-done" }, idempotency_key: "b" });
@@ -145,9 +150,9 @@ describe("through the Inbox's own poll", () => {
     await poll("ses-boss");
     await poll("ses-worker");
     await poll("ses-mine");
-    const chat = thread("ses-boss", "chat");
-    const work = thread("ses-worker", "work");
-    thread("ses-mine", "mine");
+    const chat = await thread("ses-boss", "chat");
+    const work = await thread("ses-worker", "work");
+    await thread("ses-mine", "mine");
     const window = await fetch(`http://127.0.0.1:${server.port}/api/inbox/coordinators`, {
       method: "POST",
       headers: { Origin: `http://127.0.0.1:${server.port}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },

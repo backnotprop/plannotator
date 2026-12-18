@@ -7,7 +7,6 @@
  * start. Every other session is offered it as before.
  */
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
-import type { InboxMessage } from "@plannotator/shared/inbox/store";
 
 /** The longest waiting items are held for a reload; then they go to the old version, and it is not held again. */
 export const INBOX_RELOAD_HOLD_MS = 15_000;
@@ -20,7 +19,7 @@ export interface ReloadQuietDeps {
   owner(threadId: string): string | null;
   /** The threads the session wrote in. */
   wrote(session: string): readonly { thread_id: string; archived: boolean }[];
-  messages(threadId: string): readonly Pick<InboxMessage, "coordinator_note">[];
+  messages(threadId: string): readonly { coordinator_note?: { kind: string; coordinator: string } | null }[];
 }
 
 const HANDED_WORK: ReadonlySet<string> = new Set(["start", "send", "tell"]);

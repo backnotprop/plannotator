@@ -6167,7 +6167,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             answered();
           }
           const list = commands();
-          const reload = reloadFor(list);
+          // A connection that went away reads nothing: a hold starts only on an answer that arrives.
+          const reload = req.signal.aborted ? { answer: {}, holdMs: null } : reloadFor(list);
           resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
         };
         const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
