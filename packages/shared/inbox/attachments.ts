@@ -75,11 +75,32 @@ export function inboxBlobPath(inboxDirPath: string, sha256: string): string {
   return join(inboxBlobsDir(inboxDirPath), sha256);
 }
 
+export const INBOX_SEND_HOLD_MS = 10 * 60_000;
+const sending = new Map<string, number>();
+
+/** The blobs a send took in the last minutes, kept from Empty trash until its message is written (it may reuse old bytes); 10 minutes at most. */
+export function inboxBlobsBeingSent(now = Date.now()): Set<string> {
+  for (const [sha256, at] of sending) if (now - at > INBOX_SEND_HOLD_MS) sending.delete(sha256);
+  return new Set(sending.keys());
+}
+
+/** A message naming these bytes was written: the send's hold ends. */
+export function releaseInboxSentBlobs(sha256s: readonly string[]): void {
+  if (sending.size > 0) for (const sha256 of sha256s) sending.delete(sha256);
+}
+
+function holdSent(sha256: string): void {
+  sending.delete(sha256);
+  sending.set(sha256, Date.now());
+  if (sending.size > 512) inboxBlobsBeingSent();
+}
+
 /** Write a blob once (temp file, then rename), owner-only. Also the guided reviews' writer (step 5, packages/server/inbox-guides.ts). */
 export function writeBlob(inboxDirPath: string, sha256: string, bytes: Uint8Array): void {
   const dir = inboxBlobsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = inboxBlobPath(inboxDirPath, sha256);
+  holdSent(sha256);
   if (existsSync(path)) return;
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, bytes, { mode: 0o600 });
@@ -429,6 +450,7 @@ export async function recordInboxAttachments(
   const attachments: InboxAttachment[] = [];
   for (const { named, real, scan, stat, temp, video } of read) {
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
+    holdSent(scan.sha256);
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
     const decided = decideInboxAttachmentKind(real, scan.head, scan.text, scan.size, video);

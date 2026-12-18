@@ -8,6 +8,8 @@ import { HostTitle, tooltipContainerOf } from '@plannotator/ui/components/HostTi
 import { CodeSpanContext } from '@plannotator/ui/components/LocalLinkContext';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { ArtifactPinMenuItem } from './ArtifactPinButton';
+import { TrashMenuItem } from './TrashMenuItem';
+import { markOfFile, trashable, useThreadMarks } from '../data/artifactMarks';
 import { artifactPinnable } from '../artifactPins';
 import { VersionItems, type FileVersions } from './FileVersions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
@@ -1034,6 +1036,8 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
   // Through the tailnet or on a phone (or a server without the app list): a new tab, for HTML and images.
   const tab = writes && props.openIn === null && props.surface !== undefined ? newTabUrl(attachment, version) : null;
   const copyPath = writes && props.openIn === null ? props.onCopyPath : undefined;
+  const marks = useThreadMarks(props.pin?.threadId ?? null);
+  const inTrash = !!markOfFile(marks, attachment.id)?.trashed_at;
   const named = [props.openIn || tab || copyPath ? 'open in' : null, writes ? 'download' : null, props.versionAction ? 'versions' : null].filter(Boolean).join(', ') || 'not in the tour';
   return (
     <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
@@ -1087,6 +1091,12 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <Icon name="download" size={15} className="ib-appi ib-glyph" />
             <span className="flex-1">Open in, Download: not in the tour</span>
           </DropdownMenuItem>
+        )}
+        {props.pin && trashable(props.pin.threadId) && !inTrash && (
+          <>
+            <DropdownMenuSeparator />
+            <TrashMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} trashed={false} />
+          </>
         )}
         {(props.keepSide || props.onSide || props.onHide) && <DropdownMenuSeparator />}
         {(props.keepSide || props.onSide) && (

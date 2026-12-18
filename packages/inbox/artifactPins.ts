@@ -15,6 +15,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxArtifactPin } from '@plannotator/core/inbox-artifact-pins';
 import { InboxHeldError, inboxApi } from './api';
+export { sayArtifactMarks } from './data/artifactMarks';
 import { linkedMachineFacts, machineOf, selfMachineId } from './inboxUrl';
 
 /** The mark a linked machine's list carries when it keeps its threads' artifact pins (`INBOX_LINKED_MARKS`). */
