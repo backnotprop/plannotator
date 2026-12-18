@@ -5,7 +5,7 @@
  * waiting and asks its own questions.
  *
  *  1. A short answer stands whole beside a long question, on a computer and a phone.
- *  2. A pick and a Send move neither the field nor the slim pill around it.
+ *  2. A pick keeps focus on its choice; a pick and a Send move neither the field nor the slim pill around it.
  *  3. Past three answers the rest stand behind "5 more"; the group is named for a screen reader.
  *  4. Laptop's window on Studio's coordinator shows the same plate.
  *
@@ -194,7 +194,7 @@ test('a short answer stands whole beside a long question, on a computer and a ph
   for (const { page } of [desk, phone]) await page.context().close();
 });
 
-test('a pick and a Send move neither the field nor the pill around it', async ({ browser }) => {
+test('a pick keeps focus on its choice, and neither it nor Send moves the field or the pill around it', async ({ browser }) => {
   test.setTimeout(120_000);
   await clear(browser);
   await ask(studio, [['Which day should the crane schedule go out?', ['Tuesday morning', 'Thursday']]]);
@@ -207,6 +207,8 @@ test('a pick and a Send move neither the field nor the pill around it', async ({
   const before = { field: await fieldTop(pane), pill: await pillOf(pane) };
   await pick(page, pane, 'Tuesday morning');
   await expect(rowsOf(pane)).toHaveCount(1);
+  // As in an ordinary thread: the plate coming does not take focus from the card.
+  await expect(pane.locator('label[data-question-option]', { hasText: 'Tuesday morning' }).first().locator('input')).toBeFocused();
   await page.waitForTimeout(400);
   expect({ field: await fieldTop(pane), pill: await pillOf(pane) }, 'after the pick').toEqual(before);
   await pane.locator('.ib-pfoot .ib-chat-main').click();
