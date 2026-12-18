@@ -10,7 +10,9 @@ import { pendingWelcome, useWelcomeWords, welcomeIntoBox, withFirstCard } from '
 import { WorkerHeader } from '../coordinator/workerHeader';
 import { WorkerHeading } from '../coordinator/WorkerHeading';
 import { startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { useOpeningPlace } from '../thread/openingPlace';
+import { ChatHistory } from '../thread/ChatHistory';
+import { capturePlace, holdPlace, landingBlock, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -824,10 +826,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     announce(`${plural(n, 'earlier message')} shown${left > 0 ? `, ${formatCount(left)} still folded` : ''}`);
   };
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
+  const history = useRef<ChatHistory>(null);
   const unfold = useCallback((messageId: string): boolean => {
+    const showing = history.current?.reveal(messageId) ?? false;
     const current = foldRef.current;
     const run = current.hidden.findIndex((ids, index) => stillHidden(ids, current.shown[index]).includes(messageId));
-    if (!current.folded.has(messageId) && run < 0) return false;
+    if (!current.folded.has(messageId) && run < 0) return showing;
     setFoldState((state) => {
       if (!state) return state;
       const folded = new Set(state.folded);
@@ -1877,19 +1881,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     return () => body.removeEventListener('scroll', shrinkRoom);
   }, [thread.thread_id, shrinkRoom]);
 
-  // Where the thread opens, once per thread: at the "New since you looked" or "Back from snooze" line with the last read line just above it; with nothing new, at its latest message (latestInViewTop).
-  const landed = useRef<string | null>(null);
+  useOpeningPlace(bodyRef, thread.thread_id, foldState, phone);
   useLayoutEffect(() => {
-    if (!foldState || foldState.threadId !== thread.thread_id || landed.current === thread.thread_id) return;
-    landed.current = thread.thread_id;
-    const body = bodyRef.current;
-    if (!body) return;
-    const divider = body.querySelector<HTMLElement>('[data-new-divider], [data-snooze-back-line]');
-    const previous = divider?.previousElementSibling as HTMLElement | null | undefined;
-    // The back line must be on screen: the message above it (held open by an unsent pick, say) stays in view only if the line still fits below it.
-    const above = previous && (!divider!.hasAttribute('data-snooze-back-line') || previous.offsetHeight + divider!.offsetHeight + 12 <= body.clientHeight) ? previous : null;
-    body.scrollTop = divider ? Math.max(0, above ? landingTop(above, phone) : divider.offsetTop - 6) : latestInViewTop(body, phone);
-  }, [foldState, thread.thread_id, phone]);
+    if (bodyRef.current && coordinatorChat) return history.current?.watch(bodyRef.current);
+  }, [coordinatorChat, thread.thread_id]);
 
   // After a fold or an open: the message the person acted on stays where it
   // was, and keeps focus. Then the header subject and the pill follow. Only
@@ -4753,6 +4748,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               </span>
           </ThreadMetaLine>
         )}
+        <ChatHistory key={`history-${thread.thread_id}`} ref={history} body={bodyRef} enabled={coordinatorChat && !landing && !snoozeBack && !artifactsOn && !questionsOnly.on}>
         {feed.flatMap((message, index) => withFirstCard(firstCard, message.id, (() => {
           const preview = walks.sendOf.get(message);
           const held = preview && (outbox.find(entry => entry.key === preview.key) ?? (preview.listed ? undefined : preview.held));
@@ -5106,6 +5102,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           );
           return before;
         })())).concat(work.markersAt(feed.length) ?? [])}
+        </ChatHistory>
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
