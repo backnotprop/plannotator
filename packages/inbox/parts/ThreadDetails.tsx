@@ -6,7 +6,7 @@ import { threadFacts, type FactWords, type ThreadFactsInput } from './threadFact
 import './quietTop.css';
 
 const NAME_KEEP = 32;
-const PATH_KEEP = 44;
+const PATH_KEEP = 36;
 
 function Words({ words }: { words: FactWords }) {
   return (
@@ -43,7 +43,7 @@ export function ThreadDetailsItem(props: ThreadFactsInput) {
       </Menu.Item>
       <div id={id} className="ib-tdx-facts" hidden={!open} data-thread-details="">
         {facts.map((fact, i) => (
-          <div key={i} data-thread-fact="">
+          <div key={i} data-thread-fact="" data-path={fact.some((part) => typeof part !== 'string' && part.path) ? '' : undefined}>
             <Words words={fact} />
           </div>
         ))}
