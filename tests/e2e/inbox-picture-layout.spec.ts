@@ -51,6 +51,7 @@ const QUESTIONS = {
   bare3: question('Which direction?', ['A · Tabs — ![A](shots/wide-a.png) one tab.', 'B · Split — ![B](shots/wide-b.png) beside the diff.', 'C · Panel — ![C](shots/wide-a.png) in a panel.', 'D · Ship as is now.']),
   mixed3: question('Which header?', ['A · Laptop — ![A](shots/wide-a.png) wide.', 'B · Phone — ![B](shots/phone-a.png) narrow.', 'C · Menu — ![C](shots/wide-b.png) wide.']),
   fails: question('Which phone list?', ['A · Cards — ![A](shots/phone-a.png) cards.', 'B · Rows — ![B](shots/phone-fails.png) rows.']),
+  lead: question('Keep the new list?', ['Keep it', 'Go back']).replace(/:::$/, 'Shows: ![Today](shots/wide-a.png) today\nShows: ![Menu](shots/wide-b.png) choice A\n:::'),
   strip: question('Which status line?', ['A · Full — ![A](shots/strip.png) every field.', 'B · Short — ![B](shots/strip.png) the branch only.']),
 };
 
@@ -173,6 +174,36 @@ test('nothing moves when the pictures load: two wide pictures share the width, b
     const img = after.tiles[0]!.img!;
     expect(Math.abs(img.w / img.h - 2.4)).toBeLessThan(0.05);
   } finally {
+    await page.unroute(isPicture);
+  }
+});
+
+test('nothing moves when the `Shows:` pictures above the choices load, the first drawn readable', async () => {
+  const isPicture = (u: URL) => u.pathname.endsWith('/image');
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(isPicture, async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${url.replace(/#.*$/, '')}#thread=${threads.lead}`);
+    const choice = page.locator('section.ib-pane [data-question-option]').first();
+    const frame = page.locator('section.ib-pane [data-question-seen-frame]');
+    await expect(choice).toBeVisible();
+    await expect(frame).toBeAttached();
+    const before = [await choice.boundingBox(), await frame.boundingBox()];
+    expect(before[1]!.height).toBeGreaterThanOrEqual(180);
+    expect(before[1]!.y).toBeLessThan(before[0]!.y);
+    release();
+    await expect.poll(() => frame.locator('img').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect([await choice.boundingBox(), await frame.boundingBox()]).toEqual(before);
+    // Its name reads whole beside it, never cut.
+    const name = page.locator('section.ib-pane [data-question-seen-pick][aria-current] > span > span').first();
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect((await name.boundingBox())!.x).toBeGreaterThan(before[1]!.x + before[1]!.width - 1);
+  } finally {
+    release();
     await page.unroute(isPicture);
   }
 });

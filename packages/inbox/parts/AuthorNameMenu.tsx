@@ -18,9 +18,7 @@ import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent } fr
 import { Menu } from '@base-ui/react/menu';
 import { REPLY_BOX_WORDS } from '@plannotator/ui/components/inbox-thread/reply';
 import { AGENT_NEW_MESSAGE_LABEL } from '../agents/agentNewMessage';
-import { ROW_LABEL_MAX } from '../components/RowAgents';
 import { Icon } from '../icons';
-import { shortLabel } from '../sessionLabels';
 import type { AuthorMenu, AuthorMenuActs } from '../thread/authorNames';
 import type { MessageActsRef } from './messageActs';
 
@@ -123,7 +121,7 @@ function AuthorNameButton({ menu, name, quiet, said, phone, acts }: { menu: Auth
       {quiet && (
         <span className="ib-fl-lbl" aria-hidden="true">
           <span className="ib-fl-lsep">{' · '}</span>
-          <bdi data-author-label="">{shortLabel(quiet, ROW_LABEL_MAX)}</bdi>
+          <bdi data-author-label="">{quiet}</bdi>
         </span>
       )}
     </>

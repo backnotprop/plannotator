@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { cutMiddle } from '../pulls/PullDetails';
+import { cutMiddle } from '../cutMiddle';
 import { Icon } from '../icons';
 import { threadFacts, type FactWords, type ThreadFactsInput } from './threadFacts';
 import './quietTop.css';

@@ -2,9 +2,9 @@
  * A question card's things to look at (QuestionLooks.tsx: previews under "Based on", the owner's pick "A · Stakes,
  * then choices", 2026-12-09).
  *
- * What regresses if this fails: a card with nothing to look at changes, a thing loses its preview or kind tile (or
- * its reason), the list loses a row or its order, a row stops opening its thing the way its link opens (or a host's
- * viewer), or the open row is no longer marked.
+ * What regresses if this fails: a card with nothing to look at changes, a thing loses its kind tile (or its reason),
+ * the list loses a row or its order, a row stops opening its thing the way its link opens (or a host's viewer), or the
+ * open row is no longer marked. Pictures and recordings are drawn above the choices (QuestionSeen.test.tsx).
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -98,32 +98,27 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(row.querySelector<HTMLElement>('[data-question-look-why]')!.className).toContain('text-muted-foreground');
   });
 
-  test('several: previews in order under "Based on", each its picture or its kind tile, its name and reason; no Shows chip', () => {
+  test('several: the files in order under "Based on", each its kind tile, its name and reason; no Shows chip; the pictures above', () => {
     const el = mount(<Card doc={FOUR} />);
     const list = el.querySelector<HTMLElement>('[data-question-looks]')!;
     expect(list.closest('[data-question-group="based-on"]')!.querySelector('[data-question-group-caption]')!.textContent).toBe('Based on');
     expect(el.querySelector('[data-question-shows]')).toBeNull();
-    expect(rows(el).map((row) => row.getAttribute('data-question-look'))).toEqual(['picture', 'recording', 'log', 'pr']);
+    expect(rows(el).map((row) => row.getAttribute('data-question-look'))).toEqual(['log', 'pr']);
     expect(rows(el).map((row) => row.textContent)).toEqual([
-      'Failed uploadToday: gives up after 6 s',
-      'Screen recordingThe failing upload, at 0:42',
       'upload-errors.log212 timeouts last week, none over 3 min',
       'PR #418The resume code this builds on',
     ]);
-    // A picture is its small preview; everything else its kind's icon in a tile of the same size.
-    expect(rows(el).map((row) => (row.querySelector('[data-question-look-preview] img') ? 'preview' : row.querySelector('[data-question-look-tile] svg') ? 'tile' : null))).toEqual(['preview', 'tile', 'tile', 'tile']);
-    // A long thread of cards does not fetch and decode every preview at once: only the ones scrolled near.
-    const preview = rows(el)[0]!.querySelector('[data-question-look-preview] img')!;
-    expect([preview.getAttribute('loading'), preview.getAttribute('decoding')]).toEqual(['lazy', 'async']);
+    expect(rows(el).map((row) => (row.querySelector('[data-question-look-tile] svg') ? 'tile' : null))).toEqual(['tile', 'tile']);
+    expect([...el.querySelectorAll('[data-question-seen-pick]')].map((b) => b.textContent)).toEqual(['Failed uploadToday: gives up after 6 s', 'Screen recordingThe failing upload, at 0:42']);
     // Two to a row from 520 px of card.
     expect(list.querySelector('ul')!.className).toContain('@min-[520px]/qcard:grid-cols-2');
     // A pull request is its link, opening as links do.
-    const pr = rows(el)[3]!;
+    const pr = rows(el)[1]!;
     expect(pr.tagName).toBe('A');
     expect(pr.getAttribute('href')).toBe('https://github.com/acme/harbor/pull/418');
     expect(pr.getAttribute('target')).toBe('_blank');
     // Nothing is marked open without a host saying so; no native tooltips.
-    expect(el.querySelector('[aria-current]')).toBeNull();
+    expect(list.querySelector('[aria-current]')).toBeNull();
     expect(list.querySelector('[title]')).toBeNull();
   });
 
@@ -136,10 +131,9 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
         <Card doc={FOUR} onImageClick={(_url, alt) => pictures.push(alt)} />
       </LocalLinkContext.Provider>,
     );
-    act(() => rows(el)[2]!.click());
-    act(() => rows(el)[1]!.click());
     act(() => rows(el)[0]!.click());
-    expect(opened).toEqual(['logs/upload-errors.log', 'shots/hotel-wifi.mp4']);
+    act(() => el.querySelector<HTMLElement>('[data-question-seen-open]')!.click());
+    expect(opened).toEqual(['logs/upload-errors.log']);
     expect(pictures).toEqual(['Failed upload']);
   });
 
@@ -159,9 +153,12 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
       </QuestionLooksHost.Provider>,
     );
     // With a host's viewer, the pull request opens there too (a button, not a new tab).
-    expect(rows(el)[3]!.tagName).toBe('BUTTON');
-    act(() => rows(el)[1]!.click());
-    expect(calls).toEqual([1]);
+    expect(rows(el)[1]!.tagName).toBe('BUTTON');
+    act(() => rows(el)[0]!.click());
+    act(() => el.querySelector<HTMLElement>('[data-question-seen-open]')!.click());
+    // The host opens each by its place among all the card's things, pictures included.
+    expect(calls).toEqual([2, 0]);
+    open = 2;
     act(() =>
       root!.render(
         <QuestionLooksHost.Provider value={value()}>
@@ -169,17 +166,17 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
         </QuestionLooksHost.Provider>,
       ),
     );
-    expect(rows(el).map((row) => row.getAttribute('aria-current'))).toEqual([null, 'true', null, null]);
-    expect(rows(el)[1]!.className).toContain('--ib-sel');
+    expect(rows(el).map((row) => row.getAttribute('aria-current'))).toEqual(['true', null]);
+    expect(rows(el)[0]!.className).toContain('--ib-sel');
   });
 
   test('with no host link resolver, a file is its name as a markdown link (as the Shows chip drew it), never a dead button', () => {
     // No LocalLinkContext: the file rows are not buttons; their names are the card's own links, as before the
-    // grouped card. The picture opens in the viewer and the web address in a new tab.
+    // grouped card. The web address opens in a new tab.
     const el = mount(<Card doc={FOUR} onImageClick={() => {}} />);
-    expect(rows(el).map((row) => row.tagName)).toEqual(['BUTTON', 'SPAN', 'SPAN', 'A']);
-    expect(rows(el).map((row) => row.hasAttribute('data-question-look-unavailable'))).toEqual([false, false, false, false]);
-    for (const file of rows(el).slice(1, 3)) expect(file.querySelector('a, button, [role="link"], span.text-primary')).not.toBeNull();
+    expect(rows(el).map((row) => row.tagName)).toEqual(['SPAN', 'A']);
+    expect(rows(el).map((row) => row.hasAttribute('data-question-look-unavailable'))).toEqual([false, false]);
+    expect(rows(el)[0]!.querySelector('a, button, [role="link"], span.text-primary')).not.toBeNull();
   });
 
   test('a thing the host cannot show opens the way its link does (a web address in a new tab, a file by its link)', () => {
@@ -192,14 +189,14 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
         </QuestionLooksHost.Provider>
       </LocalLinkContext.Provider>,
     );
-    expect(rows(el)[3]!.tagName).toBe('A');
-    act(() => rows(el)[2]!.click());
+    expect(rows(el)[1]!.tagName).toBe('A');
+    act(() => rows(el)[0]!.click());
     expect(opened).toEqual(['logs/upload-errors.log']);
   });
 
   test('a reason is read in full: it wraps, never cut to one line, and a link in it is its plain words (no link inside the row)', () => {
     const long = 'The failing upload on hotel wifi, where the client gives up after six seconds and never resumes the part it already sent';
-    const el = mount(<Card doc={block('Shows: [the log](logs/a.log) — see [the PR](https://github.com/acme/harbor/pull/418) and **this** one', `Shows: [Screen recording](shots/a.mp4) — ${long}`)} />);
+    const el = mount(<Card doc={block('Shows: [the log](logs/a.log) — see [the PR](https://github.com/acme/harbor/pull/418) and **this** one', `Shows: [the run](logs/run.log) — ${long}`)} />);
     const whys = rows(el).map((row) => row.querySelector<HTMLElement>('[data-question-look-why]')!);
     expect(whys.map((why) => why.textContent)).toEqual(['see the PR and this one', long]);
     for (const why of whys) {
@@ -209,24 +206,20 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(whys[0]!.querySelector('a')).toBeNull();
   });
 
-  test('a recording written as a picture is a recording: never the picture viewer', () => {
-    const opened: string[] = [];
+  test('a recording written as a picture is a recording: it plays in place, never the picture viewer', () => {
     const pictures: string[] = [];
-    const resolver = (href: string) => ({ kind: 'open' as const, open: () => opened.push(href) });
-    const el = mount(
-      <LocalLinkContext.Provider value={resolver}>
-        <Card doc={block('Shows: ![clip](shots/a.mp4) at 0:42', 'Shows: ![shot](shots/b.png)')} onImageClick={(_url, alt) => pictures.push(alt)} />
-      </LocalLinkContext.Provider>,
-    );
-    expect(rows(el).map((row) => row.getAttribute('data-question-look'))).toEqual(['recording', 'picture']);
-    act(() => rows(el)[0]!.click());
-    act(() => rows(el)[1]!.click());
-    expect(opened).toEqual(['shots/a.mp4']);
+    const el = mount(<Card doc={block('Shows: ![clip](shots/a.mp4) at 0:42', 'Shows: ![shot](shots/b.png)')} onImageClick={(_url, alt) => pictures.push(alt)} />);
+    expect(rows(el)).toEqual([]);
+    const frame = el.querySelector('[data-question-seen-frame]')!;
+    expect(frame.querySelector('video')!.getAttribute('src')).toStartWith('data:image/gif;name=shots%2Fa.mp4');
+    expect(frame.querySelector('img')).toBeNull();
+    act(() => [...el.querySelectorAll<HTMLElement>('[data-question-seen-pick]')][1]!.click());
+    act(() => el.querySelector<HTMLElement>('[data-question-seen-open]')!.click());
     expect(pictures).toEqual(['shot']);
-    // One alone is a row that plays it too, never a broken picture.
+    // One alone plays in place too, never a broken picture.
     const one = mount(<Card doc={block('Shows: ![clip](shots/one.mp4) at 0:42')} onImageClick={(_url, alt) => pictures.push(alt)} />);
     expect(one.querySelector('[data-question-shows]')).toBeNull();
-    expect(rows(one).map((row) => row.getAttribute('data-question-look'))).toEqual(['recording']);
+    expect(one.querySelector('[data-question-seen-frame] video')).not.toBeNull();
   });
 
   test("one `Shows:` picture with a reason and a Where: the picture opens from See it, and the reason still shows", () => {

@@ -64,6 +64,7 @@ import {
   USAGE_FACTS,
   USAGE_GROUPS,
   USAGE_MAX_DAYS_BACK,
+  USAGE_SHARE_MIN,
   USAGE_TOOL_ACTIONS,
   type UsageFacts,
   type UsageGroup,
@@ -538,6 +539,11 @@ export function buildUsageReport(day: string, groups: readonly UsageGroup[], cou
     if (!groups.includes(group) || def.since > v) continue;
     if (def.computed) {
       facts[def.path] = usageValueOf(def, inboxFacts![def.path]!);
+      continue;
+    }
+    if (def.share) {
+      const part = counts.get(def.share[0]) ?? 0, whole = counts.get(def.share[1]) ?? 0;
+      facts[def.path] = usageValueOf(def, whole >= USAGE_SHARE_MIN ? (Math.min(part, whole) * 100) / whole : -1);
       continue;
     }
     const raw = (counts.get(def.path) ?? 0) + (group === "inbox" ? Number(inboxFacts?.[def.path] ?? 0) || 0 : 0);

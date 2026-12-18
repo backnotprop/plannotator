@@ -11,10 +11,12 @@ import { join } from "node:path";
 import {
   parseUsageReport,
   USAGE_BUCKETS,
+  USAGE_EARLIER_FACTS,
   USAGE_FACTS,
   USAGE_GROUPS,
   USAGE_HOUR_BUCKETS,
   USAGE_KEEPING_UP_FACTS,
+  USAGE_RARE_SHARE_BANDS,
   USAGE_SCHEMA_VERSION,
   USAGE_SCHEMA_VERSIONS,
   USAGE_SHARE_BANDS,
@@ -27,6 +29,7 @@ import {
   usageFactGroup,
   usageFactValues,
   usageHourBucket,
+  usageRareShareBand,
   usageReportBody,
   usageShareBand,
   usageValueOf,
@@ -70,7 +73,7 @@ describe("usageReportBody", () => {
   });
 
   test("every report it can build, for every set of groups and any values, passes the Worker's validator and holds only fixed values", () => {
-    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_WIDE_BUCKETS, ...USAGE_HOUR_BUCKETS, ...USAGE_SHARE_BANDS]);
+    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_WIDE_BUCKETS, ...USAGE_HOUR_BUCKETS, ...USAGE_SHARE_BANDS, ...USAGE_RARE_SHARE_BANDS]);
     let seed = 7;
     const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
     for (let mask = 1; mask < 2 ** USAGE_GROUPS.length; mask++) {
@@ -122,10 +125,10 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
   });
 
-  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 4", () => {
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 5", () => {
     for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
-    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(4);
-    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(4);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(5);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(5);
   });
 
   test("a version-2 report, exactly as released clients send it, is still accepted with no list facts; version 2 with a list fact, or version 3 without one, is refused", () => {
@@ -157,7 +160,7 @@ describe("report versions (a release from before a fact list change keeps counti
 
   test("an Inbox report whose version-4 facts were not all worked out is version 3, byte for byte what version 3 sends, and an old Worker's version-3 list accepts it", () => {
     const worked = new Set(USAGE_KEEPING_UP_FACTS.map((f) => f.path));
-    expect(usageVersionFor(["inbox"], (p) => worked.has(p))).toBe(4);
+    expect(usageVersionFor(["inbox"], (p) => worked.has(p))).toBe(5);
     worked.delete("inbox.threads.waiting");
     expect(usageVersionFor(["inbox"], (p) => worked.has(p))).toBe(3);
     const facts: UsageFacts = { "inbox.caps.board": 1, "inbox.threads.new": "2-5", "inbox.person.used": 1 };
@@ -174,6 +177,18 @@ describe("report versions (a release from before a fact list change keeps counti
     // A version-3 body carrying one version-4 fact is refused (the Worker never stores a field it does not list).
     expect(parseUsageReport(JSON.stringify({ ...v3, inbox: { ...v3.inbox, answer_hours: "1-3" } }), "2026-12-01")).toBeNull();
     expect(parseUsageReport(JSON.stringify({ ...v3, inbox: { ...v3.inbox, threads: { ...v3.inbox.threads, waiting: "0" } } }), "2026-12-01")).toBeNull();
+  });
+
+  test("version 5: a released version-4 report is still accepted with none of the earlier facts; the version-4 body a version-5 client falls back to has its exact shape; the share's bands are half-open and finer low", () => {
+    const v4Text = readFileSync(join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v4.json"), "utf-8");
+    const parsed = parseUsageReport(v4Text, "2026-12-01");
+    expect(parsed?.v).toBe(4);
+    expect(parsed!.facts.filter(([p]) => p.startsWith("inbox.earlier."))).toEqual([]);
+    const shape = (n: unknown): unknown => (typeof n === "object" && n !== null ? Object.fromEntries(Object.entries(n).map(([k, c]) => [k, shape(c)])) : typeof n);
+    const fallback = usageReportBody("2026-11-30", ["inbox"], { "inbox.caps.board": 1 }, 4) as Record<string, any>;
+    expect(JSON.stringify(shape(fallback.inbox))).toBe(JSON.stringify(shape(JSON.parse(v4Text).inbox)));
+    expect(USAGE_EARLIER_FACTS.every((f) => f.since === 5 && f.path.startsWith("inbox.earlier."))).toBe(true);
+    expect([-1, 0, 0.1, 4.9, 5, 14.9, 15, 39.9, 40, 100].map(usageRareShareBand)).toEqual(["few", "0%", "0-5%", "0-5%", "5-15%", "5-15%", "15-40%", "15-40%", "40-100%", "40-100%"]);
   });
 
   test("the version-4 facts' own buckets: each edge, and a value from another list is refused", () => {
