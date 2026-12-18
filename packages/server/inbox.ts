@@ -7844,7 +7844,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * What an agent (by its conversation's session ids) still owes in a thread here, for `close`: an answer it waits for,
    * snoozed or not and in a finished thread too, else work in one not of `finished`. An archived thread is over.
    */
-  const owesHere = (sessions: readonly string[], finished: readonly string[]): AgentOwes | null => {
+  const owesHere = (sessions: readonly string[], finished: readonly string[], waiting: readonly string[] = []): AgentOwes | null => {
     const list = coordinatorReads.list();
     const held = new Map<string, InboxCoordinatorThread>();
     // One coordinator's "done" never hides another's that looks after the thread now.
@@ -7852,7 +7852,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     let work: AgentOwes | null = null;
     for (const row of list.rows) {
       // Its own thread where another wrote last is still its work, and so is one where it has the last word.
-      if (inboxRowArchived(row) || ![store.threadOwner(row.thread_id), threadAgents.now(row.thread_id)].some((agent) => agent && sessions.includes(agent.session))) continue;
+      if (inboxRowArchived(row) || waiting.includes(row.thread_id) || ![store.threadOwner(row.thread_id), threadAgents.now(row.thread_id)].some((agent) => agent && sessions.includes(agent.session))) continue;
       const at = { id: row.thread_id, name: row.thread_name ?? row.subject ?? row.thread_id };
       if (inboxSectionWaitsOnPerson(row.section) || store.openQuestionsOf(row.thread_id).length > 0) return { ...at, waits: true };
       if (work || finished.includes(row.thread_id)) continue;
@@ -7962,8 +7962,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       machineOf: farAgentOf,
       owes: owesHere,
       pending: (session) => store.pendingReplies(session).length > 0,
-      here: (session, finished) => agentClose.close(session, { finished }),
-      far: (machine, session) => machines.closeAgent(machine, session),
+      restarts: (threadId, session) => launch.enabled() && launch.threadRun(threadId, session) !== null,
+      here: (session, finished, waiting) => agentClose.close(session, { finished, waiting }),
+      far: (machine, session, waiting) => machines.closeAgent(machine, session, waiting),
     },
     now: () => Date.now(),
   };
@@ -8278,6 +8279,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const mine = new Set(c.managed.filter(isLiveEntry).map((m) => m.thread_id));
       const entries = coordinatorItems.prefs(c.id).followed.filter((f) => !mine.has(f.thread) && (f.machine ? linkedThreads.get(f.thread) : store.message(f.thread))).map((f) => ({ thread_id: f.thread, how: "adopted" as const, from_message_id: null, added_at: new Date(f.at).toISOString(), ...(f.machine ? { machine: f.machine } : {}) }));
       return entries.length ? entries.map(coordinatorThreadReader(withLinked(coordinatorReads), list, entries.map((m) => m.thread_id))) : [];
+    },
+    // Done, its agent still live: read only for `idle`. A linked computer's is kept while its agent may run (inbox-coordinator-linked.ts).
+    done: (c, list) => {
+      const live = new Set(list.agents.filter((a) => a.live && a.state !== "ended" && a.launch?.run !== "stopped").map((a) => a.session));
+      const all = coordinators.list();
+      const done = c.managed.filter((m) => !!m.done_at && !m.released_at && !coordinatorHolding(all, m.thread_id) && (m.machine ? !!linkedThreads.get(m.thread_id) : live.has(threadAgents.now(m.thread_id)?.session ?? "")));
+      if (done.length === 0) return [];
+      return done.map(coordinatorThreadReader(withLinked(coordinatorReads), list, c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)));
     },
     run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
@@ -12797,7 +12806,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
         close: async (machine, body) => {
           if (!isInboxRecipientSessionId(body.session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
-          return agentClose.close(body.session, { asker: machine });
+          // Its agent only waits on the person in this thread: closed only where their reply starts it again here.
+          const waits = typeof body.waiting === "string" && /^[A-Za-z0-9_]{1,80}$/.test(body.waiting) ? body.waiting : null;
+          if (waits && !(launch.enabled() && launch.threadRun(waits, body.session) !== null)) throw new InboxError("agent_waits_on_person", "Its agent waits on the person's answer, and their reply would not start it again. Nothing was closed.");
+          return agentClose.close(body.session, { asker: machine, ...(waits ? { finished: [waits], waiting: [waits] } : {}) });
         },
         coordinator: (machine, body) => coordinatorDoor!(machine, body),
         swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
