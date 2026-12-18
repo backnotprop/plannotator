@@ -292,8 +292,12 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(viewer(page)).toContainText('quiet Friday');
     await page.waitForTimeout(700);
     await shot(page, '05c-comment-again-on-its-picture');
+    // The jump opens the picture with its comments beside it: one Escape per layer (the comments, then the viewer).
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
+    await expect(pics).toBeInViewport();
     await openList();
     await list.getByRole('button', { name: 'Remove', exact: true }).first().click();
     await expect(summary).not.toContainText(/comment/);
