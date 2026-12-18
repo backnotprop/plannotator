@@ -66,7 +66,7 @@ import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUT
 import { createMachineShips } from "./inbox-machine-ships";
 import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead } from "./inbox-machine-thread-reads";
 import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
-import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
+import { installCommandFor, isNewerStableVersion, isUpdatableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
 import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
 import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
@@ -320,7 +320,8 @@ function pressView(
   }
   const candidates = [far?.version, own?.current, own?.latest].filter((v): v is string => !!v && !!normalizeStableVersion(v));
   const newest = candidates.reduce<string | null>((best, v) => (!best || isNewerStableVersion(v, best) ? v : best), null);
-  if (!version || !normalizeStableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
+  // A machine on a candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one; never a candidate.
+  if (!version || !isUpdatableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
   // This Inbox runs ahead of GitHub's latest, and that machine said so when pressed: Update would only say it again.
   // A release past that, or that machine's own answer, brings the word back.
   if (peer.saidUpToDate && far?.state !== "available" && !isNewerStableVersion(newest, peer.saidUpToDate)) return null;
