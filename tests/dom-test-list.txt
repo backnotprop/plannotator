@@ -873,6 +873,7 @@ packages/ui/components/CommentPopover.mobile.test.tsx
 packages/ui/components/CommentPopover.forcedDialog.test.tsx
 packages/ui/components/ConfirmDialog.mobile.test.tsx
 packages/ui/components/ThemeProvider.test.tsx
+packages/ui/components/ModeToggle.test.tsx
 packages/ui/components/MarkdownEditor.embedPicker.test.ts
 packages/ui/hooks/useViewportEnvironment.test.tsx
 packages/ui/hooks/useIsMobile.test.tsx

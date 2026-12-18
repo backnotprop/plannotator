@@ -5,6 +5,7 @@ import { THEME_MODES } from './themeModes';
 export function ModeToggle() {
   const { theme, setTheme } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -17,13 +18,28 @@ export function ModeToggle() {
     return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
 
+  function closeAndFocusTrigger() {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!isOpen || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeAndFocusTrigger();
+  }
+
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative" ref={dropdownRef} onKeyDown={handleKeyDown}>
       <button
-        onClick={() => setIsOpen(!isOpen)}
+        type="button"
+        ref={triggerRef}
+        onClick={() => setIsOpen(open => !open)}
         className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors relative pointer-coarse:before:absolute pointer-coarse:before:-inset-2 pointer-coarse:before:content-['']"
         title="Toggle theme"
         aria-label="Toggle theme"
+        aria-expanded={isOpen}
       >
         {/* Sun */}
         <svg
@@ -53,7 +69,9 @@ export function ModeToggle() {
           {THEME_MODES.map(({ id, label }) => (
             <button
               key={id}
-              onClick={() => { setTheme(id); setIsOpen(false); }}
+              type="button"
+              aria-pressed={theme === id}
+              onClick={() => { setTheme(id); closeAndFocusTrigger(); }}
               className={`w-full px-3 py-1.5 text-left text-xs transition-colors ${
                 theme === id
                   ? 'text-primary bg-primary/10 font-medium'
