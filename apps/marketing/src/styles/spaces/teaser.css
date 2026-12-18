@@ -1,0 +1,381 @@
+/* The Spaces teaser (src/pages/workspaces/index.astro). Dark only, whatever the theme cookie says.
+   The colours are the ones the waitlist form (signup.css) reads. */
+@font-face {
+  font-family: "SFD Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(/assets/spaces/r8/fonts/inter-latin-wght-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: "SFD Geist Mono Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(/assets/spaces/r8/fonts/geist-mono-latin-wght-normal.woff2) format("woff2");
+}
+
+html body {
+  margin: 0;
+  background: #0b0f2c;
+  font-feature-settings: normal;
+}
+html:root.pn-os-linux body {
+  font-feature-settings: normal;
+  font-variant-alternates: normal;
+}
+
+.tz {
+  --paper: #1a2152;
+  --ink: #f3f4ff;
+  --soft: #a9aed3;
+  --quiet: #969ccb;
+  --iris: #9496ff;
+  --amber: #ffc65e;
+  --green: #79dcc5;
+  --mk-ink: #14162b;
+  --p-line: rgba(210, 218, 255, 0.12);
+  --p-well: rgba(205, 214, 255, 0.07);
+  --p-chip: rgba(205, 214, 255, 0.16);
+  --p-bar: rgba(205, 214, 255, 0.22);
+  --p-edge: rgba(210, 218, 255, 0.2);
+  --q1: #1d204a;
+  --q2: #292a58;
+  --tv: #2e297b;
+  --sv: #5c46dc;
+  --svt: #f6f4ff;
+  --btn: #f3f4ff;
+  --btn-ink: #11163c;
+  --sans: "SFD Inter Variable", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SFD Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --edge: max(24px, env(safe-area-inset-left));
+  color-scheme: dark;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-text-size-adjust: 100%;
+}
+.tz :focus-visible {
+  outline: 2px solid var(--iris);
+  outline-offset: 3px;
+}
+
+.tz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  width: 100%;
+  max-width: 1248px;
+  margin: 0 auto;
+  padding: 0 var(--edge);
+  font-size: 15px;
+  color: var(--soft);
+}
+.tz-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  color: var(--ink);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.tz-links {
+  display: flex;
+  gap: 28px;
+}
+.tz-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+.tz-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .tz-links a:hover,
+  .tz-ft a:hover {
+    color: var(--ink);
+  }
+}
+
+.tz-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 540px;
+  grid-template-areas: "copy form" "pic form";
+  align-content: center;
+  column-gap: 96px;
+  width: 100%;
+  max-width: 1248px;
+  /* The first screen is the header and this: the footer starts under it. */
+  min-height: calc(100dvh - 64px);
+  margin: 0 auto;
+  padding: 32px var(--edge) 64px;
+}
+.tz-copy {
+  grid-area: copy;
+  align-self: end;
+}
+.tz-copy h1 {
+  margin: 0;
+  max-width: 13em;
+  font-weight: 500;
+  font-size: 56px;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.tz-copy p {
+  margin: 24px 0 0;
+  max-width: 31em;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+
+.tz-form {
+  grid-area: form;
+  align-self: center;
+}
+.sg-inline {
+  background: var(--paper);
+  box-shadow: 0 0 0 1px rgba(170, 182, 255, 0.2);
+}
+.sg-inline .ws-submit {
+  transition: transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.sg-inline .ws-submit:active:not(:disabled) {
+  transform: scale(0.98);
+}
+/* Beside the copy, the success state takes the room the form had, so nothing on the page moves. */
+@media (min-width: 900px) {
+  .sg.sg-inline .ws-form-card {
+    position: relative;
+  }
+  .sg.sg-inline .ws-form-card.ws-submitted .ws-form-head {
+    display: block;
+    visibility: hidden;
+  }
+  .sg.sg-inline .ws-form-card.ws-submitted .ws-form-body {
+    display: flex;
+    visibility: hidden;
+  }
+  .sg.sg-inline .ws-form-card.ws-submitted .ws-success {
+    position: absolute;
+    inset: 40px;
+  }
+}
+
+.tz-pic {
+  grid-area: pic;
+  align-self: start;
+  width: 100%;
+  max-width: 440px;
+  margin-top: 48px;
+  padding: 20px;
+  background: rgba(205, 214, 255, 0.05);
+  box-shadow: 0 0 0 1px var(--p-line);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--soft);
+}
+.tz-q-by,
+.tz-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.tz-av {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--p-chip);
+  color: var(--ink);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.tz-agent {
+  border-radius: 4px;
+}
+.tz-cd {
+  background: var(--sv);
+}
+.tz-q {
+  margin: 10px 0 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.tz-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 18px;
+}
+.tz-opts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--p-well);
+  color: var(--soft);
+}
+.tz-opts .on {
+  background: var(--sv);
+  color: var(--svt);
+}
+.tz-line + .tz-line {
+  margin-top: 10px;
+}
+.tz-line b {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.tz-more {
+  display: none;
+  width: 100%;
+  max-width: 1248px;
+  margin: 0 auto;
+  padding: 0 var(--edge) 96px;
+}
+html[data-take="b"] .tz-more {
+  display: block;
+}
+.tz-beats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 48px;
+  padding-top: 48px;
+  box-shadow: inset 0 1px 0 var(--p-line);
+}
+.tz-beats h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+.tz-beats p {
+  margin: 8px 0 0;
+  max-width: 26em;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.tz-back {
+  display: inline-flex;
+  align-items: center;
+  height: 50px;
+  margin-top: 48px;
+  padding: 0 24px;
+  background: var(--btn);
+  color: var(--btn-ink);
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.005em;
+  transition: transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.tz-back:active {
+  transform: scale(0.98);
+}
+@media (hover: hover) {
+  .tz-back:hover {
+    background: var(--sv);
+    color: var(--svt);
+  }
+}
+
+.tz-ft {
+  width: 100%;
+  max-width: 1248px;
+  margin: 0 auto;
+  padding: 0 var(--edge) max(24px, env(safe-area-inset-bottom));
+  box-shadow: inset 0 1px 0 var(--p-line);
+  font-size: 14px;
+  color: var(--quiet);
+}
+.tz-ft a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  height: 64px;
+  transition: color 0.15s;
+}
+
+@media (max-width: 1100px) {
+  .tz-main {
+    column-gap: 48px;
+    grid-template-columns: minmax(0, 1fr) 480px;
+  }
+  .tz-copy h1 {
+    font-size: 44px;
+  }
+}
+@media (max-width: 899px) {
+  .tz {
+    --edge: max(16px, env(safe-area-inset-left));
+  }
+  .tz-nav {
+    height: 56px;
+  }
+  .tz-links {
+    display: none;
+  }
+  .tz-main {
+    display: block;
+    min-height: 0;
+    padding-top: 20px;
+    padding-bottom: 48px;
+  }
+  .tz-copy h1 {
+    font-size: 34px;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+  }
+  .tz-copy p {
+    margin-top: 16px;
+    font-size: 17px;
+  }
+  .tz-form {
+    max-width: 560px;
+    margin-top: 28px;
+  }
+  .tz-pic {
+    margin-top: 32px;
+  }
+  .tz-more {
+    padding-bottom: 64px;
+  }
+  .tz-beats {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding-top: 32px;
+  }
+  .tz-back {
+    width: 100%;
+    justify-content: center;
+    margin-top: 32px;
+  }
+}
