@@ -168,6 +168,7 @@
     "./plannotator-ports": "./plannotator-ports.ts",
     "./live-proxy-node": "./live-proxy-node.ts",
     "./inbox/snoozes": "./inbox/snoozes.ts",
+    "./inbox/artifact-marks": "./inbox/artifact-marks.ts",
     "./inbox/mcp-envelope": "./inbox/mcp-envelope.ts",
     "./inbox/cloud-facts": "./inbox/cloud-facts.ts",
     "./inbox/agent-rename-check": "./inbox/agent-rename-check.ts",

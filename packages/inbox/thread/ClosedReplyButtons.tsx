@@ -1,6 +1,5 @@
 import type { Ref } from 'react';
 import { formatCount } from '../format';
-import { useHoldPress } from '../holdPress';
 import { Icon } from '../icons';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
@@ -12,15 +11,13 @@ interface Props {
   draftWords: string;
   footStatusIds: string;
   openBox: () => void;
-  onHold?: () => void;
   busy: boolean;
   onSend: () => void;
   sendRef: Ref<HTMLButtonElement>;
 }
 
 /** A closed composer offers Reply, or Edit draft with the counts of what's waiting. */
-export function ClosedReplyButtons({ phone, draft, draftCount, draftWords, footStatusIds, openBox, onHold, busy, onSend, sendRef }: Props) {
-  const replyHold = useHoldPress(phone && !!onHold && !draft, () => onHold?.());
+export function ClosedReplyButtons({ phone, draft, draftCount, draftWords, footStatusIds, openBox, busy, onSend, sendRef }: Props) {
   const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   return (
     <>
@@ -33,15 +30,9 @@ export function ClosedReplyButtons({ phone, draft, draftCount, draftWords, footS
       <button
         type="button"
         className="ib-btn"
-        {...replyHold.props}
-        onClick={() => {
-          if (replyHold.swallowClick()) return;
-          openBox();
-        }}
+        onClick={openBox}
         data-edit-draft={draft ? '' : undefined}
         data-reply-button=""
-        data-reply-hold={'onPointerDown' in replyHold.props ? '' : undefined}
-        data-holding={replyHold.holding ? '' : undefined}
         // Its name starts with what it shows (WCAG 2.5.3): "Draft 2: 1 pick, 1 comment. Edit draft".
         aria-label={phone && draft ? `Draft${draftCount > 0 ? ` ${formatCount(draftCount)}` : ''}: ${draftWords}. Edit draft` : undefined}
         aria-describedby={draft ? footStatusIds : undefined}

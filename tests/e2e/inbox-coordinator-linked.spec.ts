@@ -665,7 +665,8 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
     const project = scratchProject(join(owner.root, 'src'), 'fleet');
     const send = (session: string, title: string, body: string, reply?: string) => say(session, title, body, reply, owner, project);
     const lead = 'fleet-lead';
-    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months.');
+    writeFileSync(join(project, 'estimate.md'), '# Estimate\n\nThree months of clusters.\n');
+    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months. The sheet is `estimate.md`.');
     await send('fleet-costs', '', Array.from({ length: 32 }, (_, i) => `Cluster ${i + 1} is included in the estimate.`).join('\n\n'), task);
     const personal = await send('fleet-docs', 'Release notes', `The docs shipped. See ${task} for the cost breakdown.`);
     const root = await send(lead, 'Release desk', `I checked [the estimate](#thread=${task}&msg=${task}). The [release notes](#thread=${personal}) are ready.`);
@@ -704,6 +705,13 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
       const dock = on.locator('.ib-co-dock');
       await expect(dock.locator(`[role="tab"][data-key="${task}"]`)).toHaveAttribute('aria-selected', 'true');
       await expect(dock.locator(`[data-message-id="${task}"]`)).toBeInViewport();
+      // A file its message names, held on the other computer: its own tab in the dock, the window still on the chat.
+      await dock.locator(`[data-message-article="${task}"] [data-file-ref="estimate.md"]`).click();
+      await expect(dock.locator(`[role="tab"][data-key="file:${task}"]`)).toHaveAttribute('aria-selected', 'true');
+      await expect(dock.locator('.ib-refview')).toContainText('Three months of clusters.', { timeout: 20_000 });
+      await expect(on).toHaveURL(new RegExp(`#thread=${root}$`));
+      // A phone folds the thread's tab into the picker behind the file.
+      if (!phone) await dock.locator(`[role="tab"][data-key="${task}"]`).click();
       if (phone) {
         expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
         continue;
@@ -1023,8 +1031,8 @@ for (const phone of [false, true]) {
       ask('--state', 'complete', '--result', 'The date and title share one line.', '--quote', 'move the date next to the title', '--show', `${proof}/1 Before, ${proof}/2 Now`,
         '--details', `You want the date next to the title. [${from}]\nBoth layouts were drawn, and one line reads best. [${proof}, ${layout}]`, '--link', `${layout}/1 Both layouts`);
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
-      // The conversation is summed up and linked, never copied; nothing of how far it was.
-      await expect(goal.locator('.ib-goal-talk li')).toHaveText([/^You want the date next to the title\. *Show the message: You, /, /^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
+      // The conversation is summed up and linked, never copied; nothing of how far it was. Their words are quoted, so the line saying them again is not.
+      await expect(goal.locator('.ib-goal-talk .ib-goal-line')).toHaveText([/^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
       await expect(goal.getByRole('button', { name: 'Date layout' })).toContainText('Claude Code · ');
       for (const gone of ['msg_', 'The date now appears', 'being built', 'is on it', 'check the links']) await expect(goal).not.toContainText(gone);
       const shown = goal.locator('.ib-goal-media img');
@@ -1272,8 +1280,17 @@ for (const phone of [false, true]) {
       await expect(draft).toHaveValue('Back to this');
       expect(await saved()).toBe('Back to this');
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
+      // A picture Review also holds opens the viewer, never Review: only its button does.
       await chat.locator('img[alt="Result"]').first().click();
-      await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();
+      await expect(review).toHaveCount(0);
+      if (phone) await view.goBack();
+      else await view.locator('[data-full-view-close]').first().click();
+      await expect(view.locator('[data-attachment-pane]')).toHaveCount(0);
+      await toggle.click();
+      await review.getByRole('button', { name: 'Wall' }).click();
+      await review.locator('[data-review-tile]').filter({ hasText: 'Date beside the heading' }).click();
+      await review.getByRole('button', { name: 'After', exact: true }).click();
       const scroll = chat.locator('.ib-pbody').first();
       await review.locator('.ib-review-icon').click();
       await scroll.evaluate(node => { node.scrollTop = 120; });

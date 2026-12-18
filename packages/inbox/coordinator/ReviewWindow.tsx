@@ -137,10 +137,12 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
       onTuck={(id, file, question) => {
         questionPlace.current = question?.key ? question.messageId + '/' + question.key : null;
+        const picture = typeof file === 'object' && 'picture' in file ? file : null;
+        const ref = typeof file === 'object' && !('picture' in file) ? file : null;
         full({
-          id, messageId: question?.messageId ?? (typeof file === 'object' ? file.messageId : undefined),
-          fileName: typeof file === 'object' ? file.path : undefined, questionKey: question?.key,
-          file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined,
+          id, messageId: question?.messageId ?? ref?.messageId,
+          fileName: ref?.path, questionKey: question?.key,
+          file: picture ? { id: picture.picture, version: 'current', focus: picture.focus ?? null, view: 'full', set: picture.set } : typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined,
         });
       }}
       onClose={() => show(false)} /> : current ? (

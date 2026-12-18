@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
-import { latestRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
 import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
@@ -19,7 +19,6 @@ import './workLine.css';
 export type WorkLineProps = StepsButtonProps & {
   run: InboxRun | null;
   machine: string | null;
-  session?: string | null;
   fallback?: string;
   workers?: { thread: string; since: number | null };
   pending?: string | null;
@@ -76,22 +75,31 @@ export function RollingAction({ phrase, actor, shared, shown }: { phrase: string
   );
 }
 
+/** The step running now, whole: its own description, and the command or the words it is writing, selectable. */
+function NowStep({ step }: { step: InboxRunStep }) {
+  const raw = [step.body, step.detail].filter(Boolean).join('\n\n') || (step.description ? '' : step.label);
+  return (
+    <div className="ib-work-now" data-work-now="">
+      <strong dir="auto">{chatAction(step)}</strong>
+      {raw && <div className="ib-work-raw" dir="auto" data-work-raw="">{raw}</div>}
+    </div>
+  );
+}
+
 function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   const id = useId();
+  // The step still open is read above the list, so the list holds what came before it.
+  const current = turn.steps.findLast((step) => step.end === undefined);
+  const before = current ? { ...turn, count: turn.count - 1, steps: turn.steps.filter((step) => step !== current) } : turn;
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = ref.current?.querySelector('ol');
     if (list) list.scrollTop = list.scrollHeight;
-    const panel = ref.current?.closest('.ib-stp-scroll');
-    if (panel && ref.current) {
-      const bottom = ref.current.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
-      if (bottom > 0) panel.scrollTop += bottom + 8;
-    }
   }, []);
   return (
     <div className="ib-work-history" ref={ref}>
-      <strong>Recent actions</strong>
-      <StepList steps={turn} now={now} id={id} />
+      {current && <NowStep step={current} />}
+      {before.count > 0 && <><strong>Recent actions</strong><StepList steps={before} now={now} id={id} /></>}
     </div>
   );
 }
@@ -112,7 +120,7 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, session, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
   // `quiet`: its session works in other open threads too, so what it does now is no one thread's (server inbox-shared-session.ts).
   const active = !!run && run.state === 'working' && !run.quiet;
   const shared = workers?.since != null;
@@ -165,15 +173,10 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
   // A coordinator's chat: now in plain words, the checklist, then what came before (ChatWork.tsx).
   const panel = chat && (turn || actor)
     ? (list: React.ReactNode) => <ChatTurn turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine}>{list}</ChatTurn> : undefined;
-  // Only show actions under a specific goal when the launch and goal are
-  // unambiguous. Parallel goals share one history at the top of the panel.
-  const doing = first?.steps.flatMap((step, i) => step.status === 'doing' ? [i] : []) ?? [];
-  const under = first && edge?.live && doing.length === 1 && (session ? session === first.agent.session : props.lists.length === 1)
-    ? { list: first.id, index: doing[0]! } : undefined;
   const history = turn && <History turn={turn} now={now} />;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
-      {first ? <StepsButton {...props} work={{ content, description, history, under, panel }} /> : turn || panel ? (
+      {first ? <StepsButton {...props} work={{ content, description, panel }} /> : turn || panel ? (
         <StepsPopover
           trigger={(button, open) => (
             <Popover.Trigger ref={button} className="ib-work-button" data-run-steps-reel=""

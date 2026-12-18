@@ -72,6 +72,8 @@ function heldReads() {
   const waiting: ((page: InboxArtifactsPage) => void)[] = [];
   const queries: Record<string, unknown>[] = [];
   const read = ((query: Record<string, unknown>) => {
+    // The Key artifacts band's own read answers at once, empty: the held ones are the days'.
+    if (query.view === 'key') return Promise.resolve({ artifacts: [], next_cursor: null, total: 0, counts: COUNTS });
     queries.push(query);
     return new Promise<InboxArtifactsPage>((answer) => waiting.push(answer));
   }) as unknown as typeof import('./api').inboxApi.artifacts;

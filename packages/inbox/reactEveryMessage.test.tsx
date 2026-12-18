@@ -162,8 +162,9 @@ test.skipIf(!hasDom)('every open agent message has a face, an earlier one too; t
   expect(face(M3)).not.toBeNull();
   expect(face(M4)).not.toBeNull();
   expect(face(M2)).toBeNull();
-  // Not a tab stop: the keyboard reaches reactions through ⋯.
-  expect(face(M3)!.tabIndex).toBe(-1);
+  // A tab stop named React (the owner's pick "A · On the message": the 👍 lives here, so the keyboard reaches it).
+  expect(face(M3)!.tabIndex).toBe(0);
+  expect(face(M3)!.getAttribute('aria-label')).toBe('React');
 });
 
 test.skipIf(!hasDom)('an open message of the person has no face and no gap for one in its head', async () => {
@@ -401,8 +402,6 @@ test.skipIf(!hasDom)('all reaction faces share one scan and follow a new questio
 
 test.skipIf(!hasDom)('while a question waits: the face and the menu offer only skill emoji, and a plain one is never sent', async () => {
   await render(sample([asking()]));
-  // The foot's 👍 is hidden, as it always was.
-  expect(document.querySelector('.ib-pfoot [data-ack]')).toBeNull();
   await hoverFace(M3);
   await until(() => !!strip(M3), 'the face opened');
   const cells = [...strip(M3)!.querySelectorAll<HTMLButtonElement>('button')];

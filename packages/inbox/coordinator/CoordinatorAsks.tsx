@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
+import { IconFilter } from '@pierre/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { gridStretch } from '../../shared/inbox/grid';
 import { Icon } from '../icons';
@@ -13,6 +14,9 @@ import { goalKind, goalOrder, type GoalKind } from './goalOrder';
 import type { GoalAnswer } from './goalAnswers';
 import { RowGo } from './RowGo';
 import { RowHide } from './RowHide';
+import { titleWords } from '../listTitleFilter';
+import { fold } from '../listFilterSearch';
+import { matchCount, useSaidAfterPause } from '../components/saidAfterPause';
 
 /** Said to a screen reader only: the icon says it on screen (the person, 2026-12-14). */
 const labels: Record<GoalKind, string> = { doing: 'In progress', todo: 'Not started', paused: 'Paused', done: 'Shipped' };
@@ -114,6 +118,17 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
 
 const keyOf = (ask: InboxCoordinatorAsk) => ask.key;
 
+const askText = new WeakMap<InboxCoordinatorAsk, string>();
+/** Its name, where it stands and why it is paused: what the record holds. Its details are read only for the rows in view. */
+function askMatches(ask: InboxCoordinatorAsk, words: readonly string[]) {
+  let text = askText.get(ask);
+  if (text === undefined) {
+    text = fold([ask.name, ask.now?.text, ask.paused?.why].filter(Boolean).join('\n'));
+    askText.set(ask, text);
+  }
+  return words.every((word) => text.includes(word));
+}
+
 /** "80/112": the ones done, of all goals and asks (the person, 2026-12-17: "It should just be 160 out of 190 with like a slash"). */
 export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
   return <span className="ib-co-n">{asks.filter((ask) => ask.state === 'complete').length}/{asks.length}<span className="ib-sr"> done</span></span>;
@@ -128,8 +143,22 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
 export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, answers, onShow, onHide }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const findButton = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
   // The person's order: not started, paused, in progress, shipped; each newest first (goalOrder.ts).
-  const listed = useMemo(() => goalOrder(asks, (ask) => lastMoved(ask, threads)), [asks, threads]);
+  const ordered = useMemo(() => goalOrder(asks, (ask) => lastMoved(ask, threads)), [asks, threads]);
+  const words = useMemo(() => titleWords(finding ? query : ''), [finding, query]);
+  const listed = useMemo(() => (words.length ? ordered.filter((ask) => askMatches(ask, words)) : ordered), [ordered, words]);
+  const said = useSaidAfterPause(words.length ? matchCount(listed.length) : '');
+  const shut = (refocus: boolean) => {
+    setFinding(false);
+    setQuery('');
+    if (refocus) findButton.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => { if (finding) field.current?.focus({ preventScroll: true }); }, [finding]);
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
@@ -146,13 +175,43 @@ export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, answ
   return (
     <section className="ib-co-asks" aria-label="Goals & asks">
       <h3 className="ib-co-gh">
-        <button type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button type="button" className="ib-co-fold" aria-expanded={open} onClick={() => { if (open) shut(false); setOpen(!open); }}>
           Goals &amp; asks <GoalsDone asks={asks} />
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
+          <span className="ib-co-findslot" aria-hidden="true" />
         </button>
+        {/* Beside the caret, shown with it (the person, 2026-12-18: "a little filter button that shows up when I hover"). */}
+        <Tip content="Filter">
+          <button ref={findButton} type="button" className="ib-co-findbtn" aria-label="Filter goals and asks"
+            aria-expanded={finding} aria-controls={fieldId} data-on={finding || undefined}
+            onMouseDown={(event) => { if (finding) event.preventDefault(); }}
+            onClick={() => { if (finding) shut(true); else { setOpen(true); setFinding(true); } }}>
+            <IconFilter size={14} aria-hidden="true" />
+          </button>
+        </Tip>
       </h3>
+      <div className="ib-co-find" data-open={finding || undefined} inert={!finding}>
+        <div className="ib-co-find-in">
+          <div className="ib-lflt-find">
+            <Icon name="search" />
+            <input ref={field} id={fieldId} type="text" value={query} placeholder="Filter" aria-label="Filter goals and asks"
+              autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} dir="auto"
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              onBlur={() => { if (!query.trim()) shut(false); }}
+              onKeyDown={(event) => {
+                // During IME composition Escape is the IME's.
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                event.preventDefault();
+                event.stopPropagation();
+                shut(true);
+              }} />
+          </div>
+          <div className="ib-sr" role="status">{said}</div>
+        </div>
+      </div>
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
+        {open && words.length > 0 && listed.length === 0 && <p className="ib-co-empty" data-co-find-none="">No goals match</p>}
         {open && (
           <ul>
             <VisibleRows items={listed} idOf={keyOf}>

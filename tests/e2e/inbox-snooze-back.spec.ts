@@ -495,7 +495,16 @@ test('a held message with room for the back line below it: the whole message and
   await pickUnsent(t);
   await openBack(page, t);
   await expect(line(page)).toBeInViewport();
-  await expect(page.locator(`[data-message-article="${t.root}"]`)).toBeInViewport({ ratio: 1 });
+  // The whole message: no more than a fraction of a pixel past the thread's view at either end (a layout position
+  // can be fractional, a scroll offset is whole; a clipped line of text is several pixels).
+  const past = await page.evaluate((id) => {
+    const article = document.querySelector<HTMLElement>(`[data-message-article="${id}"]`)!;
+    const view = article.closest<HTMLElement>('.ib-pbody')!.getBoundingClientRect();
+    const box = article.getBoundingClientRect();
+    return { top: view.top - box.top, bottom: box.bottom - view.bottom };
+  }, t.root);
+  expect(past.top, `the message's top is ${past.top} px above the view`).toBeLessThan(1);
+  expect(past.bottom, `the message's foot is ${past.bottom} px below the view`).toBeLessThan(1);
   await shot(page, 'held-pick-with-room');
   await close(page);
 });

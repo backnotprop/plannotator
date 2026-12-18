@@ -56,6 +56,8 @@ export const STEPS_FILE = "steps.jsonl";
 export const PULLS_FILE = "pulls.jsonl";
 /** Each thread's swarm (inbox-swarm-types.ts), kind `swarm`: never read by routing, the list's sections, unread or notifications. */
 export const SWARM_FILE = "swarm.jsonl";
+/** Artifacts' Key, Archived and Trash (inbox-artifact-marks.ts), kind `artifact_mark`: never in the event log. */
+export const ARTIFACT_MARKS_FILE = "artifact-marks.jsonl";
 /**
  * The Board's initiatives (approval "board-initiatives"): one file in the
  * inbox folder, not per project (an initiative crosses projects), on the
@@ -70,7 +72,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "swarm"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "swarm", "artifact_mark"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can

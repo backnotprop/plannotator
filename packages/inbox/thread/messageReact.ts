@@ -46,8 +46,8 @@ function store<T>(initial: T) {
   };
 }
 
-/** The face open into the emoji: the message, and the face's own slot the strip is drawn into (no layout read). */
-export type FaceStripAt = { messageId: string; slot: HTMLElement };
+/** The face open into the emoji: the message, the face's own slot the strip is drawn into (no layout read), and whether the keyboard opened it. */
+export type FaceStripAt = { messageId: string; slot: HTMLElement; keys?: boolean };
 export const faceStrip = store<FaceStripAt | null>(null);
 export const useFaceStrip = () => useSyncExternalStore(faceStrip.subscribe, faceStrip.get, () => null);
 

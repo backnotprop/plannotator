@@ -221,7 +221,9 @@ test('opened, the thread lands at "New since you looked" with the last read line
   const { page, ids } = world;
   await page.goto(world.url);
   await page.locator(`.ib-lbody [data-thread-id="${world.threadId}"]`).click();
-  await expect(pane().locator('[data-thread-meta]')).toContainText(/^7 messages.*1 new since you looked$/);
+  // The count of new is the divider's and the pill's, never the top's.
+  await expect(pane().locator('[data-thread-meta]')).toHaveText(/^7 messages, /);
+  await expect(pane().locator('[data-thread-meta]')).not.toContainText('new since you looked');
   const divider = pane().locator('[data-new-divider]');
   await expect(divider).toHaveText('New since you looked');
   // The last read line just above the divider, both in view; the title in the header, as always.

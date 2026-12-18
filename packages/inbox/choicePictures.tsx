@@ -1,8 +1,7 @@
 /**
- * A question's picture choices in the lightbox: what the zoom on one opens wherever the question is drawn (a thread, a
- * coordinator's chat, a worker's tab, a passed-up card, Decide), on this computer and for a linked one's thread. The
- * person, 2026-12-15, of the side panel it opened in a coordinator's chat: "it must open the light box mode, where again
- * it's left, right, I see the options, only the options".
+ * A question's picture choices in the lightbox: what the zoom on one opens where no thread's viewer is (a passed-up
+ * card, Decide), on this computer and for a linked one's thread. A thread, a coordinator's chat and a worker's tab open
+ * the full screen viewer over the choices instead (thread/optionSetOpener.ts).
  */
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';

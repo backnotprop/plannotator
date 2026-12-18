@@ -1791,7 +1791,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
-  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+  const closeAgent = async (machine: string, session: string, waiting: string | null = null): Promise<InboxAgentClosed> => {
     const name = links.get(machine)?.name ?? "the linked computer";
     const peer = peers.get(machine);
     if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
@@ -1805,7 +1805,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let status: number;
     let body: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...(waiting ? { waiting } : {}) }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, 64 * 1024);
       body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
@@ -2197,7 +2197,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Each one's pins as its list last said (an asleep machine's from memory). */
     pinLists: () => artifactPeers().map((peer) => ({ machine: peer.id, pins: peer.list!.artifact_pins })),
     /** Each one's Wall page for its own part of the ask, read now while it is online. */
-    walls: (searchOf: (machine: string) => string) => Promise.all(artifactPeers().map((peer) => readFarWall(peer, searchOf(peer.id)))),
+    walls: (searchOf: (machine: string) => string, mark?: string) => Promise.all(artifactPeers().filter((peer) => !mark || peer.list!.marks.includes(mark)).map((peer) => readFarWall(peer, searchOf(peer.id)))),
   };
   /** Each linked machine's "Show archived" switch as its list last said: a save here goes past the newest. */
   const showArchivedCopies = (): InboxShowArchived[] => [...peers.values()].flatMap((peer) => (peer.list?.show_archived ? [peer.list.show_archived] : []));

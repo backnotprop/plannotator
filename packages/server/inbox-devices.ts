@@ -379,6 +379,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // this Inbox's threads' artifacts here, and reads this Inbox's Artifacts wall. A phone never sees artifact pins.
   { method: "POST", route: /^artifact-pins$/, window: () => "/api/inbox/artifact-pins", machineOnly: true },
   { method: "GET", route: /^artifacts$/, window: () => "/api/inbox/artifacts", machineOnly: true },
+  // Key, Archived and Trash (mark `artifact-marks`): kept with the bytes, on the thread's own machine.
+  { method: "POST", route: /^artifact-marks$/, window: () => "/api/inbox/artifact-marks", machineOnly: true },
+  { method: "POST", route: /^trash\/empty$/, window: () => "/api/inbox/trash/empty", machineOnly: true },
   { method: "GET", route: /^events$/, window: () => "/api/inbox/events" },
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).

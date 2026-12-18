@@ -51,7 +51,7 @@ import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type 
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
-import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
+import { coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
@@ -94,6 +94,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   looked?: (c: InboxCoordinator, look: L) => void;
   /** The threads it only follows, read the same way. Absent: none. */
   followed?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** Its threads marked done whose agent still runs: read only for `idle`, the agent it should close. Absent: none. */
+  done?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
   /** A thread's newest launch's run line (`launch.threadRun`): null when the Inbox runs none there, or it is live and idle. */
   run: (threadId: string) => InboxRun | null;
   /** The launch record says the coordinator stopped the thread's agent (`stopped_by_coordinator_at`). Absent: never. */
@@ -453,7 +455,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const wroteSince = (c: InboxCoordinator) => (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > asksFrom(c);
   /** Another coordinator asked or answered it, and no note has said so yet: it is told, whatever else it holds. */
   const lettersWait = (c: InboxCoordinator) => batchCauses(deps.items.find(c.id, { kind: "coordinator", state: "new" })).some((i) => i.n > deps.items.known(c.id));
-  const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c) || lettersWait(c);
+  const watched = (c: InboxCoordinator) => c.managed.some((m) => isLiveEntry(m) || (!!m.done_at && !m.released_at)) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c) || lettersWait(c);
   const isActive = () => !closed && deps.on() && (snapshot ??= live()).some(watched);
 
   const lookIn = (ms: number) => {
@@ -747,7 +749,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * that settled themselves. A thread read silently (adopted, first seen) or watched before this build has its past kept
    * as already dealt with, a question that still waits as seen.
    */
-  const keepItems = (c: InboxCoordinator, threads: readonly CoordinatorThreadIn[], at: number, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>, endAt: ReadonlyMap<string, number | undefined>) => {
+  const keepItems = (c: InboxCoordinator, threads: readonly CoordinatorThreadIn[], done: readonly CoordinatorThreadIn[], at: number, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>, endAt: ReadonlyMap<string, number | undefined>) => {
     const { items } = deps;
     const prefs = items.prefs(c.id);
     const follows = new Map(prefs.followed.map((f) => [f.thread, f.at]));
@@ -758,7 +760,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const held = new Set([...c.managed.filter(isLiveEntry).map((m) => m.thread_id), ...follows.keys()]);
     const found: CoordinatorItemInput[] = [];
     const past = new Set<string>();
-    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit" && (i.kind !== "coordinator" || (i.letter !== "question" && i.state === "seen"))).map((i) => i.n));
+    const finished = new Set(done.map((t) => t.entry.thread_id));
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([id, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit" && (i.kind !== "idle" || !finished.has(id)) && (i.kind !== "coordinator" || (i.letter !== "question" && i.state === "seen"))).map((i) => i.n));
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
@@ -767,6 +770,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (from === undefined && deps.takenOver(id)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
+    }
+    // Done, its agent still running: only whether that agent sits idle is news now.
+    for (const t of done) {
+      const id = t.entry.thread_id;
+      if (held.has(id) || deps.takenOver(id)) continue;
+      const read = readOf(t);
+      for (const item of open.get(id) ?? []) if (item.kind === "idle" && coordinatorItemSettled(item, t, read)) settled.push(item.n);
+      const idle = coordinatorIdleItem(t, at);
+      if (idle && !items.has(c.id, id, "idle", idle.key)) found.push(idle);
     }
     // Its own answer is kept for the record, already handled: it is no news to the one who gave it.
     items.add(c.id, found, (item) => (item.by === "you" || item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
@@ -847,7 +859,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       }
     }
     try {
-      keepItems(c, threads, at, readOf, endAt);
+      keepItems(c, threads, deps.done?.(c, look) ?? [], at, readOf, endAt);
     } catch (error) {
       deps.log(`[coordinator watch] what ${c.id}'s threads did could not be kept in its inbox: ${error instanceof Error ? error.message : String(error)}`);
     }

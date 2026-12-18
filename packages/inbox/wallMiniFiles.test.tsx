@@ -85,7 +85,7 @@ function row(attachment: InboxAttachmentState): InboxArtifactRow {
 
 async function mountWall(files: InboxAttachmentState[]): Promise<HTMLElement> {
   const page = { artifacts: files.map(row), next_cursor: null, total: files.length, counts: { all: files.length, pinned: 0, types: { images: 1, videos: 0, pages: 0, documents: 0, other: 3 } } };
-  const read = (async () => page) as unknown as typeof import('./api').inboxApi.artifacts;
+  const read = (async (query: { view?: string }) => (query.view === 'key' ? { ...page, artifacts: [] } : page)) as unknown as typeof import('./api').inboxApi.artifacts;
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);

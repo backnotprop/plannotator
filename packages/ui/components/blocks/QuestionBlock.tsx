@@ -22,6 +22,7 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
+import { QuestionSeen, questionSeen, seenContext } from './QuestionSeen';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
@@ -959,6 +960,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
+  const { seen, skip, below: belowLooks } = questionSeen(basedOnLooks, !showTiles, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; });
   const ridesOn = questionRidesOn(question);
   const ledger = layout === 'ledger';
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
@@ -1005,19 +1007,14 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     waits: question.waits,
     scenarios: question.kind !== 'text' ? question.scenarios : undefined,
   });
-  const contextNode = context ? (
-    <QuestionContext
-      id={contextId}
-      markdown={context}
-      imageBaseDir={imageBaseDir}
-      onImageClick={onImageClick}
-      onOpenLinkedDoc={onOpenLinkedDoc}
-      onOpenCodeFile={onOpenCodeFile}
-      onNavigateAnchor={onNavigateAnchor}
-      githubRepo={githubRepo}
-      repoHost={repoHost}
-    />
+  const [contextFirst, contextRest] = seenContext(context, seen.length > 0);
+  const contextOf = (markdown: string | null | undefined, id: string) => markdown ? (
+    <QuestionContext id={id} markdown={markdown} imageBaseDir={imageBaseDir} onImageClick={onImageClick} onOpenLinkedDoc={onOpenLinkedDoc}
+      onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
   ) : null;
+  const contextNode = seen.length
+    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} onFailed={markPictureFailed} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
+    : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
       items={question.assumes}
@@ -1250,7 +1247,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : promptNode}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
       {grouped && contextNode}
-      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
+      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} roomy={seen.length > 0} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
       {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
       {question.shows?.why && place && (
@@ -1311,7 +1308,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : (
         <>
           {grouped && (ledger
-            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider={showTiles ? 'tiles' : ''} />
             : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
@@ -1567,10 +1564,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       )}
 
       {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
-      {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
-        <QuestionBasedOn caption={!ledger || !!basedOnLooks || !!heldChip || !!heldWhyOnly}>
-          {basedOnLooks && (
-            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+      {grouped && (belowLooks?.length || heldChip || heldWhyOnly || question.details) && (
+        <QuestionBasedOn caption={!ledger || !!belowLooks?.length || !!heldChip || !!heldWhyOnly}>
+          {!!belowLooks?.length && (
+            <QuestionLooks looks={basedOnLooks!} skip={skip} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.
@@ -1649,7 +1646,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {!hasHostFooter && !dirty ? (
             showAccept && (
               <button
-                type="button"
+                type="button" data-question-accept=""
                 onClick={acceptRecommended}
                 className={cx(FOOT_BUTTON, FOOT_FIT, FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
               >
@@ -1660,7 +1657,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <div className={cx(FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto flex min-w-0 flex-wrap items-center justify-end gap-1')}>
               {showAccept && (
                 <button
-                  type="button"
+                  type="button" data-question-accept=""
                   onClick={acceptRecommended}
                   className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
                 >

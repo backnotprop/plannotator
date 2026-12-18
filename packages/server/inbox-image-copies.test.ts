@@ -205,14 +205,14 @@ function routes(dir: string, records: InboxAttachment[]) {
     },
   } as unknown as InboxStore;
   const handle = createInboxAttachmentRoutes({ store, serverSession: "s", readBody: async () => ({}) });
-  return (query: string, id = records[0]!.id) => {
+  return (query: string, id = records[0]!.id, headers?: Record<string, string>) => {
     const url = `http://127.0.0.1/api/inbox/attachments/${id}/image${query}`;
-    return handle(new Request(url), new URL(url));
+    return handle(new Request(url, { headers }), new URL(url));
   };
 }
 
 describe("the image route's copies and their cache", () => {
-  test.skipIf(!hasImage)("a copy asked for by its bytes' hash is cached for good; by another hash, without one, or the original, it is revalidated", async () => {
+  test.skipIf(!hasImage)("every copy and the original are revalidated (a file emptied from the trash is never shown from a cache); an unchanged copy answers 304", async () => {
     const { dir, work } = world({ "checkout.png": png(2000, 1250) });
     const [record] = await recordInboxAttachments(dir, ["checkout.png"], { base: work, at: "2026-12-08T10:00:00.000Z" });
     const get = routes(dir, [record!]);
@@ -221,8 +221,9 @@ describe("the image route's copies and their cache", () => {
     expect(named.status).toBe(200);
     expect(named.headers.get("content-type")).toBe("image/webp");
     expect(named.headers.get("x-image-width")).toBe("1600");
-    expect(named.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect(named.headers.get("cache-control")).toBe("private, no-cache");
     expect(named.headers.get("etag")).toBe(`"${sha}-w1600"`);
+    expect((await get(`?w=1600&h=${sha}`, record!.id, { "if-none-match": `"${sha}-w1600"` }))!.status).toBe(304);
     // The file is no longer those bytes (or the window's hash is behind): never cached for good.
     expect((await get(`?w=1600&h=${"f".repeat(64)}`))!.headers.get("cache-control")).toBe("private, no-cache");
     expect((await get("?w=1600"))!.headers.get("cache-control")).toBe("private, no-cache");

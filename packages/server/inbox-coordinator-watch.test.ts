@@ -71,6 +71,8 @@ interface Shape {
   subagents?: { name: string; at: number; report?: string }[];
   /** Its row's `plan_limit`. */
   limit?: InboxListRow["plan_limit"];
+  /** The Inbox started its agent, so a reply starts it again. */
+  launched?: boolean;
 }
 
 /** The run lines that carry no time (`inboxRunLine`): a stop that is not the person's, a clone that failed, a CLI gone, a restart that failed. */
@@ -141,7 +143,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       ...(s.limit ? { plan_limit: s.limit } : {}),
       ...(pull ? { pulls: { headline: { key: pull.key, state: pull.state }, items: pulls } } : {}),
     } as unknown as InboxListRow;
-    const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
+    const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null, ...(s.launched ? { launch: { id: `lch_${id}`, thread_id: id, run: null } } : {}) } as unknown as InboxAgent;
     return { entry, thread, row, owner: { host: "codex", session: `ses_${id}` }, agent, agentHere: true, steps: null, stopped: s.run?.state === "stopped", ...(s.old ? { old_plugin: true } : {}) };
   };
   /** What the threads linked to goals came to; null: the goals are not checked (an older wiring). */
@@ -154,6 +156,8 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       items,
       look: () => void (state.looks += 1),
       threads: (c) => c.managed.filter(isLiveEntry).map(threadIn),
+      // As inbox.ts: a done thread is read only while its agent still runs.
+      done: (c) => c.managed.filter((m) => !!m.done_at && !m.released_at && state.shapes.get(m.thread_id)?.agent !== "ended").map(threadIn),
       followed: (c) => items.prefs(c.id).followed.map((f) => threadIn({ thread_id: f.thread, how: "adopted", from_message_id: null, added_at: iso(f.at) })),
       run: runOf,
       ownStop: (id) => state.shapes.get(id)?.run?.byCoordinator === true,
@@ -230,6 +234,45 @@ function setup(threads: string[] = ["msg_fern", "msg_quill"]) {
 const shape = (w: ReturnType<typeof setup>, id: string, s: Partial<Shape>) => w.state.shapes.set(id, { ...w.state.shapes.get(id)!, ...s });
 const later = (w: ReturnType<typeof setup>, ms: number) => (w.state.now += ms);
 const liveTimers = (w: ReturnType<typeof setup>) => w.timers.filter((t) => t.live);
+
+describe("an agent left running with nothing to do", () => {
+  test("30 minutes after its thread is done, or while an agent the Inbox started only waits on the person's answer, it is an idle item, once; it settles when the agent ends or moves", () => {
+    const w = setup(["msg_fern", "msg_quill", "msg_moss", "msg_fern2"]);
+    shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now });
+    w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");
+    const asks = (id: string) => [{ id, prompt: "Which Node?", at: w.state.now }];
+    shape(w, "msg_quill", { agent: "idle", agentAt: w.state.now, questions: asks("msg_q"), launched: true });
+    // Started by hand: the person's reply would not start it again, so `close` would not take it. A permission prompt
+    // waits mid-turn.
+    shape(w, "msg_moss", { agent: "idle", agentAt: w.state.now, questions: asks("msg_q2") });
+    shape(w, "msg_fern2", { agent: "idle", agentAt: w.state.now, questions: [{ id: "msg_p", prompt: "Run ls?", at: w.state.now, permission: true }], launched: true });
+    const idle = () => w.items.find(w.id, { kind: "idle" });
+    later(w, 29 * MIN);
+    w.watch.check();
+    expect(idle()).toEqual([]);
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(idle().map((i) => [i.thread, i.state, i.detail]).sort()).toEqual([
+      ["msg_fern", "new", "nothing to do for 31 min, finished"],
+      ["msg_quill", "new", "nothing to do for 31 min, waits on the person's answer"],
+    ]);
+    later(w, COORDINATOR_BATCH_GAP_MS);
+    w.watch.check();
+    // One line a thread: the question leads its own.
+    expect(w.notes.at(-1)).toContain("1 question, 1 idle agent.");
+    expect(w.notes.at(-1)).toContain(`idle, 6 min ago: "Thread msg_fern" (Codex, ledger) nothing to do for 31 min, finished.`);
+    const notes = w.notes.length;
+    later(w, 30 * MIN);
+    w.watch.check();
+    expect([idle().length, w.notes.length]).toEqual([2, notes]);
+    // Closed, or answered and at work again: handled.
+    shape(w, "msg_fern", { agent: "ended" });
+    shape(w, "msg_quill", { agent: "working", agentAt: w.state.now, questions: [] });
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(idle().map((i) => i.state)).toEqual(["handled", "handled"]);
+  });
+});
 
 describe("what wakes it, and how often", () => {
   test("an agent on an old Plannotator never wakes it; the next note names it, once", () => {

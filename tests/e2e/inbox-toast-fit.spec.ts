@@ -267,13 +267,17 @@ for (const vp of VIEWPORTS) {
 
       // Looks good draws no toast (approval "inbox-reaction-tray": the line under the message says it); the live region does.
       await openThread(page, world.threads.merged, /Merged the payouts table/);
-      const ack = pane(page).locator('[data-ack]');
-      await ack.click();
-      await expect(ack).toHaveAttribute('aria-pressed', 'true');
+      // The 👍 on the newest message, from its ⋯ (a computer's menu, a phone's sheet); the same press takes it back.
+      const looksGood = async () => {
+        await pane(page).locator('[data-message-more]').last().click();
+        await page.locator('[data-menu-reaction="👍"]').first().click();
+      };
+      await looksGood();
+      await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(1);
       await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds and moves to Quiet.`);
       await expect(toast).toHaveCount(0);
-      await ack.click();
-      await expect(ack).toHaveAttribute('aria-pressed', 'false');
+      await looksGood();
+      await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(0);
 
       // Draft saved: the Reopen chip on screen beside the words.
       await page.goto(world.url);

@@ -17,7 +17,8 @@ import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
-import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { fileKindOf, sameFile, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { viewerClosesBack } from '../app/decideViewer';
 import { useFullFileBack } from './fullFileBack';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
@@ -160,9 +161,10 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const chatOpen = !!chatFile?.open;
   const id = target?.id;
   const fileOf = target?.file;
-  if (target?.id && target.file && workerFiles.get(target.id)?.file !== target.file) {
-    setWorkerFiles(new Map(workerFiles).set(target.id, { file: target.file, name: target.fileName ?? 'File' }));
-  }
+  const refOf = target?.ref;
+  const fileTabOf: CoordinatorFileTab | null = fileOf ? { file: fileOf, name: target.fileName ?? 'File' } : refOf ? { ref: refOf, name: target.fileName ?? 'File' } : null;
+  if (target?.id && fileTabOf && !sameFile(workerFiles.get(target.id), fileTabOf)) setWorkerFiles(new Map(workerFiles).set(target.id, fileTabOf));
+  const onWorkerFile = !!fileTabOf;
   const viewing = visible && !obscured;
   const dockId = `ib-co-dock-${useId()}`;
   // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize.
@@ -207,7 +209,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     // Only from the person's own place in the dock (or nowhere): an agent's open must not take their focus.
     const from = document.activeElement;
     if ((id || compact || chatOpen || from?.closest('.ib-co-tabs')) && (!from || from === document.body || dock.current?.contains(from))) tab?.focus({ preventScroll: true });
-  }, [id, !!fileOf, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, onWorkerFile, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (key: string) => {
     setTabs(tabs.filter((t) => t !== key));
@@ -291,9 +293,9 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
-  const onFile = chatOpen || !!(id && fileOf);
+  const onFile = chatOpen || !!(id && onWorkerFile);
   useLayoutEffect(() => { if (wide && !onFile) onWide?.(); }, [wide, onFile]); // eslint-disable-line react-hooks/exhaustive-deps
-  const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
+  const active = chatOpen ? `${FILE}chat` : id && onWorkerFile ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
     if (key === THREADS) {
       // Return from the Asks section in one press. Returning from a worker tab keeps the list's place.
@@ -304,7 +306,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (key.startsWith(FILE)) {
       const owner = key.slice(FILE.length);
       const file = workerFiles.get(owner);
-      return file ? show({ id: owner, file: file.file, fileName: file.name }) : undefined;
+      return file ? show({ id: owner, ...('file' in file ? { file: file.file } : { ref: file.ref }), fileName: file.name }) : undefined;
     }
     show({ id: key });
   };
@@ -316,7 +318,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
 
   return (
     <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
-      data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
+      data-co-file={chatOpen ? 'chat' : onWorkerFile ? 'worker' : undefined} data-co-wide={wide || undefined}>
       {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
         {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : (compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
@@ -364,15 +366,16 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           </div>
         );
         return (
-          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
+          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && onWorkerFile ? '' : undefined} {...spaceTabPanelProps(prefix, selected && onWorkerFile ? `${FILE}${key}` : key)}>
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
-                <FileTools.Provider value={selected && fileOf && viewing ? slot : null}>
+                <FileTools.Provider value={selected && onWorkerFile && viewing ? slot : null}>
                   <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
                     <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
                       visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
-                      close={() => close(key)} file={selected ? (fileOf ?? null) : null}
-                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                      close={() => close(key)} file={selected ? (fileOf ?? null) : null} namedFile={selected ? (refOf ?? null) : null}
+                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : viewerClosesBack(key) || closeFile(key))}
+                      openNamedFile={(ref, name) => (ref ? show({ id: key, ref, fileName: name }) : closeFile(key))} />
                   </WorkerHeader.Provider>
                 </FileTools.Provider>
               </RegionBoundary>

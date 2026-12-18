@@ -233,7 +233,6 @@ async function watch(pane: Locator, target: string) {
         top: row?.querySelector('.ib-body')?.getBoundingClientRect().top,
         recipient: row?.querySelector('.ib-to')?.textContent?.trim(),
         stamp: visible(el.querySelector('.ib-pfoot [data-draft-stamp]')),
-        thumb: visible(el.querySelector('.ib-pfoot [data-ack]')),
         words: visible(field) ? field!.value : '',
         quote: visible(box?.querySelector(`[data-reply-quote="${target}"]`)),
         chip: visible(box?.querySelector('[data-recipient-chip]')),
@@ -341,7 +340,7 @@ for (const scenario of cases) {
       // In a two-agent thread, check the pending row's addressee too.
       const phases = frames.map(f => {
         if (scenario === 'recipient' && f.count && !f.recipient?.includes('header')) return 'wrong addressee';
-        if (phone && f.count && (f.stamp || f.thumb)) return 'stale phone controls';
+        if (phone && f.count && f.stamp) return 'stale phone controls';
         const draft = f.words === words && f.quote && f.chip === (scenario === 'recipient') && f.file === refused && f.pick === refused;
         if (draft && !f.count) return 'draft';
         const empty = !f.words && !f.quote && !f.chip && !f.file && !f.pick;
