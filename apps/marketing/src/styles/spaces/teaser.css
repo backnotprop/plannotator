@@ -109,7 +109,8 @@ html:root.pn-os-linux body {
 }
 
 .tz-main {
-  flex: 1;
+  /* Not flex: 1: painted before the ticker and footer arrive, it would fill the screen and then shrink. */
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 540px;
   align-content: center;
@@ -117,8 +118,8 @@ html:root.pn-os-linux body {
   column-gap: 96px;
   width: 100%;
   max-width: 1248px;
-  /* The first screen is the header and this: the footer starts under it. */
-  min-height: calc(100dvh - 64px);
+  /* The first screen is the header, this and the quote ticker: the footer starts under them. */
+  min-height: calc(100dvh - 64px - 250px);
   margin: 0 auto;
   padding: 32px var(--edge) 64px;
 }
@@ -241,5 +242,201 @@ html:root.pn-os-linux body {
   }
   .tz-form {
     margin-top: 32px;
+  }
+}
+
+/* The quote ticker (SpacesQuoteTicker), as it ran on the earlier front page. */
+.tz .proof {
+  --panel: #171d4b;
+  --raised: #1c2357;
+  --rule: rgba(196, 206, 255, 0.14);
+  position: relative;
+  width: 100%;
+  max-width: 1248px;
+  height: 250px;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.tz .proof::before {
+  content: "";
+  position: absolute;
+  left: var(--edge);
+  right: var(--edge);
+  top: 0;
+  height: 1px;
+  background: var(--rule);
+}
+.tz .pf-rail {
+  position: absolute;
+  left: var(--edge);
+  right: var(--edge);
+  top: 22px;
+  height: 156px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.45), #000 18px, #000 calc(100% - 18px), rgba(0, 0, 0, 0.45));
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.45), #000 18px, #000 calc(100% - 18px), rgba(0, 0, 0, 0.45));
+}
+.tz .pf-track {
+  display: flex;
+  align-items: flex-start;
+  width: max-content;
+}
+.tz .pfr .pf-track {
+  animation: tz-pf-scroll 80s linear infinite;
+  will-change: transform;
+}
+.tz .pfr .pf-track:hover {
+  animation-play-state: paused;
+}
+@keyframes tz-pf-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.tz .pf-item {
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 0 268px;
+  /* WebKit sizes the max-content track from each card's width, not its flex basis: without this the loop is 1296 px long and jumps. */
+  width: 268px;
+  height: 156px;
+  margin-right: 12px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  background: var(--panel);
+}
+.tz .pf-logo {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+}
+.tz .pf-img {
+  display: block;
+  width: auto;
+  height: 20px;
+  max-width: 84px;
+  object-fit: contain;
+  filter: brightness(0) saturate(100%) invert(1);
+}
+.tz .pf-img.pf-own {
+  filter: none;
+  max-width: none;
+}
+.tz .pf-tall {
+  height: 30px;
+  max-width: 120px;
+}
+.tz .pf-miss {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #fff;
+}
+.tz .pf-quote,
+.tz .pf-contrib {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 48px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+}
+.tz .pf-quote {
+  color: var(--ink);
+}
+.tz .pf-quote::before {
+  content: "\201C";
+}
+.tz .pf-quote::after {
+  content: "\201D";
+}
+.tz .pf-contrib {
+  color: var(--soft);
+}
+.tz .pf-foot {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tz .pf-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tz .pf-co {
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tz .pf-link {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+.tz .pf-note {
+  position: absolute;
+  left: var(--edge);
+  top: 200px;
+  margin: 0;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--soft);
+}
+.tz .pf-note strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+@media (max-width: 1180px) {
+  .tz .pf-rail {
+    left: 0;
+    right: 0;
+  }
+  .tz .pf-note {
+    right: var(--edge);
+    top: 190px;
+    display: block;
+    height: auto;
+  }
+}
+@media (max-width: 899px) {
+  /* So little of the track is on a phone that 80 s for the loop reads as slow. */
+  .tz .pfr .pf-track {
+    animation-duration: 48s;
+  }
+  .tz .pfr .pf-track:hover {
+    animation-play-state: running;
+  }
+  .tz .pf-item:has(.pf-link:active) {
+    background: var(--raised);
+  }
+}
+.tz .pfr .pf-track:focus-within {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tz .pfr .pf-track {
+    animation: none;
+    will-change: auto;
   }
 }

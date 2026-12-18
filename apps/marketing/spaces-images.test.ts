@@ -6,6 +6,7 @@ import { join } from 'node:path';
 const here = import.meta.dir;
 const page = readFileSync(join(here, 'src/pages/workspaces/index.astro'), 'utf8');
 const css = readFileSync(join(here, 'src/styles/spaces/teaser.css'), 'utf8');
+const ticker = readFileSync(join(here, 'src/components/spaces/SpacesQuoteTicker.astro'), 'utf8');
 
 const images = [...page.matchAll(/<img\b[^>]*>/g)].map(([tag]) => ({
   src: /\bsrc="([^"]+)"/.exec(tag)?.[1] ?? '',
@@ -29,7 +30,7 @@ describe('the Spaces page files', () => {
   });
 
   test('every file the page and its stylesheet ask for is in public/', () => {
-    const asked = new Set([page, css].flatMap((text) => [...text.matchAll(/\/assets\/[A-Za-z0-9._\/-]+\.[a-z0-9]+/g)].map(([path]) => path)));
+    const asked = new Set([page, ticker, css].flatMap((text) => [...text.matchAll(/\/assets\/[A-Za-z0-9._\/-]+\.[a-z0-9]+/g)].map(([path]) => path)));
     expect(asked.size).toBeGreaterThan(0);
     for (const path of asked) expect(existsSync(join(here, 'public', path)), path).toBe(true);
   });
