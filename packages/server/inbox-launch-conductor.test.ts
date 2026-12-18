@@ -17,6 +17,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
+import { windowPress } from "../../tests/helpers/window-press";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -119,7 +120,7 @@ function threadOf(b: Box, rootId: string) {
 }
 
 const route = (b: Box, id: string, action: string) =>
-  b.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/${action}`, "local");
+  b.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, windowPress("http://127.0.0.1", "srv")), `/api/inbox/launch/${id}/${action}`, "local");
 
 /**
  * One conversation: a first message, a reply, a long turn the person stops, a reply after it, a turn that fails.
@@ -654,4 +655,30 @@ test("Conductor out of reach: a Delete answers at once, deleted threads don't ho
   off = false;
   for (const go of waiting.splice(0)) go();
   await until("both are archived", () => states(b).join() === "archived,archived");
+}, 30_000);
+
+test("New message open in several windows asks Conductor for its models once, also while it can't be reached; another account linked: asked anew", async () => {
+  const real = fakeConductor();
+  let off = false;
+  let asked = 0;
+  const fake = { ...real, fetch: async (url: string, init: RequestInit = {}) => {
+    if (url.includes("favorite-models")) asked += 1;
+    if (off) throw new TypeError("no route");
+    return real.fetch(url, init);
+  } } as Fake;
+  const b = await inbox({ fake });
+  const models = async () => (await b.launch.composeBlock())!.agents.find((a) => a.agent === INBOX_CONDUCTOR_HOST)?.choices?.models;
+  for (const read of await Promise.all([models(), models(), models()])) expect(read).toContain("codex:gpt-6.2-sol");
+  await models();
+  expect(asked).toBe(1);
+
+  off = true;
+  asked = 0;
+  await b.launch.threadsGone(); // as when an account is linked
+  for (let i = 0; i < 4; i++) expect((await Promise.all([models(), models()])).flat().filter(Boolean)).toEqual([]);
+  expect(asked).toBe(5); // the tries of one read (inbox-conductor-api.ts)
+
+  off = false;
+  await b.launch.threadsGone();
+  expect(await models()).toContain("codex:gpt-6.2-sol");
 }, 30_000);

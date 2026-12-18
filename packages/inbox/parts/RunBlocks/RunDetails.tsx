@@ -20,6 +20,7 @@ export function RunDetails({
   card,
   onSaveAndRun,
   status,
+  told = true,
 }: {
   messageId: string;
   block: ParsedInboxRun;
@@ -31,6 +32,8 @@ export function RunDetails({
   onSaveAndRun: () => void;
   /** Drawn at the end of the "On <computer> · in <folder>" line (an action item's command has no head for it). */
   status?: ReactNode;
+  /** What the agent got, under a run that ended: an action item's command says nothing (its Done carries the run). */
+  told?: boolean;
 }) {
   const view = state?.blocks[block.key] ?? null;
   const run = state?.runs[block.key] ?? null;
@@ -121,7 +124,7 @@ export function RunDetails({
           <span>It needs a terminal to finish (it asked for a password or a sign-in). Run it in your terminal instead.</span>
         </p>
       )}
-      {run && !live && (
+      {run && !live && told && (
         <p className="ib-rb-hint" data-run-hint="">
           {runHint(run, agent, computer)}
         </p>

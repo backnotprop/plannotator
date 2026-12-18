@@ -480,8 +480,10 @@ test('Delete acts on the folder the Inbox made, once, and never purges past it: 
   const twice = await launch('Delete me twice at once.', 'Double click');
   before = purges().length;
   const answers = await page.evaluate(async (id) => {
+    // The window's own press: the page's Origin and its session, as the window's post sends them.
+    const { serverSession } = (await (await fetch('/api/inbox/health')).json()) as { serverSession: string };
     const remove = async () => {
-      const response = await fetch(new URL(`/api/inbox/launch/${id}/delete`, location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const response = await fetch(new URL(`/api/inbox/launch/${id}/delete`, location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession }) });
       return { status: response.status, body: await response.json() };
     };
     return Promise.all([remove(), remove()]);

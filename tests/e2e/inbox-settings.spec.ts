@@ -111,7 +111,8 @@ test('phone opens a thread while the other pages are in flight, then draws warm 
     await expect(page.locator('section.ib-pane [data-reply-button]')).toBeVisible();
     const loaded = page.waitForEvent('requestfinished', (r) => r.url().includes('/assets/secondaryPages-'));
     release();
-    await loaded;
+    // Downloaded is not yet run: the same module asked for again answers once the page has it.
+    await page.evaluate((url) => import(url), (await loaded).url());
     await page.goBack();
     await expect(row).toBeVisible();
     await page.evaluate(() => {

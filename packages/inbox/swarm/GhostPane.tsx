@@ -171,7 +171,7 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
         {message.author.kind === 'agent' ? (
-          <AuthorMark author={message.author} />
+          <AuthorMark author={message.author} noStatus />
         ) : (
           <span className="ib-mk">
             <Icon name="reply" />

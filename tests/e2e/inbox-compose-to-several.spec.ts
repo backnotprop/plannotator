@@ -12,8 +12,8 @@
  * session in another, and three more elsewhere. At 1440 × 900 and 1024 × 768 (the dialog is 680 px wide at both),
  * with four agents and with eight, the badge at rest and pressed and the draft's saved line showing: what each item of
  * the To row paints meets no other item's, the row is one line tall, and the Swarm badge and the saved line sit on
- * that line. With a new session in To and another agent, To is one line too: the saved line gives way, shown whole or
- * not at all.
+ * that line. With a new session in To, another agent and the model, more than one line holds: the row wraps, nothing
+ * cut or drawn over anything.
  *
  * Nothing is mocked: `plannotator inbox --background` under a temp HOME and PLANNOTATOR_DATA_DIR. Build the binary
  * first (see inbox.spec.ts).
@@ -253,17 +253,16 @@ function readRow(page: Page): Promise<RowRead> {
 /**
  * One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. The row's
  * items are compared with each other (the stack, the Swarm badge, "in <project>", the saved line); the marks inside the
- * stack are one item, each meant to sit a little over the one before. Where the saved line has no room it gives way
- * (`savedMayHide`): its words shown whole or not at all, never cut nor on a line of their own.
+ * stack are one item, each meant to sit a little over the one before.
  */
-function expectOneLine(read: RowRead, what: string, savedMayHide = false): void {
+function expectOneLine(read: RowRead, what: string): void {
   expect(read.overlaps, what).toEqual([]);
   expect(read.row.height, `${what}: one line tall`).toBeLessThanOrEqual(50);
   for (const line of read.lines) {
     expect(line.top, `${what}: ${line.name} inside the row`).toBeGreaterThanOrEqual(read.row.top - 0.5);
     expect(line.bottom, `${what}: ${line.name} inside the row`).toBeLessThanOrEqual(read.row.bottom + 0.5);
   }
-  expect(savedMayHide ? ['whole', 'hidden'] : ['whole'], `${what}: the saved line ${read.saved}`).toContain(read.saved);
+  expect(read.saved, `${what}: the saved line`).toBe('whole');
   // The Swarm badge and the draft's saved line (where shown) are on To's line.
   for (const end of ['ib-swarm-end', ...(read.saved === 'whole' ? ['ib-cp-dsaved'] : [])]) {
     const line = read.lines.find((l) => l.name.split(' ').includes(end));
@@ -402,51 +401,120 @@ function fourThenEight(width: number, height: number): void {
   });
 }
 
-// A new session in To with another agent, Swarm on: the name field, the stack, the badge and "in harbor" fill the
-// dialog's width. To stays one line; the draft's saved line is what gives way (it used to wrap under To). Its own
-// world: starting agents on, harbor the one project with a message, two sessions there.
+// A new session in To with another agent, Swarm on, the owner's case (2026-12-17: "Creating a swarm is completely
+// busted"): the name field, the stack, its `+`, the badge, "in harbor" and the model are more than the dialog's 680 px
+// hold. They were crushed onto one line: the name cut to "Ne…", the stack's marks clipped under its edge, the `+`
+// pressed against it. Now the row wraps: "in harbor" and the model go to the next line, To and its `+` stay together,
+// and nothing is cut; "in" starts under the agent's icon. Its own world: starting agents on, harbor the one project with a message, two sessions there.
 test.describe('a new session in To', () => {
   test.beforeAll(async () => {
     world = await openWorld({ starting: true, messages: ['harbor'], sessions: SESSIONS.slice(0, 2) });
   });
   test.afterAll(closeWorld);
 
-  test('1440 × 900: a new session and another agent in To, Swarm on: one line, the saved line gives way', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto(live().url);
-    await page.locator('.ib-side [data-open-compose]').first().click();
-    const dialog = page.locator('dialog[data-compose]');
-    const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
-    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
-    await to.click();
-    const start = dialog.locator('[data-compose-start="claude-code"]').first();
-    await expect(start).toBeVisible({ timeout: 20_000 });
-    await start.click();
-    await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
-    await dialog.locator('.ib-cp-to input').first().fill('Crane telemetry follow-up');
-    await dialog.locator('[data-compose-add-agent]').click();
-    await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
-    const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
-    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
-    const field = dialog.getByRole('textbox', { name: 'Message' });
-    await field.fill('Split the berth scheduler work between you.');
-    await expect(dialog.locator('.ib-cp-dsaved')).toBeAttached({ timeout: 10_000 });
-    await field.blur();
-    const badge = dialog.locator('[data-swarm-badge]');
-    for (const pressed of [false, true]) {
-      if (pressed) {
-        await badge.click();
-        await expect(badge).toHaveAttribute('aria-pressed', 'true');
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+  ] as const)
+    test(`${width} × ${height}: a new session and another agent in To, Swarm on: nothing crushed, the row wraps instead`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await page.goto(live().url);
+      await page.locator('.ib-side [data-open-compose]').first().click();
+      const dialog = page.locator('dialog[data-compose]');
+      const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+      await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+      await to.click();
+      const start = dialog.locator('[data-compose-start="claude-code"]').first();
+      await expect(start).toBeVisible({ timeout: 20_000 });
+      await start.click();
+      await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
+      await dialog.locator('[data-compose-add-agent]').click();
+      await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
+      const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
+      await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
+      const badge = dialog.locator('[data-swarm-badge]');
+      for (const pressed of [false, true]) {
+        if (pressed) {
+          await badge.click();
+          await expect(badge).toHaveAttribute('aria-pressed', 'true');
+        }
+        const what = `badge ${pressed ? 'pressed' : 'at rest'}`;
+        const read = await readCrowd(page);
+        // The unnamed field shows its placeholder whole ("New Claude Code session"), never "Ne…".
+        expect(read.name.shown, `${what}: the name's width`).toBeGreaterThanOrEqual(read.name.needs - 1);
+        expect(read.overlaps, `${what}: nothing drawn over anything`).toEqual([]);
+        expect(read.clippedMarks, `${what}: every mark in the stack whole`).toBe(0);
+        expect(read.stackWords, `${what}: the stack's words whole`).toBe(true);
+        expect(Math.min(read.add.width, read.add.height), `${what}: the + a real target`).toBeGreaterThanOrEqual(28);
+        expect(Math.abs(read.add.middle - read.stack.middle), `${what}: the + beside the stack`).toBeLessThanOrEqual(2);
+        expect(read.startin.top, `${what}: "in harbor" on the next line`).toBeGreaterThanOrEqual(read.stack.bottom - 0.5);
+        // The owner, on two lines: "Sure but align it". Line 2's first word starts under line 1's agent's icon.
+        expect(Math.abs(read.lineTwo - read.lineOne), `${what}: "in" under the agent's icon`).toBeLessThanOrEqual(0.5);
+        expect(read.inside, `${what}: everything inside the dialog`).toBe(true);
       }
-      const read = await readRow(page);
-      expectOneLine(read, `a new session and another, badge ${pressed ? 'pressed' : 'at rest'}`, true);
-      expect(read.lines.map((line) => line.name.split(' ')[0])).toEqual(expect.arrayContaining(['ib-cp-toname', 'ib-swarm-end', 'ib-cp-startin']));
-    }
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-  });
+      // The `+` opens its list under the row's last line, inside the window.
+      await dialog.locator('[data-compose-add-agent]').click();
+      const list = dialog.locator('[data-compose-picker]');
+      await expect(list).toBeVisible();
+      const placed = await dialog.evaluate((el) => {
+        const row = el.querySelector('.ib-cp-to')!.getBoundingClientRect();
+        const box = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
+        const d = el.getBoundingClientRect();
+        return { under: box.top >= row.bottom - 4, inside: box.left >= d.left && box.right <= d.right && box.bottom <= window.innerHeight };
+      });
+      expect(placed).toEqual({ under: true, inside: true });
+      await page.keyboard.press('Escape');
+      await expect(list).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    });
 });
+
+/** The To row's pieces as painted: the name field, the stack and its marks, the `+`, the badge, "in <project>". */
+function readCrowd(page: Page) {
+  return page.locator('dialog[data-compose]').evaluate((dialog) => {
+    const row = dialog.querySelector('.ib-cp-to')!;
+    const one = (selector: string) => row.querySelector<HTMLElement>(selector)!;
+    const box = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, middle: (r.top + r.bottom) / 2 };
+    };
+    const input = one('input[data-compose-start-name]');
+    const font = getComputedStyle(input);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+    const pad = parseFloat(font.paddingLeft) + parseFloat(font.paddingRight);
+    const parts = { name: one('.ib-cp-namebox'), stack: one('[data-compose-to-several]'), add: one('[data-compose-add-agent]'), badge: one('[data-swarm-badge]'), startin: one('.ib-cp-startin') };
+    const boxes = Object.entries(parts).map(([name, el]) => ({ name, b: box(el) }));
+    const overlaps: string[] = [];
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!.b;
+        const c = boxes[j]!.b;
+        if (a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) overlaps.push(`${boxes[i]!.name} / ${boxes[j]!.name}`);
+      }
+    const stack = box(parts.stack);
+    const clippedMarks = [...parts.stack.querySelectorAll('.ib-atile')].filter((t) => {
+      const m = box(t);
+      return m.left < stack.left - 0.5 || m.right > stack.right + 0.5;
+    }).length;
+    const words = parts.stack.querySelector<HTMLElement>('[data-swarm-to-count]')!;
+    const d = box(dialog);
+    return {
+      name: { shown: box(input).width, needs: Math.min(ctx.measureText(input.placeholder).width + pad, parseFloat(getComputedStyle(parts.name).maxWidth)) },
+      overlaps,
+      clippedMarks,
+      stackWords: words.scrollWidth <= words.clientWidth + 0.5,
+      add: box(parts.add),
+      stack,
+      startin: box(parts.startin),
+      lineOne: box(one('.ib-cp-tomark')).left,
+      lineTwo: box(one('.ib-cp-in')).left,
+      inside: boxes.every(({ b }) => b.left >= d.left - 0.5 && b.right <= d.right + 0.5),
+    };
+  });
+}
 
 // Three sessions with one name, one agent and one project, each in its own linked git worktree of harbor: the Inbox
 // files all three under harbor, so only the worktree's folder name tells them apart (packages/inbox/compose/

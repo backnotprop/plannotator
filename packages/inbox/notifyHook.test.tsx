@@ -259,6 +259,37 @@ describe.if(hasDom)('useInboxNotifications', () => {
     });
   }
 
+  test('a linked approval notice shows the summary of the card it opens', async () => {
+    away();
+    const older = { ...decision('m1/q1', 'other'), command_preview: 'echo unrelated' };
+    const fresh = { ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'echo check · +1 line · Pushes changes' };
+    const third = decision('m2/q1', 'third');
+    await updateQueue([older, third]);
+    await updateQueue([older, fresh, third]);
+    expect(raised[0]!.body).toBe(fresh.command_preview);
+    await updateQueue([older, fresh]);
+    expect(raised[1]!.body).toBe(fresh.command_preview);
+    await updateQueue([older]);
+    expect(raised[2]!.body).not.toContain('echo');
+  });
+
+  test('outside the queue a permission notice reads the request, with the first command line instead of a stale subject', async () => {
+    away();
+    const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('echo inside-the-script · +1 line');
+    expect(raised[0]!.body).toMatch(/push/i);
+    expect(raised[0]!.body).not.toContain('Publish the build');
+  });
+
+  test('a permission notice never shows a credential from the command', async () => {
+    away();
+    const body = ['```', 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api /user', '```', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('[hidden]');
+    expect(raised[0]!.body).not.toContain('ghp_');
+  });
+
   test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
     away();
     const existing = decision('m1/q1', 'old');
@@ -320,6 +351,66 @@ describe.if(hasDom)('useInboxNotifications', () => {
     await updateQueue([decision('m3/q', 'worker')]);
     expect(raised).toHaveLength(1);
     expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
+  });
+
+  test('coming back to the tab closes the queue notice, and an answer after raises no new one', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    back();
+    expect(notices[0]!.closed).toBe(true);
+    await updateQueue([decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('an answer with the tab in front closes the approval notice instead of raising a smaller count', async () => {
+    await updateQueue([]);
+    onScreen = 'old';
+    const open = decision('m1/q', 'old');
+    const approval = { ...decision('m2/q', 'checkout'), command_preview: 'git push origin main' };
+    await updateQueue([open]);
+    await updateQueue([open, approval]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.body).toBe(approval.command_preview);
+    await updateQueue([open]);
+    expect(raised).toHaveLength(1);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
+  test('another Inbox tab in front closes this tab\'s queue notice when an answer lowers the count', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    otherTabInFront = true;
+    await updateQueue([decision('m2/q', 'payments')]);
+    expect(raised).toHaveLength(1);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
+  test('a new question while another Inbox tab is in front never closes the notice: that tab raises its own on the same tag', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout')]);
+    expect(raised).toHaveLength(1);
+    otherTabInFront = true;
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(notices[0]!.closed).toBe(false);
+  });
+
+  test('an answer in front closes the notice while two still wait; the next question away calls the person back with all of them', async () => {
+    await updateQueue([]);
+    const waiting = [decision('m1/q', 'checkout'), decision('m2/q', 'payments'), decision('m3/q', 'search')];
+    await updateQueue(waiting);
+    expect(raised).toHaveLength(1);
+    await updateQueue(waiting.slice(1));
+    expect(notices[0]!.closed).toBe(true);
+    expect(raised).toHaveLength(1);
+    away();
+    await updateQueue([...waiting.slice(1), decision('m4/q', 'billing')]);
+    expect(raised).toHaveLength(2);
+    expect(raised[1]!.title).toMatch(/^3 /);
   });
 
   test('a new thread that asks nothing notifies with the tab in front, and the sound hears it as news that asks nothing', async () => {
