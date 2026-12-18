@@ -9,12 +9,13 @@
  * answers on the new version. Any failure puts the binary and the data back and starts the Inbox as it was.
  * Only the binary changes: skills, plugins and install-flags.json stay as the last release install left them.
  */
-import { chmodSync, copyFileSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { acquireUpdateLock, autoUpdatePaths, isManagedBinary } from "@plannotator/server/auto-update";
+import { acquireUpdateLock, autoUpdatePaths, isManagedBinary, parseUpdateLockHolder, thisLockMachine } from "@plannotator/server/auto-update";
+import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import {
   fetchLatestFromPage,
   installCommandFor,
@@ -27,7 +28,7 @@ import {
 } from "@plannotator/shared/update-check";
 import { UPDATE_COMMAND_USAGE } from "./cli";
 import type { InboxStoppedRun } from "./inbox-command";
-import { backupData, cloneFile, defaultBackup, listBackups, restoreData, settleUnfinishedRestore, type CopyFile } from "./update-channel-data";
+import { backupData, cloneFile, defaultBackup, emptyTrash, listBackups, restoreData, settleUnfinishedRestore, type CopyFile, type Tick } from "./update-channel-data";
 
 export interface ChannelDeps {
   currentVersion: string | undefined;
@@ -43,7 +44,7 @@ export interface ChannelDeps {
   /** `whileInboxStopped` (inbox-command.ts); tests pass a stand-in. */
   whileStopped?: <T>(
     dataDir: string,
-    work: (keepFresh: () => void) => Promise<T> | T,
+    work: (keepFresh: Tick) => Promise<T> | T,
     options?: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] },
   ) => Promise<InboxStoppedRun<T>>;
   /** What `<file> --version` prints, or null when it does not run. */
@@ -144,27 +145,98 @@ function keepAs(from: string, to: string): void {
   }
 }
 
+/** This process's group (Linux: /proc; macOS: ps), or null when it cannot be read. */
+function processGroup(): number | null {
+  try {
+    const stat = readFileSync("/proc/self/stat", "utf8");
+    const group = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+    if (Number.isSafeInteger(group) && group > 1) return group;
+  } catch {
+    // Not Linux.
+  }
+  const r = spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 5_000 });
+  const group = Number(r.stdout?.trim());
+  return Number.isSafeInteger(group) && group > 1 ? group : null;
+}
+
 /**
  * update.lock, as `plannotator update` takes it: no installer (auto-update or the person's) runs while a switch or a
- * restore does, and neither starts while one installs. Answers its release, or null when an install holds it.
+ * restore does, and neither starts while one installs. It names this process's group and machine (as the installer's
+ * wrapper does), so a switch that crashed or was killed releases it at once. Answers its release, or null when an
+ * install holds it.
  */
-function takeUpdateLock(dataDir: string): (() => void) | null {
+export function takeUpdateLock(dataDir: string): (() => void) | null {
   const lock = autoUpdatePaths(dataDir).lock;
-  if (!acquireUpdateLock(lock)) return null;
+  const group = processGroup();
+  const m = thisLockMachine();
+  const holder = group ? `pid=${process.pid} group=${group} host=${m.host} boot=${m.boot} pidns=${m.pidns}` : String(process.pid);
+  if (!acquireUpdateLock(lock, holder)) return null;
   return () => {
     try {
-      if (readFileSync(lock, "utf8").trim() === String(process.pid)) unlinkSync(lock);
+      if (readFileSync(lock, "utf8").trim() === holder) unlinkSync(lock);
     } catch {
       // Gone already.
     }
   };
 }
 
-/** Under the start lock, first thing: undo a restore killed partway and remove a killed copy's leftovers. */
-function settle(dataDir: string, out: (text: string) => void): void {
-  const said = settleUnfinishedRestore(dataDir);
-  if (said === "running") throw new Error("a restore of this data is still running");
+/** Why update.lock is held, with the way out, for a refusal. */
+function updateLockBusy(dataDir: string): string {
+  const lock = autoUpdatePaths(dataDir).lock;
+  let content = "";
+  try {
+    content = readFileSync(lock, "utf8").trim();
+  } catch {}
+  const pid = parseUpdateLockHolder(content)?.pid ?? (/^\d+$/.test(content) ? Number(content) : null);
+  const who = pid && isPidAlive(pid) ? `an update or switch is running (process ${pid})` : "an update or switch holds the update lock";
+  return `${who}. Try again when it finishes (${autoUpdatePaths(dataDir).log}); if no Plannotator update is running, delete ${lock} and try again`;
+}
+
+/** Under the start lock, first thing: undo a restore killed partway and move a killed copy's leftovers to the trash. */
+function settle(dataDir: string, out: (text: string) => void, tick: Tick): void {
+  const said = settleUnfinishedRestore(dataDir, tick);
   if (said) out(`${said}\n`);
+}
+
+/** Files a killed switch left beside the binary: a staged download whose process is gone, and a failed candidate. */
+function removeLeftovers(target: string): void {
+  const dir = dirname(target);
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const staged = /^\.plannotator-.+-(\d+)$/.exec(name);
+    if ((staged && Number(staged[1]) !== process.pid && !isPidAlive(Number(staged[1]))) || join(dir, name) === `${target}.failed`) rmSync(join(dir, name), { force: true });
+  }
+}
+
+/**
+ * A Ctrl-C (SIGINT), SIGTERM or SIGHUP while a channel command runs: never mid-step. Before the Inbox is stopped the
+ * command stops there and changes nothing; once it is stopped, the step under way (all synchronous) finishes and the
+ * Inbox is started again, so nothing is ever left between renames. A kill (SIGKILL) is undone by the journal.
+ */
+function deferSignals(err: (text: string) => void): { arm: () => void; asked: () => string | null; done: () => void } {
+  let asked: string | null = null;
+  let armed = false;
+  const on = (signal: NodeJS.Signals) => {
+    if (!asked) err(`${signal}: stopping safely after the step under way…\n`);
+    asked = signal;
+  };
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  return {
+    // Before this (the download), a signal ends the command at once: nothing has changed yet.
+    arm: () => {
+      if (!armed) for (const s of signals) process.on(s, on);
+      armed = true;
+    },
+    asked: () => asked,
+    done: () => {
+      if (armed) for (const s of signals) process.off(s, on);
+    },
+  };
 }
 
 export async function runChannelCommand(args: string[], deps: ChannelDeps): Promise<number> {
@@ -191,6 +263,35 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
     return 1;
   }
 
+  const signals = deferSignals(err);
+  try {
+    const code = await runChannel(mode, rest, deps, { current, execPath, installer, flags, copyFile, whileStopped, fetchImpl, asked: signals.asked, arm: signals.arm });
+    return code;
+  } finally {
+    signals.done();
+    // After both locks are released: what the work moved to the trash (old backups, leftovers) is deleted now.
+    emptyTrash(dataDir);
+  }
+}
+
+interface ChannelRun {
+  current: string;
+  execPath: string;
+  installer: string;
+  flags: string[];
+  copyFile: CopyFile;
+  whileStopped: NonNullable<ChannelDeps["whileStopped"]>;
+  fetchImpl: typeof fetch;
+  asked: () => string | null;
+  arm: () => void;
+}
+
+async function runChannel(mode: "restore" | "release" | "candidate", rest: string[], deps: ChannelDeps, run_: ChannelRun): Promise<number> {
+  const { out, err, dataDir, env, platform } = deps;
+  const { current, execPath, installer, flags, copyFile, whileStopped, fetchImpl, asked, arm } = run_;
+  const stopped = () => `stopped by ${asked()} before anything changed`;
+  removeLeftovers(realpathSync(execPath));
+
   if (mode === "restore") {
     const all = listBackups(dataDir);
     const chosen = rest[0] ? all.find((b) => b.name === rest[0]) : defaultBackup(dataDir);
@@ -198,16 +299,18 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
       err(all.length ? `${rest[0] ? `No backup ${rest[0]}.` : "No backup a release wrote; name one."} Backups: ${all.map((b) => b.name).join(", ")}\n` : `No backups in ${join(dataDir, "backups")}.\n`);
       return 1;
     }
+    arm();
     const unlock = takeUpdateLock(dataDir);
     if (!unlock) {
-      err(`Nothing was restored: an update is installing. Try again when it finishes (${autoUpdatePaths(dataDir).log}).\n`);
+      err(`Nothing was restored: ${updateLockBusy(dataDir)}.\n`);
       return 1;
     }
     const run = await whileStopped(
       dataDir,
       (keepFresh) => {
         try {
-          settle(dataDir, out);
+          if (asked()) throw new Error(stopped());
+          settle(dataDir, out, keepFresh);
           out(`Restoring ${chosen.name}, the Inbox is stopped…\n`);
           return { aside: restoreData(dataDir, chosen.name, current, deps.now(), copyFile, keepFresh).aside, error: null };
         } catch (error) {
@@ -273,10 +376,11 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
     return 1;
   }
 
+  arm();
   const unlock = takeUpdateLock(dataDir);
   if (!unlock) {
     rmSync(staged, { force: true });
-    err(`Nothing was changed: an update is installing. Try again when it finishes (${autoUpdatePaths(dataDir).log}).\n`);
+    err(`Nothing was changed: ${updateLockBusy(dataDir)}.\n`);
     return 1;
   }
   try {
@@ -287,11 +391,14 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
       (keepFresh) => {
         let backup: ReturnType<typeof backupData> | null = null;
         try {
-          settle(dataDir, out);
+          if (asked()) throw new Error(stopped());
+          settle(dataDir, out, keepFresh);
           out("Backing up, the Inbox is stopped…\n");
           backup = backupData(dataDir, current, deps.now(), copyFile, keepFresh);
+          keepFresh(true);
           keepAs(target, previous);
           try {
+            keepFresh(true);
             renameSync(staged, target);
           } catch (error) {
             rmSync(previous, { force: true });
@@ -318,6 +425,7 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
         dataDir,
         (keepFresh) => {
           try {
+            keepFresh(true);
             keepAs(target, `${target}.failed`);
             renameSync(previous, target);
             out(`Putting back ${current} and its data, the Inbox is stopped…\n`);

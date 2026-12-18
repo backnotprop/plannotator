@@ -500,8 +500,11 @@ export function reapDeadUpdateLock(dataDir?: string): boolean {
   return true;
 }
 
-/** Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it. */
-export function acquireUpdateLock(lockPath: string): boolean {
+/**
+ * Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it.
+ * `holder` is what the lock says (a holder line lets the next taker tell a dead holder at once); the bare pid by default.
+ */
+export function acquireUpdateLock(lockPath: string, holder: string = String(process.pid)): boolean {
   try {
     const lock = readLock(lockPath);
     if (lock) {
@@ -510,7 +513,7 @@ export function acquireUpdateLock(lockPath: string): boolean {
       if (!removeJudgedLock(lockPath, lock)) return false;
     }
     const fd = openSync(lockPath, "wx");
-    writeFileSync(fd, String(process.pid));
+    writeFileSync(fd, holder);
     closeSync(fd);
     return true;
   } catch {
