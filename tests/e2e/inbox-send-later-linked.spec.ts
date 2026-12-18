@@ -85,6 +85,8 @@ async function say(m: Machine, project: string, session: string, args: Record<st
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } }).result.structuredContent;
 }
 const later = async (m: Machine) => (await read(m, '/api/inbox/later')).later as Record<string, any>[];
+/** Not sent yet (the list keeps sent ones for 7 days). */
+const unsent = async (m: Machine) => (await later(m)).filter((r) => r.state !== 'sent');
 const mine = async (m: Machine, thread: string, words: string) => ((await read(m, `/api/inbox/threads/${thread}`)).thread.messages as { author: { kind: string }; body: string }[]).filter((x) => x.author.kind === 'person' && String(x.body).includes(words)).length;
 
 async function start(m: Machine): Promise<void> {
@@ -313,7 +315,7 @@ test("b. a New message scheduled from Studio for Laptop's agent: its row in both
   const schedule = async (key: string, body: string) =>
     (await press(studio, `/api/inbox/m/${laptop.id}/later`, { idempotency_key: key, kind: 'new', request: { to: { launch: { agent: 'claude-code', project_id: project } }, body, uploads: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString() })).later as { id: string };
   const made = await schedule('new-later-1', 'Add a retry budget to the webhook worker and tell Charlie Dunn.');
-  expect((await later(laptop)).map((r) => r.id)).toEqual([made.id]);
+  expect((await unsent(laptop)).map((r) => r.id)).toEqual([made.id]);
   expect(await later(studio)).toEqual([]);
   const s = await windowOn(browser, studio);
   const l = await windowOn(browser, laptop);
@@ -325,7 +327,7 @@ test("b. a New message scheduled from Studio for Laptop's agent: its row in both
   await l.page.locator(`.ib-rw[data-row="${made.id}"]`).click();
   await l.page.locator(`[data-later-thread="${made.id}"] [data-later-line="waiting"]`).hover();
   await l.page.locator(`[data-later-thread="${made.id}"] [data-later-act="cancel"]`).click();
-  await expect.poll(async () => (await later(laptop)).length).toBe(0);
+  await expect.poll(async () => (await unsent(laptop)).length).toBe(0);
   await expect(s.page.locator(`.ib-rw[data-row="${made.id}"]`)).toHaveCount(0, { timeout: 40_000 });
 
   // One that goes: at its time Laptop starts its agent once, and the row leaves both lists.
