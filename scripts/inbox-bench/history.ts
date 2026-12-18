@@ -111,10 +111,11 @@ async function run(size: string) {
       for (let m = 1; m <= chatSize; m++) {
         const { message } = store.sendMessage({ author: author(300 + k), project_id: project.id, subject: id ? null : "Release coordinator " + (k + 1), reply_to: id, thread: null, body: report(m) });
         id ??= message.id;
-        if (m === chatSize - chatNew) seen = message.seq ?? 0;
+        if (m === chatSize - chatNew) seen = store.messageCursor(message.id)!;
       }
       chats.push({ thread: id!, coordinator: "coo_01KBZ0000000000000000000A" + "BCDE"[k] });
-      store.markSeen(id!, seen);
+      if (chatNew) store.markSeen(id!, seen);
+      else store.markSeen(id!);
     }
     writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: chats.map((chat, k) => ({
       id: chat.coordinator, thread_id: chat.thread, created_at: new Date().toISOString(), name: "Release coordinator " + (k + 1), managed: [], welcome: "done",
