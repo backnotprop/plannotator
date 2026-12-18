@@ -19,7 +19,7 @@ import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { TrayOnFace } = (hasDom ? await import('../../tests/helpers/tray-on-face') : {}) as typeof import('../../tests/helpers/tray-on-face');
+const { TrayOnFace } = (hasDom ? await import('./trayOnFace.fixtures') : {}) as typeof import('./trayOnFace.fixtures');
 const { resetSavedReactionsForTests, savedReactions } = await import('./reactions');
 
 let root: Root | null = null;
