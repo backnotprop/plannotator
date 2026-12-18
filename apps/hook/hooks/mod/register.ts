@@ -1538,6 +1538,7 @@ export function register(on: On) {
     // A resumed or cleared conversation reads its context anew.
     if (e?.source === 'resume' || e?.source === 'clear') contextSince = new Date().toISOString()
     const result = await next(e)
+    if (e?.source === 'compact' && allowed && mod && !mod.isDisposed) await mod.inbox?.onCompactEnd().catch(() => undefined)
     if (allowed) return result
     try {
       const decided = await resolveAllowed($, e)
@@ -1630,8 +1631,12 @@ export function register(on: On) {
   // not alongside it: whether the command hook runs inside next(e) is the
   // engine's, and a reused precomputed summary installs at once.
   on('session.compact', async ($: Engine, e: any, next: Next) => {
+    const main = e?.trigger !== 'precompute' && !e?.agentId
+    // A wake refused around a compaction is tried again once it is installed (inbox-wake-hold.ts).
+    const inbox = main && allowed && mod && !mod.isDisposed ? mod.inbox : null
+    if (inbox) await inbox.onCompactStart().catch(() => undefined)
     // Its context starts fresh: a coordinator is given its rules again (INBOX_CONTEXT_SINCE_POLL_FIELD).
-    if (e?.trigger !== 'precompute' && !e?.agentId) contextSince = new Date().toISOString()
+    if (main) contextSince = new Date().toISOString()
     if (e?.trigger !== 'precompute' && !e?.agentId && allowed && inboxOffState().off) {
       if (!inboxSilent()) await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
@@ -1652,7 +1657,11 @@ export function register(on: On) {
         // The reminder session.start set stays.
       }
     }
-    return next(e)
+    const result = await next(e)
+    if (inbox) await inbox.onCompactEnd().catch(() => undefined)
+    // A timer the engine ended around the compaction: the self-heal is armed again (never a second one).
+    if (main && allowed && healTimer) void startSelfHeal($).catch(() => undefined)
+    return result
   })
 
   // Matched by name: an unmatched hook makes the engine credit Plannotator on every plugin's command answer.
