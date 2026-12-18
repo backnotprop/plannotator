@@ -152,12 +152,14 @@ async function coordinator() {
       }
     }).observe({ type: "resource" });
     const inView = (el) => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
-    (function look(now) {
+    (function look() {
+      // The callback's own time: a frame's timestamp can precede the long task that delayed it.
+      const now = performance.now();
       if (t.chat === undefined && [...document.querySelectorAll(${JSON.stringify('section[data-thread-id="' + chat + '"] .ib-body[data-message-id]')})].some(inView)) t.chat = now - t.start;
       if (t.row === undefined && [...document.querySelectorAll("[data-co-row]")].some((el) => el.getBoundingClientRect().height && inView(el))) t.row = now - t.start;
       if (t.count === undefined && [...document.querySelectorAll(${JSON.stringify(worker)})].some((el) => el.textContent === "0/2" && inView(el))) t.count = now - t.start;
       if (t.chat === undefined || t.row === undefined || t.count === undefined) requestAnimationFrame(look);
-    })(performance.now());
+    })();
   })()`);
   const startCoordinator = performance.now();
   await measure("coordinatorMs", async () => {
