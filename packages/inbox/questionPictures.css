@@ -35,4 +35,4 @@
 .ib-optcap-pick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 var(--ib-fs-13, 13px)/1 var(--font-sans, system-ui); cursor: pointer; pointer-events: auto; } .ib-optcap-pick[aria-pressed="true"] { padding: 0 8px; background: transparent; color: var(--foreground); cursor: default; } .ib-optcap-pick:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
 @media (pointer: coarse) { .ib-optcap .ib-optcap-pick { height: 38px; } }
 .ib-dm-comments { position: relative; margin-top: 10px; font-size: 13px; }
-.ib-dm-comments > .ib-annpop { max-width: 100%; }
+.ib-dm-comments > .ib-annpop { position: static; max-width: 100%; margin-top: 8px; box-shadow: none; }
