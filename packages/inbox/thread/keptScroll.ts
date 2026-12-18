@@ -10,9 +10,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 export function useKeptScroll(bodyRef: RefObject<HTMLElement | null>, away: boolean, threadId = '') {
   const kept = useRef({ threadId, top: 0 });
   const was = useRef(away);
-  // Going away: the scroll as it stands, read before this render's commit hides the body. Its scroll events alone
-  // can be a frame late: a scroll set just before the switch (the end followed, a jump) would come back as the one
-  // before it, the end say. Read only from a body that shows.
+  // Read as it leaves, before the commit hides it: the scroll event of a scroll set just before comes a frame late.
   if (away && !was.current && bodyRef.current && bodyRef.current.clientHeight > 0 && kept.current.threadId === threadId) kept.current.top = bodyRef.current.scrollTop;
   useLayoutEffect(() => {
     if (was.current === away) return;
@@ -24,9 +22,8 @@ export function useKeptScroll(bodyRef: RefObject<HTMLElement | null>, away: bool
     if (!body || away) return;
     // What the body shows now is this thread's: kept for it from the start, scrolled or not.
     kept.current = { threadId, top: body.scrollTop };
-    // A hidden body reads 0: never kept.
     const keep = () => {
-      if (body.clientHeight > 0) kept.current = { threadId, top: body.scrollTop };
+      kept.current = { threadId, top: body.scrollTop };
     };
     body.addEventListener('scroll', keep, { passive: true });
     return () => body.removeEventListener('scroll', keep);

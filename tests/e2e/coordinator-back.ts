@@ -1,7 +1,7 @@
 import { expect, type Page } from './inbox-test';
 
 /**
- * Sample the actual history traversal, including the frames before the destination exists. `sameTask`: the scroll is
+ * Sample the actual history traversal, including the frames before the destination exists. `sameTask`: from the end, the scroll is
  * set in the task that leaves, so its scroll event has not come when the chat hides (a phone under load).
  */
 export async function backToCoordinator(page: Page, worker?: string, sameTask = false) {
