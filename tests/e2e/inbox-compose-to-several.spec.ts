@@ -405,7 +405,7 @@ function fourThenEight(width: number, height: number): void {
 // busted"): the name field, the stack, its `+`, the badge, "in harbor" and the model are more than the dialog's 680 px
 // hold. They were crushed onto one line: the name cut to "Ne…", the stack's marks clipped under its edge, the `+`
 // pressed against it. Now the row wraps: "in harbor" and the model go to the next line, To and its `+` stay together,
-// and nothing is cut. Its own world: starting agents on, harbor the one project with a message, two sessions there.
+// and nothing is cut; "in" starts under the agent's icon. Its own world: starting agents on, harbor the one project with a message, two sessions there.
 test.describe('a new session in To', () => {
   test.beforeAll(async () => {
     world = await openWorld({ starting: true, messages: ['harbor'], sessions: SESSIONS.slice(0, 2) });
@@ -449,6 +449,8 @@ test.describe('a new session in To', () => {
         expect(Math.min(read.add.width, read.add.height), `${what}: the + a real target`).toBeGreaterThanOrEqual(28);
         expect(Math.abs(read.add.middle - read.stack.middle), `${what}: the + beside the stack`).toBeLessThanOrEqual(2);
         expect(read.startin.top, `${what}: "in harbor" on the next line`).toBeGreaterThanOrEqual(read.stack.bottom - 0.5);
+        // The owner, on two lines: "Sure but align it". Line 2's first word starts under line 1's agent's icon.
+        expect(Math.abs(read.lineTwo - read.lineOne), `${what}: "in" under the agent's icon`).toBeLessThanOrEqual(0.5);
         expect(read.inside, `${what}: everything inside the dialog`).toBe(true);
       }
       // The `+` opens its list under the row's last line, inside the window.
@@ -507,6 +509,8 @@ function readCrowd(page: Page) {
       add: box(parts.add),
       stack,
       startin: box(parts.startin),
+      lineOne: box(one('.ib-cp-tomark')).left,
+      lineTwo: box(one('.ib-cp-in')).left,
       inside: boxes.every(({ b }) => b.left >= d.left - 0.5 && b.right <= d.right + 0.5),
     };
   });

@@ -12,8 +12,14 @@
 /* To's row with Swarm (useSwarmPicks.tsx): To (a new session's name field, the agents' stack) and its `+` are one piece
    (`.ib-swarm-who`), then the badge, then "in <project>" and the model. Where one line has no room the row wraps instead
    of crushing them: "in <project>" and the model go to the next line first, then the badge; To and its `+` stay
-   together. A wrapped line starts under To's agent, not under "To" (the label sits in the row's left padding). */
-.ib-cp-to:has(> .ib-swarm-end) { flex-wrap: wrap; row-gap: 4px; padding-left: 72px; }
+   together. A wrapped line starts under To's agent, not under "To" (the label sits in the row's left padding): both
+   lines' first words are inset by one value, `--ib-swarm-ink` (To's button's own left padding), so "in" sits under the
+   agent's icon. The lines touch (row-gap 0): the space between their words is the row's own above and below. Line 2's
+   words share one baseline. */
+.ib-cp-to:has(> .ib-swarm-end) { --ib-swarm-ink: 8px; flex-wrap: wrap; row-gap: 0; padding-left: 72px; }
+.pn-inbox .ib-cp-to:has(> .ib-swarm-end) .ib-swarm-who > :first-child { padding-left: var(--ib-swarm-ink); }
+.ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin { align-items: baseline; padding-left: var(--ib-swarm-ink); }
+.pn-inbox .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin > .ib-cp-tobtn { align-self: baseline; }
 .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-tol { margin-left: -56px; }
 .ib-swarm-who { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .ib-swarm-who > .ib-cp-tobtn { flex: 0 1 auto; }
@@ -23,7 +29,7 @@
    slightly"): To's one button: their marks stacked as a list row's are, "N agents", the chevron, as tall as To's own
    button, never cut (the row wraps first). */
 .ib-cp-to:has(.ib-swto) { align-items: center; }
-.pn-inbox .ib-swarm-who > .ib-apill.ib-swto { flex: none; align-self: center; height: 34px; margin: 0; padding: 0 9px 0 7px; }
+.pn-inbox .ib-swarm-who > .ib-apill.ib-swto { flex: none; align-self: center; height: 34px; margin: 0; padding: 0 9px 0 var(--ib-swarm-ink, 7px); }
 .ib-swarm-who > .ib-swto .ib-swto-n { white-space: nowrap; }
 /* To's lists open under the row however many lines it has (one line: where they always opened, 46 px down). */
 @supports (anchor-name: --ib-cp-to) {
