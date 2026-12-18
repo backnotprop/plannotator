@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { setSingleKeys } from '../shortcuts/prefs';
 import { useDecisionKeys } from './decisionKeys';
 
 const hasDom = typeof document !== 'undefined';
@@ -77,5 +78,22 @@ describe.skipIf(!hasDom)('decision keys', () => {
     await mount({ accept: true, layered: true });
     expect(press(document.body, '1')).toBe(false);
     expect(clicks).toEqual([]);
+  });
+
+  test('a picture viewer open anywhere, or Single-key shortcuts off: no key acts', async () => {
+    await mount({ accept: true });
+    const title = q('[data-question-part="prompt"]');
+    const viewer = document.body.appendChild(document.createElement('div'));
+    viewer.setAttribute('data-image-lightbox', '');
+    for (const key of ['1', 'Enter']) expect(press(title, key)).toBe(false);
+    viewer.remove();
+    setSingleKeys(false);
+    try {
+      for (const key of ['1', 'Enter']) expect(press(title, key)).toBe(false);
+    } finally {
+      setSingleKeys(true);
+    }
+    expect(clicks).toEqual([]);
+    expect(press(title, '1')).toBe(true);
   });
 });

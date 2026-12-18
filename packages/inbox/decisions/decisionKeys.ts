@@ -5,20 +5,21 @@ import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, single
 
 /**
  * The control a decision key presses on the card in view, or null when the key is not the dialog's: typed into a
- * field, held down, Enter on a button or link (its own press), or a viewer, prototype or menu over the card.
+ * field, held down, Enter on a button or link (its own press), Single-key shortcuts off, or a picture viewer,
+ * prototype or menu open.
  * Focus anywhere in the dialog counts, the card's title included, and so does none (a click on blank space).
  */
 export function decisionKeyTarget(dialog: HTMLDialogElement | null, event: KeyboardEvent, layered: boolean): HTMLElement | null {
   if (!dialog?.open || layered || event.repeat || isComposingKey(event) || hasCommandModifier(event) || event.shiftKey) return null;
+  if (!singleKeysLive(undefined, { onTouchPhone: true })) return null;
   const from = keyTarget(event);
   if (from && from !== document.body && !dialog.contains(from)) return null;
-  if (isEditableTarget(from) || from?.closest('[role="menu"], [role="listbox"]')) return null;
+  if (isEditableTarget(from) || from?.closest('[role="menu"], [role="listbox"]') || dialog.querySelector('[role="menu"]') || document.querySelector('[data-image-lightbox]')) return null;
   const card = dialog.querySelector('[data-decision-card]');
   if (event.key === 'Enter') {
     if (from?.closest('button, a, summary, [role="menuitem"]')) return null;
     return card?.querySelector<HTMLElement>('[data-decision-question] [data-question-accept]') ?? dialog.querySelector<HTMLElement>('[data-decision-send]:not(:disabled)');
   }
-  if (!singleKeysLive(undefined, { onTouchPhone: true })) return null;
   return card?.querySelectorAll<HTMLElement>('[data-decision-question] [data-question-control]:not(:disabled)')[Number(event.key) - 1] ?? null;
 }
 
