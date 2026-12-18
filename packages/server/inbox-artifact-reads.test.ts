@@ -53,7 +53,12 @@ test("a removed file is refused by every read, its bytes shared or not; a trashe
   const answer = async (call: () => Promise<Response | null | unknown>) => {
     try {
       const res = await call();
-      if (res instanceof Response) return res.status === 200 ? "200" : String(((await res.json()) as { code?: string }).code ?? res.status);
+      if (res instanceof Response && res.status === 200) {
+        // Read to the end: a file body left unread keeps its file open until GC closes it, which Bun throws into a later test.
+        await res.arrayBuffer();
+        return "200";
+      }
+      if (res instanceof Response) return String(((await res.json()) as { code?: string }).code ?? res.status);
       return "ok";
     } catch (error) {
       return error instanceof InboxError ? error.code : String(error);
