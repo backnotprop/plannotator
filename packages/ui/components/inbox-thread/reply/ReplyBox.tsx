@@ -117,7 +117,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   const carried =
     (draftAnswers.length > 0 && Answers) || (draftActions.length > 0 && Actions) ? (
       <>
-        {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} compact={chat && phone} />}
+        {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} compact={chat && phone} chat={chat} />}
         {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} compact={chat && phone} />}
       </>
     ) : null;

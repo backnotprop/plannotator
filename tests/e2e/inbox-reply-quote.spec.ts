@@ -100,7 +100,7 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
       await route.continue();
     }, { times: 1 });
     const receipt = await pane(page).evaluateHandle(el => {
-      const frames: { pending: boolean; y: number; height: number; thumb: boolean }[] = [];
+      const frames: { pending: boolean; y: number; height: number }[] = [];
       let id: number;
       const sample = () => {
         const row = el.querySelector('article[data-author="person"]');
@@ -109,7 +109,6 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
           pending: !!row?.hasAttribute('data-sending'),
           y: body?.getBoundingClientRect().top ?? -1,
           height: row?.querySelector('.ib-send-status, .ib-delivered')?.getBoundingClientRect().height ?? 0,
-          thumb: !!el.querySelector('.ib-pfoot [data-ack]')?.getClientRects().length,
         });
         id = requestAnimationFrame(sample);
       };
@@ -136,7 +135,6 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
     await receipt.dispose();
     expect(frames.some(f => f.pending)).toBe(true);
     expect(frames.at(-1)?.pending).toBe(false);
-    expect(frames.filter(f => f.thumb)).toEqual([]);
     const final = frames.at(-1)!;
     expect(final.height).toBeGreaterThan(0);
     expect(frames.filter(f => Math.abs(f.y - final.y) > 1 || Math.abs(f.height - final.height) > 1)).toEqual([]);

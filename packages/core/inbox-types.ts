@@ -4601,9 +4601,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * before (3.72, 3.66), rounded to the nearest 10: 5,760 and 6,390.
  */
 // 2026-12-17: one body text on every host (INBOX_BODY_GUIDE); bytes measured in the tests, tokens scaled from them.
-const INBOX_TOOL_COST_NOW = { bytes: 17266, tokens: 4640 };
+// 2026-12-18: the body's `Shows:` and name-the-subject sentences, +284 bytes as JSON on both; tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 17550, tokens: 4720 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19241, tokens: 5270 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19525, tokens: 5350 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

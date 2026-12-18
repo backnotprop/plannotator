@@ -137,6 +137,10 @@
 @import "../../packages/inbox/helpMenu.css";
 /* The sidebar's foot bar and its Usage icon and panel (components/UsageRing.tsx). */
 @import "../../packages/inbox/settingsBar.css";
+/* One icon weight and Storage's Delete at AA (before cloud.css: a phone's 44 px Delete there wins). */
+@import "../../packages/inbox/oneScale.css";
+/* The comment box under a picture or a film, on a computer. */
+@import "../../packages/inbox/components/mediaCommentBox.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
