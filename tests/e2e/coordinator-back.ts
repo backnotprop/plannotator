@@ -11,7 +11,11 @@ export async function backToCoordinator(page: Page, worker?: string, sameTask = 
   if (!phone) await expect(page.locator('.ib-co-dock')).toBeVisible();
   const destination = page.url();
   const previous = await body.elementHandle();
-  const scroll = await body.evaluate((el, leave) => {
+  const scroll = await body.evaluate(async (el, leave) => {
+    if (leave) {
+      el.scrollTop = el.scrollHeight;
+      await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
+    }
     el.scrollTop = Math.min(80, el.scrollHeight - el.clientHeight);
     if (leave) location.hash = leave;
     return el.scrollTop;
