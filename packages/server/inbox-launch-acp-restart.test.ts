@@ -144,7 +144,7 @@ function setup(which: (typeof AGENTS)[number]) {
     first.launch.begin(message);
     const ref = await until("the session", () => store.message(message.id)!.launch!.session_ref);
     await until("its first turn", () => promptTexts().some((text) => text.includes(body)));
-    return { root: message, ref, launchId: message.launch!.id, record: join(dataDir, "launch", message.launch!.id, "acp-turn.json") };
+    return { root: message, ref, launchId: message.launch!.id, record: join(store.dir, "launch", message.launch!.id, "acp-turn.json") };
   };
   const promptTexts = () => fake.rpc("session/prompt").map((call) => JSON.stringify(call.params.prompt));
   const sent = (words: string) => promptTexts().filter((text) => text.includes(words)).length;
@@ -270,7 +270,7 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     const ordered = (ref: string, oldPid: number) => {
       const calls = t.fake.calls();
       const gone = calls.findIndex((call) => call.event === "stop" && call.pid === oldPid);
-      const load = calls.findIndex((call) => call.event === "call" && call.method === "session/load" && (call as { params?: { sessionId?: string } }).params?.sessionId === ref);
+      const load = calls.map((call) => call.event === "call" && call.method === "session/load" && (call as { params?: { sessionId?: string } }).params?.sessionId === ref).lastIndexOf(true);
       return { gone, load, why: calls[gone]?.why };
     };
     // Slow to exit: it ends 1.5 s after its stdin closes.
