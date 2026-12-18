@@ -1933,7 +1933,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const owner = owners[0]?.peer.id;
       if (!owner) return null;
       // The door sees the same read as for a known owner. Only this Inbox can set the header (after passAnswer).
-      const answer = await forward(req, new URL(path, url), owner, `threads/${id}`, via);
+      const door = new URL(path, url);
+      if (url.searchParams.get("newest") === "24") door.searchParams.set("newest", "24");
+      const answer = await forward(req, door, owner, `threads/${id}`, via);
       answer.headers.set("X-Plannotator-Thread-Owner", owner);
       return answer;
     }

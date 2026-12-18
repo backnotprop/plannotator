@@ -252,9 +252,9 @@
   --ib-fs-11: max(11px, calc(11px * var(--ib-type) / 14));
   --ib-fs-11-5: max(11px, calc(11.5px * var(--ib-type) / 14));
   --ib-fs-12: max(11px, calc(12px * var(--ib-type) / 14));
-  --ib-fs-12-5: max(11px, calc(12.5px * var(--ib-type) / 14));
+  --ib-fs-12-5: var(--ib-fs-13);
   --ib-fs-13: max(11px, calc(13px * var(--ib-type) / 14));
-  --ib-fs-13-5: max(11px, calc(13.5px * var(--ib-type) / 14));
+  --ib-fs-13-5: var(--ib-fs-14);
   --ib-fs-14: max(11px, calc(14px * var(--ib-type) / 14));
   --ib-fs-14-5: max(11px, calc(14.5px * var(--ib-type) / 14));
   --ib-fs-15: max(11px, calc(15px * var(--ib-type) / 14));
@@ -424,7 +424,7 @@ button.ib-mut { border-radius: 6px; }
   flex: none;
   stroke: currentColor;
   fill: none;
-  stroke-width: 1.6;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1186,7 +1186,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
 .ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto 66px; overflow-clip-margin: 48px; }
-.ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
+.ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
 .ib-band .ib-ic { margin-left: auto; color: var(--muted-foreground); }
@@ -1378,7 +1378,6 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    work or stopped, the same face in today's amber or red tint pill (`.ib-badge.ib-b-hold`, `.ib-b-stop`), so the
    steps read as no fill, then a fill, in greyscale too. Its words are for a screen reader. */
 .ib-c.ib-qn { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
-.pn-inbox .ib-qn svg.ib-qbub { stroke-width: 1.8; }
 .ib-badge.ib-bicon.ib-qn, .ib-badge.ib-bicon.ib-b-actstep { padding: 0 7px 0 6px; }
 /* The open action items (`ActionBadge`; approval "inbox-row-action-icon", A2, 2026-10-29): the checklist card's box
    with its tick taken out and the number, in the alert badge's pill with a neutral fill and the text colour, so it
@@ -1449,12 +1448,12 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
   --ib-band-nw-s: var(--ib-soft-band) 450;
   --ib-band-hover-s: var(--ib-soft-band) color-mix(in oklch, var(--muted) 70%, var(--card));
 }
-.ib-band { background: var(--ib-band-bg-s, var(--ib-band)); color: var(--ib-band-fg-s, currentcolor); border-radius: var(--ib-band-r-s, 8px); }
+.ib-band { background: transparent; color: var(--ib-band-fg-s, currentcolor); border-radius: var(--ib-band-r-s, 8px); }
 .ib-band .ib-n, .ib-band .ib-ic { color: var(--ib-band-mfg-s, var(--muted-foreground)); }
 .ib-band .ib-n { font-weight: var(--ib-band-nw-s, 500); }
 button.ib-band { transition: var(--ib-fade-s, var(--ib-ui-fade)); }
 /* `data-menu`: its right-click (or long-press) menu is open (RowMenu.tsx `bands`), as a row keeps its look then. */
-button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(--ib-band)); }
+button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 /* A closed group's header looks as an open one does (approval "inbox-list-groups-close", correction 2026-11-06):
    only its rows go. Something new inside since it closed: the count bold, in the text colour. */
 .ib-band .ib-n[data-new] { font-weight: 700; color: var(--foreground); }
@@ -1810,6 +1809,11 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
    unpositioned too, as on main (the box's `relative` repainted their text a shade differently). */
 .pn-inbox .question-block > div.border-t button { position: static; }
 .pn-inbox .question-block > div.border-t button::before { content: none; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .question-block > div.border-t > button, .pn-inbox .question-block > div.border-t > .ml-auto > button { min-height: 28px; }
+  .pn-inbox .question-block > div.border-t > button:not(.ml-auto) { padding-inline: 10px; background: var(--ib-fill); }
+  .pn-inbox .question-block > div.border-t > button:not(.ml-auto):hover { background: color-mix(in oklab, var(--foreground) 11%, transparent); }
+}
 /* The card's radios and checkboxes, drawn by the page: WebKit's native dark-scheme control is a solid near-black
    disc whether picked or not (the owner's iPhone), so picked and unpicked read alike. Unpicked: a hollow ring
    on the card; picked: the accent's ring with its dot (radio), or the accent filled with a check (checkbox).
@@ -3630,9 +3634,12 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* The count, the time and "N new" (and who is in the thread): one item of the line, so they move to the next line
    together; only a line too narrow for them all wraps inside it, as before. */
 .ib-tmeta-rest { display: inline-flex; flex-wrap: wrap; align-items: center; gap: inherit; min-width: 0; max-width: 100%; }
-/* every message an article, a hairline between them; an open message's head row sits where its folded line was */
+/* every message an article; an open message's head row sits where its folded line was. A hairline only where an open
+   message meets its neighbour: folded lines in a row are one list, held apart by their own height (each keeps its 1 px,
+   clear, so nothing moves when one opens), and the fold's own line stands for the one under it. */
 .ib-pbody.ib-folding .ib-message { margin: 0; padding: 0 0 20px; border-top: 1px solid var(--ib-hair); scroll-margin-top: 12px; }
 .ib-pbody.ib-folding .ib-message.ib-folded { padding: 0; }
+.ib-pbody.ib-folding .ib-message.ib-folded + .ib-message.ib-folded, .ib-pbody.ib-folding .ib-mfold + .ib-message { border-top-color: transparent; }
 .ib-pbody.ib-folding .ib-tmeta + .ib-message { border-top: 0; }
 .ib-pbody.ib-folding .ib-newdiv + .ib-message { border-top: 0; }
 
@@ -3642,7 +3649,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-hcount { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 22px; margin: -2px 0; padding: 0 7px 0 6px; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-hcount:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-hcount[aria-expanded="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
-.pn-inbox .ib-hcount svg.ib-ic { stroke-width: 1.6; }
 .ib-hcount .ib-fold-chev { margin-inline-start: -2px; color: inherit; }
 .ib-hcount .ib-hflag { color: var(--warning); font-weight: 550; }
 .ib-hatts { margin: 0 0 16px; padding: 10px; border-radius: 10px; background: color-mix(in oklch, var(--muted) 45%, transparent); }
@@ -3749,7 +3755,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fl-chip.ib-fl-open { height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid color-mix(in oklch, var(--foreground) 35%, transparent); color: var(--foreground); font-weight: 550; }
 .ib-fl-chip.ib-fl-pick { height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 14%, transparent); color: var(--primary); font-weight: 600; }
 /* the fold in the middle of a long read run */
-.ib-mfold { border-top: 1px solid var(--ib-hair); }
+.ib-mfold { border-top: 1px solid transparent; }
 .pn-inbox .ib-mfold-b { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 34px; }
 .ib-mfold-b::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--ib-hair); }
 .ib-mfold-b > span { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
@@ -4954,6 +4960,7 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 /* A message paragraph takes its direction from its own text: Arabic reads right to left, English as before (text-align is
    left at its default, start, which follows that direction; an `align` attribute in a message's HTML still wins). */
 .ib-body :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th) { unicode-bidi: plaintext; }
+.pn-inbox .ib-body :is([data-list-numeral], .annotation-exclude > .text-primary\/60) { color: var(--muted-foreground); }
 
 /* A file name (components/FileName.tsx): its start gives way with "…", its end (the date, the version, the
    extension) keeps its width. `.ib-fname-wrap` draws the whole name, broken where it must. */
@@ -6216,7 +6223,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-phead .ib-vsep { background: var(--ib-sep-s, var(--ib-line)); }
 .ib-subject { letter-spacing: var(--ib-subj-track-s, -0.01em); }
 .ib-tmeta b { color: var(--ib-calm-s, var(--primary)); }
-.ib-message + .ib-message, .ib-pbody.ib-folding .ib-message, .ib-mfold, .ib-mfold-b::before { border-color: var(--ib-sep-s, var(--ib-hair)); }
+.ib-message + .ib-message, .ib-pbody.ib-folding .ib-message, .ib-mfold-b::before { border-color: var(--ib-sep-s, var(--ib-hair)); }
 .pn-inbox :is(button.ib-fline, .ib-fline:has(> .ib-fl-hit)):hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 40%, transparent)); }
 .pn-inbox .ib-fline { border-radius: var(--ib-rl-sm-s, 8px); }
 .ib-readline { border-radius: var(--ib-sf-r12-s, 8px); background: var(--ib-sf-bg-s, var(--ib-band)); }
@@ -7455,6 +7462,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
 @media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-pfoot .ib-footbtns { --ib-foot-reach: color-mix(in oklab, var(--foreground) 11%, transparent); }
+  .pn-inbox .ib-pfoot .ib-footbtns .ib-btn:not(.ib-rsend, [aria-pressed="true"]) { background: var(--ib-fill); }
+}
 /* Held down (a finger too): the pill deepens and the control gives a little, back at once on release. Not Reply's
    hold to talk, which has its own press. */
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):active { background: var(--ib-foot-reach-on); }
@@ -13888,10 +13899,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort .ib-ic { width: 20px; height: 20px; }
 .pn-inbox .ib-sb-sheet-in .ib-agentsec { display: flex; flex-direction: column; flex: none; }
 
-/* One rule above the two text headings. Keep the disclosure beside each label even with a waiting count. */
-[data-coordinator-group]::before { content: ""; height: 1px; margin: 11px 8px 8px; background: var(--ib-hair); }
+/* The two text headings: the section gap above the first, no rule (their weight and the gap mark them). Keep the
+   disclosure beside each label even with a waiting count. */
 .pn-inbox .ib-sidescroll:has(> [data-coordinator-group]) [data-sheet-section="projects"] .ib-secrow { margin-top: 1px; }
-.pn-inbox .ib-sidescroll [data-coordinator-group] > .ib-secrow { margin-top: 0; }
 .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec > .ib-secrow { margin-top: 6px; }
 .pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
 .pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec { gap: 6px; font-weight: 560; }

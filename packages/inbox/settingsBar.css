@@ -1,6 +1,6 @@
 /* The sidebar's foot bar (components/Sidebar.tsx, `settings`): Settings, the wide target at the left, then Usage, "?" and
    light/dark at the right, 32 px targets in a 44 px row. A phone's sheet keeps its own 44 px row (inbox.css). */
-.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; border-top: 1px solid color-mix(in oklch, var(--border) 50%, transparent); box-sizing: content-box; }
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; padding-right: 9px; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
 .pn-inbox .ib-usage-tg { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); }
@@ -14,14 +14,14 @@
 .pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg ~ .ib-theme-tg, .pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg ~ .ib-help-tg { margin-left: 0; }
 
 /* The icon: a faint track and the part used in the foreground; the warning colour from 90%. Dashed: nothing known. */
-.ib-ug { width: 20px; height: 20px; flex: none; fill: none; stroke-width: 1.5; overflow: visible; }
-.pn-inbox .ib-sb-sheet-in .ib-ug { width: 24px; height: 24px; }
+.ib-ug { overflow: visible; }
+.pn-inbox .ib-sb-sheet-in .ib-ug { width: 20px; height: 20px; }
 .ib-ug-track { stroke: currentColor; opacity: .3; }
 .ib-ug-fill { stroke: var(--foreground); opacity: .86; }
 .ib-ug-dot { fill: currentColor; stroke: none; }
 .ib-usage-tg[data-high] .ib-ug-fill { stroke: var(--ib-usage-heat); opacity: 1; }
 .ib-usage-tg[data-high] .ib-ug-dot { fill: var(--ib-usage-heat); }
-.ib-usage-tg:not([data-usage-pct]) .ib-ug-track { stroke-dasharray: 3 4.143; opacity: .7; }
+.ib-usage-tg:not([data-usage-pct]) .ib-ug-track { stroke-dasharray: 5 5; stroke-linecap: butt; opacity: .7; }
 .ib-usage-tg[data-setup] { color: var(--primary); }
 
 /* The panel (inside the app's tooltip): one block per account, a line per limit. */
