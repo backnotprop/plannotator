@@ -28,6 +28,7 @@ import { InboxComposerField } from './ComposerField';
 import { parseImageRegion } from '@plannotator/core/image-region';
 import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
 import { lazyPart, usePartReady } from '../lazyParts';
+import { BoxIcon } from './boxIcon';
 
 /** The Box tool's boxes, loaded on its first use (or a picture that has one), drawn at once when in. */
 const Boxes = lazyPart(() => import('./imageBoxes'));
@@ -520,9 +521,7 @@ export function ImageAttachmentView({
               setBoxPending(null);
             }}
           >
-            <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
-            </svg>
+            <BoxIcon />
           </button>
         </Tip>
       </span>
