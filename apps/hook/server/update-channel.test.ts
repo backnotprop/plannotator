@@ -216,6 +216,32 @@ describe("candidate channel", () => {
     expect(w.lines.at(-1)).toContain("0.29.44 and its data are back");
   });
 
+  test("a put-back whose data restore fails says the release runs on the candidate's data, and how to restore the backup", async () => {
+    const w = world("0.29.44", RELEASES);
+    const probe = (file: string) => `plannotator ${readFileSync(file, "utf8").replace("binary ", "")}`;
+    const whileStopped = w.deps().whileStopped!;
+    let first = true;
+    const flaky: ChannelDeps["whileStopped"] = async (dir, work, options) => {
+      if (!first) {
+        // The candidate wrote a seq no reader can count with: the restore stops before it changes anything.
+        writeFileSync(join(w.dataDir, "inbox", "projects", "harbor", "messages.jsonl"), '{"v":1,"seq":1}\n{"v":1,"seq":99999999999999999999}\n');
+        return whileStopped(dir, work, options);
+      }
+      first = false;
+      const run = await whileStopped(dir, work, options);
+      return run.ok ? { ...run, started: null, startError: "The Plannotator Inbox did not start" } : run;
+    };
+    expect(await runChannelCommand(["--candidate"], w.deps({ probe, whileStopped: flaky }))).toBe(1);
+    expect(w.binary()).toBe("binary 0.29.44");
+    expect(w.data()).toContain("99999999999999999999");
+    expect(w.inbox.starts.at(-1)).toBe("0.29.44");
+    const said = w.lines.at(-1)!;
+    const backup = listBackups(w.dataDir).find((b) => !b.replaced)!.name;
+    expect(said).toContain("the candidate's data was kept and 0.29.44 is running on it");
+    expect(said).toContain(`plannotator update --restore ${backup}`);
+    expect(said).not.toContain("are back");
+  });
+
   test("pruning keeps the newest backup a release wrote, however many candidate hops follow", async () => {
     const hops = ["1", "2", "3", "4", "5"].map((n) => ({ tag: `v0.29.45-rc.${n}`, prerelease: true }));
     const w = world("0.29.44", [...hops, { tag: "v0.29.44", prerelease: false }]);

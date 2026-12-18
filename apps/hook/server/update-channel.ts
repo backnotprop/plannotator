@@ -28,7 +28,7 @@ import {
 } from "@plannotator/shared/update-check";
 import { UPDATE_COMMAND_USAGE } from "./cli";
 import type { InboxStoppedRun } from "./inbox-command";
-import { backupData, cloneFile, defaultBackup, emptyTrash, listBackups, restoreData, settleUnfinishedRestore, type CopyFile, type Tick } from "./update-channel-data";
+import { backupData, cloneFile, defaultBackup, emptyTrash, listBackups, listRecreated, restoreData, settleUnfinishedRestore, type CopyFile, type Tick } from "./update-channel-data";
 
 export interface ChannelDeps {
   currentVersion: string | undefined;
@@ -319,7 +319,10 @@ async function runChannel(mode: "restore" | "release" | "candidate", rest: strin
     const all = listBackups(dataDir);
     const chosen = rest[0] ? all.find((b) => b.name === rest[0]) : defaultBackup(dataDir);
     if (!chosen) {
-      err(all.length ? `${rest[0] ? `No backup ${rest[0]}.` : "No backup a release wrote; name one."} Backups: ${all.map((b) => b.name).join(", ")}\n` : `No backups in ${join(dataDir, "backups")}.\n`);
+      const kept = listRecreated(dataDir);
+      // Not backups: what an undone restore kept, for copying back by hand.
+      const keptLine = kept.length ? `\nKept by restores that were undone (files written again while they ran, not backups): ${kept.map((n) => join(dataDir, "backups", n)).join(", ")}` : "";
+      err(`${all.length ? `${rest[0] ? `No backup ${rest[0]}.` : "No backup a release wrote; name one."} Backups: ${all.map((b) => b.name).join(", ")}` : `No backups in ${join(dataDir, "backups")}.`}${keptLine}\n`);
       return 1;
     }
     arm();
@@ -335,7 +338,9 @@ async function runChannel(mode: "restore" | "release" | "candidate", rest: strin
           if (asked()) throw new Error(stopped());
           settle(dataDir, out, keepFresh);
           out(`Restoring ${chosen.name}, the Inbox is stopped…\n`);
-          return { aside: restoreData(dataDir, chosen.name, current, deps.now(), copyFile, keepFresh).aside, error: null };
+          const done = restoreData(dataDir, chosen.name, current, deps.now(), copyFile, keepFresh);
+          for (const line of done.left) out(`${line}\n`);
+          return { aside: done.aside, error: null };
         } catch (error) {
           return { aside: null, error: message(error) };
         }
@@ -418,6 +423,7 @@ async function runChannel(mode: "restore" | "release" | "candidate", rest: strin
           settle(dataDir, out, keepFresh);
           out("Backing up, the Inbox is stopped…\n");
           backup = backupData(dataDir, current, deps.now(), copyFile, keepFresh);
+          for (const line of backup.left) out(`${line}\n`);
           keepFresh(true);
           keepAs(target, previous);
           try {
@@ -447,25 +453,38 @@ async function runChannel(mode: "restore" | "release" | "candidate", rest: strin
       const back = await whileStopped(
         dataDir,
         (keepFresh) => {
+          let binaryBack = false;
           try {
             keepFresh(true);
             keepAs(target, `${target}.failed`);
             renameSync(previous, target);
+            binaryBack = true;
             out(`Putting back ${current} and its data, the Inbox is stopped…\n`);
             restoreData(dataDir, backup.name, version, deps.now(), copyFile, keepFresh);
             return null;
           } catch (error) {
-            return message(error);
+            return { binaryBack, error: message(error) };
           }
         },
         { start: true, tailscale: swap.tailscale, command },
       );
+      const restoreAgain = `plannotator update --restore ${backup.name}`;
+      // The binary is back but its data is not: the release runs on the candidate's data (the round trip each candidate
+      // passes before it is published proves a release opens it). Said as it is, never as "the data is back".
+      if (back.ok && back.value?.binaryBack) {
+        const running = back.started?.version === current ? `${current} is running on it` : `the Inbox did not start again (${back.startError ?? `it answered as ${back.started?.version}`})`;
+        err(
+          `${version} did not start (${why}). ${current} is installed again, but putting its data back failed (${back.value.error}): the candidate's data was kept and ${running}. ` +
+            `Your data from before the candidate is backup ${backup.name}; to put it back: ${restoreAgain}\n`,
+        );
+        return 1;
+      }
       // What answers must be what was put back: a candidate still booting is stopped by the start, never taken for it.
       if (!back.ok || back.value || back.started?.version !== current) {
-        const what = back.ok ? (back.value ?? back.startError ?? `the Inbox answered as ${back.started?.version}`) : back.line;
+        const what = back.ok ? (back.value?.error ?? back.startError ?? `the Inbox answered as ${back.started?.version}`) : back.line;
         err(
           `${version} did not start (${why}) and putting ${current} back failed: ${what}.\n` +
-            `Your data from before is backup ${backup.name}. To get a working release: ${installer}\nthen: plannotator update --restore ${backup.name}\n`,
+            `Your data from before is backup ${backup.name}. To get a working release: ${installer}\nthen: ${restoreAgain}\n`,
         );
         return 1;
       }

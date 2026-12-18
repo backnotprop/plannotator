@@ -111,7 +111,7 @@ import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
-import { settleUnfinishedRestore, StartLockLost } from "./update-channel-data";
+import { emptyOwnTrashLater, settleUnfinishedRestore, StartLockLost } from "./update-channel-data";
 import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
@@ -542,6 +542,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
   // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
   keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
+  // What the settle above moved to the trash goes now, the start lock released, without holding the server up.
+  void emptyOwnTrashLater(dataDir);
   const shutdown = (code: number) => {
     inbox.stop();
     process.exit(code);
