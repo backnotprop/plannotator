@@ -13891,10 +13891,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort .ib-ic { width: 20px; height: 20px; }
 .pn-inbox .ib-sb-sheet-in .ib-agentsec { display: flex; flex-direction: column; flex: none; }
 
-/* One rule above the two text headings. Keep the disclosure beside each label even with a waiting count. */
-[data-coordinator-group]::before { content: ""; height: 1px; margin: 11px 8px 8px; background: var(--ib-hair); }
+/* The two text headings: the section gap above the first, no rule (their weight and the gap mark them). Keep the
+   disclosure beside each label even with a waiting count. */
 .pn-inbox .ib-sidescroll:has(> [data-coordinator-group]) [data-sheet-section="projects"] .ib-secrow { margin-top: 1px; }
-.pn-inbox .ib-sidescroll [data-coordinator-group] > .ib-secrow { margin-top: 0; }
 .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec > .ib-secrow { margin-top: 6px; }
 .pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
 .pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec { gap: 6px; font-weight: 560; }
