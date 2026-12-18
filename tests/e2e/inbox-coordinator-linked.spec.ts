@@ -1368,3 +1368,172 @@ for (const direction of ['laptop', 'studio']) {
     }
   });
 }
+
+for (const direction of ['laptop', 'studio']) {
+  test('cold setup on ' + direction + ' keeps the first message in place as the welcome and history arrive', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'first-chat');
+    const session = 'ses-setup-' + direction;
+    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(50);
+    const lead = await say(session, 'First chat', report(1), undefined, owner, project);
+    for (let i = 2; i <= 20; i++) await say(session, 'First chat', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'First chat' }, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    try {
+      await view.addInitScript(() => {
+        const sample = () => {
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
+          if (!rows.length) return void requestAnimationFrame(sample);
+          const state = document.documentElement.dataset;
+          const y = rows[0]!.getBoundingClientRect().top;
+          state.setupStart ??= String(y);
+          state.setupShift = String(Math.max(Number(state.setupShift ?? 0), Math.abs(y - Number(state.setupStart))));
+          if (rows.length < 20 || !document.querySelector('[data-co-chat] [data-co-welcome]')) requestAnimationFrame(sample);
+          else state.setupDone = 'true';
+        };
+        requestAnimationFrame(sample);
+      });
+      await view.goto(reader.url + '#thread=' + lead);
+      await view.locator('[data-co-chat] .ib-rbox textarea').first().fill('Keep this draft');
+      await expect(view.locator('[data-co-chat] .ib-message:not([data-co-first])')).toHaveCount(20);
+      await expect(view.locator('[data-co-chat] [data-co-welcome]')).toBeVisible();
+      await view.waitForFunction(() => document.documentElement.dataset.setupDone === 'true');
+      expect(Number(await view.locator('html').getAttribute('data-setup-shift'))).toBeLessThan(2);
+    } finally {
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+
+  test('a long coordinator chat on ' + direction + ' keeps the unread landing, a scroll to the end and the draft while history fills in', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'history');
+    const session = 'ses-history-' + direction;
+    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(i === 20 ? 2 : 50);
+    const lead = await say(session, 'History', report(1), undefined, owner, project);
+    for (let i = 2; i <= 20; i++) await say(session, 'History', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    try {
+      await view.addInitScript(() => {
+        const sample = () => {
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
+          if (!rows.length) return void requestAnimationFrame(sample);
+          document.documentElement.dataset.openingRows = String(rows.length);
+          // The linked header and dock can finish loading independently. Observe
+          // the first unread row immediately before and after each history batch.
+          let y = rows[0]!.getBoundingClientRect().top;
+          let count = rows.length;
+          let shift = 0;
+          let atBottom = false;
+          const track = () => {
+            const visible = document.querySelectorAll('[data-co-chat] .ib-message:not([data-co-first])');
+            const top = visible[atBottom ? visible.length - 1 : 0]!.getBoundingClientRect().top;
+            if (visible.length > count) shift = Math.max(shift, Math.abs(top - y));
+            y = top;
+            count = visible.length;
+            if (!atBottom && count >= 7 && count < 20) {
+              // Jump to the short final report before all earlier messages are
+              // ready. The last report should stay in reach as they appear.
+              const body = document.querySelector('[data-co-chat] .ib-pbody')!;
+              body.scrollTop = body.scrollHeight;
+              atBottom = true;
+              y = visible[count - 1]!.getBoundingClientRect().top;
+            }
+            if (count < 20) requestAnimationFrame(track);
+            else document.documentElement.dataset.historyShift = String(shift);
+          };
+          requestAnimationFrame(track);
+          document.documentElement.dataset.tailReady = String(rows[rows.length - 1]?.textContent?.includes('Report 20.'));
+        };
+        requestAnimationFrame(sample);
+      });
+      await view.goto(reader.url);
+      await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
+      const rows = view.locator('[data-co-chat] .ib-message:not([data-co-first])');
+      const box = view.locator('[data-co-chat] .ib-rbox textarea').first();
+      await box.fill('Keep this draft');
+      await expect(rows).toHaveCount(20);
+      await view.waitForFunction(() => document.documentElement.dataset.historyShift !== undefined);
+      const opening = await view.locator('html').evaluate(el => ({ ...el.dataset }));
+      expect(Number(opening.openingRows)).toBeLessThan(20);
+      expect(opening.tailReady).toBe('true');
+      await expect(rows.first()).toContainText('Report 1.');
+      expect(Number(opening.historyShift)).toBeLessThan(2);
+      await expect(box).toHaveValue('Keep this draft');
+      await expect(rows.last()).toBeInViewport();
+    } finally {
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+}
+
+for (const direction of ['laptop', 'studio']) {
+  test('caught-up coordinator on ' + direction + ' reads only the root and newest messages until history is needed', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'window');
+    const session = 'ses-window-' + direction;
+    const report = (i: number) => 'Update ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(24);
+    const lead = await say(session, 'History', report(1), undefined, owner, project);
+    for (let i = 2; i <= 48; i++) await say(session, 'History', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
+    await pressOn('/api/inbox/threads/' + lead + '/seen', {}, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await view.goto(reader.url);
+      const requests: string[] = [];
+      await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
+        const query = new URL(route.request().url()).searchParams;
+        const kind = query.get('newest') ?? (query.has('known_gap') ? 'refresh' : 'all');
+        requests.push(kind);
+        if (kind === 'all') await held;
+        await route.continue();
+      });
+      // Delivery of the linked look refreshes the thread even with no arrivals.
+      const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
+      await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
+      const chat = view.locator('[data-co-chat]');
+      const rows = chat.locator('.ib-message:not([data-co-first])');
+      const box = chat.locator('.ib-rbox textarea').first();
+      const earlier = chat.locator('[data-fold-step]').first();
+      await expect(rows.last()).toContainText('Update 48.');
+      await expect(rows.first()).toContainText('Update 1.');
+      await expect(earlier).toContainText('44 hidden');
+      await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
+      expect((await (await refreshed).json()).thread.messages).toHaveLength(25);
+      expect(requests[0]).toBe('24');
+      expect(requests.slice(1).every(kind => kind === 'refresh')).toBe(true);
+      await box.fill('Draft during history');
+      await earlier.click();
+      await expect(rows).toHaveCount(24);
+      await expect(earlier).toContainText('24 hidden');
+      const next = rows.nth(1);
+      await expect(next).toContainText('Update 26.');
+      // One direction presses twice on the stalled link. The other waits
+      // for the full history and checks that its arrival did not move a row.
+      const early = direction === 'studio';
+      if (early) await earlier.click();
+      const before = (await next.boundingBox())!.y;
+      const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
+      release();
+      await (await history).finished();
+      if (!early) {
+        await view.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await expect(earlier).toContainText('24 hidden');
+        expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);
+        await earlier.click();
+      }
+      await expect(rows).toHaveCount(44);
+      await expect(rows.nth(1)).toContainText('Update 6.');
+      await expect(chat.locator('[data-new-divider]')).toHaveCount(0);
+      await expect(box).toHaveValue('Draft during history');
+    } finally {
+      release();
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+}
