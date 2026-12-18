@@ -1,10 +1,10 @@
 /**
  * Proposal: four designed takes on the views' bar (ViewSwitchBar.tsx), picked by `<html data-list-filters="d1|d2|d3|d4">`
  * and read when the list draws. The behaviour is the bar's: one view at most, the one on pressed again goes back.
- *  d1  words on the header's own line, the one on under a 2 px line that slides (under the header beside a thread and
+ *  d1  words on the header's own line, the one on over a 2 px line that slides (under the header beside a thread and
  *      on a phone, where the header has no room).
  *  d2  quiet chips under the header: the one on has a soft ground and an x at its right end.
- *  d3  one word in the header that opens the views (its own line on a phone).
+ *  d3  one word in the header that opens the views (its own line beside a thread and on a phone).
  *  d4  "All" first, as a peer: a soft ground slides to the one on.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
@@ -24,7 +24,7 @@ export function designedTake(): DesignedTake | null {
 }
 
 /** Where a take draws: on the header's line, or under it. */
-const slotOf = (take: DesignedTake, narrow: boolean, phone: boolean): Slot => (take === 'd3' ? (phone ? 'under' : 'head') : take === 'd1' && !narrow && !phone ? 'head' : 'under');
+const slotOf = (take: DesignedTake, narrow: boolean, phone: boolean): Slot => ((take === 'd1' || take === 'd3') && !narrow && !phone ? 'head' : 'under');
 
 const Name = ({ text, className }: { text: string; className: string }) => (
   <span className={`ib-vsw-t ${className}`} data-t={text} aria-hidden="true">
@@ -43,30 +43,36 @@ function useGlide(current: string | null) {
   const set = useRef<HTMLDivElement>(null);
   const mark = useRef<HTMLSpanElement>(null);
   const byKeys = useRef(false);
-  const last = useRef<string | null | undefined>(undefined);
-  const place = (glide: boolean) => {
+  const placed = useRef<string | null | undefined>(undefined);
+  const size = useRef('');
+  const place = (key: string | null, glide: boolean) => {
     const host = set.current;
     const m = mark.current;
     if (!host || !m) return;
-    const item = current ? host.querySelector<HTMLElement>(`[data-view-switch-to="${current}"]`) : null;
+    const item = key ? host.querySelector<HTMLElement>(`[data-view-switch-to="${key}"]`) : null;
     m.toggleAttribute('data-glide', glide && !!item);
     m.toggleAttribute('data-on', !!item);
+    size.current = `${host.offsetWidth} ${item?.offsetLeft} ${item?.offsetWidth}`;
     if (!item) return;
     m.style.setProperty('--l', `${item.offsetLeft}px`);
     m.style.setProperty('--r', `${host.offsetWidth - item.offsetLeft - item.offsetWidth}px`);
   };
   useLayoutEffect(() => {
-    const moved = last.current !== undefined && last.current !== null && current !== null && last.current !== current;
-    place(moved && !byKeys.current);
-    last.current = current;
+    if (placed.current === current) return;
+    place(current, placed.current !== undefined && placed.current !== null && current !== null && !byKeys.current);
+    placed.current = current;
   });
   useEffect(() => {
     const host = set.current;
     if (!host || typeof ResizeObserver === 'undefined') return;
-    const seen = new ResizeObserver(() => place(false));
+    const seen = new ResizeObserver(() => {
+      const key = placed.current ?? null;
+      const item = key ? host.querySelector<HTMLElement>(`[data-view-switch-to="${key}"]`) : null;
+      if (size.current !== `${host.offsetWidth} ${item?.offsetLeft} ${item?.offsetWidth}`) place(key, false);
+    });
     seen.observe(host);
     return () => seen.disconnect();
-  });
+  }, []);
   const onClickCapture = (event: MouseEvent) => {
     byKeys.current = event.detail === 0;
   };
@@ -76,7 +82,7 @@ function useGlide(current: string | null) {
 export function DesignedViews({ take, slot, source, picking, narrow, phone }: { take: DesignedTake; slot: Slot; source: ListFilterSource; picking: boolean; narrow: boolean; phone: boolean }) {
   const on = useViewsOn(source);
   if (picking || slotOf(take, narrow, phone) !== slot) return null;
-  if (take === 'd3') return <Word source={source} on={on} phone={phone} />;
+  if (take === 'd3') return <Word source={source} on={on} slot={slot} phone={phone} />;
   return <Row take={take} slot={slot} source={source} on={on} />;
 }
 
@@ -107,14 +113,11 @@ function Row({ take, slot, source, on }: { take: 'd1' | 'd2' | 'd4'; slot: Slot;
                 </span>
               )}
             </button>
-            {take === 'd2' && (
+            {take === 'd2' && on[v.key] && (
               <button
                 type="button"
                 className="ib-lf-x"
                 aria-label="All threads"
-                aria-hidden={!on[v.key]}
-                tabIndex={on[v.key] ? 0 : -1}
-                disabled={!on[v.key]}
                 onClick={(event) => {
                   const back = event.currentTarget.previousElementSibling as HTMLElement | null;
                   switchListView(null, source, on);
@@ -132,7 +135,7 @@ function Row({ take, slot, source, on }: { take: 'd1' | 'd2' | 'd4'; slot: Slot;
   );
 }
 
-function Word({ source, on, phone }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn>; phone: boolean }) {
+function Word({ source, on, slot, phone }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn>; slot: Slot; phone: boolean }) {
   const unseen = useNotSeenCount(source);
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
@@ -142,7 +145,7 @@ function Word({ source, on, phone }: { source: ListFilterSource; on: ReturnType<
   const pick = (key: ListViewKey | null) => () => void switchListView(key, source, on);
   const tick = (shown: boolean) => <span className="ib-pc-tick">{shown && <Icon name="check" />}</span>;
   return (
-    <div className={`ib-lf ib-lf-d3 ib-lf-${phone ? 'under' : 'head'}`} data-view-bar="" data-view-switch={view ? '' : undefined}>
+    <div className={`ib-lf ib-lf-d3 ib-lf-${slot}`} data-view-bar="" data-view-switch={view ? '' : undefined}>
       <Menu.Root modal={phone}>
         <Menu.Trigger ref={trigger} className="ib-lf-w" data-on={view ? '' : undefined} aria-label={view ? `View: ${labelOf(view.label, view.key, unseen)}` : 'View: All threads'} data-view-word="">
           {view ? (

@@ -1,6 +1,6 @@
 /* Proposal d4 (components/ViewSwitchDesigned.tsx): "All" first, a peer of the three views, so the plain list is a
    state you can see. Words only; one soft ground, with no track behind it, slides to the one on. */
-.ib-lf-d4 { flex: none; padding: 2px 10px 4px; }
+.ib-lf-d4 { flex: none; padding: 1px 10px 3px; }
 .ib-lf-d4 { overflow-x: auto; scrollbar-width: none; }
 .ib-lf-d4::-webkit-scrollbar { display: none; }
 .ib-lf-d4 .ib-lf-set { position: relative; display: flex; align-items: center; gap: 2px; width: max-content; height: 30px; margin-left: 4px; }
