@@ -25,15 +25,15 @@ interface Props {
   onImageClick?: (url: string, alt: string) => void;
 }
 
-const FRAME = 'block w-full cursor-zoom-in overflow-hidden rounded-[8px] border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
+const FRAME = 'relative block w-full cursor-zoom-in overflow-hidden rounded-[8px] border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
 
 export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
   const host = useContext(QuestionLooksHost);
   const [at, setAt] = useState(0);
   const openOf = (item: QuestionSeenItem) => host?.open?.(item.index, looks) ?? (item.clip || !onImageClick ? null : () => onImageClick(item.url, lookName(item.look)));
   const media = (item: QuestionSeenItem, play: boolean) => item.clip
-    ? <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" controls={play} className="block h-full w-full rounded-[8px] object-contain object-left-top" />
-    : <img src={item.url} alt={lookName(item.look)} decoding="async" draggable={false} className="block h-full w-full rounded-[8px] object-contain object-left-top" />;
+    ? <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" controls={play} className="absolute inset-0 block h-full w-full object-contain object-left-top" />
+    : <img src={item.url} alt={lookName(item.look)} decoding="async" draggable={false} className="absolute inset-0 block h-full w-full object-contain object-left-top" />;
   const frame = (item: QuestionSeenItem, play: boolean, style: React.CSSProperties) => {
     const open = openOf(item);
     return open && !(play && item.clip)
@@ -48,7 +48,7 @@ export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
   );
   if (mode === 'row' && items.length > 1) {
     return (
-      <ul className="annotation-exclude m-0 mt-2.5 grid snap-x list-none auto-cols-[78%] grid-flow-col gap-3 overflow-x-auto p-0 pb-1 @min-[520px]/qcard:grid-flow-row @min-[520px]/qcard:auto-cols-auto @min-[520px]/qcard:grid-cols-[repeat(var(--q-seen-n),minmax(0,1fr))] @min-[520px]/qcard:overflow-visible @min-[520px]/qcard:pb-0" style={{ '--q-seen-n': Math.min(items.length, 3) } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="row">
+      <ul className="annotation-exclude m-0 mb-2.5 mt-2.5 grid snap-x list-none auto-cols-[78%] grid-flow-col gap-3 overflow-x-auto p-0 pb-1 @min-[520px]/qcard:grid-flow-row @min-[520px]/qcard:auto-cols-auto @min-[520px]/qcard:grid-cols-[repeat(var(--q-seen-n),minmax(0,1fr))] @min-[520px]/qcard:overflow-visible @min-[520px]/qcard:pb-0" style={{ '--q-seen-n': Math.min(items.length, 3) } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="row">
         {items.map((item) => (
           <li key={item.index} className="flex min-w-0 snap-start flex-col gap-1.5" data-question-seen-item="">
             {frame(item, false, { aspectRatio: '16 / 10' })}
@@ -60,7 +60,7 @@ export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
   }
   const shown = items[Math.min(at, items.length - 1)]!;
   return (
-    <div className="annotation-exclude mt-2.5 grid gap-x-3 gap-y-2 @min-[520px]/qcard:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" data-pinpoint-ignore="" data-question-seen="pager">
+    <div className="annotation-exclude mb-2.5 mt-2.5 grid gap-x-3 gap-y-2 @min-[520px]/qcard:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" data-pinpoint-ignore="" data-question-seen="pager">
       <div className="min-w-0" style={{ height: 'var(--q-seen-h, clamp(200px, calc(100vh - 640px), 340px))' }} data-question-seen-stage="">{frame(shown, true, { height: '100%' })}</div>
       <ul className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-0" data-question-seen-list="">
         {items.map((item, i) => (
