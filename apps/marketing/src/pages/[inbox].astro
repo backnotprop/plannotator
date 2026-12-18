@@ -68,14 +68,6 @@ const steps = [
   description={description}
   ogImage="https://plannotator.ai/assets/inbox/inbox-og.jpg"
 >
-  <!-- Proposal only: ?di=a|b|c pictures the three "decision inbox" candidates.
-       The chosen one replaces this switch before the change merges. -->
-  <script is:inline slot="head">
-    (function () {
-      var m = /[?&]di=([abc])(?:&|$)/.exec(location.search);
-      if (m) document.documentElement.setAttribute('data-di', m[1]);
-    })();
-  </script>
   <div class="min-h-screen bg-background text-foreground">
     <Nav />
 
@@ -86,13 +78,13 @@ const steps = [
              wordmark at the top right, its cap top on the headline's first line
              and its right edge on the frames below. -->
         <div class="ib-hero-head">
-          <p class="font-display ib-wordmark"><span>Plannotator</span> <span class="ib-wordmark-muted"><span class="di-on-b">Decision </span>Inbox</span></p>
-          <h1 class="font-display ib-heading"><span class="di-off-c">An inbox to stay <em>on&nbsp;top&nbsp;of your&nbsp;agents</em></span><span class="di-on-c">A decision inbox <em>for&nbsp;your coding&nbsp;agents</em></span></h1>
+          <p class="font-display ib-wordmark"><span>Plannotator</span> <span class="ib-wordmark-muted">Inbox</span></p>
+          <h1 class="font-display ib-heading">A decision inbox <em>for&nbsp;your coding&nbsp;agents</em></h1>
         </div>
 
         <div class="ib-hero-inner">
           <p class="ib-overview">
-            <span class="di-off-a">Coding agents now work for hours.</span><span class="di-on-a"><span class="di-lead">Plannotator Inbox is a decision inbox for your coding agents.</span> They now work for hours.</span> Over a run they have questions. They hit blockers. They produce plans and
+            Coding agents now work for hours. Over a run they have questions. They hit blockers. They produce plans and
             prototypes and diffs you need to review. The Inbox is where all of that arrives while they keep working. You
             read it like mail and answer when you get to it. Reviewing and annotating is the native Plannotator
             experience. The agent picks up your answer and goes on.
@@ -789,25 +781,6 @@ const steps = [
     display: block;
     font-style: normal;
     color: var(--primary);
-  }
-
-  .di-on-a,
-  .di-on-b,
-  .di-on-c,
-  :global(html[data-di='a']) .di-off-a,
-  :global(html[data-di='c']) .di-off-c {
-    display: none;
-  }
-  :global(html[data-di='a']) .di-on-a,
-  :global(html[data-di='b']) .di-on-b {
-    display: inline;
-  }
-  .di-off-c,
-  :global(html[data-di='c']) .di-on-c {
-    display: contents;
-  }
-  .di-lead {
-    color: var(--foreground);
   }
 
   .ib-overview {
