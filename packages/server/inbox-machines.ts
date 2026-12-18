@@ -563,7 +563,7 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
 /** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
-const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
+const LAUNCH_ROUTE = /^(launch\/settings|launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */

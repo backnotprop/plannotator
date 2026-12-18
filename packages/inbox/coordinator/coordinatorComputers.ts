@@ -24,8 +24,12 @@ export async function readComputers(machine: string | null, signal?: AbortSignal
   const wire = await get<CoordinatorComputersWire>(url, signal).catch(() => null);
   if (signal?.aborted || !Array.isArray(wire?.computers)) return null;
   held.set(keyOf(machine), wire.computers);
+  for (const heard of listeners) heard(machine, wire.computers);
   return wire.computers;
 }
+
+/** Every card on screen takes a read any of them asked for (a full-permissions press reads again at once). */
+const listeners = new Set<(machine: string | null, computers: Computers) => void>();
 
 export const heldComputers = (machine: string | null): Computers | undefined => held.get(keyOf(machine));
 
@@ -34,6 +38,8 @@ export function useCoordinatorComputers(active: boolean, machine: string | null 
   const [readFor, setReadFor] = useState<{ machine: string | null; computers: Computers } | null>(null);
   useEffect(() => {
     if (!active) return;
+    const heard = (from: string | null, computers: Computers) => from === machine && setReadFor({ machine, computers });
+    listeners.add(heard);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
@@ -42,7 +48,6 @@ export function useCoordinatorComputers(active: boolean, machine: string | null 
         const computers = await readComputers(machine, controller.signal);
         if (controller.signal.aborted) return;
         if (computers) {
-          setReadFor({ machine, computers });
           // A computer with a cold launch check returns projects straight away. Pick up its first answer promptly.
           if (computers.some((one) => one.workersPending)) delay = 600;
         }
@@ -51,6 +56,7 @@ export function useCoordinatorComputers(active: boolean, machine: string | null 
     };
     void read();
     return () => {
+      listeners.delete(heard);
       controller.abort();
       clearTimeout(timer);
     };

@@ -2798,6 +2798,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
+      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
+      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });
@@ -3913,7 +3915,10 @@ ${result.text}`);
       for (const [agent, name] of connected) {
         if (!offeredHost(agent)) workers.push({ agent, name, notStartable: true });
       }
-      return { workers, ...(pending ? { workersPending: true } : {}) };
+      const full = claude.settingsState();
+      const on = full.full_permissions && !full.follows;
+      const note = on && (full.bypass_off ? "bypass_off" : full.needs_consent ? "needs_consent" : null);
+      return { workers, ...(pending ? { workersPending: true } : {}), asksFirst: !on, ...(note ? { fullNote: note } : {}) };
     },
 
     /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */

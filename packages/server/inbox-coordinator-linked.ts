@@ -162,6 +162,8 @@ export function createLinkedComputers(deps: {
         ...(workers ? { workers } : {}),
         ...(said.workersPending === true ? { workersPending: true } : {}),
         ...(said.launchOff === true ? { launchOff: true } : {}),
+        ...(typeof said.asksFirst === "boolean" ? { asksFirst: said.asksFirst } : {}),
+        ...(said.fullNote === "needs_consent" || said.fullNote === "bypass_off" ? { fullNote: said.fullNote } : {}),
       };
     });
     return [deps.self(), ...(await Promise.all(there))];

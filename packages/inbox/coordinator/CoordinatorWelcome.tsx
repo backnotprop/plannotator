@@ -1,5 +1,6 @@
 /** The Inbox draws this first message. Edits belong to the same fields as Instructions and setup. */
 import { useState } from 'react';
+import { inboxApi, post } from '../api';
 import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { COORDINATOR_CAPS } from '../../shared/inbox/coordinator-fields';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
@@ -7,7 +8,8 @@ import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { Modal } from '../components/Updates';
 import { HostMark, Icon } from '../icons';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
-import { useCoordinatorComputers } from './coordinatorComputers';
+import { linkedMachineIds, inboxUrl } from '../inboxUrl';
+import { readComputers, useCoordinatorComputers, type Computers } from './coordinatorComputers';
 import { CloudChoices } from './CoordinatorWhere';
 import { TOT_ART } from './totman';
 import { WelcomeTick, type ChoiceProps } from './WelcomeTick';
@@ -53,6 +55,7 @@ export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', set
         <div className="ib-wc-card">
           <WorkerPicker {...choices} />
           <CloudChoices {...choices} />
+          <FullPermissions computers={choices.computers ?? []} machine={choices.machine ?? null} />
           <label className="ib-wc-instructions">
             <span className="ib-wc-label">Anything else I should know?</span>
             <textarea
@@ -215,5 +218,48 @@ export function WorkerPicker({ value, onChange, machine, setup, settled, compute
         </div>
       )}
     </>
+  );
+}
+
+const FULL_NOTE = {
+  needs_consent: 'accept its bypass notice once in Terminal to use this. Until then its sessions start without it.',
+  bypass_off: 'bypass mode is turned off in your Claude Code settings, so its sessions start without it.',
+} as const;
+
+/**
+ * Settings → Agents' "Start new sessions with full permissions" on each computer this window can reach whose agents ask
+ * first. Shown only while one does; once pressed it stays, so it can be pressed back.
+ */
+function FullPermissions({ computers, machine }: { computers: Computers; machine: string | null }) {
+  const [sending, setSending] = useState<boolean | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const linked = linkedMachineIds();
+  const reachable = computers.filter((one) => typeof one.asksFirst === 'boolean' && !one.launchOff && !one.away && (one.self || linked.includes(one.machine)));
+  const asking = reachable.filter((one) => one.asksFirst);
+  if (!reachable.length || (!asking.length && !pressed)) return null;
+  const on = sending ?? !asking.length;
+  const noted = on && sending === null ? reachable.find((one) => one.fullNote) : undefined;
+  const toggle = async () => {
+    if (sending !== null) return;
+    const want = !on;
+    const targets = reachable.filter((one) => one.asksFirst === want);
+    setPressed(true);
+    setSending(want);
+    setError(null);
+    try {
+      await Promise.all(targets.map((one) => (one.self ? inboxApi.launchSettings(want) : post(inboxUrl('/launch/settings', undefined, one.machine), { full_permissions: want }))));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+    await readComputers(machine);
+    setSending(null);
+  };
+  return (
+    <div className="ib-wc-roster" data-co-full={on ? 'on' : 'off'}>
+      <WelcomeTick checked={on} onToggle={() => void toggle()}>Let agents work without asking first</WelcomeTick>
+      {noted?.fullNote && <p className="ib-wc-hint">Claude Code{noted.self ? '' : ` on ${noted.name}`}: {FULL_NOTE[noted.fullNote]}</p>}
+      {error && <p role="alert" className="ib-wc-error">{error}</p>}
+    </div>
   );
 }

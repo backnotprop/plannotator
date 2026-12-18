@@ -517,7 +517,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // (approval "inbox-combine-across-computers"; inbox-combine-across.ts). A machine's token only: the route knows which.
   { method: "POST", route: /^combine\/hold$/, window: () => "/api/inbox/combine/hold", machineOnly: true },
   // A launched agent's Stop, Try again, Trust folder, Delete and Open in Terminal (on this computer, where it runs)
-  // from a linked machine's window (remote launch). The launch settings never cross: they are this computer's.
+  // from a linked machine's window (remote launch). Of the launch settings only full permissions crosses, for a coordinator
+  // card there whose agents start here.
+  { method: "POST", route: /^launch\/settings$/, window: () => "/api/inbox/launch/settings", machineOnly: true, takes: ["full_permissions"] },
   { method: "POST", route: /^launch\/([^/]+)\/(stop|retry|trust|delete|open)$/, window: (m) => `/api/inbox/launch/${m[1]}/${m[2]}`, machineOnly: true },
   // A launched agent's steps in its turn (mark `run-steps`; inbox-machine-run-steps.ts): a linked machine's window
   // reads them for that machine's open thread, and that machine names which launches its windows show, so this
