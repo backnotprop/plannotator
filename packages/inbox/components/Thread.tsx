@@ -4425,7 +4425,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const cvQuestions = conv ? openQ.questions.filter((q) => { const m = messagesById.get(q.messageId); return !!m && !isPermMessage(m); }) : [];
   const cvActions = conv ? openActions : [];
   const cvStream = (m: InboxMessageWire) => inStream(m, cvQuestions.filter((q) => q.messageId === m.id).map((q) => q.key), cvActions.some((a) => a.messageId === m.id));
-  const cvAsked = (m: InboxMessageWire) => [...cvQuestions.filter((q) => q.messageId === m.id).map((q) => ({ id: q.id, prompt: q.prompt })), ...(cvActions.some((a) => a.messageId === m.id) ? [{ id: `${m.id}/actions`, prompt: plural(cvActions.filter((a) => a.messageId === m.id).length, 'action item') }] : [])];
+  const cvNear = new Set<string>(); for (let i = feed.length - 1; conv && i >= 0 && (cvQuestions.some((q) => q.messageId === feed[i]!.id) || cvActions.some((a) => a.messageId === feed[i]!.id)); i--) cvNear.add(feed[i]!.id);
+  const cvAsked = (m: InboxMessageWire) => cvNear.has(m.id) ? [] : [...cvQuestions.filter((q) => q.messageId === m.id).map((q) => ({ id: q.id, prompt: q.prompt })), ...(cvActions.some((a) => a.messageId === m.id) ? [{ id: `${m.id}/actions`, prompt: plural(cvActions.filter((a) => a.messageId === m.id).length, 'action item') }] : [])];
   /** What the open box shows and does (components/reply/ReplyBox.tsx), read by its controller as the box is drawn. */
   const replyBoxView = (): ReplyComposerWiringView => ({
     open: box.open,
@@ -5101,7 +5102,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           return before;
         })())).concat(work.markersAt(feed.length) ?? [])}
         </ChatHistory>
-        {conv && !questionsOnly.on && <NeedsYou questions={cvQuestions} actions={cvActions} messages={thread.messages} lastId={feed.at(-1)?.id} now={Date.now()} name={(m) => speakerOf(m).name} when={whenTime}
+        {conv && !questionsOnly.on && <NeedsYou questions={cvQuestions} actions={cvActions} messages={thread.messages} near={cvNear} now={Date.now()} name={(m) => speakerOf(m).name} when={whenTime}
           card={(m, key, name) => voice.others.wrap(<MessageView data={bodyData(m, name, key)} draw={drawMessageBody} />)}
           checklist={(m, records, name) => drawActionItems(bodyData(m, name), records)} jump={(messageId) => jumpTo({ kind: 'message', messageId })} />}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />

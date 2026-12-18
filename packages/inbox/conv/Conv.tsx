@@ -1,3 +1,4 @@
+import '../coordinator/chatBox.css';
 import './conv.css';
 import type { ReactNode } from 'react';
 import { findQuestionBlocks } from '@plannotator/core/question-block';
@@ -84,8 +85,8 @@ export interface NeedsYouProps {
   questions: readonly OpenQuestion[];
   actions: readonly OpenActionItem[];
   messages: readonly InboxMessageWire[];
-  /** The last message drawn: an item asked there needs no line saying where it was asked. */
-  lastId: string | undefined;
+  /** The messages right above this group: an item asked there needs no line saying where it was asked. */
+  near: ReadonlySet<string>;
   now: number;
   name: (message: InboxMessageWire) => string;
   when: (iso: string) => string;
@@ -99,11 +100,11 @@ export function NeedsYou(p: NeedsYouProps) {
   const count = p.questions.length + p.actions.length;
   if (count === 0) return null;
   const byId = new Map(p.messages.map((m) => [m.id, m]));
-  const held = [...new Set([...p.questions.map((q) => q.question), ...p.actions.map((a) => a.action)].flatMap((q) => q.holds_up ?? []))];
+  const held = [...new Set([...p.questions.map((q) => q.question), ...p.actions.map((a) => a.action)].flatMap((q) => [...(q.holds_up ?? []), ...(typeof q.stopped === 'string' && q.stopped ? [q.stopped] : [])]))];
   const oldest = [...p.questions, ...p.actions].map((i) => i.at).sort()[0]!;
-  const side = [held.length === 1 ? `Holds up ${held[0]}` : held.length > 1 ? `Holds up ${held.length} things` : '', `waiting ${waitedWords(oldest, p.now)}`].filter(Boolean).join(' · ');
+  const side = [held.length === 1 ? `Holds up ${held[0]}` : held.length > 1 ? `Holds up ${held.length} things` : '', p.now - Date.parse(oldest) < 60_000 ? '' : `waiting ${waitedWords(oldest, p.now)}`].filter(Boolean).join(' · ');
   const from = (message: InboxMessageWire) =>
-    message.id !== p.lastId && (
+    !p.near.has(message.id) && (
       <button type="button" className="cv-from" onClick={() => p.jump(message.id)}>
         <span>{p.name(message)} asked {p.when(message.created_at)}</span>
         <span className="cv-go">Where it was asked<Chev /></span>
