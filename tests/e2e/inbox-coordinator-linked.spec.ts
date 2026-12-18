@@ -1031,8 +1031,8 @@ for (const phone of [false, true]) {
       ask('--state', 'complete', '--result', 'The date and title share one line.', '--quote', 'move the date next to the title', '--show', `${proof}/1 Before, ${proof}/2 Now`,
         '--details', `You want the date next to the title. [${from}]\nBoth layouts were drawn, and one line reads best. [${proof}, ${layout}]`, '--link', `${layout}/1 Both layouts`);
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
-      // The conversation is summed up and linked, never copied; nothing of how far it was.
-      await expect(goal.locator('.ib-goal-talk li')).toHaveText([/^You want the date next to the title\. *Show the message: You, /, /^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
+      // The conversation is summed up and linked, never copied; nothing of how far it was. Their words are quoted, so the line saying them again is not.
+      await expect(goal.locator('.ib-goal-line')).toHaveText([/^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
       await expect(goal.getByRole('button', { name: 'Date layout' })).toContainText('Claude Code · ');
       for (const gone of ['msg_', 'The date now appears', 'being built', 'is on it', 'check the links']) await expect(goal).not.toContainText(gone);
       const shown = goal.locator('.ib-goal-media img');
