@@ -109,7 +109,8 @@ html:root.pn-os-linux body {
 }
 
 .tz-main {
-  flex: 1;
+  /* Not flex: 1: painted before the ticker and footer arrive, it would fill the screen and then shrink. */
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 540px;
   align-content: center;
