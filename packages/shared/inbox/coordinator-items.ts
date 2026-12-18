@@ -11,7 +11,7 @@
  */
 import { inboxPrefsOf, noInboxPrefs, type CoordinatorInboxPrefs } from "./coordinator-inbox-prefs";
 
-export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "limit", "message", "back", "reminder", "subagent", "coordinator"] as const;
+export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "idle", "checks", "passing", "merged", "opened", "answered", "person", "machine", "limit", "message", "back", "reminder", "subagent", "coordinator"] as const;
 export type CoordinatorItemKind = (typeof COORDINATOR_ITEM_KINDS)[number];
 /** What another coordinator wrote (inbox-coordinator-write.ts): `question` takes one `answer`, the others take none. */
 export const COORDINATOR_LETTERS = ["news", "question", "answer"] as const;

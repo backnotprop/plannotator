@@ -11,6 +11,8 @@
  *  3. Laptop asleep: a pick says it waits for Laptop, and Send's chip says "Will send when Laptop is back".
  *  4. Laptop back: the held pick and the Send land there once, and what said they wait goes.
  *  5. Settings → Capabilities: Decision mode turned off in Studio's window is off in Laptop's, and back on from Laptop.
+ *  9. The keys on Laptop's thread from Studio's window: 2 picks there, Enter sends, Enter accepts the next card's
+ *     recommendation and the next Enter sends it.
  *
  * Proof: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_DECISION_LINKED_SHOTS or
  * <PLANNOTATOR_E2E_PROOF_DIR or .local/proof>/decision-mode-linked/ (CI keeps .local/proof/ as the shard's
@@ -525,4 +527,23 @@ test('8. Two decisions: the end screen says the answers are not sent yet, and it
   expect(await states()).toEqual(['sent', 'sent']);
   await page.screenshot({ path: join(shots, 'two-sent.png') });
   await expect(dialog()).toHaveCount(0);
+});
+
+test("9. The keys on Laptop's thread from Studio's window: 2 picks there, Enter sends, Enter accepts, Enter sends", async () => {
+  const two = ['Two calls on the harbor docs.', '', ':::question', PLAIN, '', '- [ ] Yes, tonight', '- [ ] No, wait for Monday', ':::', '', ':::question', CHANGE, '', '- [ ] Yes, keep it there', '- [ ] No, leave it under the filters', '', 'Recommended: Yes, keep it there', ':::'].join('\n');
+  const { states } = await openLinkedThread(studio, laptop, two);
+  const title = dialog().locator('[data-decision-card] [data-decision-question] [data-question-part="prompt"]');
+  await expect(title).toHaveText(PLAIN);
+  await page.keyboard.press('2');
+  await expect.poll(states).toEqual(['picked', 'open']);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'open']);
+  await expect(title).toHaveText(CHANGE);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'picked']);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'sent']);
+  const answers = (await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(laptop, '/api/inbox/threads/' + (await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('thread'))))).thread.messages.flatMap((m) => m.questions ?? []);
+  expect(answers.map((q) => q.answer?.selected)).toEqual([['No, wait for Monday'], ['Yes, keep it there']]);
+  expect(errors).toEqual([]);
 });

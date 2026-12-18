@@ -85,8 +85,9 @@ const withoutPele = (page: Page) =>
   page.route(/\/assets\/[^/]+\.js$/, async (route) => {
     const response = await route.fetch();
     const body = await response.text();
-    if (body.includes('PeleError')) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
-    return route.fulfill({ response, body });
+    const answer = body.includes('PeleError') ? { status: 404, contentType: 'text/plain', body: 'Not found' } : { response, body };
+    // The window fetches its parts ahead while idle: one asked for as the page closes has nobody left to answer.
+    await route.fulfill(answer).catch(() => {});
   });
 
 const openOnIpad = async (browser: import('@playwright/test').Browser) => {
@@ -95,14 +96,17 @@ const openOnIpad = async (browser: import('@playwright/test').Browser) => {
 };
 
 /**
- * The page can still be asking for chunks after the last check passes.
- * `withoutPele` reads each one with
+ * The page can still be asking for chunks after the last check passes (the
+ * window fetches its parts ahead while idle). `withoutPele` reads each one with
  * `route.fetch()`; closing the context while one is read disposes the response
- * under it and fails a test whose checks all passed. Let those reads finish
- * first: they are local assets, so the wait is short.
+ * under it and fails a test whose checks all passed. So the routes go first,
+ * and what their handlers throw after that is dropped. Not `behavior: 'wait'`:
+ * in WebKit the idle fetch asks for one chunk several times at once, one of
+ * those routes comes back "already handled", and the wait then never returns
+ * (the test hung until its timeout with every check passed).
  */
 const closeIpad = async ({ context, page }: { context: import('@playwright/test').BrowserContext; page: Page }) => {
-  await page.unrouteAll({ behavior: 'wait' });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   await context.close();
 };
 
@@ -146,12 +150,15 @@ test('a diagram chunk whose download breaks off once draws on the automatic re-a
   const { context, page } = await openOnIpad(browser);
   try {
     let tries = 0;
+    let loads = 0;
+    page.on('load', () => loads++);
     await withoutPele(page);
     await page.route(/\/assets\/sequenceDiagram-[^/]+\.js$/, (route) => (++tries === 1 ? route.abort('connectionreset') : route.continue()));
     await page.goto(`${url}#thread=${sent.thread_id}`);
     const block = page.locator(`[data-message-id="${sent.message_id}"] [data-diagram-block="mermaid"]`);
     await expect(block.locator('[data-diagram-svg] svg')).toBeVisible();
     expect(tries).toBe(2);
+    expect(loads).toBe(1);
     expect(await outside(page)).toEqual({ stray: [], overflows: false });
   } finally {
     await closeIpad({ context, page });

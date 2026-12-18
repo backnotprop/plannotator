@@ -26,6 +26,7 @@ import { WorkerLinks } from './workerLinks';
 import { sendAlongWith } from '../thread/replyQueue';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -36,7 +37,7 @@ interface ScreenProps {
 
 type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine' | 'firstCard'>;
 
-export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
+export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; ref?: OpenFileRef; fileName?: string };
 
 /** The chat's file tab: none; open (the route's `file` or `ref`, in front); behind (closed by another tab coming to the front, its tab kept). */
 type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFile);
@@ -360,10 +361,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 else show(target);
               } } : null}>
               <ReviewCaptions.Provider value={review.captions}>{cloneElement(pane, {
-                onOpenFile: review.enabled ? (file, options) => {
-                  if (file && !options?.replace && review.picture(file.id)) return;
-                  pane.props.onOpenFile?.(file, options);
-                } : pane.props.onOpenFile,
                 notice, firstCard, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
@@ -388,9 +385,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
           showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
-            if (narrow) back(false);
             setFromReview(false);
-            review.show(true);
+            if (narrow) { review.returnAfterBack(); back(false); } else review.show(true);
           } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>

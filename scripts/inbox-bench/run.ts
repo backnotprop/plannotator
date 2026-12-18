@@ -118,7 +118,8 @@ if (import.meta.main) {
             PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: ordinary ? "" : "coordinator",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",
             PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
-            PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+            PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH, BENCH_CPU: process.env.BENCH_CPU,
+            BENCH_LAYOUT: process.env.BENCH_LAYOUT ?? "",
           },
         });
         if (await child.exited !== 0) throw new Error("Benchmark failed");

@@ -56,6 +56,8 @@ export interface CoordinatorThreadIn {
   failed?: boolean;
   /** Its newest launch's run line (null or absent: none, or live and idle): what tells an agent that hangs. */
   run?: InboxRun | null;
+  /** Its agent runs an older Plannotator that a reload replaces. */
+  old_plugin?: boolean;
   /** The Inbox started moments ago: a session that only rests may still read as stopped or ended until it is heard again. */
   reconnecting?: boolean;
 }
@@ -152,7 +154,7 @@ export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorSta
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t, now)?.as ?? null,
+    done: !!t.entry.done_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t, now)?.as ?? null,
   });
   return STATE_OF[place.group];
 }

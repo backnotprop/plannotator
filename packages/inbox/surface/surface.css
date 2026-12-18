@@ -129,6 +129,16 @@
     0 6px 24px rgb(0 0 0 / 0.14),
     0 0 0 0.5px color-mix(in oklch, var(--border) 85%, transparent);
 }
+/* The page's first lines wrap beside the button, never under it: a float
+   reaching 6 px past the button's edge, in the article's zoomed units, less
+   the room the scroller's 4 px and the article's 14 px side and 20 px top
+   padding already give (a negative size clamps to 0 at large text). */
+.sf-doc:has(> .sf-contents-open) .sf-docscroll [data-print-region="article"]::before {
+  content: "";
+  float: right;
+  width: calc(56px / var(--sf-zoom) - 14px);
+  height: calc(58px / var(--sf-zoom) - 20px);
+}
 .sf-contents-scrim {
   position: fixed;
   inset: 0;

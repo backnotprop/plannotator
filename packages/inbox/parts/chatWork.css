@@ -61,6 +61,9 @@
 .ib-cw-ask { color: var(--primary); }
 .ib-cw-done > svg:first-child { flex: none; margin: 0 1px; }
 .ib-cw-note { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13, 13px); color: var(--cw-quiet); }
+.ib-cw-item[data-step-status="doing"] { flex-wrap: wrap; row-gap: 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-words { flex: 1 1 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-note { flex: 1 0 100%; max-width: none; padding-inline-start: 26px; white-space: normal; overflow-wrap: anywhere; }
 .pn-inbox .ib-cw-wait { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--primary); }
 .pn-inbox button.ib-cw-wait { cursor: pointer; }
 @media (hover: hover) {

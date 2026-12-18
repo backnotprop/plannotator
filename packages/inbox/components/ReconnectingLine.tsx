@@ -53,7 +53,7 @@ export function focusAfterLine(el: HTMLElement): HTMLElement | null {
   if (foot) return foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) textarea') ?? foot.querySelector<HTMLElement>('[data-reply-button]');
   const list = el.closest('section');
   if (!list) return null;
-  const rows = [...list.querySelectorAll<HTMLElement>('button.ib-row')];
+  const rows = [...list.querySelectorAll<HTMLElement>('button.ib-row, button.ib-nrow[data-thread-id]')];
   return rows.find((row) => row.getAttribute('aria-current') === 'true') ?? rows.at(-1) ?? null;
 }
 

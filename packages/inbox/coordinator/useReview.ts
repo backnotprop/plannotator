@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { InboxLookItem, InboxLooksWire } from '@plannotator/core/inbox-looks';
 import type { InboxThread, InboxListRow } from '@plannotator/core/inbox-types';
@@ -10,11 +10,15 @@ import { reviewGroups } from './reviewList';
 import { reviewViews } from './reviewActions';
 import { get } from '../api';
 import { inboxUrl, rememberMachine } from '../inboxUrl';
+import { isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 
 const emptyRows = new Map<string, InboxListRow>();
 const empty: InboxLookItem[] = [];
 const blank = (): ReviewDraft => ({ words: '', marks: [] });
 type Place = 'queue' | 'wall' | { key: string };
+/** A field, an open menu or a layer over Review (a picture, a dialog) takes Escape first; Review's own question card does not. */
+const ownsEscape = (from: Element | null) => isEditableTarget(from) || !!from?.closest('[aria-expanded="true"], [data-popup-open], [role="menu"], [role="listbox"]')
+  || [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(layer => !layer.closest('.ib-review-window'));
 const initial = () => ({ open: false, order: [] as string[], place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
 
 export function useReview(coordinator: InboxCoordinator | null, chat: InboxThread, host?: ThreadSlotHost, parked = false) {
@@ -23,6 +27,8 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
   const [session, set] = useState(initial);
   if (owner !== id) { setOwner(id); set(initial()); }
   const live = !!id && owner === id && !parked;
+  // Only its button opens Review. Leaving the chat closes it, so nothing brings it back but the button.
+  if (parked && session.open) set({ ...session, open: false });
   const active = live && session.open;
   const rows = host?.review?.rows ?? emptyRows;
   const summary = host?.review?.summary;
@@ -62,6 +68,24 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
   useEffect(() => {
     if (active && key && !chosen) set(s => ({ ...s, place: { key }, order: shown.map(i => i.key) }));
   }, [active, key, chosen, place, shown]);
+  // Escape (the map's "Close, one layer at a time") and the browser's Back leave it, from wherever in it the person is.
+  const stepping = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    const close = () => set(s => ({ ...s, open: false }));
+    const popped = () => (stepping.current ? (stepping.current = false) : close());
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || isComposingKey(event) || ownsEscape(keyTarget(event))) return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('popstate', popped);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('popstate', popped);
+    };
+  }, [active]);
   const change = (id: string, patch: Partial<ReviewDraft>) => set(s => ({
     ...s, drafts: new Map(s.drafts).set(id, { ...(s.drafts.get(id) ?? blank()), ...patch }),
   }));
@@ -92,15 +116,10 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     }
     return { matches, captions };
   }, [items, chat.messages, live]);
-  const picture = (file: string) => {
-    const hit = pictures?.matches.get(file);
-    if (!hit) return false;
-    change(hit.item.id, { picture: hit.index });
-    select(hit.item);
-    return true;
-  };
   return {
-    enabled: !!id, active, count, questions, deciding, cards, queue, groups, strip, current, result, show, select, picture, captions: pictures?.captions ?? null,
+    /** Back to Review from a tab its source opened: the chat's own Back that comes with it is not the person's. */
+    returnAfterBack: () => { stepping.current = true; show(true); },
+    enabled: !!id, active, count, questions, deciding, cards, queue, groups, strip, current, result, show, select, captions: pictures?.captions ?? null,
     draft: current && session.drafts.get(current.id) || blank(), change,
     complete: (item: InboxLookItem) => set(s => {
       const drafts = new Map(s.drafts);

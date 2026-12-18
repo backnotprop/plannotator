@@ -1311,7 +1311,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : (
         <>
           {grouped && (ledger
-            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider={showTiles ? 'tiles' : ''} />
             : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
@@ -1649,7 +1649,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {!hasHostFooter && !dirty ? (
             showAccept && (
               <button
-                type="button"
+                type="button" data-question-accept=""
                 onClick={acceptRecommended}
                 className={cx(FOOT_BUTTON, FOOT_FIT, FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
               >
@@ -1660,7 +1660,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <div className={cx(FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto flex min-w-0 flex-wrap items-center justify-end gap-1')}>
               {showAccept && (
                 <button
-                  type="button"
+                  type="button" data-question-accept=""
                   onClick={acceptRecommended}
                   className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
                 >

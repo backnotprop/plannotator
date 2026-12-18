@@ -57,6 +57,8 @@ export interface StepsButtonProps {
   onPane?: (() => void) | null;
   /** The thread's messages: an idle session is "quiet" since the later of its list's last write and its last message here. */
   messages?: readonly Pick<InboxMessageWire, 'author' | 'created_at'>[];
+  /** Its subagents (parts/SubagentWords.tsx): what one does now, after the step and quieter; who they are, under the steps. */
+  also?: { words: React.ReactNode; said: string; panel: React.ReactNode } | null;
 }
 
 /** When a session last wrote in the thread, or null. */
@@ -93,7 +95,7 @@ function watchShimmer(name: HTMLSpanElement | null) {
   };
 }
 
-export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
+export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages, also = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
@@ -150,7 +152,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
   if (shown.current === null) shown.current = { key: line.key, moved: false };
   else if (shown.current.key !== line.key) shown.current = { key: line.key, moved: true };
   const moved = shown.current.moved;
-  const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ');
+  const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : '', also?.said].filter(Boolean).join(' ');
   const waitingFor = (list: InboxStepsWire) => {
     const go = onWaiting(list);
     return go
@@ -190,6 +192,8 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
             {/* The name with its "·", and the tail with its own: each stays or leaves the line whole (inbox.css). */}
             <span className="ib-st-lead">
               {line.position && !phone && <span className="ib-st-dot ib-st-at">·</span>}
+              {/* The name first, whole if it can be; its subagents' words only after a whole name, else on the hidden line. */}
+              <span className="ib-st-namewrap">
               <span
                 ref={line.live ? watchShimmer : undefined}
                 className="ib-st-name"
@@ -198,6 +202,8 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                 style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
               >
                 {line.live ? <span className="ib-st-light">{line.words}</span> : line.words}
+              </span>
+              {!phone && also?.words}
               </span>
             </span>
             {line.tail && (
@@ -214,6 +220,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
               </span>
             )}
           </span>
+          {phone && also?.words}
           {!phone && (
             <span className="ib-oq-chev" aria-hidden="true">
               <Icon name="chevU" size={13} />
@@ -236,7 +243,9 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
         ) : <>
         {phone && <Popover.Backdrop className="ib-oq-scrim" data-steps-scrim="" />}
         <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align={phone ? 'start' : 'end'} sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
-          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel=""
+            // With its subagents under the steps, focus starts on the panel, not in their opened row (whose Escape folds it).
+            ref={also?.panel ? panel : undefined} initialFocus={also?.panel ? panel : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
               {work && !work.under && work.history}
@@ -292,6 +301,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                   </>
                 }
               />
+              {also?.panel}
             </div>
           </Popover.Popup>
         </Popover.Positioner>

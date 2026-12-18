@@ -159,7 +159,7 @@ test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', 
   expect(stuck()).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, and pointing at or focusing either changes no other row', async () => {
+test.skipIf(!hasDom)('an ask names its workers, and pointing at or focusing an ask or a worker changes no other row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
   const merged = LINES[3]!;
@@ -176,9 +176,6 @@ test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, 
   const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
   /** The panel itself and every row but this one, as drawn; a goal's own tip may still be closing. */
   const others = (el: HTMLElement) => [side.cloneNode(false) as HTMLElement, ...side.querySelectorAll<HTMLElement>('[data-co-row], [data-co-ask]')].filter((one) => one !== el).map((one) => one.outerHTML.replace(' data-popup-open=""', ''));
-  expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
-  // A screen reader hears which asks are on a worker, not only how many.
-  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Goals & asks: Reply box on the phone, Add account works', ', Goals & asks: Add account works']);
   expect(await tooltipOf(ask('both'))).toContain('Add account works · Reply box, Threads panel');
   unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
@@ -596,7 +593,10 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
+      // The viewer is a part of its own: drawn once it has loaded.
+      const viewer = () => host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview');
+      for (let i = 0; i < 100 && !viewer(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(viewer()).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);

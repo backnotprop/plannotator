@@ -30,7 +30,7 @@ import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
-import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, stuckReadingOf, threadName, threadOf, workStateOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
@@ -107,6 +107,8 @@ export interface CoordinatorAgentDeps {
   stopped?: (threadId: string) => boolean;
   /** Its agent failed now (the same run line). Absent: never. */
   failed?: (threadId: string) => boolean;
+  /** The session runs an older Plannotator that a reload replaces. */
+  oldPlugin?: (threadId: string, session: string) => boolean;
   /** Its newest launch's run line (`launch.threadRun`). Absent: not known, so none is known to hang. */
   runLine?: (threadId: string) => CoordinatorThreadIn["run"];
   /** The Inbox started moments ago (`COORDINATOR_RECONNECT_MS`). Absent: no. */
@@ -516,7 +518,7 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
  * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
  */
 export function coordinatorThreadReader(
-  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed" | "runLine" | "reconnecting">,
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed" | "runLine" | "reconnecting" | "oldPlugin">,
   list: ReturnType<CoordinatorAgentDeps["list"]>,
   managed: readonly string[],
 ) {
@@ -543,7 +545,7 @@ export function coordinatorThreadReader(
     const owner = owners.has(id) ? owners.get(id)! : agentOfThread(id);
     const agent = owner ? agents.get(owner.session) ?? null : null;
     const agentHere = !!owner && at(id) >= (latest.get(owner.session) ?? -Infinity);
-    return { entry, thread: permissionThreadForReader(deps.thread(id)), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true, run: deps.runLine?.(id) ?? null, ...(deps.reconnecting?.() ? { reconnecting: true } : {}) };
+    return { entry, thread: permissionThreadForReader(deps.thread(id)), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true, run: deps.runLine?.(id) ?? null, ...(owner && deps.oldPlugin?.(id, owner.session) ? { old_plugin: true } : {}), ...(deps.reconnecting?.() ? { reconnecting: true } : {}) };
   };
 }
 
@@ -626,7 +628,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session, former: (deps.formerAgents?.(c.thread_id) ?? []).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] };
     const managedEntry = (threadId: string) => {
       const entry = liveEntry(c, threadId);
-      if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+      if (!entry) throw new InboxError("thread_not_managed", notOnListWords(c, threadId));
       return entry;
     };
     if (ask.verb === "review") {
@@ -985,7 +987,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const refuse = (why: string) => {
         throw new InboxError("correction_refused", `${thread} is not corrected: ${why}`);
       };
-      if (state === "needs_person") refuse("it needs the person (a question, an action item or a step waits on them). A correction never hides that.");
+      if (state === "needs_person") refuse("it needs the person (a question, an action item or a plan waits on them). A correction never hides that.");
       if (one.failed) refuse("its agent failed. A correction never hides that; look at it, or start it again (coordinator restart).");
       if (as === "waiting" && state !== "stuck") refuse(`--as waiting is for a thread that reads stuck, and it reads ${state}.`);
       const stuck = as === "waiting" ? stuckReadingOf(one, t) : null;

@@ -642,10 +642,14 @@ test.skipIf(!hasDom)("on a phone it is a row in Settings' list of sections, and 
   expect(host.querySelector('.ib-pback')?.textContent).toContain('Settings');
 });
 
-/** The sidebar's Accounts row (components/AccountsPage.tsx), at the foot above Settings: it opens the Accounts page. */
+/** The sidebar's Usage icon (components/UsageRing.tsx), in the Settings bar at the foot: it opens the Usage page. */
 const limit = (pct: number, clock = '3:40 PM') => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '1h 02m', clock });
 const accountsRow = (el: ParentNode) => el.querySelector('[data-accounts-nav]') as HTMLButtonElement | null;
-const figure = (el: ParentNode) => accountsRow(el)?.querySelector('[data-accounts-figure]')?.textContent ?? null;
+/** What the icon shows: its figure, and whether it is in the warning colour; null while it shows nothing known. */
+const figure = (el: ParentNode) => {
+  const pct = accountsRow(el)?.getAttribute('data-usage-pct');
+  return pct ? `${pct}%${accountsRow(el)!.hasAttribute('data-high') ? ' high' : ''}` : null;
+};
 const foot = (el: ParentNode) => [...el.querySelector('.ib-side-foot')!.querySelectorAll('button')].map((button) => button.textContent);
 const overview = (el: ParentNode) => el.querySelector('[data-accounts-page]');
 
@@ -660,14 +664,15 @@ async function openInbox() {
   return host;
 }
 
-test.skipIf(!hasDom)('the Accounts row sits above Settings with Claude Code or without it, and opens the Accounts page', async () => {
+test.skipIf(!hasDom)('the Usage icon sits in the Settings bar with Claude Code or without it, and opens the Usage page', async () => {
   for (const installed of [true, false]) {
     if (installed) answer({ signedIn: { fiveHour: { pct: 41, resetsAt: '2099-11-05T12:00:00+00:00' } } });
     else removeFakeClaude(bin);
     window.location.hash = '';
     const el = await openInbox();
-    await until(() => !el.querySelector('.ib-side-foot')!.hasAttribute('data-held') && accountsRow(el) !== null, 'the Accounts row');
-    expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Usage', 'Settings']);
+    await until(() => !el.querySelector('.ib-side-foot')!.hasAttribute('data-held') && accountsRow(el) !== null, 'the Usage icon');
+    expect(foot(el).filter(Boolean).at(-1)).toBe('Settings');
+    expect(accountsRow(el)!.closest('.ib-setrow')).not.toBeNull();
     await act(async () => accountsRow(el)!.click());
     await until(() => overview(el)?.querySelector('[data-ov-tool="claude-code"]') !== null, 'the Accounts page');
     expect(window.location.hash).toBe('#accounts');
@@ -693,7 +698,8 @@ test.skipIf(!hasDom)('the foot stays hidden until settings answer, then draws wi
   expect(footer.hasAttribute('data-held')).toBe(true);
   await act(async () => answerSettings());
   await until(() => !footer.hasAttribute('data-held'), 'the foot');
-  expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Usage', 'Settings']);
+  expect(foot(el).filter(Boolean).at(-1)).toBe('Settings');
+  expect(accountsRow(el)!.closest('.ib-setrow')).not.toBeNull();
   // Nothing is read as the window opens.
   expect(accountReads).toEqual([]);
 });
@@ -708,12 +714,12 @@ test.skipIf(!hasDom)('settings that fail never leave the foot hidden', async () 
   expect(foot(el).filter(Boolean).at(-1)).toBe('Settings');
 });
 
-test.skipIf(!hasDom)('the row is plain until any account nears a limit, then shows the highest figure; an old reading or a reset since is no warning', async () => {
+test.skipIf(!hasDom)('the icon shows the fullest limit of any account, warning from 90%; an old reading or a reset since shows nothing known', async () => {
   const past = { pct: 97, resetsAt: '2000-01-01T00:00:00+00:00', countdown: null, clock: null };
   const cases: [Record<string, unknown>[], string | null][] = [
-    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(89.4), sevenDay: limit(40) } }], null],
+    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(89.4), sevenDay: limit(40) } }], '89%'],
     // Not only the account in use: the overview's point is every account.
-    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(41) } }, { alias: 'near', usage: { fiveHour: limit(93), sevenDay: limit(96) } }], '96% used'],
+    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(41) } }, { alias: 'near', usage: { fiveHour: limit(93), sevenDay: limit(96) } }], '96% high'],
     [[{ alias: 'old', active: true, usageAgeSeconds: 7_200, usage: { fiveHour: limit(95) } }], null],
     [[{ alias: 'reset', active: true, usage: { fiveHour: past } }], null],
   ];
@@ -722,9 +728,9 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
     window.location.hash = '';
     const el = await openInbox();
     await firstReadShown();
-    await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
+    await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Usage icon and its figure');
     expect(figure(el)).toBe(shown);
-    expect(accountsRow(el)!.getAttribute('aria-label')).toEqual(shown ? expect.stringMatching(new RegExp(`Claude Code.*${parseInt(shown, 10)} percent used`)) : null);
+    expect(accountsRow(el)!.getAttribute('aria-label')).toEqual(shown ? `Usage, Claude Code, ${parseInt(shown, 10)} percent used` : 'Usage');
     act(() => root?.unmount());
     host?.remove();
   }
@@ -738,11 +744,11 @@ test.skipIf(!hasDom)('nothing is read as the window opens, then every tool once 
   serve(listOf({ alias: 'work', active: true, usage: { fiveHour: limit(96) } }));
   await act(async () => accountsRow(el)!.click());
   await pause(300);
-  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 3, null]);
+  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 3, '41%']);
   const refreshButton = () => overview(el)!.querySelector('[data-ov-refresh]') as HTMLButtonElement;
   await until(() => !refreshButton().disabled, 'the read to end');
   await act(async () => refreshButton().click());
-  await until(() => figure(el) === '96% used', 'Refresh to reach the row');
+  await until(() => figure(el) === '96% high', 'Refresh to reach the icon');
   expect([accountReads, usageAsked.length]).toEqual([['/api/inbox/accounts', '/api/inbox/accounts?fresh=1'], 6]);
 });
 

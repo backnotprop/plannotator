@@ -11,7 +11,7 @@ import type { ComposeSessionsModel } from '../api';
 import { inboxUrl } from '../inboxUrl';
 
 export const hasDom = typeof document !== 'undefined';
-const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as typeof import('./SuperDialogHost');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
@@ -106,12 +106,18 @@ export async function settle(ms = 30) {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
+/** The dialog is its own chunk, drawn once it has arrived after the press (SuperDialogHost): waits for that chunk. */
+async function dialogDrawn() {
+  await import('./SuperDialog');
+  await settle();
+}
 export async function openNew() {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(<SuperDialogHost />));
   await act(async () => openSuperDialog({ kind: 'new' }));
+  await dialogDrawn();
   await settle();
 }
 /** A saved super thread's settings (`server.records` holds it), with the switch on. `onToast`: the window's toast. */
@@ -122,6 +128,7 @@ export async function openSettings(id: string, onToast?: Parameters<typeof Super
   root = createRoot(host);
   await act(async () => root!.render(<SuperDialogHost onToast={onToast} />));
   await act(async () => openSuperDialog({ kind: 'edit', id }));
+  await dialogDrawn();
   await settle();
 }
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);

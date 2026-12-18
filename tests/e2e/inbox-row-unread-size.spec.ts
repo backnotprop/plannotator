@@ -7,7 +7,7 @@
  * through `plannotator inbox mcp` (scripts/inbox-sim.ts). Nothing is mocked.
  *
  *  - Beside an open thread (1440): an unread row's name is 15 px, weight 600;
- *    a read row's is 13.5 px, weight 400. Mark read from the row's menu drops
+ *    a read row's is 14 px, weight 400. Mark read from the row's menu drops
  *    the row to the read size.
  *  - A 390 px phone: unread 16 px, weight 600; read 14 px, weight 400.
  *  - The wide one-line view (1440, no thread open) keeps its 14.5 px name.
@@ -105,9 +105,9 @@ async function openQuiet(page: Page) {
 }
 
 const UNREAD_BESIDE: Omit<Look, 'spacing'> = { unread: true, size: 15, weight: 600 };
-const READ_BESIDE: Omit<Look, 'spacing'> = { unread: false, size: 13.5, weight: 400 };
+const READ_BESIDE: Omit<Look, 'spacing'> = { unread: false, size: 14, weight: 400 };
 
-test('beside an open thread: an unread name is 15 px 600, a read one 13.5 px 400, and Mark read drops a row to the read size', async ({ browser }: { browser: Browser }) => {
+test('beside an open thread: an unread name is 15 px 600, a read one 14 px 400, and Mark read drops a row to the read size', async ({ browser }: { browser: Browser }) => {
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();

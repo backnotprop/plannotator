@@ -175,6 +175,7 @@ packages/inbox/whatsNewLink.test.tsx
 packages/inbox/whatsNewPanel.test.tsx
 packages/inbox/whatsNewHeader.test.tsx
 packages/inbox/whatsNewTailnet.test.tsx
+packages/inbox/windowSettled.test.ts
 packages/inbox/whatsNewImages.test.tsx
 packages/inbox/replaced.test.tsx
 packages/inbox/answeredInReply.test.tsx
@@ -190,6 +191,7 @@ packages/inbox/threadPane/workDecisionsIntro.test.tsx
 packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
+packages/inbox/decisions/decisionKeys.test.tsx
 packages/inbox/decisionCardContract.test.tsx
 packages/inbox/questionGoalCard.test.tsx
 packages/inbox/questionLooks.test.tsx
@@ -197,6 +199,7 @@ packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
+packages/inbox/usageEarlierMessages.test.tsx
 packages/inbox/threadFolding.test.tsx
 packages/inbox/threadTickRail.test.tsx
 packages/inbox/threadTickRailHide.test.tsx
@@ -207,6 +210,7 @@ packages/inbox/components/reconnectingLine.test.tsx
 packages/inbox/thread/assistantRelay.test.tsx
 packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/thread/useAttachmentView.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
 packages/inbox/thread/shipItFoot.test.tsx
@@ -386,7 +390,7 @@ packages/inbox/reactionLanding.test.ts
 packages/inbox/reactionTray.test.tsx
 packages/inbox/reactionSkillEnter.test.tsx
 packages/inbox/reactionSkillList.test.tsx
-packages/inbox/replyHoldTray.test.tsx
+packages/inbox/replyFootReact.test.tsx
 packages/inbox/reactEveryMessage.test.tsx
 packages/inbox/actionChecklist.test.tsx
 packages/inbox/actionCommandRun.test.tsx
@@ -1346,3 +1350,4 @@ packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
 packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/simpleIntroKeys.test.tsx
+packages/inbox/compose/laterPage.test.tsx
