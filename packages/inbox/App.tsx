@@ -22,7 +22,7 @@ import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
-import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later';
+import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { listCursorOf, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
@@ -4464,7 +4464,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || chatPage || awayWait)
+        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New message's page (compose/LaterThread.tsx) reads no thread.
           ? 'thread'
           : 'list'
       : route.page;
