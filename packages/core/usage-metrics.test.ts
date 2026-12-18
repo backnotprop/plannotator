@@ -16,6 +16,7 @@ import {
   USAGE_GROUPS,
   USAGE_HOUR_BUCKETS,
   USAGE_KEEPING_UP_FACTS,
+  USAGE_RARE_SHARE_BANDS,
   USAGE_SCHEMA_VERSION,
   USAGE_SCHEMA_VERSIONS,
   USAGE_SHARE_BANDS,
@@ -72,7 +73,7 @@ describe("usageReportBody", () => {
   });
 
   test("every report it can build, for every set of groups and any values, passes the Worker's validator and holds only fixed values", () => {
-    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_WIDE_BUCKETS, ...USAGE_HOUR_BUCKETS, ...USAGE_SHARE_BANDS]);
+    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_WIDE_BUCKETS, ...USAGE_HOUR_BUCKETS, ...USAGE_SHARE_BANDS, ...USAGE_RARE_SHARE_BANDS]);
     let seed = 7;
     const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
     for (let mask = 1; mask < 2 ** USAGE_GROUPS.length; mask++) {

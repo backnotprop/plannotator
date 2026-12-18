@@ -28,6 +28,7 @@ import {
   type UsageGroup,
   type UsageValue,
   USAGE_KEEPING_UP_FACTS,
+  USAGE_EARLIER_FACTS,
   usageFactGroup,
   usageFactValues,
   usageReportBody,
@@ -257,6 +258,7 @@ describe("POST /usage", () => {
       "inbox.person.sends",
       "inbox.person.threads_opened",
       ...USAGE_KEEPING_UP_FACTS.map((f) => f.path),
+      ...USAGE_EARLIER_FACTS.map((f) => f.path),
     ]);
   });
 

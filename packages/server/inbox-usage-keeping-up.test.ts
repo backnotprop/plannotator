@@ -342,7 +342,7 @@ describe("in the report", () => {
     }
   });
 
-  test("a Worker that does not know version 4 yet (it answers 400): the version-3 report goes in its place, once, and counts; a new Worker gets version 4; a Worker that takes neither keeps the report for the next day", async () => {
+  test("a Worker that does not know version 5 yet (it answers 400): the version-4 report goes in its place, once, and counts; a new Worker gets version 5; a Worker that takes neither keeps the report for the next day", async () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
     const run = async (knows: number[], dataDir = mkdtempSync(join(tmpdir(), "usage-keeping-up-")), now = NOW) => {
       noteUsageGroup("inbox", base(dataDir, { now: Date.parse(`${DAY}T10:00:00Z`) }));
@@ -351,19 +351,19 @@ describe("in the report", () => {
       const fetch = (async (_url: string, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
         sent.push(body.v);
-        // A Worker answers 400 to a version it does not know, and the version-3 body must be what it does know.
+        // A Worker answers 400 to a version it does not know, and the version-4 body must be what it does know.
         return new Response(null, { status: knows.includes(body.v) && parseUsageReport(String(init.body), "2026-12-01") ? 204 : 400 });
       }) as unknown as typeof globalThis.fetch;
       const result = await checkUsageReport(base(dataDir, { inboxFacts: () => facts, fetch, now }));
       const state = JSON.parse(readFileSync(join(dataDir, "usage", "state.json"), "utf-8"));
       return { result, sent, done: (state.sent[DAY] ?? []).includes("inbox"), dataDir };
     };
-    expect(await run([1, 2, 3])).toMatchObject({ result: "sent", sent: [4, 3], done: true });
-    expect(await run([1, 2, 3, 4])).toMatchObject({ result: "sent", sent: [4], done: true });
+    expect(await run([1, 2, 3, 4])).toMatchObject({ result: "sent", sent: [5, 4], done: true });
+    expect(await run([1, 2, 3, 4, 5])).toMatchObject({ result: "sent", sent: [5], done: true });
     // Neither version taken (a 400 for another reason): kept, tried again at the next day's check.
     const first = await run([]);
-    expect(first).toMatchObject({ result: "failed", sent: [4, 3], done: false });
-    expect(await run([1, 2, 3, 4], first.dataDir, NOW + 86_400_000)).toMatchObject({ result: "sent", sent: [4], done: true });
+    expect(first).toMatchObject({ result: "failed", sent: [5, 4], done: false });
+    expect(await run([1, 2, 3, 4, 5], first.dataDir, NOW + 86_400_000)).toMatchObject({ result: "sent", sent: [5], done: true });
   });
 });
 
