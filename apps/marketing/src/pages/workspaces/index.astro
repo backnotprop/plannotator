@@ -2,6 +2,7 @@
 // The Spaces page: one screen, the waitlist form set into it. Dark only.
 import Base from '../../layouts/Base.astro';
 import SignupDialog from '../../components/spaces/SignupDialog.astro';
+import SpacesQuoteTicker from '../../components/spaces/SpacesQuoteTicker.astro';
 import { OSS_ORG_URL, ossLink, readOssStars } from '../../lib/oss-stars';
 import '../../styles/spaces/signup.css';
 import '../../styles/spaces/teaser.css';
@@ -45,6 +46,8 @@ const CALL =
         <SignupDialog />
       </div>
     </main>
+
+    <SpacesQuoteTicker />
 
     <footer class="tz-ft"><a href="/"><span>Plannotator</span> Spaces</a></footer>
   </div>
