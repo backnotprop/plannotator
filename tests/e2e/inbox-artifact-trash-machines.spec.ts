@@ -265,6 +265,8 @@ test("4b. Studio's thread: the trashed picture keeps its box with no picture, an
   await expect.poll(() => stateOf(studio, laptop), { timeout: 45_000 }).toBe('online');
   await page.goto(`${studio.url}#thread=${far.thread}`);
   await page.reload();
+  // The first message is folded under the newer one: open it.
+  await page.getByText('Plan, board and the probe log.').click();
   const preview = page.locator(`[data-gallery-image="${board}"]`);
   await expect(preview).toHaveAttribute('data-gallery-gone', '', { timeout: 30_000 });
   await expect(preview.locator('img')).toHaveCount(0);
