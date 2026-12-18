@@ -1,0 +1,59 @@
+/* PROPOSAL ONLY (branch proposal/inbox-polish-2, never merged). Each block is one proposal, switched on by a word in
+   <html data-polish2="…">, so one build shows today, each alone and combinations. No block changes behaviour. */
+
+/* headline: a pane head's line shows only while its content is scrolled under it. The 1 px stays (nothing moves);
+   the colour follows the first 12 px of scroll. A browser without scroll timelines keeps today's line. A phone's
+   bars are not touched. */
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+    html:root[data-polish2~="headline"] .pn-inbox { timeline-scope: --p2-list, --p2-pane, --p2-side; }
+    html:root[data-polish2~="headline"] .pn-inbox .ib-listcol > .ib-lbody { scroll-timeline: --p2-list block; }
+    html:root[data-polish2~="headline"] .pn-inbox .ib-pane .ib-pbody { scroll-timeline: --p2-pane block; }
+    html:root[data-polish2~="headline"] .pn-inbox .ib-co-scroll { scroll-timeline: --p2-side block; }
+    html:root[data-polish2~="headline"] .pn-inbox :is(.ib-lhead, .ib-phead, .ib-co-sidehead, .ib-co-tabs) {
+      border-bottom-color: transparent; animation: p2-headline linear both; animation-range: 0px 12px;
+    }
+    html:root[data-polish2~="headline"] .pn-inbox .ib-lhead { animation-timeline: --p2-list; }
+    html:root[data-polish2~="headline"] .pn-inbox .ib-phead { animation-timeline: --p2-pane; }
+    html:root[data-polish2~="headline"] .pn-inbox :is(.ib-co-sidehead, .ib-co-tabs) { animation-timeline: --p2-side; }
+  }
+}
+@keyframes p2-headline { from { border-bottom-color: transparent; } to { border-bottom-color: var(--ib-hair); } }
+
+/* ladder-turn: between two open messages the line stays only where the author changes (the person after an agent,
+   an agent after the person). A run of one author's messages is held apart by each message's own head row. The 1 px
+   stays, clear, so nothing moves. */
+html:root[data-polish2~="ladder-turn"] .pn-inbox .ib-pbody.ib-folding .ib-message[data-open][data-author="agent"] + .ib-message[data-open][data-author="agent"],
+html:root[data-polish2~="ladder-turn"] .pn-inbox .ib-pbody.ib-folding .ib-message[data-open][data-author="person"] + .ib-message[data-open][data-author="person"] { border-top-color: transparent; }
+
+/* ladder-inset: every open message keeps a mark where it starts, but a short one: 40 px at the names' column in
+   place of the full-width line. */
+html:root[data-polish2~="ladder-inset"] .pn-inbox .ib-pbody.ib-folding .ib-message[data-open] + .ib-message[data-open] {
+  border-top-color: transparent; background-image: linear-gradient(var(--border), var(--border)); background-repeat: no-repeat;
+  background-origin: border-box; background-position: 34px 0; background-size: 40px 1px;
+}
+
+/* ink: every main button is the text colour on the ground, so the accent means "selected" only. A disabled one is a
+   faint fill with quiet words (the coordinator's empty Send already is). */
+html:root[data-polish2~="ink"] .pn-inbox :is(.ib-btn.ib-pri, .ib-later-at, .ib-chat-main, .ib-rstop-b, [data-compose-send], .ib-look-go, .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border)) {
+  --primary: var(--foreground); --primary-foreground: var(--background); --ib-foot-send: var(--foreground);
+}
+html:root[data-polish2~="ink"] .pn-inbox :is(.ib-btn.ib-pri.ib-rsend, [data-compose-send], .ib-look-go):disabled {
+  background: var(--ib-fill); border-color: transparent; color: var(--muted-foreground); opacity: 1;
+}
+
+/* dense40 / dense44: shorter rows for a mouse. Only the air above and below a row's words gives way: the mark, the
+   type and every control keep their size, and the whole row stays the target. Touch and the phone keep today's rows.
+   The estimates for rows not drawn yet follow, so the scrollbar does not move as rows are measured. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  html:root[data-polish2~="dense40"] .pn-inbox .ib-lbody .ib-row { height: 40px; }
+  html:root[data-polish2~="dense44"] .pn-inbox .ib-lbody .ib-row { height: 44px; }
+  html:root[data-polish2~="dense40"] .pn-inbox .ib-lbody .ib-nrow { padding-block: 6px; }
+  html:root[data-polish2~="dense44"] .pn-inbox .ib-lbody .ib-nrow { padding-block: 8px; }
+  html:root[data-polish2~="dense40"] .pn-inbox .ib-lbody > .ib-group > .ib-rw { contain-intrinsic-size: auto none auto 40px; }
+  html:root[data-polish2~="dense44"] .pn-inbox .ib-lbody > .ib-group > .ib-rw { contain-intrinsic-size: auto none auto 44px; }
+  html:root[data-polish2~="dense40"] .pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 76px; }
+  html:root[data-polish2~="dense44"] .pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 80px; }
+  html:root[data-polish2~="dense40"] .pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 56px; }
+  html:root[data-polish2~="dense44"] .pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 60px; }
+}
