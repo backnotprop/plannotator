@@ -135,6 +135,12 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const before = git("rev-parse", `${approved}^1`).trim();
   expect(checkChange(repo, before, removed, [yes], map).takenBack.map((t) => t.approval.id)).toEqual(["msg_1"]);
   expect(check.unknown).toEqual(["packages/inbox/other/New.tsx"]);
+  // A release cut off main's line already lacks them: main removing them too takes nothing from it.
+  git("switch", "-qc", "release", approved);
+  write(box, old);
+  const release = commit("cut");
+  git("switch", "-q", "main");
+  expect(checkChange(repo, release, removed, [yes], map).takenBack).toEqual([]);
   // Another project's pull request of the same number is not this one.
   git("remote", "add", "origin", "git@github.com:acme/other.git");
   expect(checkChange(repo, approved, removed, [yes], map).takenBack).toEqual([]);
