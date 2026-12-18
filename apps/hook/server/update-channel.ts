@@ -9,12 +9,12 @@
  * answers on the new version. Any failure puts the binary and the data back and starts the Inbox as it was.
  * Only the binary changes: skills, plugins and install-flags.json stay as the last release install left them.
  */
-import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { isManagedBinary } from "@plannotator/server/auto-update";
+import { acquireUpdateLock, autoUpdatePaths, isManagedBinary } from "@plannotator/server/auto-update";
 import {
   fetchLatestFromPage,
   installCommandFor,
@@ -27,7 +27,7 @@ import {
 } from "@plannotator/shared/update-check";
 import { UPDATE_COMMAND_USAGE } from "./cli";
 import type { InboxStoppedRun } from "./inbox-command";
-import { backupData, cloneFile, defaultBackup, listBackups, restoreData, type CopyFile } from "./update-channel-data";
+import { backupData, cloneFile, defaultBackup, listBackups, restoreData, settleUnfinishedRestore, type CopyFile } from "./update-channel-data";
 
 export interface ChannelDeps {
   currentVersion: string | undefined;
@@ -41,7 +41,11 @@ export interface ChannelDeps {
   arch?: string;
   fetchImpl?: typeof fetch;
   /** `whileInboxStopped` (inbox-command.ts); tests pass a stand-in. */
-  whileStopped?: <T>(dataDir: string, work: () => Promise<T> | T, options?: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean }) => Promise<InboxStoppedRun<T>>;
+  whileStopped?: <T>(
+    dataDir: string,
+    work: (keepFresh: () => void) => Promise<T> | T,
+    options?: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] },
+  ) => Promise<InboxStoppedRun<T>>;
   /** What `<file> --version` prints, or null when it does not run. */
   probe?: (file: string) => string | null;
   copyFile?: CopyFile;
@@ -130,6 +134,39 @@ function restoreHint(dataDir: string): string {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** `<to>` becomes a second name of `<from>`'s file (a copy where links do not work): the install path never goes missing. */
+function keepAs(from: string, to: string): void {
+  rmSync(to, { force: true });
+  try {
+    linkSync(from, to);
+  } catch {
+    copyFileSync(from, to);
+  }
+}
+
+/**
+ * update.lock, as `plannotator update` takes it: no installer (auto-update or the person's) runs while a switch or a
+ * restore does, and neither starts while one installs. Answers its release, or null when an install holds it.
+ */
+function takeUpdateLock(dataDir: string): (() => void) | null {
+  const lock = autoUpdatePaths(dataDir).lock;
+  if (!acquireUpdateLock(lock)) return null;
+  return () => {
+    try {
+      if (readFileSync(lock, "utf8").trim() === String(process.pid)) unlinkSync(lock);
+    } catch {
+      // Gone already.
+    }
+  };
+}
+
+/** Under the start lock, first thing: undo a restore killed partway and remove a killed copy's leftovers. */
+function settle(dataDir: string, out: (text: string) => void): void {
+  const said = settleUnfinishedRestore(dataDir);
+  if (said === "running") throw new Error("a restore of this data is still running");
+  if (said) out(`${said}\n`);
+}
+
 export async function runChannelCommand(args: string[], deps: ChannelDeps): Promise<number> {
   const { out, err, dataDir, env, platform } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -161,13 +198,24 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
       err(all.length ? `${rest[0] ? `No backup ${rest[0]}.` : "No backup a release wrote; name one."} Backups: ${all.map((b) => b.name).join(", ")}\n` : `No backups in ${join(dataDir, "backups")}.\n`);
       return 1;
     }
-    const run = await whileStopped(dataDir, () => {
-      try {
-        return { aside: restoreData(dataDir, chosen.name, current, deps.now(), copyFile).aside, error: null };
-      } catch (error) {
-        return { aside: null, error: message(error) };
-      }
-    });
+    const unlock = takeUpdateLock(dataDir);
+    if (!unlock) {
+      err(`Nothing was restored: an update is installing. Try again when it finishes (${autoUpdatePaths(dataDir).log}).\n`);
+      return 1;
+    }
+    const run = await whileStopped(
+      dataDir,
+      (keepFresh) => {
+        try {
+          settle(dataDir, out);
+          out(`Restoring ${chosen.name}, the Inbox is stopped…\n`);
+          return { aside: restoreData(dataDir, chosen.name, current, deps.now(), copyFile, keepFresh).aside, error: null };
+        } catch (error) {
+          return { aside: null, error: message(error) };
+        }
+      },
+      { command: [realpathSync(execPath)] },
+    ).finally(unlock);
     if (!run.ok) {
       err(`Nothing was restored: ${run.line}\n`);
       return 1;
@@ -225,64 +273,84 @@ export async function runChannelCommand(args: string[], deps: ChannelDeps): Prom
     return 1;
   }
 
-  const swap = await whileStopped(dataDir, () => {
-    let backup: ReturnType<typeof backupData> | null = null;
-    try {
-      backup = backupData(dataDir, current, deps.now(), copyFile);
-      renameSync(target, previous);
-      try {
-        renameSync(staged, target);
-      } catch (error) {
-        renameSync(previous, target);
-        throw error;
-      }
-      return { backup, error: null };
-    } catch (error) {
-      return { backup, error: message(error) };
-    }
-  });
-  if (!swap.ok || swap.value.error) {
+  const unlock = takeUpdateLock(dataDir);
+  if (!unlock) {
     rmSync(staged, { force: true });
-    err(`Nothing was changed: ${swap.ok ? swap.value.error : swap.line}. ${current} is still installed${swap.ok && swap.wasRunning ? (swap.started ? " and the Inbox runs as before" : `; the Inbox did not start again: ${swap.startError}`) : ""}.\n`);
+    err(`Nothing was changed: an update is installing. Try again when it finishes (${autoUpdatePaths(dataDir).log}).\n`);
     return 1;
   }
-  const backup = swap.value.backup!;
-  const answered = !swap.wasRunning || swap.started?.version === version;
-  if (!answered) {
-    // Put back the binary and the data as they were, and start the Inbox on them.
-    const why = swap.startError ?? `it answered as ${swap.started?.version}`;
-    const back = await whileStopped(
+  try {
+    // The Inbox starts from the install path by name: never from this process's own path, which now names the old file.
+    const command = [target];
+    const swap = await whileStopped(
       dataDir,
-      () => {
+      (keepFresh) => {
+        let backup: ReturnType<typeof backupData> | null = null;
         try {
-          renameSync(target, `${target}.failed`);
-          renameSync(previous, target);
-          restoreData(dataDir, backup.name, version, deps.now(), copyFile);
-          return null;
+          settle(dataDir, out);
+          out("Backing up, the Inbox is stopped…\n");
+          backup = backupData(dataDir, current, deps.now(), copyFile, keepFresh);
+          keepAs(target, previous);
+          try {
+            renameSync(staged, target);
+          } catch (error) {
+            rmSync(previous, { force: true });
+            throw error;
+          }
+          return { backup, error: null };
         } catch (error) {
-          return message(error);
+          return { backup, error: message(error) };
         }
       },
-      { start: true, tailscale: swap.tailscale },
+      { command },
     );
-    if (!back.ok || back.value || !back.started) {
-      err(
-        `${version} did not start (${why}) and putting ${current} back failed: ${back.ok ? (back.value ?? back.startError) : back.line}.\n` +
-          `Your data from before is backup ${backup.name}. To get a working release: ${installer}\nthen: plannotator update --restore ${backup.name}\n`,
-      );
+    if (!swap.ok || swap.value.error) {
+      rmSync(staged, { force: true });
+      err(`Nothing was changed: ${swap.ok ? swap.value.error : swap.line}. ${current} is still installed${swap.ok && swap.wasRunning ? (swap.started ? " and the Inbox runs as before" : `; the Inbox did not start again: ${swap.startError}`) : ""}.\n`);
       return 1;
     }
-    err(`${version} did not start (${why}), so ${current} and its data are back and the Inbox runs on them. Details: ${join(dataDir, "inbox", "inbox.log")}\n`);
-    return 1;
+    const backup = swap.value.backup!;
+    const answered = !swap.wasRunning || swap.started?.version === version;
+    if (!answered) {
+      // Put back the binary and the data as they were, and start the Inbox on them.
+      const why = swap.startError ?? `it answered as ${swap.started?.version}`;
+      const back = await whileStopped(
+        dataDir,
+        (keepFresh) => {
+          try {
+            keepAs(target, `${target}.failed`);
+            renameSync(previous, target);
+            out(`Putting back ${current} and its data, the Inbox is stopped…\n`);
+            restoreData(dataDir, backup.name, version, deps.now(), copyFile, keepFresh);
+            return null;
+          } catch (error) {
+            return message(error);
+          }
+        },
+        { start: true, tailscale: swap.tailscale, command },
+      );
+      // What answers must be what was put back: a candidate still booting is stopped by the start, never taken for it.
+      if (!back.ok || back.value || back.started?.version !== current) {
+        const what = back.ok ? (back.value ?? back.startError ?? `the Inbox answered as ${back.started?.version}`) : back.line;
+        err(
+          `${version} did not start (${why}) and putting ${current} back failed: ${what}.\n` +
+            `Your data from before is backup ${backup.name}. To get a working release: ${installer}\nthen: plannotator update --restore ${backup.name}\n`,
+        );
+        return 1;
+      }
+      err(`${version} did not start (${why}), so ${current} and its data are back and the Inbox runs on them. Details: ${join(dataDir, "inbox", "inbox.log")}\n`);
+      return 1;
+    }
+    const kind = parseCandidateVersion(version) ? "candidate" : "release";
+    out(
+      `Plannotator ${version} (${kind}) is installed, was ${current}.` +
+        (swap.wasRunning ? " The Inbox restarted on it." : "") +
+        ` Data as ${current} left it: backup ${backup.name}.` +
+        (kind === "candidate" ? " Back: plannotator update --release" : restoreHint(dataDir)) +
+        "\n",
+    );
+    return 0;
+  } finally {
+    unlock();
   }
-  const kind = parseCandidateVersion(version) ? "candidate" : "release";
-  out(
-    `Plannotator ${version} (${kind}) is installed, was ${current}.` +
-      (swap.wasRunning ? " The Inbox restarted on it." : "") +
-      ` Data as ${current} left it: backup ${backup.name}.` +
-      (kind === "candidate" ? " Back: plannotator update --release" : restoreHint(dataDir)) +
-      "\n",
-  );
-  return 0;
 }
-

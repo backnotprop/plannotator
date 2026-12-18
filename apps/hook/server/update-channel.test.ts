@@ -81,7 +81,7 @@ function world(current: string, releases: Feed) {
       if (inbox.stopFails) return { ok: false, line: "The Plannotator Inbox (pid 42) is still running after SIGTERM and SIGKILL." };
       const wasRunning = inbox.running;
       inbox.running = false;
-      const value = await work();
+      const value = await work(() => {});
       const none = { ok: true as const, value, wasRunning, tailscale: false, started: null, startError: null };
       if (!(options.start ?? wasRunning)) return none;
       const version = readFileSync(bin, "utf8").replace("binary ", "");
@@ -198,8 +198,8 @@ describe("candidate channel", () => {
     const whileStopped = w.deps().whileStopped!;
     let first = true;
     const flaky: ChannelDeps["whileStopped"] = async (dir, work, options) => {
-      const run = await whileStopped(dir, async () => {
-        const value = await work();
+      const run = await whileStopped(dir, async (keepFresh) => {
+        const value = await work(keepFresh);
         if (first) writeFileSync(join(w.dataDir, "config.json"), '{"touched":"by the failed start"}\n');
         return value;
       }, options);
@@ -247,6 +247,34 @@ describe("candidate channel", () => {
       expect(readlinkSync(join(dir, "router-workspace", "CLAUDE.md"))).toBe("../../shared/CLAUDE.md");
     }
     expect(readdirSync(w.dataDir).filter((n) => n.startsWith("."))).toEqual([]);
+  });
+
+  test("a restore never rolls back agents' accounts and sessions, and never backs them up", async () => {
+    const w = world("0.29.44", RELEASES);
+    const agentFiles = [join("accounts", "codex", "acc-1", "auth.json"), join("sessions", "4242.json"), join("claude-code-mod", "ses-1", "state.json")];
+    for (const rel of agentFiles) {
+      mkdirSync(join(w.dataDir, rel, ".."), { recursive: true });
+      writeFileSync(join(w.dataDir, rel), "before the switch");
+    }
+    expect(await runChannelCommand(["--candidate"], w.deps())).toBe(0);
+    const [backup] = listBackups(w.dataDir);
+    expect(readdirSync(join(w.dataDir, "backups", backup!.name)).sort()).toEqual(["config.json", "inbox"]);
+    // A refresh token rotates and sessions write while on the candidate.
+    for (const rel of agentFiles) writeFileSync(join(w.dataDir, rel), "rotated on the candidate");
+    writeFileSync(join(w.dataDir, "config.json"), '{"written":"by the candidate"}\n');
+    expect(await runChannelCommand(["--restore"], { ...w.deps(), currentVersion: "0.29.45-rc.2" })).toBe(0);
+    expect(readFileSync(join(w.dataDir, "config.json"), "utf8")).toBe('{"inboxTextSize":14}\n');
+    for (const rel of agentFiles) expect(readFileSync(join(w.dataDir, rel), "utf8")).toBe("rotated on the candidate");
+  });
+
+  test("backups a restore replaced are kept apart: they never push out a switch's backups", async () => {
+    const w = world("0.29.44", RELEASES);
+    expect(await runChannelCommand(["--candidate", "v0.29.45-rc.1"], w.deps())).toBe(0);
+    expect(await runChannelCommand(["--candidate", "v0.29.45-rc.2"], w.deps({ currentVersion: "0.29.45-rc.1" }))).toBe(0);
+    for (let i = 0; i < 4; i++) expect(await runChannelCommand(["--restore", listBackups(w.dataDir).find((b) => !b.replaced)!.name], w.deps({ currentVersion: "0.29.45-rc.2" }))).toBe(0);
+    const kept = listBackups(w.dataDir);
+    expect(kept.filter((b) => !b.replaced).map((b) => b.version)).toEqual(["0.29.44", "0.29.45-rc.1"]);
+    expect(kept.filter((b) => b.replaced)).toHaveLength(CANDIDATE_BACKUPS_KEPT);
   });
 
   test("a candidate is older than its release: X.Y.Z and newer are offered, never an older one", () => {

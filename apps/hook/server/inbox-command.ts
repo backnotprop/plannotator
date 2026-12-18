@@ -66,6 +66,7 @@ import {
   INBOX_START_LOCK,
   INBOX_START_LOCK_STALE_MS,
   inboxRegistryPath,
+  isPidAlive,
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
@@ -109,6 +110,7 @@ import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
+import { settleUnfinishedRestore } from "./update-channel-data";
 import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
@@ -143,11 +145,11 @@ export function selfCommand(): string[] {
  * login session, its own systemd scope too: inbox-own-scope.ts), output to
  * inbox/inbox.log. Answers the pid it spawned.
  */
-function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undefined {
+function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] = selfCommand()): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
-  const [command, ...args] = detachedInboxArgv([...selfCommand(), "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
+  const [command, ...args] = detachedInboxArgv([...self, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
   const child = spawn(command!, args, {
     detached: true,
     // Never the starter's folder: a long-lived process would hold the agent's
@@ -266,12 +268,13 @@ async function outOfReach(status: InboxStatus): Promise<{ pid: number; error: In
  * holds it) only wait for what that starter starts. A detached child of this
  * process.
  */
-async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean): Promise<InboxRegistryEntry> {
+async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean, own: { command?: string[]; stopIfNotUp?: boolean } = {}): Promise<InboxRegistryEntry> {
   const trace = inboxStartTrace(dataDir, "starter");
   trace.step(release ? "lock_taken" : "lock_wait");
+  let child: number | undefined;
   if (release) {
     try {
-      const pid = spawnDetachedInbox(dataDir, tailscale);
+      const pid = (child = spawnDetachedInbox(dataDir, tailscale, own.command));
       trace.step("spawned", pid !== undefined ? { child: pid } : {});
     } catch (error) {
       release();
@@ -281,12 +284,27 @@ async function startDetachedInbox(dataDir: string, release: (() => void) | null,
   try {
     const running = await waitUntilRunning(dataDir);
     if (!running) {
+      // A switch puts the old binary and data back next: an Inbox still booting must not come up on them.
+      if (own.stopIfNotUp && child !== undefined) await stopPid(child);
       const words = existsSync(join(inboxDir(dataDir), INBOX_DB_FILE)) ? `${inboxReturnFailedWords(dataDir)} Details: ` : "The Plannotator Inbox did not start; see ";
       throw new Error(`${words}${join(inboxDir(dataDir), INBOX_LOG_FILE)}.`);
     }
     return running;
   } finally {
     release?.();
+  }
+}
+
+/** SIGTERM, then SIGKILL after 5 s: the process is gone when this answers. */
+async function stopPid(pid: number): Promise<void> {
+  for (const [signal, waitMs] of [["SIGTERM", 5_000], ["SIGKILL", 5_000]] as const) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      return;
+    }
+    for (const until = Date.now() + waitMs; Date.now() < until && isPidAlive(pid); ) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!isPidAlive(pid)) return;
   }
 }
 
@@ -471,6 +489,16 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       trace.step("out_of_reach", { inbox: unreachable.pid });
       release?.();
       process.stderr.write(`${unreachable.error.message}\n`);
+      process.exit(1);
+    }
+    // A restore killed partway is undone first, so this Inbox never opens half old, half restored data.
+    try {
+      const settled = settleUnfinishedRestore(dataDir);
+      if (settled === "running") throw new Error("A restore of this data is still running; try again when it finishes.");
+      if (settled) process.stderr.write(`${settled}\n`);
+    } catch (error) {
+      release?.();
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       process.exit(1);
     }
     inbox = await startInboxServer({
@@ -805,22 +833,27 @@ export type InboxStoppedRun<T> =
  */
 export async function whileInboxStopped<T>(
   dataDir: string,
-  work: () => Promise<T> | T,
-  options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean } = {},
+  work: (keepFresh: () => void) => Promise<T> | T,
+  options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] } = {},
 ): Promise<InboxStoppedRun<T>> {
   const unreachable = await outOfReach(await inboxStatus(dataDir));
   if (unreachable) return { ok: false, line: unreachable.error.message };
   const release = await takeStartLock(dataDir);
   if (!release) return { ok: false, line: "Another Plannotator Inbox start holds the start lock and did not finish; try again." };
   const lock = join(inboxDir(dataDir), INBOX_START_LOCK);
-  const fresh = setInterval(() => {
+  let touched = 0;
+  // Called by the timer while this waits, and by `work` itself (every file it copies), which runs without yielding.
+  const keepFresh = (force = false) => {
+    if (!force && Date.now() - touched < 2_000) return;
+    touched = Date.now();
     try {
       const now = new Date();
       utimesSync(lock, now, now);
     } catch {
       // Best effort.
     }
-  }, 5_000);
+  };
+  const fresh = setInterval(() => keepFresh(true), 5_000);
   let handedOver = false;
   try {
     const hadRecord = readInboxRegistry(dataDir) !== null;
@@ -830,7 +863,7 @@ export async function whileInboxStopped<T>(
     if (stopped.state === "not_running" && stopped.stale?.reason === "not_ours") return { ok: false, line: `${report.line} Nothing was changed.` };
     const wasRunning = stopped.state === "stopped";
     const tailscale = options.tailscale ?? (stopped.state === "stopped" && stopped.tailscaleRunOnly);
-    const value = await work();
+    const value = await work(() => keepFresh());
     clearInterval(fresh);
     const start = (options.start ?? wasRunning) && (options.startIf ? options.startIf(value) : true) && isInboxTurnedOn(dataDir);
     if (!start) return { ok: true, value, wasRunning, tailscale, started: null, startError: null };
@@ -838,7 +871,7 @@ export async function whileInboxStopped<T>(
     utimesSync(lock, now, now);
     handedOver = true;
     try {
-      const started = await startDetachedInbox(dataDir, release, tailscale);
+      const started = await startDetachedInbox(dataDir, release, tailscale, { command: options.command, stopIfNotUp: true });
       return { ok: true, value, wasRunning, tailscale, started, startError: null };
     } catch (error) {
       return { ok: true, value, wasRunning, tailscale, started: null, startError: error instanceof Error ? error.message : String(error) };
