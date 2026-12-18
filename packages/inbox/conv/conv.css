@@ -1,0 +1,85 @@
+/* The conversation thread view (proposal). Every rule sits under <html data-thread="conv">; a coordinator's chat keeps its own look. */
+:root[data-thread="conv"] .pn-inbox .ib-pane:not([data-co-chat]) {
+  /* The time, and the message's actions that show beside it. */
+  --cv-time: 172px;
+
+  .ib-pbody .ib-message[data-cv] { position: relative; margin: 0; padding: 0; border-top: 0; }
+  .ib-pbody .ib-message[data-cv="start"] { margin-top: 22px; }
+  .ib-pbody .ib-message[data-cv="more"] { margin-top: 8px; }
+  .ib-pbody .ib-message[data-cv="start"]:first-child { margin-top: 8px; }
+
+  /* A run names its sender once. The time and the actions keep one column at the right of every message's first line. */
+  .ib-message[data-cv] .ib-fline.ib-is-open { height: 28px; min-height: 0; padding-block: 0; align-items: center; background: none; }
+  .ib-message[data-cv="more"] .ib-fline.ib-is-open { height: 0; }
+  .ib-message[data-cv="more"] .ib-fline.ib-is-open > :not(.ib-fl-tm) { display: none; }
+  .ib-message[data-cv] .ib-fline.ib-is-open > .ib-fl-tm {
+    position: absolute; top: 28px; right: 8px; display: flex; flex-direction: row-reverse; align-items: center; gap: 6px;
+    height: 24px; min-height: 0; line-height: 24px;
+  }
+  .ib-message[data-cv="more"] .ib-fline.ib-is-open > .ib-fl-tm { top: 0; }
+  .ib-message[data-cv] > .ib-msg, .ib-message[data-cv] .ib-msg { padding-right: var(--cv-time); }
+  .ib-message[data-cv] .cv-asked { padding-right: var(--cv-time); }
+
+  .cv-runhead { display: flex; align-items: center; gap: 10px; height: 28px; }
+  .cv-name { font-weight: 600; }
+
+  /* A report, closed. No fill and no edge: its title and its one line of sections set it apart. */
+  .cv-rep {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 24px; align-items: baseline;
+    width: calc(100% - 18px); margin: 0 -8px 0 26px; padding: 6px 8px 8px; border: 0; border-radius: 8px;
+    background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .cv-rep-t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cv-rep-tm { justify-self: end; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+  .cv-rep-o { grid-column: 1; max-width: 96ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: color-mix(in oklab, var(--foreground) 84%, transparent); }
+  .cv-rep-s { grid-column: 1; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+  .cv-rep-s:empty { display: none; }
+  .cv-rep > .cv-go { grid-column: 2; align-self: end; justify-self: end; }
+  .cv-go { display: inline-flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--ib-fs-13, 13px); }
+  .cv-chev { flex: none; }
+
+  .cv-asked { margin-top: 6px; padding-left: 34px; }
+  .cv-asked-b, .cv-from {
+    display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 4px 0; border: 0;
+    background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
+  }
+  .cv-asked-p, .cv-from > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* What still waits on the person: a plain heading and the real cards. No fill, no box, no line. */
+  .cv-needs { margin-top: 30px; padding-left: 34px; }
+  .cv-needs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 10px; }
+  .cv-needs-head h3 { margin: 0; font-size: inherit; font-weight: 600; white-space: nowrap; }
+  .cv-needs-n { margin-left: 6px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .cv-needs-side { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+  .cv-need + .cv-need { margin-top: 14px; }
+  .cv-need:focus { outline: none; }
+  .cv-need:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 10px; }
+
+  /* The writing box is always there, so the row of buttons under it goes. The open count's home is "Needs you". */
+  > .ib-pfoot .ib-footrow { display: none; }
+  > .ib-pfoot .ib-chat-tools [data-open-questions] { display: none; }
+  > .ib-pfoot .ib-chatbar .ib-chat-tools .ib-st-edge { display: inline-flex; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-thread="conv"] .pn-inbox .ib-pane:not([data-co-chat]) {
+    .ib-message[data-cv]:not(:hover):not(:focus-within) .ib-fline.ib-is-open > .ib-fl-tm > :not(:first-child):not([data-open]) { opacity: 0; }
+    .cv-rep:hover { background: color-mix(in oklch, var(--muted) 40%, transparent); }
+    :is(.cv-asked-b, .cv-from):hover { color: var(--foreground); }
+  }
+}
+
+/* A phone has no room for a time column: the run's first message keeps its time in the name's row, the rest only their menu. */
+@media (max-width: 640px) {
+  :root[data-thread="conv"] .pn-inbox .ib-pane:not([data-co-chat]) {
+    --cv-time: 0px;
+    .ib-message[data-cv="start"] .ib-fline.ib-is-open > .ib-fl-tm { top: 2px; }
+    .ib-message[data-cv="more"] .ib-fline.ib-is-open > .ib-fl-tm > :not(.ib-mmore) { display: none; }
+    .ib-message[data-cv="more"] .ib-msg { padding-right: 34px; }
+    .cv-needs, .cv-asked { padding-left: 0; }
+    .cv-needs-head { flex-wrap: wrap; gap: 2px 16px; }
+    .cv-rep { grid-template-columns: minmax(0, 1fr); }
+    .cv-rep-tm { display: none; }
+    .cv-rep > .cv-go { grid-column: 1; justify-self: start; margin-top: 4px; }
+  }
+}
