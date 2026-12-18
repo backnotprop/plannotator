@@ -141,12 +141,11 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
       launch = { agent, folder };
     }
     // Only the person trusts a folder, as for a coordinator's own start.
-    const known = async () => {
+    if (deps.trusts(agent, folder) === false) throw folderUntrusted(folder);
+    if (linked && !deps.fromLinked.keepsTrust(agent)) {
       const root = real((await deps.fromLinked.projectRootOf(folder).catch(() => null)) ?? folder);
-      return deps.fromLinked.projects().some((p) => real(p.root) === root);
-    };
-    if (deps.trusts(agent, folder) === false || (deps.trusts("claude-code", folder) !== true && !(await known()))) throw folderUntrusted(folder);
-    if (linked && !deps.fromLinked.keepsTrust(agent) && !(await known())) throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
+      if (!deps.fromLinked.projects().some((p) => real(p.root) === root)) throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
+    }
     for (const field of ["model", "effort"] as const) if (ask[field]?.trim()) launch[field] = ask[field]!.trim();
     const sent = await deps.start(
       { to: { launch }, body, thread_name: name, idempotency_key: deps.key(), coordinator: { looks_after: "all", welcome: {} } },

@@ -562,9 +562,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
     // Only the person trusts a folder (New message's Trust and start): a start there is refused, and nothing is written.
     // On boat it works in its machine's own copy: nothing on this computer to trust.
-    // An agent with no trust list of its own starts only where Claude Code is trusted or the Inbox has a project, so
-    // a refusal is not got around by naming another agent.
-    if (startIn.start_in !== "boat" && (deps.trusts(agent, folder) === false || (deps.trusts("claude-code", folder) !== true && !(await inKnownProject(folder))))) throw folderUntrusted(folder);
+    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw folderUntrusted(folder);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
       throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
