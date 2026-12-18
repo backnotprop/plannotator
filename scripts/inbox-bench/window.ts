@@ -146,7 +146,10 @@ async function coordinator() {
   await page.evaluate(`(() => {
     const t = window.__co = { start: performance.now() };
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start) t.grid ??= e.responseEnd - t.start;
+      for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start && t.grid === undefined) {
+        t.gridStart = e.startTime - t.start;
+        t.grid = e.responseEnd - t.start;
+      }
     }).observe({ type: "resource" });
     const inView = (el) => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
     (function look(now) {
@@ -168,10 +171,11 @@ async function coordinator() {
   }
   metrics.rowsAtWorker = await shown(worker, 'el.textContent === "0/2"', true);
   metrics.chatAndRowMs = Math.round(performance.now() - startCoordinator);
-  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; grid?: number }>("window.__co");
+  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; gridStart?: number; grid?: number }>("window.__co");
   metrics.chatFrameMs = Math.round(at.chat ?? -1);
   metrics.countFrameMs = Math.round(at.count ?? -1);
   metrics.firstRowMs = Math.round(at.row ?? -1);
+  metrics.gridStartMs = Math.round(at.gridStart ?? -1);
   metrics.gridListMs = Math.round(at.grid ?? -1);
   if (navigationOnly) return;
   await sleep(800);
