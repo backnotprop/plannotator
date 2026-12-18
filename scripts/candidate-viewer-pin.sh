@@ -16,7 +16,8 @@ if live "$(pinned js)" && live "$(pinned css)"; then
   echo "guides.show serves this commit's viewer ($(pinned js)): pinned"
   exit 0
 fi
-tag=$(curl -fsSL --max-time 30 "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name)
+# The release page's redirect, as install.sh reads it (no API rate limit).
+tag=$(curl -fsSL -o /dev/null -w '%{url_effective}' --max-time 30 "https://github.com/$repo/releases/latest" | sed 's|.*/tag/||')
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no latest release tag ($tag)" >&2; exit 1; }
 echo "guides.show does not serve this commit's viewer ($(pinned js)): pinning $tag's"
 dir="$(mktemp -d)/viewer-release"
