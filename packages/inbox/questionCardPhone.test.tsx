@@ -7,8 +7,9 @@
  * matching and the owner's phone shows "Acce pt reco mme nded" and solid black
  * radios again, with nothing failing but a screenshot. This renders the card
  * as the Inbox does (a host status in the footer, a note picked, Accept
- * recommended offered) and checks every selector of those rules still finds
- * its element. The layout itself is proved in a real browser
+ * recommended offered), next to a fresh card with no status (Accept
+ * recommended alone at the row's end), and checks every selector of those
+ * rules still finds its element. The layout itself is proved in a real browser
  * (tests/e2e/inbox-mobile-fixes.spec.ts).
  *
  * DOM-gated (DOM_TESTS=1).
@@ -94,7 +95,6 @@ test.skipIf(!hasDom)('every selector of the card footer and control rules finds 
   const blocks = parseMarkdownToBlocks(DOC);
   const index = indexQuestionBlocks(blocks);
   const noteOnly: QuestionAnswer = { ...emptyQuestionAnswer(index[0]!), note: 'A note.' };
-  const tick: QuestionAnswer = { ...emptyQuestionAnswer(index[1]!), selected: ['Icebox'], note: 'Shipped too.' };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -109,9 +109,9 @@ test.skipIf(!hasDom)('every selector of the card footer and control rules finds 
               block={block}
               question={question}
               questionTotal={index.length}
-              questionAnswer={question ? (question === index[0] ? noteOnly : tick) : undefined}
+              questionAnswer={question ? (question === index[0] ? noteOnly : emptyQuestionAnswer(question)) : undefined}
               onAnswerQuestion={() => {}}
-              renderQuestionFooter={() => <span className="ib-qfoot-st">Picked 8:48 AM · in your draft</span>}
+              renderQuestionFooter={(q) => (q.blockId === index[0]!.blockId ? <span className="ib-qfoot-st">Picked 8:48 AM · in your draft</span> : null)}
             />
           );
         })}
