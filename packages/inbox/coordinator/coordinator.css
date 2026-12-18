@@ -66,6 +66,31 @@
 .ib-co-asks .ib-co-gh { padding: 0; display: flex; align-items: center; }
 .ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
 .ib-co-asks .ib-co-fold:hover { background: none; }
+/* Filter (CoordinatorAsks.tsx), with the caret right after the heading's words, over room the heading keeps; its field
+   eases open under the heading, pushing the rows down by its own height only. */
+.ib-co-asks .ib-co-gh { position: relative; }
+.ib-co-asks .ib-co-gh:is(:hover, :has(:focus-visible)) .ib-co-fold-ic { opacity: 1; }
+.ib-co-findslot { display: inline-block; width: 28px; height: 1px; vertical-align: middle; anchor-name: --co-find; }
+.ib-co-findbtn {
+  position: absolute; top: calc(50% + 2px); right: 4px; translate: 0 -50%; display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground);
+  cursor: pointer; opacity: 0;
+}
+@supports (anchor-name: --co-find) { .ib-co-findbtn { position-anchor: --co-find; top: anchor(center); left: anchor(left); right: auto; } }
+.ib-co-asks .ib-co-gh:is(:hover, :has(:focus-visible)) .ib-co-findbtn, .ib-co-findbtn[data-on] { opacity: 1; }
+.ib-co-findbtn:hover, .ib-co-findbtn[data-on] { color: var(--foreground); }
+.ib-co-findbtn:hover { background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-findbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (hover: none) { .ib-co-asks .ib-co-gh:has([aria-expanded="true"]) .ib-co-findbtn { opacity: 1; } }
+.ib-co-find { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+.ib-co-find[data-open] { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+.ib-co-find-in { min-height: 0; overflow: hidden; }
+.ib-co-find .ib-lflt-find { margin-bottom: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-findbtn { transition: opacity 120ms ease-out; }
+  .ib-co-find { transition: grid-template-rows 200ms var(--ib-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease-out, visibility 200ms; }
+}
+@media (prefers-reduced-motion: reduce) { .ib-co-find { transition: opacity 160ms ease-out, visibility 160ms; } }
 .ib-co-askrow {
   display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
   font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
@@ -92,6 +117,8 @@
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
+  .ib-co-findslot { width: 40px; }
+  .ib-co-findbtn { width: 36px; height: 36px; }
 }
 
 /* An ask's tooltip: its whole name, then the coordinator's details as they were written, scrolling once they are long. */
