@@ -1481,7 +1481,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     }
     const attachment = allFiles.find((a) => a.id === record.attachment_id);
     if (!attachment) return;
-    const go = () => openFile(attachment, record.version === 'current' ? 'current' : 'sent', record.id);
+    const go = () => openFile(attachment, record.version === 'current' ? 'current' : 'sent', record.id, null, setFor(attachment.id) ?? openChoiceSetOf(thread.messages, steps, attachment.id));
     // Another file than the one open: a typed comment in the open file waits as its draft.
     if (paneRef.current && file && file.id !== attachment.id) paneRef.current.leave(attachment.name, go);
     else go();

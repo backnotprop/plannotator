@@ -158,6 +158,7 @@ async function mount(decision: InboxDecision, withBody = true, body: InboxMessag
         onOpenMessage={() => {}}
         onOpenFileRef={() => {}}
         onImage={(pictures, index) => heard.images.push(pictures[index]!.src)}
+        onPicture={() => {}}
         onOptionSet={(key, choice) => heard.sets.push([key, choice])}
         onTryPrototype={(key) => heard.protos.push(key)}
         fieldOpenRef={{ current: null }}
@@ -242,6 +243,7 @@ describe.skipIf(!hasDom)("decision mode's card is the thread's card", () => {
           onOpenMessage={() => {}}
           onOpenFileRef={() => {}}
           onImage={() => {}}
+          onPicture={() => {}}
           onOptionSet={() => {}}
           onTryPrototype={() => {}}
           fieldOpenRef={{ current: null }}

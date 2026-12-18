@@ -41,6 +41,8 @@ import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
 import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { decidePicture, type DecidePicture } from '../app/decideViewer';
+import { choiceSetOfPicture } from '../optionSets';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
@@ -131,7 +133,7 @@ export interface DecisionModeProps {
    * (the card's "N files in this message") it lands on the message itself. `file`: an attached file's id, or a file
    * the message names; the dialog comes back once it closes.
    */
-  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }) => void;
+  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }) | DecidePicture, question?: { messageId: string; key?: string }) => void;
   /** The sitting ends. */
   onClose: () => void;
   /** Tells the pill how many are left. */
@@ -1122,11 +1124,18 @@ export function DecisionMode(props: DecisionModeProps) {
     return <ThreadPermissionCard attachCommand={held.attach_command} message={message} thread={held.thread} machine={decision.machine ?? null} onChanged={sent} />;
   };
 
-  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed. */
+  /** A captured picture: the thread's full screen viewer over the dialog (app/decideViewer.ts). */
+  const openPicture = (decision: InboxDecision, fileId: string, set?: { messageId: string; key: string; choice: number } | string | null, focus: string | null = null) => {
+    flushTyped();
+    props.onTuck(decision.thread.id, decidePicture(fileId, set ?? choiceSetOfPicture(messageOf(decision.message.id) ? [messageOf(decision.message.id)!] : [], fileId), focus));
+  };
+  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed (the lightbox for one not captured). */
   const openOptionSet = (decision: InboxDecision, key: string, choice: number) => {
-    const message = messageOf(decision.message.id);
-    const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
-    setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
+    const message = messageOf(decision.message.id) ?? decision.message;
+    const q = message.questions?.find((x) => x.key === key) ?? decision.question;
+    const kept = message.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
+    if (kept) openPicture(decision, kept.id, { messageId: message.id, key, choice });
+    else setLightbox(choicePictures(message, q.choices, choice));
   };
 
   return (
@@ -1288,6 +1297,7 @@ export function DecisionMode(props: DecisionModeProps) {
                 props.onTuck(current.thread.id, { ...ref, messageId: current.message.id });
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
+              onPicture={(fileId, focus, set) => openPicture(current, fileId, set, focus ?? null)}
               onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
               onTryPrototype={(key) => {
                 flushTyped();

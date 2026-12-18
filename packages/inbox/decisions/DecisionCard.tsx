@@ -26,13 +26,15 @@ import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { usePassedUpComments } from '../coordinator/usePassedUpComments';
+import { DraftFootNote } from '../components/DraftLabel';
+import { AnnotationsList } from '../components/AnnotationsChip';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { proseParts, questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
-import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
+import type { LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -72,12 +74,25 @@ export interface CardBody {
  * The thread's question part, with the thread's own comments on its words (usePassedUpComments.ts, as a passed-up card
  * and the thread itself have them): selected words open the selection bar, and a comment goes with this Send.
  */
-function CommentedBody({ thread, message, q, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
+function CommentedBody({ thread, message, q, onFile, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; onFile: (fileId: string, focus: string | null, set: string | null) => void; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
   const card = useRef<HTMLDivElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card });
+  const comments = usePassedUpComments({ thread, message, q, card, openFile: (file, focus, set) => onFile(file.id, focus, set) });
+  const { list, records } = comments.chip;
   return (
     <div ref={card}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>{children(comments.body)}</CommentPictures>
+      {records.length > 0 && (
+        <div className="ib-dm-comments" data-decision-comments="">
+          <DraftFootNote unsent={{ reply: false, picks: 0, comments: records.length }} onComments={() => comments.chip.onList(list ? null : { at: null })} commentsOpen={!!list} />
+        </div>
+      )}
+      {list && (
+        <div className="ib-annat ib-annfoot">
+          <div className="ib-annat-in">
+            <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -112,6 +127,8 @@ export interface DecisionCardProps {
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
   onImage: (pictures: LightboxPicture[], index: number) => void;
+  /** A captured picture of the thread: its full screen viewer, with its comments and the pen. */
+  onPicture: (fileId: string, focus?: string | null, set?: string | null) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
   onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
@@ -196,10 +213,10 @@ export function DecisionCard(props: DecisionCardProps) {
       onPick={(key, answer) => props.onPick(key, answer, pointer.current)}
       footerFor={props.body!.footerFor}
       onOpenAttachment={(attachment: InboxAttachment) =>
-        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+        attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
       }
       onOpenFileRef={props.onOpenFileRef}
-      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
+      onOpenInlineImage={(image) => props.onPicture(image.id)}
       // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
       onOpenOptionSet={props.onOptionSet}
@@ -282,10 +299,10 @@ export function DecisionCard(props: DecisionCardProps) {
                       onPick={noop}
                       footerFor={noFooter}
                       onOpenAttachment={(attachment: InboxAttachment) =>
-                        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+                        attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
                       }
                       onOpenFileRef={props.onOpenFileRef}
-                      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
+                      onOpenInlineImage={(image) => props.onPicture(image.id)}
                       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                     />
                   </Part>
@@ -297,7 +314,7 @@ export function DecisionCard(props: DecisionCardProps) {
                 <DontAskCards message={props.body.message} on>
                 <QuestionPictures thread={decision.thread.id}>
                 {props.body.thread ? (
-                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q}>
+                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q} onFile={props.onPicture}>
                     {(comments) => questionPart(locked ? undefined : comments)}
                   </CommentedBody>
                 ) : (
