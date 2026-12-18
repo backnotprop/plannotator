@@ -17,7 +17,7 @@ import { COORDINATOR_TOTS, isCoordinatorTot } from "@plannotator/shared/inbox/co
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxCoordinatorRoutes } from "./inbox-coordinator-routes";
-import { COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
+import { COORDINATOR_RUN_LIMITS, folderUntrusted } from "./inbox-coordinator-run";
 import { coordinatorSettings } from "./inbox-coordinators";
 
 export const COORDINATOR_MANAGE_VERBS = ["create", "set", "switch", "wake", "clear", "end"] as const;
@@ -141,11 +141,12 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
       launch = { agent, folder };
     }
     // Only the person trusts a folder, as for a coordinator's own start.
-    if (deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message.`);
-    if (linked && !deps.fromLinked.keepsTrust(agent)) {
+    const known = async () => {
       const root = real((await deps.fromLinked.projectRootOf(folder).catch(() => null)) ?? folder);
-      if (!deps.fromLinked.projects().some((p) => real(p.root) === root)) throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Name one with --project, or ask the person to start one thread there from New message.`);
-    }
+      return deps.fromLinked.projects().some((p) => real(p.root) === root);
+    };
+    if (deps.trusts(agent, folder) === false || (deps.trusts("claude-code", folder) !== true && !(await known()))) throw folderUntrusted(folder);
+    if (linked && !deps.fromLinked.keepsTrust(agent) && !(await known())) throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
     for (const field of ["model", "effort"] as const) if (ask[field]?.trim()) launch[field] = ask[field]!.trim();
     const sent = await deps.start(
       { to: { launch }, body, thread_name: name, idempotency_key: deps.key(), coordinator: { looks_after: "all", welcome: {} } },

@@ -805,4 +805,16 @@ describe("trust is asked of the folder the launch gets", () => {
     expect((await trusting.start({ project: undefined, folder: join(base, "trusted-name") })).status).toBe(200);
     expect(trusting.started[0]!.body.to).toEqual({ launch: { agent: "codex", folder: realFolder } });
   });
+
+  test("a folder refused for Claude Code is refused for an agent that keeps no trust list, too", async () => {
+    // As the Inbox answers: only Claude Code keeps a list; every other agent "trusts" any folder.
+    const w = setup({ trusts: (agent) => agent !== "claude-code", offered: () => true });
+    for (const agent of ["claude-code", "codex", "antigravity"]) {
+      const refused = await w.start({ agent, project: undefined, folder: "/home/charlie/taxes" });
+      expect([agent, refused.json.code]).toEqual([agent, "folder_untrusted"]);
+      expect(refused.json.error).toContain("Do not start another agent");
+    }
+    expect(w.started.length).toBe(0);
+    expect((await w.start({ agent: "codex" })).status).toBe(200);
+  });
 });
