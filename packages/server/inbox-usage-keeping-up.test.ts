@@ -77,7 +77,7 @@ describe("the seven, on hand-built stores", () => {
     const w = world();
     expect(w.k()).toEqual({ open: 0, idle7d: 0, waiting: 0, answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 }, how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 }, withdrawn: 0, agentMessages: 0, askNothing: 0, answerHours: 0 });
     const body = buildUsageReport(DAY, ["inbox"], new Map(), keepingUpFacts(w.k())) as any;
-    expect(body.v).toBe(4);
+    expect(body.v).toBe(5);
     expect(body.inbox.threads.open).toBe("0");
     expect(body.inbox.threads.waiting).toBe("0");
     expect(body.inbox.messages.ask_nothing).toBe("few");
@@ -290,12 +290,12 @@ function busyWorld() {
 const factsDeps = (w: ReturnType<typeof world>, extra: Record<string, unknown> = {}) => ({ store: storeOf(w), config: () => ({}), links: () => [], devices: () => [], ...extra });
 
 describe("in the report", () => {
-  test("inboxUsageFacts adds the keeping-up facts; the report is version 4 and holds no word of the store", () => {
+  test("inboxUsageFacts adds the keeping-up facts; the report is version 5 and holds no word of the store", () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
     for (const f of USAGE_KEEPING_UP_FACTS) expect(typeof facts[f.path]).toBe("number");
     const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
     const parsed = parseUsageReport(body, "2026-12-01");
-    expect(parsed?.v).toBe(4);
+    expect(parsed?.v).toBe(5);
     expect(parsed?.facts).toContainEqual(["inbox.threads.open", "1-5"]);
     expect(parsed?.facts).toContainEqual(["inbox.threads.waiting", "0"]);
     expect(parsed?.facts).toContainEqual(["inbox.answer_time.under_5m", "1"]);
