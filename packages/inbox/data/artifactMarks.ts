@@ -46,6 +46,15 @@ export function markOfFile(marks: readonly ThreadArtifactMark[], fileId: string)
   return marks.find((m) => m.ids.includes(fileId) || m.also.includes(fileId)) ?? null;
 }
 
+/** What a message's file says of its artifact: "In trash", "Removed Dec 18", "Version 1 · newer below"; null for none. */
+export function fileMarkLine(mark: ThreadArtifactMark | null, fileId: string): string | null {
+  if (!mark) return null;
+  if (mark.removed_at) return `Removed ${new Date(mark.removed_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  if (mark.trashed_at) return 'In trash';
+  const at = mark.ids.indexOf(fileId);
+  return at >= 0 && at < mark.ids.length - 1 ? `Version ${at + 1} · newer below` : null;
+}
+
 /**
  * Whether a file of this thread can go to the trash here: a thread of this machine, or of a linked one whose Inbox
  * keeps marks (mark `artifact-marks`). An older one is offered no Trash, so its files stay.

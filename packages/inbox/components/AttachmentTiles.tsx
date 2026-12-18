@@ -16,6 +16,7 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
+import { fileMarkLine, markOfFile, useThreadMarks } from '../data/artifactMarks';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -312,6 +313,8 @@ export function AttachmentTiles({
   pageOf?: { body?: string | null; author?: { kind: string } | null };
 }) {
   const viewsOn = useViewsOn();
+  // In trash, removed, or an older version of a file sent again (data/artifactMarks.ts).
+  const marks = useThreadMarks(attachments[0] && pinOf ? pinOf(attachments[0]).threadId : null);
   const body = pageOf?.body, author = pageOf?.author?.kind;
   const drawn = useMemo(
     () => (viewsOn && placement === 'foot' && pageOf ? pageDrawnIds(inboxHtmlBlocksOf({ body, author: author ? { kind: author } : null }), attachments) : null),
@@ -362,8 +365,9 @@ export function AttachmentTiles({
           // A video's (and a recording's) caption keeps one separator throughout: "WebM video · 0:12 · 2 comments · 81.8 KB".
           const counted = count > 0 ? (isVideo ? ` · ${plural(count, 'comment')}` : `, ${plural(count, 'annotation')}`) : '';
           const timed = isVideo ? timedParts(attachment, count) : null;
-          const detail = `${changed ?? sizeLine(attachment)}${counted}`;
-          const detailLong = `${changedLong ?? sizeLine(attachment)}${counted}`;
+          const marked = fileMarkLine(markOfFile(marks, attachment.id), attachment.id);
+          const detail = `${marked ?? changed ?? sizeLine(attachment)}${counted}`;
+          const detailLong = `${marked ?? changedLong ?? sizeLine(attachment)}${counted}`;
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage ? (
