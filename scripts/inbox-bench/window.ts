@@ -146,7 +146,9 @@ async function coordinator() {
   await page.evaluate(`(() => {
     const t = window.__co = { start: performance.now() };
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start && t.grid === undefined) {
+      for (const e of list.getEntries()) if (e.name.includes("/api/inbox/threads?") && e.name.includes("grid=1") && e.startTime > t.start) {
+        t.gridReads = (t.gridReads ?? 0) + 1;
+        if (t.grid !== undefined) continue;
         t.gridStart = e.startTime - t.start;
         t.grid = e.responseEnd - t.start;
       }
@@ -173,12 +175,13 @@ async function coordinator() {
   }
   metrics.rowsAtWorker = await shown(worker, 'el.textContent === "0/2"', true);
   metrics.chatAndRowMs = Math.round(performance.now() - startCoordinator);
-  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; gridStart?: number; grid?: number }>("window.__co");
+  const at = await page.evaluate<{ chat?: number; row?: number; count?: number; gridStart?: number; grid?: number; gridReads?: number }>("window.__co");
   metrics.chatFrameMs = Math.round(at.chat ?? -1);
   metrics.countFrameMs = Math.round(at.count ?? -1);
   metrics.firstRowMs = Math.round(at.row ?? -1);
   metrics.gridStartMs = Math.round(at.gridStart ?? -1);
   metrics.gridListMs = Math.round(at.grid ?? -1);
+  metrics.gridReads = at.gridReads ?? 0;
   if (navigationOnly) return;
   await sleep(800);
   const id = await page.evaluate('document.querySelector("[data-co-row]").dataset.coRow');

@@ -71,7 +71,8 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   chat message, a worker row (any count) and a worker's `0/2` in view. That
   frame paints them next; neither its layout and paint nor work queued
   after it is counted. `gridStartMs` and `gridListMs` are the start and
-  end of the list read with Grid's fields (`grid=1`) that fills the counts.
+  end of the list read with Grid's fields (`grid=1`) that fills the counts;
+  `gridReads` counts those reads finished by then.
 - Typing uses Chromium text insertion, one character at a time in the reply
   field, with a 60 ms pause between samples. P50 and P95 are nearest ranks
   over 20 insertions. The draft is never sent.
