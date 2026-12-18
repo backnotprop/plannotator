@@ -117,7 +117,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const verb = (body: Record<string, unknown>) => post(`${base(laptop)}/api/inbox/coordinator`, { by: { host: 'claude-code', session }, ...body });
   await verb({ verb: 'adopt', thread: worker.thread });
   await verb({ verb: 'pass-up', item: `${worker.message}/${worker.key}`, why: 'It changes what customers see.' });
-  const other = await say('ses-quill-docs', 'Quill docs release day', BODY.replace('harbor release', 'quill-docs release'));
+  const other = await say('ses-quill-docs', 'Quill docs release day', BODY);
   plain = { thread: other.thread_id, message: other.message_id };
 });
 
