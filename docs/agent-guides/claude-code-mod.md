@@ -1426,6 +1426,52 @@ Decisions: deny and answers-only submit the denied / answered prompt; approval
 submits the approved (or approved-with-notes) prompt plus
 `PLAN_APPROVAL_NEXT_STEP` ("Call ExitPlanMode once more …"), the two-hop
 approval of spec open question 1 (the one-hop `$.tool.call` path is untested).
+**"Decide in Claude Code instead"** (plan-review.md): not an approval. The
+mod steps aside for that one plan, as with plan review off. Only a `terminal`
+session the Inbox did not launch (register.ts `planHostDialog`: no
+`PLANNOTATOR_LAUNCH`, which a `claude --bg` launch's settings file sets) sends
+`hostDialog: true` on `claude-mod-plan`'s stdin. Whether `$.env.get` sees a
+settings file's env is unproven, so `claude-mod-plan` checks again on the
+environment it inherited from the session (the one the classic hook reads,
+`claudeCodeDialogHere` in `apps/hook/server/claude-code-dialog.ts`: only
+`CLAUDE_CODE_ENTRYPOINT=cli` with no `PLANNOTATOR_LAUNCH`); the plan server
+advertises the row only when both say yes, so an older mod, an older binary,
+or a session either check cannot place never shows it. A panel (VS Code:
+unverified; Orca draws its own card) never sends it; T3, the desktop app and
+headless sessions have no mod plan review, and the classic hook leaves the row
+out there. Picking the row (`POST /api/host-dialog`) publishes
+`decision: "dismissed"` with `hostDialog: true` and the reviewed plan in
+`approvedPlan` (`planHostResult`); its message is `PLAN_HOST_DIALOG_MESSAGE`
+(`host-result.ts`: the person decides in Claude Code's dialog; call
+ExitPlanMode once more), under the heading "Left to Claude Code's dialog"
+(`outcomeOf`), with no `PLAN_APPROVAL_NEXT_STEP`. `settle` keeps it in
+`$.store` (so a reload keeps it) under its own key, `planHandovers`
+(`STORE_HANDOVERS`), never `approvals`: an older mod in another process on
+the same session (`claude --continue`) reads every `approvals` entry as an
+approval and would allow the call. The next ExitPlanMode for that plan passes
+`tool.call` and writes the record as version 2 with `hostDialog: true`
+(`PLAN_HANDOVER_RECORD_VERSION`): an older command hook knows only version 1,
+skips it and opens its own review, never an allow (proved against the
+v0.29.37 reader, a verbatim copy in
+`apps/hook/server/test-fixtures/mod-plan-approval-v0.29.37.ts`, by
+`mod-plan-approval.test.ts`; the older mod's store read by `controller.test.ts`).
+A decision from a second tab after the review settled gets `duplicate` with
+`decision` (`approved`, `denied` or `handed-over`, both servers), so that tab
+shows what happened; `onPlanPermission` answers null so `classic.PermissionRequest` calls
+`next(e)` and marks a permission prompt up in the terminal
+(`terminal-prompts.ts`, the Inbox's blocked state, until the call runs or
+settles), and `takeModPlanApproval` answers `{ toHostDialog: true }`, so the
+command hook exits 0 with no output (also under the guard above). Claude Code
+then shows its own plan dialog. **Fails closed, never an allow:** where no one
+sees that dialog (the session has no `planHostDialog`, e.g. resumed in an
+Inbox-launched background session), `onPlanCall` opens a fresh review instead
+of passing; and if the record still reaches the command hook in a session
+where `claudeCodeDialogHere` is false, the hook opens its classic review. "No,
+keep planning" in the dialog ends the call denied, and the next ExitPlanMode
+opens a fresh review. A permission mode that allows ExitPlanMode without
+asking raises no PermissionRequest (unverified on a real Claude Code). Tests:
+`controller.test.ts`, `mod-plan-approval.test.ts`, `claude-mod-plan.test.ts`,
+`plan-host-dialog.test.ts`, and the engine harness (`tests/register.test.ts`).
 The claim the subcommand records (`currentPlan` after each accepted revision) is
 what `approvedPlan` carries. If the plan server cannot start, the call falls
 back to Claude Code's own flow (and the classic hook). A subagent's
@@ -1818,6 +1864,8 @@ The hook calls `next(e)` first and returns its answer untouched: a command that 
 **The plan's windows on each poll (`INBOX_PLAN_LIMITS_POLL_FIELD`).** On the same engines, every poll sends `plan_limits` when the session runs on a plan: `$.session.usage()`'s `rateLimits`, the five-hour and the weekly one, as `{ window, used_percent, resets_at }` (`readPlanLimits` in `register.ts`). As Claude Code last heard them in an answer; nothing is asked of anyone. The Inbox says when one passes 80% and 95% ("A plan's limit" in `inbox-coordinator.md`).
 
 **Plannotator reloads itself after an update (`auto-reload.ts`, owner approval "cc-auto-reload", 2026-11-07, with its 19:00Z addendum).** One judge: the Inbox. The mod's Inbox link sends `auto_reload: true` on every bridge poll (`INBOX_AUTO_RELOAD_POLL_FIELD`), and while `claudeSessionOutdated` (the rule Settings → Agents and the sidebar show, from the poll's `plugin` field and Claude Code's plugin registry) says the session is outdated with fix `restart`, each poll answer carries `reload: { installed }` (`INBOX_RELOAD_FIELD`, `reloadOfferFor` in `inbox-sessions.ts`). No running Inbox, no offer: the session keeps today's manual `/reload-plugins` path. Turned off (`PLANNOTATOR_AUTO_RELOAD=0`, config `autoReload: false`), the host has no `runReload`, so no `AutoReload`, no `auto_reload` on the polls, and the manual path; the Inbox tool is unchanged. It is read with the other switches at a loaded module's first `session.start` (a Claude Code start, or a `/reload-plugins` that loads the module again; a `/clear` keeps the decision), from `config.json` by the mod itself; an unreadable or broken file reads as on. Version skew: the Inbox is unchanged (it offers a reload only to a poll that carries `auto_reload`, old or new), and a plugin older than the switch ignores it, so its one auto reload loads a plugin that reads it. `fix: "update_plugin"` (the installed plugin is itself behind the Inbox) and a `--plugin-dir` or directory-marketplace session never get one. From the Inbox tick (a `$.clock` timer, never a hook a turn waits on; not awaited by the tick), `AutoReload` runs `$.command.run({ command: 'reload-plugins', args: 'plannotator' })` once per installed version per session, only when `reloadBusyReason()` is null (no main-loop turn or Ask question; no open review or decision waiting to go in; no Inbox reply handed out, being delivered or put into a turn, no Ask AI client: `InboxLink.hasWorkInFlight`), no prompt is on its way in (inside `prompt.submit` until the hooks beneath finish, with no time limit; then, for one that entered as a new turn, until its `turn.start`, or 30 ticks for one that starts none), and the prompt box is empty (`$.prompt.read()`, which never rejects and reads `''` where no box is mounted, such as under a full-screen panel). The record is `$.store` `autoReloads` (session id to `{ version, at, from, outcome, tried }`, newest 50; `tried` holds the session's last 10 versions, so an Inbox that names A, B, A, B runs twice, not four times), so it outlives the reload: a reload that loads nothing new is never tried again and the Inbox keeps the manual notice for that session (the fallback; no retry). Nothing runs until the store kept the `pending` record (written, then read back with the same `at`): a store that refuses (over 4 MiB in all) or fails means no reload, tried again 60 s later, never a loop. The module also keeps the versions it ran for in memory (shared by its instances, so a `/clear` does not run again), a backstop for a store that loses the record later. Background agents and subagents never hold it (follow-up approved 2026-11-07T21:09Z: the owner asked that it "never stop work", and a live `/reload-plugins` with a real module swap under a running two-step background agent left the agent finishing both steps on the new code): a turn with an agent id is not counted at all, neither as busy nor as the main turn, and `$.agent.list()` is not asked. After the store calls the box and every other gate are checked again, the last of them with no await before `run()`; when one fails then, the record is put back as it was (a put-back that fails leaves it `pending`: that version is not tried again in the session). Each reason a look stops is a debug line, once per change of reason. A run the engine refuses before it runs (after an Esc with no input since) is tried again only after the next main-loop turn starts, at most 3 times per version (a newer version is tried at once, so an idle session nobody writes to does not stay on an old one); the refusal is written only over that run's own `pending` record, never over what a newer module wrote. Never `--force`: Plannotator declares no MCP or LSP servers, so `/reload-plugins`' prompt-cache stop comes only from another plugin's pending change, and forcing would apply it and re-read the conversation uncached; the stop's text is shown and the fallback applies.
+
+**Agents reload when written to (`inbox-reload-hold.ts`).** The offer above goes by itself only to the person's own sessions and to a coordinator's own chat. It is held for an agent a coordinator looks after (live or done entry here; on a linked computer, a thread that has another Inbox's coordinator note of kind `start`, `send` or `tell`), and for one whose threads are all archived. Such an agent is offered the reload only when something waits for it and it is idle: the poll answer carries `reload` and no `commands` for at most `INBOX_RELOAD_HOLD_MS` (15 s), and the reloaded module's first poll takes them. A reload that does not happen (typed text, one already tried) costs that wait once per version; then the items go to the old version. A busy agent gets its items at once. All of it is the Inbox's, so an already loaded mod follows it. A coordinator's next batch names its agents still on an older plugin (`old_plugin` on the thread reading, carried from linked computers), once each, and never wakes for it. Measured 2026-12-17 (Claude Code 2.1.352, a local stand-in for the API): a reload makes no model call and leaves the tools, system prompt and earlier messages sent next unchanged, a loaded Plannotator tool keeping its old definition; it adds the command's two rows, about 300 characters. So this is for quiet chats, not for the prompt cache.
 
 What the chat shows: the engine's echo, `❯ /reload-plugins plannotator` (the command reads only `--force`/`force`, read in the 2.1.319 binary; Claude Code skips a plugin's `ui.render` hook on rows its own code raised, "ui.render skipped: re-entry", seen live, and the owner accepted that line). The output row is hidden by a `ui.render` hook on `CommandOutput` / `reload-plugins` only when `hidesReloadOutput` reads our argument and a plain `Reloaded: …` with no error, warning, "not applied", `--force` or "could not"; anything else draws as always. The row carries no origin, so a `/reload-plugins plannotator` the person types is hidden the same way; a plain `/reload-plugins` (or any other argument) the person types draws as always. The row is drawn by the module the reload loaded, often before its `session.start` decided, so it is hidden until a decision says the mod is off.
 

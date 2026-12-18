@@ -5,7 +5,8 @@
  *
  * Failures to catch: the default turns the shimmer off; the cookie is not
  * read back, or a stray value turns it off; a flip of the switch needs a
- * reload; the switch turns on a shimmer the host never turned on.
+ * reload; the switch turns on a shimmer the host never turned on; following
+ * the switch at import seeds the theme cookie (the Inbox lost "match system").
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { resetStorageBackend, setStorageBackend } from './storage';
@@ -34,6 +35,25 @@ afterEach(() => {
 });
 
 describe('Copy shimmer setting', () => {
+  // In a process of its own: the store is still unresolved there, as at a page's import, whatever ran before this file.
+  test('following the switch resolves no settings: no default is written before the app installs its own', () => {
+    const script = `
+      const { setStorageBackend } = await import('./storage');
+      const { getCopyShimmer, setCopyShimmer } = await import('./copyShimmer');
+      const { followCopyShimmerSetting } = await import('./copyShimmerSetting');
+      const values = new Map([['plannotator-copy-shimmer', 'false']]);
+      setStorageBackend({ getItem: (k) => values.get(k) ?? null, setItem: (k, v) => void values.set(k, v), removeItem: (k) => void values.delete(k) });
+      setCopyShimmer(true);
+      const stop = followCopyShimmerSetting();
+      console.log(JSON.stringify([getCopyShimmer(), [...values.keys()]]));
+      stop();
+      process.exit(0);
+    `;
+    const run = Bun.spawnSync([process.execPath, '-e', script], { cwd: import.meta.dir });
+    expect(run.stderr.toString()).toBe('');
+    expect(JSON.parse(run.stdout.toString())).toEqual([false, ['plannotator-copy-shimmer']]);
+  });
+
   test('on by default; reads only an explicit true or false, and is cookie-only', () => {
     const values = memoryStorage();
     expect(SETTINGS.copyShimmer.defaultValue).toBe(true);

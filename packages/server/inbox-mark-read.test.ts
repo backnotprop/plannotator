@@ -204,11 +204,14 @@ describe("POST /api/inbox/messages/:id/reply with a skip list (approval inbox-ex
     expect((await rowOf(server, threadId)).section).toBe("stopped");
   });
 
-  test("a skip list that names no question of the message is refused, nothing written", async () => {
+  test("a skip list that is not a list is refused; a key the message does not have is left out and the words go", async () => {
     const { server, threadId, messageId } = await setup();
     expect((await post(server, `/api/inbox/messages/${messageId}/reply`, { idempotency_key: "k-1", words: "x", skip: "all" })).status).toBe(422);
-    expect((await post(server, `/api/inbox/messages/${messageId}/reply`, { idempotency_key: "k-2", words: "x", skip: ["q-00000000"] })).status).toBe(404);
-    expect(server.store.thread(threadId)!.messages).toHaveLength(1);
+    // A stale card's key never blocks a Send (the owner, 2026-12-17).
+    const stale = await post(server, `/api/inbox/messages/${messageId}/reply`, { idempotency_key: "k-2", words: "x", skip: ["q-00000000"] });
+    expect(stale.status).toBe(200);
+    expect(((await stale.json()) as { dropped: unknown[] }).dropped).toEqual([expect.objectContaining({ key: "q-00000000", reason: "not_found" })]);
+    expect(server.store.thread(threadId)!.messages).toHaveLength(2);
   });
 });
 

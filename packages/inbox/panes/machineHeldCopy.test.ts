@@ -14,7 +14,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel, MachineView, ThreadModel } from '../api';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
-import { heldThread, isThreadStale, putThread, readMark } from '../data/queries/thread';
+import { heldThread, isThreadStale, putThread, readMark, resetThreadReadsForTests } from '../data/queries/thread';
 import { staleMachineRecord, staleMachineThreads } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { createKeyedSignal } from '../signal';
@@ -55,6 +55,7 @@ afterEach(() => {
   stop = null;
   resetMachineRoutes();
   resetMachineStates();
+  resetThreadReadsForTests();
 });
 
 /** The window holding a copy of each thread (read at `cursor`), on `list`; `open` opens one in the one pane. */

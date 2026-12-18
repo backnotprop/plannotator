@@ -44,6 +44,16 @@ export const inboxFileViewerShortcuts = defineShortcutScope({
       preventDefault: true,
       displayOrder: 3,
     },
+    commentVideo: {
+      // VideoAttachmentView (handbook decision 0046; the owner: "Yes, C in the Inbox too"). With no video open, C
+      // stays New message.
+      description: 'Comment on the video',
+      bindings: ['C'],
+      section: 'Files',
+      hint: 'A video open: it pauses, a click on the frame pins your comment and a drag draws. Escape with an empty box turns it off. Anywhere else C starts a new message.',
+      preventDefault: true,
+      displayOrder: 5,
+    },
     toggleAnnotate: {
       description: 'Annotate or Interact',
       // The html-annotate chord, as the tooltip says: from anywhere in the open HTML file, not only inside the page.

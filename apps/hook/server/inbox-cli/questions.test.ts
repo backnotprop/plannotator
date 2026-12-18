@@ -196,7 +196,8 @@ describe("questions and plans by command", () => {
     expect(retries).toContain("1 open question, 1 open action item, 1 picked");
     expect(JSON.parse((await w.run("threads", ["show", "msg_t1"], true)).stdout).thread).toMatchObject({ questions: 1, action_items: 1, picked: 1 });
     expect((await w.run("threads", ["show", "msg_t1"])).stdout).toContain("--expand msg_long");
-    expect((await w.run("threads", ["show", "msg_t1", "--expand", "msg_long"])).stdout).toContain(long);
+    // Whole, each line behind the gutter that keeps a message from printing a header of its own.
+    expect((await w.run("threads", ["show", "msg_t1", "--expand", "msg_long"])).stdout).toContain(long.split("\n").map((l) => `  │ ${l}`).join("\n"));
   });
 
   test("a Replaces: line in --body that names a picked question, the caller's own or another agent's, is refused and nothing is sent", async () => {

@@ -6,7 +6,8 @@
  * linked computer. A routine lives and runs on the computer that made it. The only fakes are the programs a run
  * starts (tests/helpers/fake-claude/) on each computer's own PATH.
  *
- *  1. Settings → Capabilities is one set: Routines on on Laptop is on on Studio at first contact; no group per
+ *  1. Settings → Capabilities is one set: Routines on on Laptop is on on Studio at first contact; Swarm flipped in its
+ *     main-list row on Laptop is on on Studio, and back; no group per
  *     computer; the Checklist flipped in one computer's window shows in the other's, light and dark, desktop and phone
  *     (pictures in PLANNOTATOR_CAPABILITIES_ONE_SET_SHOTS, else .local/proof/capabilities-one-set).
  *  2. A new routine's computer picked in the editor ("Runs on Studio"): it is made on Studio's disk, not Laptop's.
@@ -192,8 +193,16 @@ test('1. Settings → Capabilities is one set: no group per computer, and a flip
       await w.on.screenshot({ path: join(oneSetShots, `${look.look}-${w.name}-after-flip-on-${from.name}.png`) });
     }
   }
-  await there.close();
+  // Swarm's row, in the main list: a flip on Laptop reaches Studio's Inbox and window, saved there as `experimental.swarm`.
   await page.setViewportSize({ width: 1440, height: 900 });
+  const swarm = (on: Page) => on.locator('[data-settings-capabilities] [data-settings-swarm] [role="switch"]');
+  for (const on of [true, false]) {
+    await swarm(page).click();
+    await expect(swarm(page)).toHaveAttribute('aria-checked', String(on));
+    await expect.poll(async () => (await read<{ experimental?: { swarm?: { on: boolean } } }>(studio, '/api/inbox/settings')).experimental?.swarm?.on, { timeout: 20_000 }).toBe(on);
+    await expect(swarm(there)).toHaveAttribute('aria-checked', String(on), { timeout: 20_000 });
+  }
+  await there.close();
   await page.emulateMedia({ colorScheme: 'light' });
 });
 

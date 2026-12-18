@@ -21,10 +21,6 @@ export interface Overview {
   newest: number | null;
   now: number;
   refresh: (fresh?: boolean) => void;
-  /** Several accounts was turned on or off: read again, after any read already out, which may have been answered before it. */
-  switched: () => void;
-  /** Whether this computer's last answer was read with Several accounts on; null before the first answer. */
-  claudeOn: boolean | null;
   /** A view that needs the reads now (the Accounts page, opened first) reads once if the window has not yet. */
   readIfNone: () => void;
 }
@@ -40,7 +36,7 @@ function whenIdle(run: () => void) {
 
 export function OverviewProvider({ children }: { children: ReactNode }) {
   const { view, machines, read, asked, reading } = useAccounts();
-  const { codex, opencode, antigravity, linked } = useUsageReads();
+  const { codex, codexAdded, opencode, antigravity, linked } = useUsageReads();
   const agents = useInboxAgents();
   const [claude, setClaude] = useState<Timed<AccountsView> | null>(null);
   const [machinesAt, setMachinesAt] = useState(() => Date.now());
@@ -59,16 +55,15 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
   useEffect(() => void readLinkedUsage(named.current), [ids]);
 
   const readAll = useCallback(
-    (fresh: boolean, claudeToo: boolean, anew = false) => {
+    (fresh: boolean, claudeToo: boolean) => {
       lastRead.current = Date.now();
-      if (claudeToo) void read({ fresh, anew });
+      if (claudeToo) void read({ fresh });
       setOthers((n) => n + 1);
       void Promise.all([readUsage(), readLinkedUsage(named.current)]).finally(() => setOthers((n) => n - 1));
     },
     [read],
   );
   const refresh = useCallback((fresh = false) => readAll(fresh, true), [readAll]);
-  const switched = useCallback(() => readAll(false, true, true), [readAll]);
   // Settings → Accounts reads Claude itself when it opens: a window that has asked already does not ask again.
   const readIfNone = useCallback(() => {
     if (lastRead.current === 0) readAll(false, !asked());
@@ -99,12 +94,11 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh, readIfNone]);
 
-  const claudeOn = view ? view.state !== 'off' : null;
   const value = useMemo<Overview>(() => {
-    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, antigravity, linked, pi: piRuns(agents, selfMachineId()), running: runningAgents(agents, selfMachineId()), now });
+    const groups = overviewGroups({ claude, machines, machinesAt, codex, codexAdded, opencode, antigravity, linked, pi: piRuns(agents, selfMachineId()), running: runningAgents(agents, selfMachineId()), now });
     const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
-    return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, switched, claudeOn, readIfNone };
-  }, [claude, machines, machinesAt, codex, opencode, antigravity, linked, agents, now, reading, others, refresh, switched, claudeOn, readIfNone]);
+    return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, readIfNone };
+  }, [claude, machines, machinesAt, codex, codexAdded, opencode, antigravity, linked, agents, now, reading, others, refresh, readIfNone]);
 
   return <OverviewContext.Provider value={value}>{children}</OverviewContext.Provider>;
 }

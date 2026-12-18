@@ -100,7 +100,7 @@ class StubEventSource {
 }
 
 interface Decision {
-  endpoint: "approve" | "deny";
+  endpoint: "approve" | "deny" | "host-dialog";
   body: {
     feedback?: string;
     answersOnly?: boolean;
@@ -121,6 +121,8 @@ let approveNetworkFailures = 0;
 let nextDenyFailure: "network" | 500 | "closed" | null = null;
 /** When set, /api/deny POSTs wait for it before answering (a send in flight). */
 let denyGate: Promise<void> | null = null;
+/** How the next /api/host-dialog POST answers: a network error, or another tab's decision came first. */
+let nextHostDialogReply: "network" | "approved" | null = null;
 
 const PLAN = "# Plan: move tokens\n\nStore refresh tokens in the keychain.\n";
 const QUESTION_PLAN = [
@@ -156,9 +158,9 @@ function makeFetch(plan: unknown): typeof fetch {
     if (url.pathname === "/api/agents") return Response.json({ agents });
     if (url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
-    if (url.pathname === "/api/approve" || url.pathname === "/api/deny") {
+    if (url.pathname === "/api/approve" || url.pathname === "/api/deny" || url.pathname === "/api/host-dialog") {
       decisions.push({
-        endpoint: url.pathname === "/api/approve" ? "approve" : "deny",
+        endpoint: url.pathname === "/api/approve" ? "approve" : url.pathname === "/api/deny" ? "deny" : "host-dialog",
         body: JSON.parse(String(init?.body ?? "{}")),
       });
       if (url.pathname === "/api/approve" && approveNetworkFailures > 0) {
@@ -174,6 +176,12 @@ function makeFetch(plan: unknown): typeof fetch {
           return Response.json({ error: "This review was closed: the session that opened it ended.", code: "already_decided" }, { status: 409 });
         }
         return Response.json({ error: "boom" }, { status: failure });
+      }
+      if (url.pathname === "/api/host-dialog" && nextHostDialogReply !== null) {
+        const reply = nextHostDialogReply;
+        nextHostDialogReply = null;
+        if (reply === "network") throw new TypeError("Failed to fetch");
+        return Response.json({ ok: true, duplicate: true, decision: reply });
       }
       if (url.pathname === "/api/deny" && denyGate) await denyGate;
       return Response.json({ ok: true });
@@ -298,6 +306,7 @@ afterEach(async () => {
   approveNetworkFailures = 0;
   nextDenyFailure = null;
   denyGate = null;
+  nextHostDialogReply = null;
   seededExternalAnnotations = [];
   memory.clear();
   configStore.set("agentSwitch", null);
@@ -329,6 +338,47 @@ describe.if(hasDom)("plan review decision control", () => {
     expect(decisions[0]!.body.permissionMode).toBe("acceptEdits");
     expect(decisions[0]!.body.serverSession).toBe("sess-1");
     expect(decisions[0]!.body.planSave).toBeDefined();
+  });
+
+  test("Decide in Claude Code instead: a plain last row that closes without a decision; Approve stays one click", async () => {
+    await mount(planPayload({ hostDialogApproval: true }));
+    expect(primaryButton()!.textContent).toContain("Approve");
+    await openMenu();
+    expect(menuLabels()).toEqual(["Request changes…", "Decide in Claude Code instead"]);
+
+    await act(async () => menuItem("Decide in Claude Code")!.click());
+    await waitFor(() => decisions.length > 0, "hand over");
+    expect(decisions.map((d) => d.endpoint)).toEqual(["host-dialog"]);
+    expect(decisions[0]!.body.serverSession).toBe("sess-1");
+    await waitFor(() => document.body.textContent?.includes("Decide in Claude Code") === true, "closing screen");
+    expect(document.querySelector('[data-completion-state="exited"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Approved");
+    expect(document.body.textContent).not.toContain("will proceed");
+  });
+
+  test("Decide in Claude Code instead with a comment: the close warning first, nothing sent until Close Anyway", async () => {
+    await mountWithComment({ hostDialogApproval: true });
+    await openMenu();
+    await act(async () => menuItem("Decide in Claude Code")!.click());
+    await settle();
+    expect(document.body.textContent).toContain("Feedback Won't Be Sent");
+    expect(decisions).toHaveLength(0);
+    await act(async () => buttonWithText("Close Anyway")!.click());
+    await waitFor(() => decisions.length > 0, "hand over");
+    expect(decisions.map((d) => d.endpoint)).toEqual(["host-dialog"]);
+    expect(decisions[0]!.body.feedback).toBeUndefined();
+  });
+
+  test("an older server (no advert) or another host never offers it", async () => {
+    await mount(planPayload());
+    await openMenu();
+    expect(menuItem("Decide in")).toBeUndefined();
+    await act(async () => root?.unmount());
+    root = null;
+    document.body.replaceChildren();
+    await mount(planPayload({ origin: "opencode", hostDialogApproval: true }));
+    await openMenu();
+    expect(menuItem("Decide in")).toBeUndefined();
   });
 
   test("Change on the permission line opens Settings at the permission mode", async () => {
@@ -532,7 +582,7 @@ describe.if(hasDom)("plan review: a decision that does not reach Plannotator", (
     Array.from(document.querySelectorAll<HTMLElement>("[data-sonner-toast]"))
       // A dismissed toast stays in the DOM while it animates out.
       .filter((el) => el.getAttribute("data-removed") !== "true")
-      .find((el) => el.querySelector("[data-title]")?.textContent?.endsWith(" not sent"));
+      .find((el) => /( not sent|^Not handed to .+)$/.test(el.querySelector("[data-title]")?.textContent ?? ""));
   const toastButton = (label: string) =>
     Array.from(failureToast()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent === label);
   const completionState = () => document.querySelector("[data-completion-state]")?.getAttribute("data-completion-state") ?? null;
@@ -595,6 +645,23 @@ describe.if(hasDom)("plan review: a decision that does not reach Plannotator", (
     expect(failureToast()!.textContent).toContain("Approval not sent");
     expect(Boolean(toastButton("Copy feedback"))).toBe(false);
     expect(Boolean(toastButton("Retry"))).toBe(true);
+  });
+
+  test("Decide in Claude Code instead with the server gone: its own message, never an approval's; Retry after Approve won in another tab shows Approved", async () => {
+    nextHostDialogReply = "network";
+    await mount(planPayload({ hostDialogApproval: true }));
+    await openMenu();
+    await act(async () => menuItem("Decide in Claude Code")!.click());
+    await waitFor(failureToast, "the failure message");
+    expect(completionState()).toBeNull();
+    expect(failureToast()!.textContent).toContain("Not handed to Claude Code");
+    expect(failureToast()!.textContent).not.toMatch(/approv/i);
+
+    nextHostDialogReply = "approved";
+    await act(async () => toastButton("Retry")!.click());
+    await waitFor(() => completionState(), "the completion screen");
+    expect(completionState()).toBe("approved");
+    expect(document.body.textContent).not.toContain("without a decision");
   });
 
   test("the next send takes the message down, and a success leaves none behind", async () => {

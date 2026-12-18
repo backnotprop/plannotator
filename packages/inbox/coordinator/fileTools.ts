@@ -44,3 +44,6 @@ export function useSmallTab(slot: HTMLElement | null | undefined) {
   }, [slot]);
   return small;
 }
+
+/** Only a chat tab behind another dock panel. Closing the tab releases the entire pane. */
+export const BehindChatFile = createContext(false);

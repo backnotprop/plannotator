@@ -164,12 +164,26 @@ describe("agents by command, on two linked computers", () => {
     await waitFor("own listed", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === own.launchId)?.can?.includes("stop") === true, 30_000);
     const posingAll = { by: { person: true }, person: true, window: true, from_window: true, serverSession: a.serverSession };
     const viaCommand = localRouteFetch(a.port, 30_000);
+    // An agent at work is never deleted by a command or a bare call, whatever it claims: only an ended one.
+    for (const body of [posingAll, {}]) expect((await viaCommand(`/api/inbox/launch/${own.launchId}/delete`, { method: "POST", body: JSON.stringify(body) })).status).toBe(409);
+    expect(own.rootOf().launch?.deleted_at ?? null).toBeNull();
     expect((await viaCommand(`/api/inbox/launch/${own.launchId}/stop`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(200);
     await waitFor("stopped by command", () => own.rootOf().launch?.stopped_by_command === true, 20_000);
     expect(own.rootOf().launch?.stopped_by_person_at).toBeUndefined();
     // A press only a window makes (trust) stays refused, here and through the forward.
     expect((await viaCommand(`/api/inbox/launch/${own.launchId}/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(403);
     expect((await viaCommand(`/api/inbox/m/${B}/launch/launch_far/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBeGreaterThanOrEqual(400);
+
+    // The person's Delete in A's window for B's agent at work comes through B's door as the person's and goes; an
+    // agent's command or a bare call through the same door deletes nothing there.
+    const farBusy = await launched(b, "far-busy");
+    const farDelete = `/api/inbox/m/${B}/launch/${farBusy.launchId}/delete`;
+    expect((await viaCommand(farDelete, { method: "POST", body: JSON.stringify({ by: ME, idempotency_key: "far-delete-by-codex" }) })).status).toBeGreaterThanOrEqual(400);
+    expect((await fetch(url(a, farDelete), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBeGreaterThanOrEqual(400);
+    expect(farBusy.rootOf().launch?.deleted_at ?? null).toBeNull();
+    const pressed = await windowPost(a, farDelete, { idempotency_key: "far-delete-pressed" }); // the window keys a write to another machine (api.ts post)
+    expect([pressed.status, await pressed.text()]).toEqual([200, expect.stringContaining('"ok":true')]);
+    await waitFor("deleted on B", () => !!farBusy.rootOf().launch?.deleted_at, 20_000);
 
     // B away: a stop for its agent is refused now, and nothing waits in A's outbox to stop it later.
     const later = await launched(b, "later");

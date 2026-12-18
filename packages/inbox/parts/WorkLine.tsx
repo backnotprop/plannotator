@@ -13,6 +13,7 @@ import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
 import { chatAction, runAction } from './runAction';
 import { ChatTurn } from './ChatWork';
+import { TERMINAL_MARK_WORDS } from '../agents/rexMark';
 import './workLine.css';
 
 export type WorkLineProps = StepsButtonProps & {
@@ -48,7 +49,7 @@ function useRunVisible(active: boolean) {
 
 // At most one pending change. A newer phrase replaces it without moving
 // the deadline. Nothing ticks while the words stay the same.
-function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor?: Activity; shared: boolean; shown: Map<string, number> }) {
+export function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor?: Activity; shared: boolean; shown: Map<string, number> }) {
   const [pair, setPair] = useState({ text: phrase, actor, from: '', previous: actor, index: 0 });
   const changed = useRef(performance.now());
   useLayoutEffect(() => {
@@ -112,7 +113,8 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
 }
 
 export function WorkLine({ run, machine, session, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
-  const active = !!run && run.state === 'working';
+  // `quiet`: its session works in other open threads too, so what it does now is no one thread's (server inbox-shared-session.ts).
+  const active = !!run && run.state === 'working' && !run.quiet;
   const shared = workers?.since != null;
   const { ref, visible } = useRunVisible(active || shared);
   const subs = useThreadSubagents(shared && visible ? workers.thread : null, machine, { rows: 'live', open: null, every: false });
@@ -135,13 +137,15 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
 
   const { chat } = props;
   const current = chat && turn ? latestRunStep(turn.steps) : turn?.steps.at(-1);
-  const actor = useMemo(() => pending ? undefined : newestAction(live, current, shown.current), [pending, live, current?.at]);
+  // It waits on the person in its own terminal: that is the news, whatever it or a subagent did last.
+  const waits = frame?.ended_at === undefined && frame?.waiting ? TERMINAL_MARK_WORDS[frame.waiting] : undefined;
+  const actor = useMemo(() => pending || waits ? undefined : newestAction(live, current, shown.current), [pending, waits, live, current?.at]);
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
   // The first real snapshot replaces the generic startup text immediately.
   const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
-  const phrase = pending ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
+  const phrase = pending ?? waits ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });

@@ -1,0 +1,91 @@
+/**
+ * `plannotator inbox --help questions`: every line a question card can carry, printed alone. send_message's `body`
+ * (INBOX_BODY_GUIDE) teaches when to ask and what every card needs, and ends by naming this topic; the rarer lines and
+ * the owner's rules in their full approved words live here, so each stays documented where agents are pointed to.
+ */
+import { INBOX_SECTIONS, type InboxSectionId } from "@plannotator/core/inbox-types";
+import {
+  INBOX_ASK_RECOGNISE_RULE,
+  INBOX_CHANGE_RULE,
+  INBOX_DELEGATED_OPTIONS_RULE,
+  INBOX_DETAILS_RULE,
+  INBOX_EARLIER_DECISION_RULE,
+  INBOX_GOAL_ASSUMES_RULE,
+  INBOX_OPTION_LINES_RULE,
+  INBOX_PICTURES_RULE,
+  INBOX_PROACTIVE_RULE,
+  INBOX_SCENARIO_TABLE_RULE,
+  INBOX_SCREEN_RULE,
+  INBOX_SHOWING_RULE,
+  INBOX_SHOWS_CLAUSE,
+} from "@plannotator/shared/inbox/connection";
+import { INBOX_CONTRACT_EXAMPLE, INBOX_STOP_EXAMPLE, INBOX_TRADEOFFS_EXAMPLE } from "@plannotator/server/inbox-mcp";
+
+/** The topic's word, after `plannotator inbox --help`. */
+export const INBOX_HELP_QUESTIONS_TOPIC = "questions";
+
+const section = (id: InboxSectionId): string => INBOX_SECTIONS.find((s) => s.id === id)?.label ?? id;
+
+export const INBOX_QUESTIONS_HELP = [
+  "# Question cards: every line",
+  "",
+  "Each line goes on its own line after the question, at the block's own indent unless it says otherwise; each is read once and is never context. Most cards need few of them.",
+  "",
+  "## Whether to ask",
+  "",
+  `${INBOX_PROACTIVE_RULE} ${INBOX_ASK_RECOGNISE_RULE} ${INBOX_EARLIER_DECISION_RULE}`,
+  "",
+  "## Stopped and Holds up",
+  "",
+  `- \`Stopped: <why>\` only when you truly cannot go on until this is answered: the thread goes first in the person's list, under "${section("stopped")}". Otherwise leave the line out. A negative value (\`no\`, \`none\`, \`n/a\`, \`-\`) means no stop, so never write \`Stopped: no\`.`,
+  `- \`Holds up: <work>; <work>\` names the work that waits on the answer while you go on: listed under "${section("holding")}" (a \`Stopped:\` line wins). A \`none\` entry holds nothing up.`,
+  "",
+  "```markdown",
+  INBOX_STOP_EXAMPLE,
+  "```",
+  "",
+  "## Decision lines",
+  "",
+  "- `Stakes: <one sentence>`: what the choice affects, in product terms. Give one whenever you write `Stopped:` or `Holds up:`.",
+  `- ${INBOX_SHOWS_CLAUSE}.`,
+  "- `Why: <one line>`, on its own line after `Recommended:`: why you recommend it.",
+  "- `Reversible: no — <why>`: only when the answer cannot be taken back.",
+  `- ${INBOX_GOAL_ASSUMES_RULE}`,
+  `- ${INBOX_DETAILS_RULE}`,
+  "",
+  "```markdown",
+  INBOX_CONTRACT_EXAMPLE,
+  "```",
+  "",
+  "## Pictures",
+  "",
+  INBOX_SCREEN_RULE,
+  "",
+  INBOX_SHOWING_RULE,
+  "",
+  INBOX_PICTURES_RULE,
+  "",
+  "## A proposed change",
+  "",
+  INBOX_CHANGE_RULE,
+  "",
+  "## Trade-offs, prototypes and tables",
+  "",
+  INBOX_OPTION_LINES_RULE,
+  "",
+  INBOX_SCENARIO_TABLE_RULE,
+  "",
+  "```markdown",
+  INBOX_TRADEOFFS_EXAMPLE,
+  "```",
+  "",
+  "## Options another agent designs",
+  "",
+  INBOX_DELEGATED_OPTIONS_RULE,
+  "",
+  "## Drawn blocks",
+  "",
+  "Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.",
+  "",
+  "`Replaces:`, `supersedes`, action items, `:::run` and `:::secret`: `plannotator inbox --help`.",
+].join("\n");

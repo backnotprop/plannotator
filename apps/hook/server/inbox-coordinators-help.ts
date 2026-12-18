@@ -8,10 +8,27 @@
 export const INBOX_COORDINATORS_HELP_SECTION = [
   "## Coordinators",
   "",
-  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to: `plannotator inbox coordinators --help`.",
+  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to. You can also make, rename, set up, switch or end one for them: `plannotator inbox coordinators --help`.",
+  "",
+  "`plannotator inbox machines` says how busy each of the person's computers is now, which coordinators it has and how many agents run there: `plannotator inbox machines --help`.",
 ] as const;
 
-export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them and acting on them from outside
+export const INBOX_MACHINES_HELP = `# The person's computers: how busy each is, and who works on it
+
+\`\`\`text
+plannotator inbox machines [--json]
+plannotator inbox machines show "<computer>" [--json]
+\`\`\`
+
+- \`machines\`: this computer, then each one linked to it. One line for the computer: memory, swap, disk and processor now, how many agents run there and how many of them have no coordinator. Under it, its coordinators: how many agents each has running, on any computer, what it last told the person, and how long a message of the person's has waited for its turn to end. Yours says "(you)".
+- \`machines show "<computer>"\`: the same for one computer, then every agent that runs there: its name, agent, project, whether it works, where it runs and its coordinator.
+
+Look before you start several agents or a heavy job (a browser, a build, a full test run), and pick the computer with room. A disk that is nearly full cannot take a checkout with its packages, however idle the computer is. Swap in use with memory free still means the computer ran short. A few GB of swap alone is normal. It is for choosing where work runs, never a reason to hold it back.
+
+Reading changes nothing. A computer that is off or asleep is said to be out of reach; nothing is known of it then. Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
+`;
+
+export const INBOX_COORDINATORS_HELP = `# Coordinators: reading, acting on and managing them from outside
 
 A coordinator is an agent the person chats with that looks after several threads of work. Each thread has its own agent. The coordinator keeps a list of goals: what the person asked for, each open, in-progress or complete. Any agent or script on this computer can read every coordinator, the ones on the person's linked computers too. Reading changes nothing and the coordinator does not notice it. An agent can also act on one, when the person asks for it.
 
@@ -31,6 +48,7 @@ plannotator inbox coordinator --of "<name>" <command> [--json]
 | \`show <thread>\` | one thread: its agent, steps, pull requests, open questions with their ids and choices |
 | \`asks [--state open\\|in-progress\\|complete]\` | its goals |
 | \`asks <key>\` | one goal in full: what the person wants, what was decided, its threads, their own message |
+| \`review\` | its Review list: what it wants the person to look at and why, seen or not, and what they said; \`--all\` adds the rest |
 | \`person [<thread>]\` | what the person has seen of it, and what waits for them |
 | \`agent <thread>\` | what a thread's agent is doing |
 | \`inbox\` | what its threads did that it has not handled yet |
@@ -59,6 +77,29 @@ plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<se
 \`\`\`
 
 \`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --of "<name>" --help\`.
+
+## Making and managing one
+
+These are the person's own choices about a coordinator. Run one only when they asked you for it.
+
+\`\`\`text
+plannotator inbox coordinator create --name "<name>" --agent <agent> (--project <name> | --folder <path>) --body "<what the person wants it to look after>" [--model <m>] [--effort <e>] [--computer <name>]
+plannotator inbox coordinator create --thread <thread> [--name "<name>"]
+plannotator inbox coordinator --of "<name>" set [--name "<new name>"] [--looks-after <project>]... [--starts-with <agent>] [--instructions "<text>"] [--workers <agent>]... [--cloud boat|conductor|none|all]... [--cloud-rule "<text>"] [--tot <face>]
+plannotator inbox coordinator --of "<name>" switch (--agent <agent> [--model <m>] [--effort <e>] | --to <session> | --cancel)
+plannotator inbox coordinator --of "<name>" clear "<summary line>"...
+plannotator inbox coordinator --of "<name>" wake
+plannotator inbox coordinator --of "<name>" end
+\`\`\`
+
+- \`create\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
+- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face.
+- \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
+- \`clear\`: hides lines of the summary the person sees, as their own Clear does. Give each exactly as \`coordinators "<name>"\` prints it. \`summary --clear\` is another thing: the coordinator's own, and it empties its summary.
+- \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.
+- \`end\`: the person stops having this coordinator. It cannot be undone. The threads stay, each with its agent. To read it afterwards, give its id: \`coordinators --all\` shows it.
+
+A coordinator does not change its own setup, nor does an agent of one of its threads.
 
 Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
 `;

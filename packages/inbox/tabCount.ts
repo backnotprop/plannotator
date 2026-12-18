@@ -13,7 +13,6 @@
  * The title prefix is the accessible signal; nothing is said in a live region.
  */
 import { useEffect, useMemo, useRef } from 'react';
-import { useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { HeldThread } from './data/apply/record';
@@ -89,8 +88,8 @@ export function setAppBadge(count: number, nav: Pick<Navigator, 'setAppBadge' | 
 export const TAB_ICON_SIZE = 64;
 const BADGE_HEIGHT = 40;
 // White with near-black digits and a dark ring (the owner's pick of four, 2026-10-20): Tater
-// is orange, and a red or blue badge sat close to it, or to the goggles, at tab size. The ring
-// is 4 px at 64, one full pixel at 16, so the badge stays apart from the light goggles.
+// is orange, and a red or blue badge sat close to it at tab size. The ring is 4 px at 64, one
+// full pixel at 16, so the badge stays apart from Tater's light goggles and laptop.
 const BADGE_RING = 4;
 const BADGE_FILL = '#ffffff';
 const BADGE_RING_COLOR = '#18181b';
@@ -125,9 +124,7 @@ function drawOnCanvas(base: CanvasImageSource, count: number, doc: Document): st
   canvas.height = TAB_ICON_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  // The plain icon is a pixel build (Glass's 32): doubled pixel for pixel, not
-  // smoothed, so the tab's own halving gives back the studio's frame under the badge.
-  ctx.imageSmoothingEnabled = false;
+  // The plain icon is already 64 (core/favicon.ts): drawn 1:1 under the badge.
   ctx.drawImage(base, 0, 0, TAB_ICON_SIZE, TAB_ICON_SIZE);
   if (label) {
     const { x, y, w, h } = badgeBox(label);
@@ -192,18 +189,13 @@ type BaseIcon = { dataUrl: string; image: HTMLImageElement | null };
 
 /**
  * Keeps the tab's title and favicon in step with `count`. The plain icon is
- * the one the page loaded with (`/favicon.ico`, which the server picks from
- * the person's favicon style). The badge is drawn over that style's one-PNG
- * build, `/favicon.png` (Glass's hand-pixelled 32), read once; each count is
- * drawn once. `iconHref`, when given, is a favicon the person picked on this
- * page (faviconChoice.ts): it becomes the plain icon, `badgeHref` (that
- * style's PNG) is what the badge is drawn over, again with no reload.
- * `threadName`: the open thread's name, which leads the title (`threadTabTitle`).
+ * the one the page loaded with (`/favicon.ico`, Tater sitting). The badge is
+ * drawn over the same icon as one PNG, `/favicon.png` (64 px), read once; each
+ * count is drawn once. `threadName`: the open thread's name, which leads the
+ * title (`threadTabTitle`).
  */
-export function useTabCount(count: number, iconHref: string | null = null, badgeHref: string | null = null, threadName: string | null = null): void {
-  const original = useRef<{ title: string; href: string; type: string | null; badge: string } | null>(null);
-  /** The icon the page loaded with: what the tab goes back to once `iconHref` is null again (a try put back). */
-  const loaded = useRef<{ href: string; type: string | null; badge: string } | null>(null);
+export function useTabCount(count: number, threadName: string | null = null): void {
+  const original = useRef<{ title: string; href: string; type: string | null } | null>(null);
   const base = useRef<Promise<BaseIcon | null> | null>(null);
   const drawn = useRef(new Map<number, string>());
 
@@ -214,16 +206,7 @@ export function useTabCount(count: number, iconHref: string | null = null, badge
         title: document.title.replace(COUNT_PREFIX, ''),
         href: link?.getAttribute('href') ?? '/favicon.png',
         type: link?.getAttribute('type') ?? null,
-        badge: '/favicon.png',
       };
-      loaded.current = { href: original.current.href, type: original.current.type, badge: original.current.badge };
-    }
-    const plain = iconHref ? { href: iconHref, type: null, badge: badgeHref ?? iconHref } : loaded.current!;
-    if (plain.href !== original.current.href) {
-      // A new plain icon (or the loaded one back): forget the old one and every badge drawn over it.
-      original.current = { ...original.current, ...plain };
-      base.current = null;
-      drawn.current.clear();
     }
     const start = original.current;
     if (!link) return;
@@ -238,7 +221,7 @@ export function useTabCount(count: number, iconHref: string | null = null, badge
       setIcon(link, ready, null);
       return;
     }
-    base.current ??= loadBase(start.badge);
+    base.current ??= loadBase('/favicon.png');
     void base.current.then((icon) => {
       // A failed read is tried again at the next count.
       if (!icon) base.current = null;
@@ -255,7 +238,7 @@ export function useTabCount(count: number, iconHref: string | null = null, badge
     return () => {
       cancelled = true;
     };
-  }, [count, iconHref, badgeHref]);
+  }, [count]);
 
   // The title, after the effect above read the page's own (`original`).
   useEffect(() => {
@@ -290,13 +273,9 @@ function setIcon(link: HTMLLinkElement, href: string, type: string | null): void
 
 async function loadBase(href: string): Promise<BaseIcon | null> {
   try {
-    // A favicon picked on this page is already a data URL (faviconChoice.ts): nothing to fetch.
-    let dataUrl = href;
-    if (!href.startsWith('data:')) {
-      const response = await fetch(href, { cache: 'no-cache' });
-      if (!response.ok) return null;
-      dataUrl = await readAsDataUrl(await response.blob());
-    }
+    const response = await fetch(href, { cache: 'no-cache' });
+    if (!response.ok) return null;
+    const dataUrl = await readAsDataUrl(await response.blob());
     // A canvas draws only a decoded image; with no 2D context the SVG needs only the bytes.
     const hasCanvas = document.createElement('canvas').getContext('2d') !== null;
     const image = hasCanvas ? await loadImage(dataUrl).catch(() => null) : null;
@@ -309,10 +288,8 @@ async function loadBase(href: string): Promise<BaseIcon | null> {
 export function useInboxBadges(sections: readonly InboxListSection[], thread: string | null, latest: import("./api").ListModel | null) {
   // The tab's count (tabCount.ts): every thread with news the person has not looked at, from the
   // latest main list across projects. A coordinator’s workers live in its Threads panel.
-  const faviconHref = useInboxFaviconHref();
-  const faviconBadgeHref = useInboxFaviconBadgeHref();
   const tabCount = useMemo(() => inboxTabCount(sections), [sections]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(thread));
+  useTabCount(tabCount, useOpenThreadName(thread));
   // The installed app's badge is shared by every window: only a window that has read a list writes it.
   useEffect(() => {
     if (latest) setAppBadge(tabCount);

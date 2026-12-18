@@ -6,7 +6,7 @@
 
 import type { InboxComposeLaunch } from "@plannotator/core/inbox-types";
 import type { AgentRef } from "./agents";
-import { baseOf, type Command, type Computer } from "./commands";
+import { backWords, baseOf, type Command, type Computer } from "./commands";
 
 /** One computer's choices, as `--json` prints them. Null `agents`: that computer did not answer, or starts no agents. */
 interface ComputerChoices {
@@ -31,9 +31,9 @@ function choicesOf(computer: Computer, launch: InboxComposeLaunch | null, answer
   return { computer: computer.name, answered, agents, not_ready, in: start ? { default: start.default, values: [...new Set(values)] } : null };
 }
 
-function linesOf(c: ComputerChoices, self: boolean): string[] {
+function linesOf(c: ComputerChoices, self: boolean, again: string): string[] {
   const head = `${c.computer ?? "This computer"}${self && c.computer ? " (this computer)" : ""}:`;
-  if (!c.answered) return [head, "  did not answer: run it again when it is back."];
+  if (!c.answered) return [head, `  ${backWords([c.computer], again)}`];
   if (c.agents.length === 0 && c.not_ready.length === 0) return [head, "  starts no agents from the Inbox."];
   const list = (xs: readonly string[]) => (xs.length ? xs.join(", ") : "its default");
   return [
@@ -61,7 +61,7 @@ export const CHOICES_COMMAND: Command<AgentRef> = {
       const launch = answer?.status === 200 ? ((answer.body?.launch as InboxComposeLaunch | undefined) ?? null) : null;
       all.push(choicesOf(computer, launch, answer?.status === 200));
     }
-    const text = all.flatMap((c, i) => linesOf(c, ctx.scope[i]!.self)).join("\n");
+    const text = all.flatMap((c, i) => linesOf(c, ctx.scope[i]!.self, ctx.again)).join("\n");
     return { text: `${text}\n`, json: { computers: all } };
   },
 };

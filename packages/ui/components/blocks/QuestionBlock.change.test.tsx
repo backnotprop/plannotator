@@ -242,6 +242,14 @@ describe('the Versions card', () => {
     expect(text(groups[1]!.querySelector('.qc-link'))).toBe('Open the file as it is now');
   });
 
+  test.skipIf(!hasDom)('an alt that starts with its side\'s name (Before, After, Now: …) shows the label once, never a stray comma', async () => {
+    const md = (before: string, after: string) => `:::question\nShip the shorter header?\n\nWhere: the header at the top of every thread\nBefore:\n![${before}](before.png)\nAfter:\n![${after}](after.png)\n\n- [ ] Yes\n- [ ] Not yet\n:::`;
+    const captions = async (before: string, after: string) => [...(await mount(<Harness markdown={md(before, after)} />)).querySelectorAll('figcaption')].map(text);
+    expect(await captions('Before, header', 'After, header')).toEqual(['Now · header', 'After · header']);
+    expect(await captions('Now: the row jumps', 'After — the row stays')).toEqual(['Now · the row jumps', 'After · the row stays']);
+    expect(await captions('Old', 'Afterglow')).toEqual(['Now · Old', 'After · Afterglow']);
+  });
+
   test.skipIf(!hasDom)('pick any: each choice\'s own Now and After pictures sit under its row, outside its label; a picture opens and never picks', async () => {
     const el = await mount(<Harness markdown={CONTRAST} />);
     expect(el.querySelector('[data-question-tiles]')).toBeNull();

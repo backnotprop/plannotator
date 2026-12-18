@@ -352,7 +352,7 @@ describe("refusals that stay", () => {
 });
 
 describe("picks and Send on a superseded question", () => {
-  test("a pick saved before stays visible and is never sent; picking or sending it is refused with question_superseded", () => {
+  test("a pick saved before stays visible and is never sent; picking it is refused with question_superseded, a Send leaves it out", () => {
     const { store, first, q1, q2 } = setup();
     store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Fail the job and send it to the dead-letter queue") }]);
     // Replaced on purpose: a picked question is replaced only by a ref naming the revision its pick is at.
@@ -363,7 +363,8 @@ describe("picks and Send on a superseded question", () => {
     const pick = () => store.savePicks(first.id, [{ key: q1.key, revision: old.revision, answer: answerFor(q1, "Retry with the same idempotency key") }]);
     expect(pick).toThrow(expect.objectContaining({ code: "question_superseded" }));
     const send = () => store.sendReply(first.id, { idempotency_key: "s1", questions: [{ key: q1.key, revision: old.revision }] });
-    expect(send).toThrow(expect.objectContaining({ code: "question_superseded" }));
+    // The owner, 2026-12-17: a stale answer never blocks a Send. Alone, it leaves nothing to send, named.
+    expect(send).toThrow(expect.objectContaining({ code: "nothing_to_send", details: { dropped: [{ message_id: first.id, key: q1.key, reason: "superseded" }] } }));
     // The other question still goes, and the reply never lists the superseded one, answered or unanswered.
     store.savePicks(first.id, [{ key: q2.key, revision: 0, answer: answerFor(q2, "Yes") }]);
     const reply = store.sendReply(first.id, { idempotency_key: "s2", questions: [{ key: q2.key, revision: 1 }] });
