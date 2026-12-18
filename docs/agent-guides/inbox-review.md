@@ -1,6 +1,6 @@
 ## Review
 
-What agents made, as items the person looks at one by one, so a picture does not get buried in a chat. Questions stay decisions (Decide's queue); Review shows them first, then these items. The types and the pure rules are in `packages/core/inbox-looks.ts`.
+What agents made, as items the person looks at one by one, so a picture does not get buried in a chat. Questions stay decisions (Decide's queue); Review shows them first, then these items. The window has no panel of its own: the chat's background, and a question card in one column up to 1440 px (its text lines kept short) (`coordinator/reviewWindow.css`; the owner, 2026-12-17). The types and the pure rules are in `packages/core/inbox-looks.ts`.
 
 **An item** is one thing in one thread, with its versions. It is read from the messages (`packages/shared/inbox/looks.ts`), kept per thread until the thread changes; nothing is written to make one.
 
