@@ -70,5 +70,5 @@ test.skipIf(!hasDom)('a trashed picture reads In trash with Restore, a removed o
   expect(host.querySelector('.ib-look-view img')).toBeNull();
   expect(host.querySelector('[data-file-away]')?.textContent).toBe('Removed Dec 18');
   await act(async () => noteThreadMarks('thr_review', { artifact_marks: [mark] }));
-  expect(host.querySelector('.ib-look-view img')).not.toBeNull();
+  expect(host.querySelector('[data-file-away]')).toBeNull();
 });

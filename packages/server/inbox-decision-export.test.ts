@@ -118,10 +118,11 @@ test("a trashed or removed picture is never embedded: its file's name and the wi
   mkdirSync(join(store.dir, "blobs"), { recursive: true });
   const at = new Date().toISOString();
   const shot = (name: string) => {
-    writeFileSync(join(project, "mock", name), PNG);
-    const sha = new Bun.CryptoHasher("sha256").update(PNG).digest("hex");
-    writeFileSync(join(store.dir, "blobs", sha), PNG);
-    return { id: inboxId("att"), path: join(project, "mock", name), named_path: null, name, kind: "image" as const, sent_sha256: sha, size: PNG.length, sent_at: at, sent_mtime: at, ref: `mock/${name}` };
+    const bytes = Buffer.concat([PNG, Buffer.from(name)]);
+    writeFileSync(join(project, "mock", name), bytes);
+    const sha = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    writeFileSync(join(store.dir, "blobs", sha), bytes);
+    return { id: inboxId("att"), path: join(project, "mock", name), named_path: null, name, kind: "image" as const, sent_sha256: sha, size: bytes.length, sent_at: at, sent_mtime: at, ref: `mock/${name}` };
   };
   const [dock, map] = [shot("dock.png"), shot("map.png")];
   const p = store.ensureProject({ name: "harbor", root: project });
@@ -133,6 +134,7 @@ test("a trashed or removed picture is never embedded: its file's name and the wi
   book.empty([map.id]);
   const server = await start(data);
   const md = await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}/decisions?format=md&tz=UTC`, WINDOW)).text();
+  expect(md.split("\n").filter((line) => line.includes("picture:"))).toHaveLength(2);
   expect(md).toContain("_(picture: dock.png · In trash)_");
   expect(md).toContain("_(picture: map.png · Removed Dec 18)_");
   const page = await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}/decisions?format=html&tz=UTC`, WINDOW)).text();
