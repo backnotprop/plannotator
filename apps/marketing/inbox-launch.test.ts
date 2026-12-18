@@ -90,7 +90,7 @@ describe('Plannotator Inbox launch switch', () => {
     expect(home[1]).toContain('See the Inbox');
     const inbox = await read(dist.on, 'inbox/index.html');
     expect(inboxLinks(inbox)[0]).toContain('text-foreground font-medium');
-    expect(inbox).toContain('<title>Plannotator Inbox</title>');
+    expect(inbox).toContain('<title>Plannotator Inbox: a decision inbox for your coding agents</title>');
     const og = '<meta property="og:image" content="https://plannotator.ai/assets/inbox/inbox-og.jpg">';
     expect(inbox).toContain(og);
     expect(await read(dist.on, postPath)).toContain(og);
