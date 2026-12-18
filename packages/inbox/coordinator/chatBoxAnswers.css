@@ -1,0 +1,70 @@
+/* With answers or comments waiting (the person's pick "Apart", 2026-12-18: "the questions up there need to be tighter
+   together ... I couldn't even find the input at first"), they stand on a quiet plate of their own 6 px over the box,
+   and the box is the slim pill alone. With nothing waiting no rule here matches. */
+
+/* The answer gets its room first; the question takes what is left. */
+.pn-inbox [data-co-chat] .ib-chat-context:has(.ib-ranswers, .ib-fsum) {
+  row-gap: 0;
+  .ib-ranswer-a { flex: 0 0 auto; max-width: 62%; }
+  .ib-ranswer-p { flex: 0 1 auto; min-width: 4em; }
+  /* Row grounds keep inside the plate's corners. */
+  .ib-ranswers-l { border-radius: 10px; }
+  .ib-ranswers-line { border-radius: 10px; }
+}
+@media (min-width: 768px) {
+  .pn-inbox [data-co-chat] .ib-chat-context:has(.ib-ranswers, .ib-fsum) {
+    .ib-ranswer { min-height: 22px; padding-block: 1px; }
+    .ib-ranswers-l { max-height: 242px; }
+    .ib-fsum { min-height: 22px; }
+    .ib-ranswers-line { min-height: 22px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+  }
+}
+
+/* The pill wears the box's face and shadow; the box itself paints nothing. No transition on the way in, so the surface
+   moves in one frame; on the way out the two shadows cross. */
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rrow.ib-chatbar { transition: box-shadow 140ms ease-out; }
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-chat-context :is(.ib-ranswers, .ib-fsum)):not([data-drop-over]) {
+  background: none; box-shadow: none; transition: none;
+  > .ib-rrow.ib-chatbar {
+    --cobox-edge: 9%;
+    background: var(--chat-face); border-radius: 26px; transition: none;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) var(--cobox-edge), transparent), 0 10px 30px -8px rgb(0 0 0 / .34), 0 2px 6px rgb(0 0 0 / .12);
+  }
+  > .ib-rrow.ib-chatbar:focus-within { --cobox-edge: 20%; }
+  .ib-chat-context {
+    margin: 0 14px 6px; padding: 4px 11px; border: 1px solid var(--ib-hair); border-radius: 14px;
+    background: color-mix(in oklab, var(--foreground) 4%, var(--card));
+  }
+  /* The pill opens as it does with nothing waiting. */
+  .ib-chat-context ~ .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { padding-top: 16px; }
+  .ib-chat-context ~ .ib-chatbar .ib-rscroll > .ib-rfiles { padding-top: 4px; }
+  /* A voice line joins the plate's foot. */
+  &:has(.ib-chat-voice .ib-vline) .ib-chat-context { margin-bottom: 0; padding-bottom: 2px; border-bottom: 0; border-radius: 14px 14px 0 0; }
+  .ib-rmid.ib-chat-voice {
+    margin: 0 14px 6px; padding: 2px 11px 6px; border: 1px solid var(--ib-hair); border-top: 0; border-radius: 0 0 14px 14px;
+    background: color-mix(in oklab, var(--foreground) 4%, var(--card));
+  }
+}
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-chat-context :is(.ib-ranswers, .ib-fsum)):not([data-drop-over]) {
+  > .ib-rrow.ib-chatbar {
+    --cobox-edge: 15%;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) var(--cobox-edge), transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05);
+  }
+  > .ib-rrow.ib-chatbar:focus-within { --cobox-edge: 24%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox [data-co-chat] .ib-rbox[data-variant="chat"] .ib-chat-context:has(.ib-ranswers, .ib-fsum) {
+    transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    @starting-style { opacity: 0; transform: translateY(6px); }
+  }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-chat-context :is(.ib-ranswers, .ib-fsum)):not([data-drop-over]) {
+    :is(.ib-chat-context, .ib-rmid.ib-chat-voice) { margin-inline: 10px; }
+    .ib-chat-context { padding-block: 0; }
+  }
+  /* The keyboard up: the foot cuts what stands out of it, so the pill keeps its edge alone. */
+  :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-chat-context :is(.ib-ranswers, .ib-fsum)):not([data-drop-over]) > .ib-rrow.ib-chatbar {
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) var(--cobox-edge), transparent);
+  }
+}

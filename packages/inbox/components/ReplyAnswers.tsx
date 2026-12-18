@@ -49,7 +49,7 @@ function useRowsLine(compact: boolean | undefined, count: number, words: string)
     line: folds ? (
       <button type="button" className="ib-ranswers-line" aria-expanded={open} aria-controls={listId} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
         <span>{words}</span>
-        <Icon name={open ? 'chevD' : 'chevU'} size={14} />
+        <Icon name={open ? 'fold' : 'unfold'} size={14} />
       </button>
     ) : null,
   };
@@ -64,9 +64,14 @@ function useRowsLine(compact: boolean | undefined, count: number, words: string)
  * its card. The answers are never written into the words: the Send carries
  * them under "Answers to your questions".
  */
-export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }) {
+export function ReplyAnswers({ answers, onJump, compact, chat }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; chat?: boolean }) {
   const headingId = useId();
   const rows = useRowsLine(compact, answers.length, `${plural(answers.length, 'answer')} go with this reply`);
+  // A coordinator's box on a computer: past three, the rest stand behind one line under them.
+  const [all, setAll] = useState(false);
+  const foldId = useId();
+  const cut = chat && !compact && answers.length > 3 ? 3 : 0;
+  const shown = cut && !all ? new Set(answers.slice(0, cut).map((a) => a.id)) : null;
   // Answers to several messages go as one reply each, and each message numbers its own
   // questions (Q1 twice): the rows are grouped under the message they answer.
   // A file's questions (issue #2828) are a group of their own in their message's reply.
@@ -101,24 +106,32 @@ export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly D
     </li>
   );
   return (
-    <div className="ib-ranswers" data-reply-answers="" role="group" aria-labelledby={headingId}>
-      <p className="ib-ranswers-h" id={headingId}>
-        <Icon name="check" size={13} />
-        {heading}
-      </p>
+    <div className="ib-ranswers" data-reply-answers="" role="group" {...(chat ? { 'aria-label': `${plural(answers.length, 'answer')} ready to send` } : { 'aria-labelledby': headingId })}>
+      {!chat && (
+        <p className="ib-ranswers-h" id={headingId}>
+          <Icon name="check" size={13} />
+          {heading}
+        </p>
+      )}
       {rows.line}
-      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden}>
+      <ul className="ib-ranswers-l" id={rows.listId ?? (cut ? foldId : undefined)} hidden={rows.hidden}>
         {several
           ? groups.map((g) => (
               <Fragment key={g.id}>
                 <li className="ib-ranswers-g" data-reply-answers-group={g.messageId} aria-hidden="true">
                   {g.name}
                 </li>
-                {g.rows.map(row)}
+                {g.rows.filter((a) => !shown || shown.has(a.id)).map(row)}
               </Fragment>
             ))
-          : answers.map(row)}
+          : answers.filter((a) => !shown || shown.has(a.id)).map(row)}
       </ul>
+      {cut > 0 && (
+        <button type="button" className="ib-ranswers-line" data-reply-answers-more="" aria-expanded={all} aria-controls={foldId} onMouseDown={(e) => e.preventDefault()} onClick={() => setAll(!all)}>
+          <span>{all ? 'Show fewer' : `${answers.length - cut} more`}</span>
+          <Icon name={all ? 'fold' : 'unfold'} size={14} />
+        </button>
+      )}
     </div>
   );
 }

@@ -513,8 +513,8 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   /** Around Send (a chat's own Send too): the host's Send later (its hold, its right-click, its picked time). Absent: Send alone. */
   SendWrap?(props: { send: ReactNode; phone: boolean }): ReactNode;
-  /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). */
-  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
+  /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). `chat`: a coordinator's box. */
+  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; chat?: boolean }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
   Summary?(props: { skip: FootSkip; dropped: number; comments: ReplyBoxComments | null }): ReactNode;
