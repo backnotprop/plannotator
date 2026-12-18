@@ -1,0 +1,80 @@
+/**
+ * Plannotator Inbox: Key, Archived and Trash on artifacts (core inbox-artifact-marks.ts; the book, shared/inbox/artifact-marks.ts).
+ *
+ *   GET  /api/inbox/artifact-marks   `{ marks }`: this Inbox's marks
+ *   POST /api/inbox/artifact-marks   `{ thread_id, key, key_set?, archived?, trashed? }`: one artifact's change; `{ mark }`
+ *   POST /api/inbox/trash/empty      `{ keys? }`: empty the trash now (every trashed file, or those named); the window's only
+ *
+ * The window's press is the person's. A command's (`by`, inbox-command-by.ts) naming an agent may set key and archive
+ * on its own session's files only, and never trash or restore; no command empties. A linked computer's window reaches
+ * these through the device door (mark `artifact-marks`), so the marks and the timer live with the bytes.
+ */
+
+import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { inboxTrashClock } from "@plannotator/core/inbox-artifact-marks";
+import type { InboxArtifactMarkBook, InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import { commandByOf } from "./inbox-command-by";
+import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
+
+export const INBOX_ARTIFACT_MARKS_PATH = "/api/inbox/artifact-marks";
+export const INBOX_TRASH_EMPTY_PATH = "/api/inbox/trash/empty";
+
+/** Who asked: the window (and a linked computer's window) is the person; a command names its agent, or a terminal. */
+export function markCallerOf(body: Record<string, unknown>): InboxMarkCaller {
+  const by = commandByOf(body);
+  if (!by || (by.terminal === true && by.session === undefined && by.host === undefined)) return { kind: "person" };
+  return { kind: "agent", session: typeof by.session === "string" ? by.session : "" };
+}
+
+function flag(body: Record<string, unknown>, name: string): boolean | undefined {
+  const value = body[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new InboxError("validation_error", `${name}: a boolean.`, { field: name });
+  return value;
+}
+
+export function createInboxArtifactMarks(options: {
+  book: InboxArtifactMarkBook;
+  serverSession: string;
+  readBody: (req: Request) => Promise<Record<string, unknown>>;
+  json: (body: unknown, status?: number) => Response;
+}) {
+  const { book, serverSession, json } = options;
+  const clock = inboxTrashClock(() => Date.now(), () => performance.now());
+
+  const route = async (req: Request, url: URL): Promise<Response | null> => {
+    if (url.pathname !== INBOX_ARTIFACT_MARKS_PATH && url.pathname !== INBOX_TRASH_EMPTY_PATH) return null;
+    if (url.pathname === INBOX_ARTIFACT_MARKS_PATH && req.method === "GET") {
+      if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+      return json({ marks: book.all() });
+    }
+    if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+    const body = await options.readBody(req);
+    if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+    const caller = markCallerOf(body);
+    if (url.pathname === INBOX_TRASH_EMPTY_PATH) {
+      if (commandByOf(body)) throw new InboxError("not_allowed", "Only the person empties the trash, in the Inbox window.");
+      const keys = body.keys === undefined ? null : Array.isArray(body.keys) && body.keys.every((k) => typeof k === "string") ? (body.keys as string[]) : null;
+      if (body.keys !== undefined && keys === null) throw new InboxError("validation_error", "keys: artifact keys.", { field: "keys" });
+      const done = book.empty(keys);
+      return json({ emptied: done.artifacts, blobs: done.blobs.length });
+    }
+    if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
+    if (typeof body.key !== "string") throw new InboxError("validation_error", "key: the artifact's key.", { field: "key" });
+    const change = { key_set: flag(body, "key_set"), archived: flag(body, "archived"), trashed: flag(body, "trashed") };
+    if (change.key_set === undefined && change.archived === undefined && change.trashed === undefined) throw new InboxError("validation_error", "key_set, archived or trashed: one change.");
+    return json({ mark: book.set(body.thread_id, body.key, change, caller) });
+  };
+
+  /** The hourly timer: never in the first minutes after a start, and never by a clock that jumped while running. */
+  const timer = () => {
+    try {
+      book.emptyDue(clock.read());
+    } catch {
+      // Best effort: the next run tries again.
+    }
+  };
+
+  return { route, timer };
+}

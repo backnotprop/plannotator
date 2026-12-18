@@ -457,6 +457,8 @@ import { createIconSetFetcher, iconSetsPointer, INBOX_ICON_SETS_DIR } from "./in
 import { createInboxAgentFacesFile } from "@plannotator/shared/inbox/agent-faces";
 import type { InboxAgentFacesWire } from "@plannotator/core/inbox-types";
 import { createInboxArtifactPins } from "./inbox-artifact-pins";
+import { createInboxArtifactMarks } from "./inbox-artifact-marks";
+import { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
 import { inboxCapabilitySwitchesOf, isInboxNote, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
 import { artifactPinsWire } from "./inbox-artifacts-merged";
 import { createInboxSnoozes } from "./inbox-snooze";
@@ -2428,8 +2430,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
   const alertHold = createInboxAlertHold(store);
   let coordinatorStandIn: CoordinatorStandIn | null = null;
+  const artifactMarkBook = new InboxArtifactMarkBook(store);
   const mcpContext: InboxMcpContext = {
     store,
+    artifactMarks: artifactMarkBook,
     alertHoldMs: options.alertHoldMs ?? inboxAlertHoldMs(),
     standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
@@ -8714,7 +8718,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
-  const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts });
+  const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts, marks: artifactMarkBook });
+  const artifactMarks = createInboxArtifactMarks({ book: artifactMarkBook, serverSession, readBody: (req) => readBody(req), json });
   // Icon sets for agents' icons ("Sets": built in, or fetched into the data folder on one click; inbox-icon-sets.ts).
   const builtInIconSets = createBuiltInIconSets();
   const iconSetFetcher = createIconSetFetcher({ dir: join(inboxDir(dataDir), INBOX_ICON_SETS_DIR), pointer: iconSetsPointer(), builtIn: builtInIconSets.ids });
@@ -8802,7 +8807,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopArtifactPinEvents = store.onArtifactPinsChange(() => {
     for (const listener of artifactPinListeners) listener();
   });
-  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => compose.sweep()), INBOX_UPLOAD_SWEEP_MS);
+  // Key, archive and trash tell windows as a pin does: they read the artifacts again.
+  artifactMarkBook.onChange(() => {
+    for (const listener of artifactPinListeners) listener();
+  });
+  // The trash timer runs with the sweep, never at start: by then every record that names a blob has been read.
+  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), artifactMarks.timer())), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;
@@ -11414,7 +11424,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const boardColumned = await boardColumnsRoute(req, url);
       if (boardColumned) return boardColumned;
       // Pinned artifacts and the Artifacts wall (approval "inbox-artifact-stars").
-      const artifactPinned = await artifactPins.route(req, url);
+      const artifactPinned = (await artifactPins.route(req, url)) ?? (await artifactMarks.route(req, url));
       if (artifactPinned) return artifactPinned;
       // Agent icons' faces: the face each agent shows in every window.
       const faced = await agentFaces.route(req, url);
@@ -12657,6 +12667,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
+    artifactMarksOf: (threadId: string) => artifactMarkBook.all().filter((mark) => mark.thread_id === threadId),
     // A deleted thread or project ends its own start, as archiving does.
     onThreadsGone: () => {
       ownStarts.threadsGone();

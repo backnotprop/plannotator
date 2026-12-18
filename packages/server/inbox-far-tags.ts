@@ -79,7 +79,7 @@ export interface FarReplyInput {
  * names a path there); farSendMessage makes it `approval` again. A field not listed here is dropped, so an older
  * Plannotator, which lists none of this, shows that file as an ordinary attachment.
  */
-const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "done", "answered_in_reply", "priority", "pulls", "steps", "branch"] as const;
+const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "done", "answered_in_reply", "priority", "pulls", "steps", "branch", "key", "archive"] as const;
 
 const isMachineId = (value: unknown): value is string => typeof value === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
 const shortText = (value: unknown, max: number): string | null => (typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null);

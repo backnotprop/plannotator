@@ -18,6 +18,7 @@
 import type { InboxAttachment, InboxAttachmentKind, InboxAttachmentState, InboxInlineImage } from "./inbox-attachments";
 import { readInboxAttachmentKind, readInboxDiagramId } from "./inbox-attachments";
 import type { InboxAuthor, InboxGuideRef } from "./inbox-types";
+import type { InboxArtifactRowMark } from "./inbox-artifact-marks";
 import { inboxHtmlArtifactKey, inboxMessageHtmlBlocks, type InboxHtmlBlock } from "./inbox-html-blocks";
 
 /** One pinned artifact: its key (an attachment id, `guide:<message id>`, or `html:<message id>:<hash>`), its thread, and when it was pinned. */
@@ -196,6 +197,8 @@ export interface InboxArtifactRow {
   archived: boolean;
   /** When the person pinned it, or null. */
   pinned_at: string | null;
+  /** Key, archived, trash (inbox-artifact-marks.ts). Absent from an Inbox before them: it offers no Trash. */
+  mark?: InboxArtifactRowMark;
   /** The linked machine its thread lives on, in the merged read (`?machines=1`); absent for this Inbox's own. */
   machine?: string;
 }

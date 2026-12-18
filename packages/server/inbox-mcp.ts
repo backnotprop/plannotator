@@ -16,6 +16,8 @@ import { realpathSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { applySendArtifactMarks, ARTIFACT_MARK_FIELDS } from "./inbox-mcp-artifact-marks";
+import type { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
 import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { inboxStepText } from "@plannotator/core/inbox-run-steps";
@@ -265,6 +267,8 @@ export const SEND_ROUTING_FIELDS = {
 };
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext, InboxSpacesMcpContext {
+  /** Key, archive and trash (inbox-artifact-marks.ts): send_message's `key` and `archive`. */
+  artifactMarks?: InboxArtifactMarkBook;
   store: InboxStore;
   /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
   quietReaders?: () => ReadonlySet<string>;
@@ -1518,6 +1522,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             ),
           // One file the person approves (inbox-attachment-approval.ts): added to attachments when missing.
           approval: z.string().optional().describe(INBOX_APPROVAL_FIELD_DESCRIPTION),
+          ...ARTIFACT_MARK_FIELDS,
           // Review (inbox-looks.ts): the pictures are what the person gets.
           ...(context.looksOn?.() ? { look: z.enum(INBOX_LOOK_WORDS).optional().describe(INBOX_LOOK_DESCRIPTION), look_name: z.string().optional().describe(INBOX_LOOK_NAME_DESCRIPTION) } : {}),
           answered_in_reply: z.array(z.object({ question: z.string(), reply: z.string().optional(), quote: z.string().optional() }).strict()).optional().describe(INBOX_ANSWERED_IN_REPLY_DESCRIPTION),
@@ -1576,7 +1581,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         if (pullRefs.length > 0 || pullsLater) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
-        const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
+        const { steps: _steps, pulls: _pulls, branch: _branch, key: _key, archive: _archive, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
         const placed = branchPlan && (branchPlan.replyTo || branchPlan.detach) ? { reply_to: branchPlan.replyTo ?? undefined, thread: undefined } : {};
         // A subagent's words go in its session's thread, never in a new one of its own (inbox-subagents.md).
@@ -1669,6 +1674,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           sent.structured.long_message = true;
         }
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
+        const sentMessage = store.message(String(sent.structured.message_id));
+        const marked = applySendArtifactMarks(context.artifactMarks, { thread_id: String(sent.structured.thread_id), session: input.agent_session?.trim() || null, files: [...(sentMessage?.attachments ?? []), ...(sentMessage?.inline_images ?? [])].map((a) => a.id) }, input, callerWorkingFolder(ctx) ?? input.project_path ?? project.root);
+        if (marked.line) hints.push(marked.line);
+        Object.assign(sent.structured, marked.structured);
         hints.push(askedRefsText(String(sent.structured.message_id), sent.asked));
         // The quiet hints (inbox-mcp-hints.ts): one kind at most, last and on lines of their own.
         // The project's host only for a body that may name a short `group/project!45`; what the Inbox knows of

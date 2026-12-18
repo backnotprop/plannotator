@@ -292,6 +292,8 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread's Key, Archived and Trash marks (inbox-artifact-marks.ts), each by its artifact's key. */
+  artifactMarksOf?: (threadId: string) => unknown[];
   /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
   onThreadsGone?: () => void;
 }
@@ -368,6 +370,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
         // Only a row draws them, so a long one is cut to what a row shows (`shown_cut`, sent-comment-rows.ts).
         sent_message_annotations: comments.onMessages.map(sentCommentShown),
+        // Key, archived, trash (additive: an older window draws its files as before).
+        ...(context.artifactMarksOf ? { artifact_marks: context.artifactMarksOf(threadId) } : {}),
       });
     }
 

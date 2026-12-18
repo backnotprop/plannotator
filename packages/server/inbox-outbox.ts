@@ -355,6 +355,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pulls": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
+  // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
+  // names its keys, so a copy empties what it named and nothing trashed after.
+  "POST artifact-marks": "set",
+  "POST trash/empty": "set",
   // A thread's canvas lives on the thread's machine (mark `canvas`). A save names only what the person changed
   // (`partial`), each element under its version, and the higher version wins there: a copy puts the same state again.
   // An Undo names the revision it takes back; a second one is answered `already` and changes nothing. A window holds
