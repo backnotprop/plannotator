@@ -1105,7 +1105,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       >
         {/* The full card's eyebrow row height, so the prompt stays put when it opens. */}
         <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', compact.eyebrow ? COMPACT_EYEBROW : EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
-        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground focus-visible:outline-none" dir="auto" data-question-part="prompt">
           {inline(question.prompt)}
         </p>
         {renderBelowPrompt?.(indexed)}
@@ -1141,7 +1141,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       </>);
   // Each prompt keeps its own direction, independent of the card's frame.
   const promptNode = (
-    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground focus-visible:outline-none" dir="auto" data-question-part="prompt">
       {inline(question.prompt)}
     </p>
   );
@@ -1649,7 +1649,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {!hasHostFooter && !dirty ? (
             showAccept && (
               <button
-                type="button"
+                type="button" data-question-accept=""
                 onClick={acceptRecommended}
                 className={cx(FOOT_BUTTON, FOOT_FIT, FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
               >
@@ -1660,7 +1660,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <div className={cx(FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto flex min-w-0 flex-wrap items-center justify-end gap-1')}>
               {showAccept && (
                 <button
-                  type="button"
+                  type="button" data-question-accept=""
                   onClick={acceptRecommended}
                   className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
                 >
