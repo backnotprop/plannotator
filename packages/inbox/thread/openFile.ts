@@ -49,6 +49,8 @@ export function fileOpener(routeRef: RefObject<Route>): ThreadPaneProps['onOpenF
       if (move === 'exit-full' && mark?.over) return writeRoute(routeOf(mark.over), { replace: true, fullMark: null });
       if (move === 'exit-full' || move === 'show-side') return writeRoute(next, { replace: true, fullMark: null });
       if (move === 'switch-full' || move === 'open-full') return show({ move });
+      // A file opened full screen from the chat itself is an entry of its own: Back returns to the chat, never past it.
+      if (!routeRef.current.file && next.file.view === 'full') return show({});
       return writeRoute(next, { replace: true, fullMark: next.file.view === 'full' ? mark : null });
     }
     if (options?.back) {

@@ -1286,6 +1286,9 @@ for (const phone of [false, true]) {
       await expect(review).toHaveCount(0);
       await view.keyboard.press('Escape');
       await toggle.click();
+      await review.getByRole('button', { name: 'Wall' }).click();
+      await review.locator('[data-review-tile]').filter({ hasText: 'Date beside the heading' }).click();
+      await review.getByRole('button', { name: 'After', exact: true }).click();
       const scroll = chat.locator('.ib-pbody').first();
       await review.locator('.ib-review-icon').click();
       await scroll.evaluate(node => { node.scrollTop = 120; });
