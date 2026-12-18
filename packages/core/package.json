@@ -112,6 +112,7 @@
     "./inbox-subagents": "./inbox-subagents.ts",
     "./inbox-run-step-words": "./inbox-run-step-words.ts",
     "./inbox-scheduled": "./inbox-scheduled.ts",
+    "./inbox-later": "./inbox-later.ts",
     "./inbox-scheduled-types": "./inbox-scheduled-types.ts",
     "./inbox-scheduled-words": "./inbox-scheduled-words.ts",
     "./inbox-launch-choice": "./inbox-launch-choice.ts",
