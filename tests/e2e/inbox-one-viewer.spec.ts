@@ -319,3 +319,57 @@ test('a phone: Decide\'s picture choice opens the viewer with its name and Pick;
     await close();
   }
 });
+
+test('a box on a picture in a linked computer\'s thread: drawn, commented, shown again on reopen and from the list, and the agent gets its place', async ({ browser }) => {
+  const { page, close } = await open(browser);
+  try {
+    await goto(page, studio, plain.thread);
+    const pane = paneOf(page, plain.thread);
+    await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await expect(viewer(page)).toBeVisible();
+    const tool = page.locator('[data-image-box]').first();
+    await tool.click();
+    await expect(tool).toHaveAttribute('aria-pressed', 'true');
+    const stage = (await page.locator('[data-image-zoom-stage]').first().boundingBox())!;
+    const at = (fx: number, fy: number) => [stage.x + stage.width * fx, stage.y + stage.height * fy] as const;
+    await page.mouse.move(...at(0.38, 0.36));
+    await page.mouse.down();
+    await page.mouse.move(...at(0.5, 0.45), { steps: 6 });
+    await page.mouse.move(...at(0.62, 0.55), { steps: 6 });
+    await shot(page, 'box-01-being-drawn');
+    await page.mouse.up();
+    await expect(page.locator('[data-region-pending]')).toBeVisible();
+    await page.getByRole('textbox', { name: /^Comment on / }).first().fill('The title sits too close to the date here.');
+    await shot(page, 'box-02-being-commented');
+    await page.locator('[data-image-comment-save]').first().click();
+    await expect(page.locator('[data-region-box]')).toHaveCount(1);
+    await shot(page, 'box-03-saved');
+    for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    // Opened again: the box is on the picture.
+    await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await expect(viewer(page)).toBeVisible();
+    await expect(page.locator('[data-region-box]')).toHaveCount(1);
+    for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    // From the thread's comments list: the picture, its box ringed.
+    const summary = pane.locator('[data-reply-summary]');
+    await expect(summary).toContainText(/1 comment/);
+    await summary.locator('[data-foot-summary]').first().click();
+    const row = page.locator('[data-foot-sheet-row="comments"] button').first();
+    if (!(await list(page).isVisible()) && (await row.isVisible())) await row.click();
+    await list(page).locator('.ib-af').first().click();
+    await expect(viewer(page)).toBeVisible();
+    await expect(page.locator('[data-region-box][data-region-selected]')).toHaveCount(1);
+    await shot(page, 'box-04-from-the-list');
+    for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
+    await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
+    await expect.poll(async () => {
+      const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${plain.thread}`);
+      return thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.body).join('\n');
+    }, { timeout: 30_000 }).toMatch(/Image: Finished\.png\nRegion: x=\d+ y=\d+ w=\d+ h=\d+ \(of 740×420\)[\s\S]*too close to the date/);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});
