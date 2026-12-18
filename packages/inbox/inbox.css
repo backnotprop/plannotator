@@ -14458,3 +14458,6 @@ html[data-heads] .ib-pbody [data-thread-meta-rest] > .ib-tdot { display: none; }
 .ib-hd-facts { display: grid; gap: 4px; max-width: 340px; padding: 4px 8px 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: normal; }
 .ib-hd-facts[hidden] { display: none; }
 .ib-hd-facts .ib-tmeta { margin: 0; }
+.ib-hd-item { padding-left: 31px; }
+.ib-hd-facts { padding-left: 31px; }
+@media (max-width: 700px) { .ib-hd-item, .ib-hd-facts { padding-left: 46px; } .ib-hd-facts { font-size: 14px; } }

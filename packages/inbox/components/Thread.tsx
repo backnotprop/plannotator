@@ -4930,7 +4930,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   authorLabel, nameMenu: authors.menuOf(message),
                   folder: multiAgent ? headFolder(message, thread, taggable) : thread.project.name,
                   toDefault: isAgent ? !(askerEnded && message.id === asking?.message.id) : !multiAgent && sentTags.length === 0 && !message.nudge && message.board_request !== true,
-                  folderDefault: !multiAgent,
+                  folderDefault: !multiAgent || headFolder(message, thread, taggable) === thread.project.name,
                   toLabel: isAgent ? 'you' : inboxTagsOnly(message, askedBy(message)) ? tagNames : message.to ? toName(message, message.to) : recipientName(askedBy(message)),
                   ended: isAgent && askerEnded && message.id === asking?.message.id,
                   tagNames: sentTags.length > 0 && !inboxTagsOnly(message, askedBy(message)) ? tagNames : null,
