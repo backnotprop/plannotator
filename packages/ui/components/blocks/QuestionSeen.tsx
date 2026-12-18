@@ -35,7 +35,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
   const clamp = (i: number) => Math.min(i, items.length - 1);
   const at = (i: number) => items[clamp(i)]!;
   const shownIndex = clamp(settled.has(at(want).url) ? want : last);
-  const settle = (url: string, how: 'ok' | 'failed') => setSettled((was) => (was.get(url) === how ? was : new Map(was).set(url, how)));
+  const settle = (url: string, how: 'ok' | 'failed') => setSettled((was) => (was.has(url) ? was : new Map(was).set(url, how)));
   const press = (i: number) => { setLast(shownIndex); setWant(i); };
   const openOf = (item: QuestionSeenItem) => host?.open?.(item.index, looks) ?? (item.clip || !onImageClick ? null : () => onImageClick(item.url, lookName(item.look)));
 
@@ -47,7 +47,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
     if (settled.get(item.url) === 'failed') return null;
     if (item.clip) {
       return (
-        <video key={item.index} src={`${item.url}#t=0.1`} playsInline preload="metadata" controls={on} className={cls} style={{ ...FIT, ...style }} aria-label={lookName(item.look)}
+        <video key={item.index} src={`${item.url}#t=${item.look.at ?? 0.1}`} playsInline preload="metadata" controls={on} className={cls} style={{ ...FIT, ...style }} aria-label={lookName(item.look)}
           onLoadedData={() => settle(item.url, 'ok')} onError={() => settle(item.url, 'failed')} />
       );
     }
@@ -58,7 +58,7 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick }: Props) 
     );
     const open = openOf(item);
     return open
-      ? <button key={item.index} type="button" onClick={open} tabIndex={on ? 0 : -1} className={`${cls} cursor-zoom-in rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`} style={style} data-question-seen-open="">{img}</button>
+      ? <button key={item.index} type="button" onClick={open} tabIndex={on ? 0 : -1} className={`${cls} cursor-zoom-in rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`} style={style} data-question-seen-open="" data-question-look-at={item.index}>{img}</button>
       : <span key={item.index} className={cls} style={style}>{img}</span>;
   };
 

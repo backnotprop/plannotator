@@ -77,7 +77,11 @@ export function useDecisionLook(decisionId: string, cardRef: RefObject<HTMLEleme
     open: (index, looks) => (place && looks[index] && lookShown(looks[index]!, place) ? () => setLook({ looks, index }) : null),
     openIndex: () => look?.index ?? null,
   };
-  const rowAt = (at: number) => cardRef.current?.querySelectorAll<HTMLElement>('[data-question-look]')[at] ?? null;
+  // A thing's row under "Based on", or its picture above the choices (QuestionSeen), by its place in the card's list.
+  const rowAt = (at: number) => {
+    const hit = cardRef.current?.querySelector<HTMLElement>(`[data-question-look-at="${at}"]`) ?? null;
+    return hit?.matches('li') ? hit.querySelector<HTMLElement>('[data-question-look]') : hit;
+  };
   const closeLook = () => {
     const at = look?.index ?? 0;
     setLook(null);

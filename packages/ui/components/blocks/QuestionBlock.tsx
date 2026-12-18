@@ -966,8 +966,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   if (!showTiles && basedOnLooks) basedOnLooks.forEach((look, index) => {
     const clip = seenIsClip(look);
     const url = clip || lookIsPicture(look) ? pictureSrc(look.src) : null;
-    if (url) seen.push({ look, index, url, clip });
+    // A picture the card already knows failed stays a row under "Based on".
+    if (url && !failedPictures.has(url)) seen.push({ look, index, url, clip });
   });
+  const skip = seen.length ? new Set(seen.map((item) => item.index)) : undefined;
   const belowLooks = seen.length && basedOnLooks ? basedOnLooks.filter((_, index) => !seen.some((item) => item.index === index)) : basedOnLooks;
   const ridesOn = questionRidesOn(question);
   const ledger = layout === 'ledger';
@@ -1015,8 +1017,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     waits: question.waits,
     scenarios: question.kind !== 'text' ? question.scenarios : undefined,
   });
+  // The pictures go under the first paragraph, unless the context opens with a list, heading, quote, table, fence or picture.
   const firstBreak = seen.length && context ? context.indexOf('\n\n') : -1;
-  const contextFirst = firstBreak > 0 && !/^\s*(?:[-*#|>]|\d+\.|```|!\[)/.test(context!) ? context!.slice(0, firstBreak) : null;
+  const contextFirst = seen.length && context && !/^\s*(?:[-*#|>]|\d+\.|```|!\[)/.test(context) ? (firstBreak > 0 ? context.slice(0, firstBreak) : context) : null;
+  const contextRest = contextFirst ? (firstBreak > 0 ? context!.slice(firstBreak).trim() : null) : context;
   const contextOf = (markdown: string | null | undefined, id: string) => markdown ? (
     <QuestionContext
       id={id}
@@ -1032,7 +1036,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   ) : null;
   const seenNode = seen.length ? <QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} /> : null;
   const contextNode = seenNode
-    ? <>{contextFirst && contextOf(contextFirst, contextId)}{seenNode}{contextOf(contextFirst ? context!.slice(firstBreak).trim() : context, contextFirst ? `${contextId}-rest` : contextId)}</>
+    ? <>{contextFirst && contextOf(contextFirst, contextId)}{seenNode}{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
     : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
@@ -1586,7 +1590,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {grouped && (belowLooks?.length || heldChip || heldWhyOnly || question.details) && (
         <QuestionBasedOn caption={!ledger || !!belowLooks?.length || !!heldChip || !!heldWhyOnly}>
           {!!belowLooks?.length && (
-            <QuestionLooks looks={belowLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+            <QuestionLooks looks={basedOnLooks!} skip={skip} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.

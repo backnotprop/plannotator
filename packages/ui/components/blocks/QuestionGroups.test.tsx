@@ -101,7 +101,13 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     const el = mount(STAKES_ONLY);
     const context = el.querySelector('[data-question-part="prompt"]')!.nextElementSibling!;
     expect(context.getAttribute('data-question-part')).toBe('context');
-    const rides = context.nextElementSibling!;
+    // The pictures it shows, under that sentence.
+    const seen = context.nextElementSibling!;
+    expect([...seen.querySelectorAll('[data-question-seen-pick]')].map((b) => b.textContent)).toEqual([
+      'Traffic, last 14 days0 requests to the old addresses',
+      'November billthe $5 it costs each month',
+    ]);
+    const rides = seen.nextElementSibling!;
     expect(rides.getAttribute('data-question-group')).toBe('rides-on');
     expect([...rides.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['stakes']);
     expect(rides.querySelector('[data-question-badge]')!.textContent).toBe('Stakes');
@@ -157,14 +163,10 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     expect(reasoning.previousElementSibling).toBe(recommendedLabel(el));
     expect(parts(reasoning)).toEqual(['why', 'assumes']);
     expect([...reasoning.querySelectorAll('[data-question-assumption] [data-question-icon="Question"]')]).toHaveLength(2);
-    // Based on, last: the two previews and the Details fold, never the context.
+    // Based on, last: the Details fold, never the context or the pictures.
     const based = el.querySelector('[data-question-group="based-on"]')!;
     expect(based.querySelector('[data-question-part="context"]')).toBeNull();
-    expect([...based.querySelectorAll('[data-question-look]')].map((r) => r.textContent)).toEqual([
-      'Traffic, last 14 days0 requests to the old addresses',
-      'November billthe $5 it costs each month',
-    ]);
-    expect(based.querySelectorAll('[data-question-look-preview] img')).toHaveLength(2);
+    expect(based.querySelectorAll('[data-question-look]')).toHaveLength(0);
     expect(based.lastElementChild!.getAttribute('data-question-part')).toBe('details');
   });
 

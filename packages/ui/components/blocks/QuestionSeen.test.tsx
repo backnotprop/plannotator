@@ -95,7 +95,7 @@ describe.skipIf(!hasDom)("a question's pictures above its choices", () => {
 
   test('a caption brings its picture up once it has loaded, in the same frame; the pick and the note are kept', async () => {
     const el = mount(OWNER);
-    act(() => el.querySelector<HTMLInputElement>('[data-question-option] input')!.click());
+    act(() => el.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     act(() => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Add note')?.click());
     const note = el.querySelector('textarea')!;
     act(() => {
@@ -113,7 +113,7 @@ describe.skipIf(!hasDom)("a question's pictures above its choices", () => {
     expect(shown(el)).toEqual(['Commenting']);
     expect(frame(el)).toBe(box);
     expect(box.className).toContain('aspect-[16/10]');
-    expect(el.querySelector<HTMLInputElement>('[data-question-option] input')!.checked).toBe(true);
+    expect(el.querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true);
     expect(el.querySelector('textarea')!.value).toBe('Charlie Dunn wants .ogg too');
   });
 
