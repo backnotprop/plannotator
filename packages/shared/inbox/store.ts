@@ -1410,6 +1410,7 @@ export class InboxStore {
   private apply(line: InboxLine): void {
     if (line.kind === "artifact_mark") {
       this.markLines.set(line.id, line);
+      this.markCuts = null;
       this.markLineCount.set(line.record.project_id, (this.markLineCount.get(line.record.project_id) ?? 0) + 1);
       if (line.seq > this.seq) this.seq = line.seq;
       return;
@@ -1865,8 +1866,22 @@ export class InboxStore {
    * The note carrying a 👍 is left out, as the thread the window reads leaves it out.
    */
   threadArtifactRefs(threadId: string): InboxArtifactRef<InboxMessage>[] {
-    return inboxThreadArtifactRefs(this.threadMessages(threadId).filter((m) => !isUnlistedNote(m)));
+    return inboxThreadArtifactRefs(this.threadMessages(threadId).filter((m) => !isUnlistedNote(m)), this.artifactCuts().get(threadId));
   }
+
+  /** Per thread, the sends a trash ended (the marks' `cut`): a later send of the same file is a new artifact. */
+  private artifactCuts(): Map<string, Set<string>> {
+    if (this.markCuts) return this.markCuts;
+    this.markCuts = new Map();
+    for (const { record } of this.markLines.values()) {
+      if (!record.cut) continue;
+      const cuts = this.markCuts.get(record.thread_id) ?? new Set<string>();
+      cuts.add(record.cut);
+      this.markCuts.set(record.thread_id, cuts);
+    }
+    return this.markCuts;
+  }
+  private markCuts: Map<string, Set<string>> | null = null;
 
   /**
    * Read artifact-pins.json and keep the pins whose thread and artifact still
@@ -8988,6 +9003,7 @@ export class InboxStore {
     this.pullIdsByThread.clear();
     this.swarmsByThread.clear();
     this.markLines.clear();
+    this.markCuts = null;
     this.markLineCount.clear();
     this.ghostParents.clear();
     this.pullEvents.clear();

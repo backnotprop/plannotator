@@ -6,6 +6,8 @@
  *     archived one under Archived (from the page's menu), and neither among the days.
  *  2. Trashed from Studio's window: the mark is on Laptop's disk, not Studio's; restored from Laptop's own Trash.
  *  3. Trashed again from Studio; Empty trash on Laptop: Laptop's blob is gone, the message there says Removed.
+ *  3b. Laptop's agent sends that path again, the same bytes then changed ones: both are live files on Studio; the old one
+ *     stays removed.
  *  4. Laptop away: a trash from Studio waits, and is applied once when Laptop is back.
  *     Studio's thread then shows the trashed picture's box with no picture; Restore brings it back, nothing moves.
  *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files show once, never as key, archived or in
@@ -236,6 +238,29 @@ test('3. Trashed from Studio, emptied on Laptop: the bytes go on Laptop, the mes
   await laptopPage.goto(`${laptop.url}#thread=${far.thread}`);
   await expect(laptopPage.locator(`[data-attachment-id="${notes}"] [data-file-mark]`).first()).toContainText('Removed', { timeout: 15_000 });
   await laptopPage.close();
+  expect(errors).toEqual([]);
+});
+
+test('3b. Sent again on Laptop after Empty: the same bytes and changed bytes are live files on Studio; the old stays removed', async () => {
+  const notes = far.byName['notes.md']!;
+  const sendNotes = async (text?: string) => {
+    if (text) writeFileSync(join(far.project, 'notes.md'), text);
+    await agents[0]!.send({ project_path: far.project, reply_to: far.thread, body: 'Notes again.', attachments: ['notes.md'] });
+    const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(laptop, `/api/inbox/threads/${far.thread}`);
+    return model.thread.messages.flatMap((m) => m.attachments ?? []).filter((a) => a.name === 'notes.md').at(-1)!.id;
+  };
+  const same = await sendNotes();
+  const changed = await sendNotes('# Notes\n\nCorrected.\n');
+  expect(new Set([notes, same, changed]).size).toBe(3);
+  expect((await markOn(laptop, notes))?.removed).toBeDefined();
+  expect(await markOn(laptop, same)).toBeUndefined();
+  await page.goto(`${studio.url}#thread=${far.thread}`);
+  for (const id of [same, changed]) {
+    await expect(page.locator(`[data-attachment-id="${id}"]`).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`[data-attachment-id="${id}"] [data-file-mark]`, { hasText: /Removed|In trash/ })).toHaveCount(0);
+  }
+  await page.goto(`${studio.url}#artifacts`);
+  await expect(wallTile(page, same)).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });
 

@@ -46,6 +46,12 @@ export function useMarksVersion(): number {
   return useSyncExternalStore(subscribe, () => version);
 }
 
+/** The sends a trash ended in a thread (`cut`): a later send of the same file is its own artifact, as the server keys it. */
+export function artifactEnds(threadId: string | undefined): ReadonlySet<string> {
+  const marks = threadId ? byThread.get(threadId) : undefined;
+  return new Set((marks ?? []).flatMap((m) => (m.cut ? m.ids.slice(-1) : [])));
+}
+
 /** The artifact a file of a message belongs to. */
 export function markOfFile(marks: readonly ThreadArtifactMark[], fileId: string): ThreadArtifactMark | null {
   return marks.find((m) => m.ids.includes(fileId) || m.also.includes(fileId)) ?? null;

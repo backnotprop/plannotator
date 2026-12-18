@@ -101,6 +101,26 @@ function namesPath(attachment: InboxAttachment, entry: string): boolean {
   return attachment.path.endsWith(`/${normalize(entry).replace(/^\.\//, "")}`);
 }
 
+const marked = (mark: InboxArtifactMark) => !!(mark.key_set || mark.archived || mark.trashed || mark.removed || mark.cut);
+
+/**
+ * Where one file of a thread stands with the trash, by the store's own mark lines: `removed` (never served again, to
+ * anyone), `trashed` (the person's window still reads it, for Restore; an agent does not), or null.
+ */
+export function inboxFileTrashState(store: Pick<InboxMarksStore, "artifactMarkLines" | "threadArtifactRefs">, threadId: string, id: string): "removed" | "trashed" | null {
+  const marks: InboxArtifactMarkRecord[] = [];
+  for (const { record } of store.artifactMarkLines()) if (record.thread_id === threadId && (record.trashed || record.removed)) marks.push(record);
+  if (marks.length === 0) return null;
+  const ref = store.threadArtifactRefs(threadId).find((r) => familyIds(r).includes(id));
+  const mark = ref && marks.find((m) => m.key === ref.key);
+  return mark?.removed ? "removed" : mark?.trashed ? "trashed" : null;
+}
+
+/** A file removed from the trash, refused (`attachment_removed`): for every route that reads or copies its bytes. */
+export function inboxRefuseRemoved(store: Pick<InboxMarksStore, "artifactMarkLines" | "threadArtifactRefs">, hit: { attachment: { id: string; name: string }; message: { thread_id: string } }): void {
+  if (inboxFileTrashState(store, hit.message.thread_id, hit.attachment.id) === "removed") throw new InboxError("attachment_removed", `${hit.attachment.name} was removed from the trash.`);
+}
+
 export class InboxArtifactMarkBook {
   private marks: Map<string, InboxArtifactMark> | null = null;
   private readonly dirty = new Set<string>();
@@ -123,7 +143,7 @@ export class InboxArtifactMarkBook {
     this.marks = new Map();
     for (const { record } of this.store.artifactMarkLines()) {
       const { id: _id, project_id: _project, ...mark } = record;
-      if (mark.key_set || mark.archived || mark.trashed || mark.removed) this.marks.set(mark.key, mark);
+      if (marked(mark)) this.marks.set(mark.key, mark);
     }
     return this.marks;
   }
@@ -178,7 +198,7 @@ export class InboxArtifactMarkBook {
     const mark: InboxArtifactMark = before ? { ...before } : { key: ref.key, thread_id: threadId };
     change(mark);
     if (JSON.stringify(mark) === JSON.stringify(before ?? { key: ref.key, thread_id: threadId })) return false;
-    if (mark.key_set || mark.archived || mark.trashed || mark.removed) marks.set(ref.key, mark);
+    if (marked(mark)) marks.set(ref.key, mark);
     else marks.delete(ref.key);
     this.dirty.add(ref.key);
     this.threadOfDirty.set(ref.key, threadId);
@@ -203,12 +223,17 @@ export class InboxArtifactMarkBook {
     const by = caller.kind === "person" ? "person" : caller.session;
     const at = this.now().toISOString();
     const stamp = (on: boolean | undefined, now: InboxMarkBy | undefined) => (on === undefined ? now : on ? (now ?? { by, at }) : undefined);
+    const refs = this.store.threadArtifactRefs(threadId);
+    const sentAfter = refs.slice(refs.indexOf(ref) + 1).some((later) => !later.inline && !!later.attachment?.path && later.attachment.path === ref.attachment?.path);
     const changed = this.put(ref, threadId, (mark) => {
       for (const field of ["key_set", "archived", "trashed"] as const) {
         const value = stamp(change[field], mark[field]);
         if (value) mark[field] = value;
         else delete mark[field];
       }
+      // The trash ends the artifact at its newest send; Restore keeps that end only once the file was sent again after it.
+      if (mark.trashed) mark.cut ??= (ref.revisionKeys ?? [ref.key]).at(-1);
+      else if (!sentAfter) delete mark.cut;
     });
     if (changed) this.save();
     return this.map().get(ref.key) ?? null;
@@ -232,7 +257,7 @@ export class InboxArtifactMarkBook {
     const resolve = (entries: readonly string[]) =>
       entries.flatMap((entry) => {
         const hits = refs.filter((ref) => familyIds(ref).includes(entry) || this.familyAttachments(ref).some((a) => namesPath(a, entry)));
-        const mine = hits.find(own);
+        const mine = hits.findLast(own);
         if (!mine) (hits.length === 0 ? notFound : notYours).push(entry);
         return mine ? [mine.key] : [];
       });
@@ -270,7 +295,7 @@ export class InboxArtifactMarkBook {
     return this.store.threadArtifactRefs(threadId).flatMap((ref) => {
       const mark = this.map().get(ref.key);
       const ids = [...(ref.revisionKeys ?? [ref.key])];
-      return mark || ids.length > 1 ? [{ key: ref.key, ids, also: ref.also, ...inboxRowMark(mark, nowMs) }] : [];
+      return mark || ids.length > 1 ? [{ key: ref.key, ids, also: ref.also, ...inboxRowMark(mark, nowMs), ...(mark?.cut ? { cut: true as const } : {}) }] : [];
     });
   }
 
@@ -290,7 +315,7 @@ export class InboxArtifactMarkBook {
   /** What each entry (a sent path or an att_ id) names in a thread: its artifact's key, or null. */
   keysOf(threadId: string, entries: readonly string[]): { entry: string; key: string | null }[] {
     const refs = this.store.threadArtifactRefs(threadId);
-    return entries.map((entry) => ({ entry, key: refs.find((ref) => familyIds(ref).includes(entry) || this.familyAttachments(ref).some((a) => namesPath(a, entry)))?.key ?? null }));
+    return entries.map((entry) => ({ entry, key: refs.findLast((ref) => familyIds(ref).includes(entry) || this.familyAttachments(ref).some((a) => namesPath(a, entry)))?.key ?? null }));
   }
 
   private familyAttachments(ref: InboxArtifactRef<InboxMessage>): InboxAttachment[] {
@@ -310,7 +335,7 @@ export class InboxArtifactMarkBook {
       if (!mark.trashed || (keys && !keys.includes(mark.key))) continue;
       const ref = this.refOf(mark.thread_id, mark.key);
       const sizes = new Map((ref ? this.familyAttachments(ref) : []).map((a) => [a.sent_sha256, a.size]));
-      this.map().set(mark.key, { key: mark.key, thread_id: mark.thread_id, removed: { at, bytes: [...sizes.values()].reduce((n, b) => n + b, 0) } });
+      this.map().set(mark.key, { key: mark.key, thread_id: mark.thread_id, ...(mark.cut ? { cut: mark.cut } : {}), removed: { at, bytes: [...sizes.values()].reduce((n, b) => n + b, 0) } });
       this.dirty.add(mark.key);
       artifacts += 1;
     }
@@ -320,11 +345,7 @@ export class InboxArtifactMarkBook {
 
   /** A removed artifact's file: its bytes are never served again, from the moment of the mark, whether or not they are still on disk. */
   removedFile(threadId: string, id: string): boolean {
-    let any = false;
-    for (const mark of this.map().values()) if (mark.removed && mark.thread_id === threadId) any = true;
-    if (!any) return false;
-    const ref = this.refOf(threadId, id);
-    return ref !== null && this.map().get(ref.key)?.removed !== undefined;
+    return inboxFileTrashState(this.store, threadId, id) === "removed";
   }
 
   /** The timer: every artifact trashed 30 days ago by its own trash time (inboxTrashDue); and what a stop cut off is finished. */

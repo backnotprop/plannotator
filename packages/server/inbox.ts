@@ -1222,6 +1222,7 @@ const ERROR_STATUS: Record<string, number> = {
   attachment_not_found: 404,
   attachment_missing: 404,
   attachment_removed: 410,
+  attachment_in_trash: 409,
   attachment_changed_type: 409,
   attachment_version_changed: 409,
   attachment_not_text: 415,

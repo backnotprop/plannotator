@@ -108,7 +108,7 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
  * and a file attached again by a later message (#4108), the same path on disk: agents re-send a plan or a mock as it
  * changes. An image a message's text shows is not folded this way (`inline`).
  */
-export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[]) {
+export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[], ends: ReadonlySet<string> = new Set()) {
   const editions = new Map(inboxDiagramRevisions(entries));
   const byPath = new Map<string, string[]>();
   for (const {attachment, inline} of entries) {
@@ -120,7 +120,19 @@ export function inboxArtifactEditions(entries: readonly {attachment: InboxAttach
   for (const ids of byPath.values()) {
     if (ids.length > 1) for (const id of ids) editions.set(id, ids);
   }
-  return editions;
+  if (ends.size === 0) return editions;
+  // A send that ends an artifact (its trash: core inbox-artifact-marks.ts `cut`) ends its family: a later send of the file is a new artifact.
+  const split = new Map<string, readonly string[]>();
+  for (const family of new Set(editions.values())) {
+    let part: string[] = [];
+    for (const [at, id] of family.entries()) {
+      part.push(id);
+      if (!ends.has(id) && at < family.length - 1) continue;
+      if (part.length > 1) for (const each of part) split.set(each, part);
+      part = [];
+    }
+  }
+  return split;
 }
 
 /**
@@ -137,7 +149,7 @@ export function inboxArtifactEditions(entries: readonly {attachment: InboxAttach
  */
 export function inboxThreadArtifactRefs<
   M extends { id: string; body?: string | null; author?: InboxAuthor | null; attachments?: readonly InboxAttachment[] | null; inline_images?: readonly InboxInlineImage[] | null; guide?: InboxGuideRef | null },
->(messages: readonly M[]): InboxArtifactRef<M>[] {
+>(messages: readonly M[], ends?: ReadonlySet<string>): InboxArtifactRef<M>[] {
   const out: InboxArtifactRef<M>[] = [];
   const placed = new Set<string>();
   for (const message of messages) {
@@ -167,7 +179,7 @@ export function inboxThreadArtifactRefs<
     }
     if (message.guide) out.push({ key: inboxGuideArtifactKey(message.id), message, attachment: null, inline: false, guide: message.guide, html: null, also: [] });
   }
-  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []));
+  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []), ends);
   return out.flatMap((ref) => {
     const family = revisions.get(ref.key);
     if (!family) return [ref];

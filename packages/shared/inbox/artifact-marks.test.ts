@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxTrashClock, inboxTrashDue, INBOX_TRASH_KEEP_MS, INBOX_TRASH_START_GRACE_MS } from "@plannotator/core/inbox-artifact-marks";
 import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
-import { InboxArtifactMarkBook, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
+import { InboxArtifactMarkBook, inboxFileTrashState, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
 import { ARTIFACT_MARKS_FILE } from "./schema";
 import { inboxBlobPath, recordInboxAttachments } from "./attachments";
 import { InboxError } from "./schema";
@@ -216,6 +216,60 @@ describe("emptying the trash", () => {
     w.book.set(root.thread_id, v1.id, { trashed: false }, person);
     expect(w.book.empty(null)).toEqual({ artifacts: 0, blobs: [], held: 0 });
     expect(w.blob(v1) && w.blob(v2)).toBe(true);
+  });
+});
+
+describe("a file sent again after the trash", () => {
+  const resend = async (w: ReturnType<typeof open>, text: string, reply_to?: string) => {
+    writeFileSync(join(w.work, "plan.md"), text);
+    const [file] = await recordInboxAttachments(w.store.dir, ["plan.md"], { base: w.work, at: new Date().toISOString() });
+    return { file: file!, message: w.send("ses_a", [file!], reply_to) };
+  };
+  const state = (w: ReturnType<typeof open>, thread: string, id: string) => inboxFileTrashState(w.store, thread, id);
+
+  test("after Empty, the same bytes and changed bytes from the same path are a new live file; the old one stays removed", async () => {
+    const w = open();
+    const first = await resend(w, "plan v1");
+    const thread = first.message.thread_id;
+    w.book.set(thread, first.file.id, { trashed: true }, person);
+    w.book.empty(null);
+    expect(w.blob(first.file)).toBe(false);
+    const same = await resend(w, "plan v1", first.message.id);
+    const changed = await resend(w, "plan v2", first.message.id);
+    for (const sent of [same, changed]) expect(state(w, thread, sent.file.id)).toBeNull();
+    expect(state(w, thread, first.file.id)).toBe("removed");
+    // The timer's next run keeps the new sends' bytes, the same bytes the removed file had included.
+    w.book.emptyDue({ nowMs: w.clock.t, upMs: INBOX_TRASH_START_GRACE_MS + 1 });
+    expect(w.blob(same.file) && w.blob(changed.file)).toBe(true);
+    const marks = w.book.threadMarks(thread, w.clock.t);
+    expect(marks.find((m) => m.key === first.file.id)).toMatchObject({ ids: [first.file.id], cut: true });
+    expect(marks.find((m) => m.key === same.file.id)).toMatchObject({ ids: [same.file.id, changed.file.id] });
+    expect(marks.find((m) => m.key === same.file.id)?.removed_at).toBeUndefined();
+    // The agent's `key` names the path: the newest file, not the removed one.
+    w.book.agentMarks(thread, "ses_a", { key: ["plan.md"] });
+    expect(w.book.get(same.file.id)?.key_set).toBeDefined();
+  });
+
+  test("while in the trash, a new send is live and the old stays in the trash; Restore brings the old back as its own file", async () => {
+    const w = open();
+    const first = await resend(w, "plan v1");
+    const thread = first.message.thread_id;
+    w.book.set(thread, first.file.id, { trashed: true }, person);
+    const again = await resend(w, "plan v2", first.message.id);
+    expect(state(w, thread, again.file.id)).toBeNull();
+    expect(state(w, thread, first.file.id)).toBe("trashed");
+    expect(w.store.threadArtifactRefs(thread).map((ref) => ref.key)).toEqual([first.file.id, again.file.id]);
+    w.book.set(thread, first.file.id, { trashed: false }, person);
+    expect(state(w, thread, first.file.id)).toBeNull();
+    expect(w.store.threadArtifactRefs(thread).map((ref) => ref.key)).toEqual([first.file.id, again.file.id]);
+    // Restored with nothing sent after it: the next send is its newer version again.
+    const lone = w.file("notes.md", "notes v1");
+    const lonely = w.send("ses_a", [lone], first.message.id);
+    w.book.set(thread, lone.id, { trashed: true }, person);
+    w.book.set(thread, lone.id, { trashed: false }, person);
+    const notes2 = { ...w.file("notes.md", "notes v2"), id: inboxId("att") };
+    w.send("ses_a", [notes2], lonely.id);
+    expect(w.store.threadArtifactRefs(thread).find((ref) => ref.key === lone.id)?.revisionKeys).toEqual([lone.id, notes2.id]);
   });
 });
 

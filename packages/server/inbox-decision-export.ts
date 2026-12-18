@@ -24,7 +24,7 @@ import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
-import { contentDisposition, readInboxMessagePicture } from "./inbox-message-images";
+import { contentDisposition, readInboxMessagePicture, removedPicture } from "./inbox-message-images";
 
 export const INBOX_DECISION_EXPORT_ROUTE = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/decisions$/;
 
@@ -42,7 +42,7 @@ async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionEx
   for (const source of pictures) {
     const message = store.message(source.message_id);
     const project = message ? store.project(message.project_id) : null;
-    if (!message || !project) continue;
+    if (!message || !project || removedPicture(store, message, source.src)) continue;
     // As the window shows it: a cloud agent's question shows only the pictures it sent as bytes.
     const read = await readInboxMessagePicture(store.dir, message, project.root, source.src);
     if (!read.ok) continue;

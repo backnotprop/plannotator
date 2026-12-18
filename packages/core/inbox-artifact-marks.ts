@@ -30,6 +30,8 @@ export interface InboxArtifactMark {
   trashed?: InboxMarkBy;
   /** Its bytes were removed (Empty trash or the timer): kept so the message can say when. */
   removed?: { at: string; bytes: number };
+  /** Its newest send when it was trashed: a later send of the same file is a new artifact (`inboxArtifactEditions` ends). */
+  cut?: string;
   /** The linked computer that keeps it, in a merged read; absent for this Inbox's own. */
   machine?: string;
 }
@@ -47,6 +49,7 @@ export interface InboxArtifactMarkRecord {
   archived?: InboxMarkBy;
   trashed?: InboxMarkBy;
   removed?: { at: string; bytes: number };
+  cut?: string;
 }
 
 /** What a Wall row and a thread's file say of their marks. Absent on a row from an Inbox before these marks. */
@@ -56,6 +59,8 @@ export interface InboxArtifactRowMark {
   trashed_at?: string;
   days_left?: number;
   removed_at?: string;
+  /** A thread's file only: a later send of the same file is another artifact (its `ids` end here). */
+  cut?: true;
 }
 
 export const INBOX_ARTIFACTS_VIEWS = ["key", "all", "archived", "trash"] as const;
