@@ -118,6 +118,7 @@ import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { useAttachmentView } from '../thread/useAttachmentView';
 import { recordKey, type FileMemory } from './fileMemory';
+import { useFileAway } from '../data/artifactMarks';
 export { unsavedComposer, unsavedComposers };
 
 import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
@@ -2074,13 +2075,15 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const sentAt = whenTime(attachment.sent_at);
   /** An image the message's text shows (approval "inbox-image-viewer"). */
   const inline = attachment.ref !== undefined;
+  const away = useFileAway(attachment.id);
   /** Its copy was taken the first time the thread was read (a message sent before capture), not when it was sent. */
   const onOpen = attachment.captured === 'on_open';
   const firstOpened = whenTime(attachment.captured_at ?? attachment.sent_at);
   const shown = view?.attachment ?? attachment;
   /** The version line's words (versionLineWords.ts): the line beside the thread and full screen's chip say the same. */
   const words = kind === 'plannotator-diagram' ? null : versionLineWords({
-    unavailable: currentUnavailable ? attachment.unavailable!.message : null,
+    unavailable: away || (currentUnavailable ? attachment.unavailable!.message : null),
+    away: away !== null,
     version: effectiveVersion,
     onOpen,
     fromPerson: props.fromPerson === true,

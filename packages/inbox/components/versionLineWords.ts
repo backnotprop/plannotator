@@ -15,6 +15,8 @@ export interface VersionLineWords {
 export interface VersionLineFacts {
   /** The current file cannot be read: its reason (`unavailable.message`), and the sent copy shows. */
   unavailable: string | null;
+  /** In the trash or removed: no copy shows, the reason is all the line says. */
+  away?: boolean;
   /** Which version is on screen. */
   version: 'current' | 'sent';
   /** Its copy was taken the first time the thread was read, not when it was sent. */
@@ -32,6 +34,7 @@ export interface VersionLineFacts {
 /** The line's words, or null when there is nothing to say (the current file). */
 export function versionLineWords(f: VersionLineFacts): VersionLineWords | null {
   const sender = f.fromPerson ? 'you' : f.agent;
+  if (f.unavailable !== null && f.away) return { sentence: f.unavailable, link: null };
   if (f.unavailable !== null) {
     return {
       sentence: `${f.unavailable} ${f.onOpen ? `This is the copy taken when you first opened it, ${f.firstOpened}.` : `This is the version ${sender} sent at ${f.sentAt}.`}`,

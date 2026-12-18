@@ -52,6 +52,16 @@ export function artifactEnds(threadId: string | undefined): ReadonlySet<string> 
   return new Set((marks ?? []).flatMap((m) => (m.cut ? m.ids.slice(-1) : [])));
 }
 
+/** A file in the trash or removed, in any thread this window read: its line; nothing of it is drawn, even a picture already in memory. */
+export function useFileAway(fileId: string): string | null {
+  useSyncExternalStore(subscribe, () => version);
+  for (const marks of byThread.values()) {
+    const mark = markOfFile(marks, fileId);
+    if (mark?.removed_at || mark?.trashed_at) return fileMarkLine(mark, fileId);
+  }
+  return null;
+}
+
 /** The artifact a file of a message belongs to. */
 export function markOfFile(marks: readonly ThreadArtifactMark[], fileId: string): ThreadArtifactMark | null {
   return marks.find((m) => m.ids.includes(fileId) || m.also.includes(fileId)) ?? null;

@@ -169,6 +169,44 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
   expect(fetched.filter((url) => url.includes('/view'))).toEqual([]);
 });
 
+test.skipIf(!hasDom)('an open picture its file\'s mark puts in the trash, then removes, is drawn no more; its line says so', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const noop = () => {};
+  const picture = file('att_01K7TTTTTTTTTTTTTTTTTTTTTT', 'board.png', 'image', { media_type: 'image/png', width: 1280, height: 800 });
+  await render(
+    <AttachmentPane
+      attachment={picture}
+      attachments={[picture]}
+      records={[]}
+      agent="Claude Code"
+      projectName="api"
+      projectRoot="/work/api"
+      version="current"
+      onVersion={noop}
+      full={false}
+      onToggleFull={noop}
+      focusId={null}
+      readOnly={false}
+      onSaved={noop}
+      onRemoved={noop}
+      onOpenAt={noop}
+      onClose={noop}
+      strip={{ picks: 0, annotations: 0, onWriteReply: noop }}
+    />,
+  );
+  const drawn = () => host!.querySelector('.ib-imgstage .ib-zoomstage, .ib-imgstage .ib-error') !== null;
+  expect(drawn()).toBe(true);
+  const mark = { key: 'board.png', ids: [picture.id], also: [] };
+  await act(async () => noteThreadMarks('msg_01K7TTTTTTTTTTTTTTTTTTTTTT', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
+  expect(drawn()).toBe(false);
+  expect(host!.textContent).toContain('In trash');
+  await act(async () => noteThreadMarks('msg_01K7TTTTTTTTTTTTTTTTTTTTTT', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
+  expect(drawn()).toBe(false);
+  expect(host!.textContent).toContain('Removed Dec 18');
+  expect(host!.textContent).not.toContain('This is the version');
+});
+
 test.skipIf(!hasDom)('a text file too large to show (413 attachment_too_large) opens as the Download card', async () => {
   const log = file('att_01K7GGGGGGGGGGGGGGGGGGGGGG', 'worker.log', 'text');
   globalThis.fetch = (async () =>
