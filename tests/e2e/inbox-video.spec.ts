@@ -331,7 +331,7 @@ test('a computer, 1900 wide: a long comment gets the box\'s full width (at most 
     const pane = page.locator(`[data-attachment-pane="${world.filmId}"]`);
     await videoReady(page);
     const field = pane.getByRole('textbox', { name: /^Comment on launch-cut-v3\.webm at / });
-    const words = 'The title card holds far too long here and the music swells before the cut so trim it to about one second and bring the logo in sooner please';
+    const words = 'Yeah, maybe you need to talk to the product team, but when you finish or decide, the card needs to animate away';
     expect(words.split(' ')).toHaveLength(22);
     await field.fill(words);
     const lines = await field.evaluate((el) => {
