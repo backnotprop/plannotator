@@ -389,6 +389,30 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(notices[0]!.closed).toBe(true);
   });
 
+  test('a new question while another Inbox tab is in front never closes the notice: that tab raises its own on the same tag', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'checkout')]);
+    expect(raised).toHaveLength(1);
+    otherTabInFront = true;
+    await updateQueue([decision('m1/q', 'checkout'), decision('m2/q', 'payments')]);
+    expect(notices[0]!.closed).toBe(false);
+  });
+
+  test('an answer in front closes the notice while two still wait; the next question away calls the person back with all of them', async () => {
+    await updateQueue([]);
+    const waiting = [decision('m1/q', 'checkout'), decision('m2/q', 'payments'), decision('m3/q', 'search')];
+    await updateQueue(waiting);
+    expect(raised).toHaveLength(1);
+    await updateQueue(waiting.slice(1));
+    expect(notices[0]!.closed).toBe(true);
+    expect(raised).toHaveLength(1);
+    away();
+    await updateQueue([...waiting.slice(1), decision('m4/q', 'billing')]);
+    expect(raised).toHaveLength(2);
+    expect(raised[1]!.title).toMatch(/^3 /);
+  });
+
   test('a new thread that asks nothing notifies with the tab in front, and the sound hears it as news that asks nothing', async () => {
     await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
     expect(raised).toHaveLength(1);

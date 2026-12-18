@@ -189,13 +189,8 @@ export function useSwarmPicks(input: {
     </span>
   );
 
-  /** A computer: after To's button, in To's row: Add an agent, then the badge. */
-  const row: ReactNode = input.phone ? null : (
-    <>
-      {add}
-      {badge}
-    </>
-  );
+  /** A computer: the badge, in To's row after To and its `+` (`deskTo`). */
+  const row: ReactNode = input.phone ? null : badge;
   /**
    * A phone's list. One agent in To and Swarm off: a row is To's own list's, a tap puts it in To and closes the list
    * (a `+` at a row's end adds it instead). Swarm on, or two or more agents: a tap adds or takes out, the list stays
@@ -236,7 +231,15 @@ export function useSwarmPicks(input: {
    * the stack after it on the same line.
    */
   const deskTo = (button: ReactNode): ReactNode => {
-    if (input.phone || picks.length === 0) return button;
+    if (input.phone) return button;
+    // To and its `+` are one piece of the row: a row too narrow for one line wraps around it, never between them.
+    const who = (to: ReactNode) => (
+      <span className="ib-swarm-who">
+        {to}
+        {add}
+      </span>
+    );
+    if (picks.length === 0) return who(button);
     const said = (target: ComposeTarget, machineKey: string) => {
       const name = input.nameOf(target);
       const words = toNamedWords(target, name, machineNameOf(machineKey));
@@ -277,13 +280,15 @@ export function useSwarmPicks(input: {
         ariaLabel={`To: ${words.slice(0, -1).join(', ')} and ${words.at(-1)}. Change`}
       />
     );
-    return input.first ? (
-      stack
-    ) : (
-      <>
-        {button}
-        {stack}
-      </>
+    return who(
+      input.first ? (
+        stack
+      ) : (
+        <>
+          {button}
+          {stack}
+        </>
+      ),
     );
   };
   /** The list closed (Escape, Back or a press outside): focus back on what opened it (the `+` or the stack), as To's own list does. */
