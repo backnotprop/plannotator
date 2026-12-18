@@ -333,7 +333,7 @@ import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLa
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
-import { inboxBodyForAgent, inboxDiskFullError, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
@@ -430,6 +430,9 @@ import { ownApprovals } from "@plannotator/shared/inbox/approvals";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
+import { createInboxLater } from "./inbox-later";
+import { laterPutBack } from "./inbox-later-putback";
+import { inboxLaterFacts, inboxLaterListRows, type InboxLaterRowsDeps } from "./inbox-later-rows";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
@@ -2880,9 +2883,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tagged = withFarTags(grid ? row : gridRowStripped(row));
       return withActed(inboxRowAsOf(coordinatorRows ? tagged : withoutStepsWaiting(tagged), now));
     };
+    // Send later's waiting New messages (inbox-later-rows.ts): rows of the person's list, never of a coordinator's wake.
+    const laterRows = agentsRead === "every" ? [] : laterListRows();
     const rows: InboxListRow[] = merged
-      ? [...own.map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
-      : own;
+      ? [...[...own, ...laterRows].map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
+      : [...own, ...laterRows];
     // Rows carry the head of a combined project; an id from before the combine (a phone, an API client) means that head.
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;
     const scoped = shownProject ? rows.filter((row) => row.project.id === shownProject) : rows;
@@ -5526,6 +5531,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
         const onDraft = (data: string) => send(`event: drafts\ndata: ${data}\n\n`);
         if (windowId || url.searchParams.get("drafts") === "1") draftListeners.add(onDraft);
+        const onLater = () => send(`event: later\ndata: {}\n\n`);
+        if (windowId) laterListeners.add(onLater);
         // An Ask AI conversation changed: the window reads it again. Only the owner's own window hears of it, and a linked
         // machine that asks (`ask=1`, mark `side-chat`): its windows show this Inbox's threads' chats (inbox-machine-ask.ts).
         const onAsk = (threadId: string) => send(`event: ask\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`);
@@ -5700,6 +5707,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           statusListeners.delete(onStatus);
           stopReach();
           draftListeners.delete(onDraft);
+          laterListeners.delete(onLater);
           askListeners.delete(onAsk);
           pinListeners.delete(onPins);
           pullHiddenListeners.delete(onPullsHidden);
@@ -8551,7 +8559,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
-    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads()],
+    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads(), ...later.uploads()],
     store,
     serverSession,
     live,
@@ -8605,7 +8613,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   assistantUploads = () => assistant.pendingUploads();
   assistant.recover();
-  compose.sweep();
   const liveReview = createInboxLiveReview({
     store,
     serverSession,
@@ -8638,6 +8645,40 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullDocketRoute = createInboxPullDocketRoute({ docket: pullDocket, serverSession, codeReviewOn: () => codeReviewOn(), readBody: (req) => readBody(req), json });
   // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the commit the window showed; this machine's head only when it sent none.
   const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
+  // Send later (inbox-later.ts): at its time the Send the window would have made, answered by this server itself.
+  const laterListeners = new Set<() => void>();
+  const laterRowsDeps: InboxLaterRowsDeps = {
+    project: (id) => {
+      const project = store.project(store.canonicalProjectId(id));
+      return project ? { id: project.id, name: project.display_name ?? project.name } : null;
+    },
+    projectOfSession: (session) => store.listRows({ session })[0]?.project ?? null,
+  };
+  const later = createInboxLater({
+    dir: store.dir,
+    send: async (path, body) => {
+      const origin = new URL(baseUrl || `http://127.0.0.1:${port}`).origin;
+      const headers = { origin, host: new URL(origin).host, "sec-fetch-site": "same-origin", "content-type": "application/json" };
+      const res = await handle(new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
+      return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+    },
+    threadState: (threadId) => {
+      const thread = store.thread(threadId);
+      return !thread ? "gone" : thread.resolved_at ? "archived" : "open";
+    },
+    threadOf: (messageId) => store.message(messageId)?.thread_id ?? null,
+    putBack: (record) => laterPutBack(store, record, undefined, (id) => store.project(id)),
+    facts: (record) => inboxLaterFacts(record, laterRowsDeps, (id) => readInboxUpload(store.dir, id)),
+    changed: () => {
+      for (const listener of laterListeners) listener();
+      // A waiting New message is a row of the list (inbox-later-rows.ts): windows and linked machines read it again, as for a snooze.
+      for (const listener of snoozeListeners) listener();
+    },
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
+  // The first sweep reads `later`'s keep list, so it runs once the scheduled messages are read.
+  compose.sweep();
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
@@ -11346,6 +11387,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (actedAnswer) return actedAnswer;
       const takenBack = await takeBack.route(req, url);
       if (takenBack) return takenBack;
+      // Send later: only the person's own press (a window here, a phone, a window on a linked computer) is the person's.
+      const laterAnswer = await later.route(req, url, readBody, (body) => {
+        const laterDoor = fromDeviceDoor.get(req);
+        return laterDoor ? laterDoor.platform !== MACHINE_PLATFORM || laterDoor.window : isWindowRequest(req, body, serverSession);
+      });
+      if (laterAnswer) return laterAnswer;
       const resumed = await resumeSaved.route(req, url, door ? { window: door.window, from: machineDoor ? machines.machineOfDevice(door.device_id) : null } : null);
       if (resumed) return resumed;
       // Ask AI: on for everyone; only the owner's own window is answered.
@@ -12835,6 +12882,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines.start();
   }
   alertHold.start();
+  later.start();
 
   updates.start();
   // An Inbox whose data folder was removed (a test's temp dir, an uninstall
@@ -12931,6 +12979,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     unsubscribeWaits();
     unsubscribeFarTags();
     scheduled.stop();
+    later.stop();
     superThreads?.stop();
     launch.stop();
     unsubscribeSubagents();

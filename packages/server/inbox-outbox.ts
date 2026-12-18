@@ -489,6 +489,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/ghost": "now",
   // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
   "POST threads/:id/ship-it": "now",
+  // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or
+  // not at all. Held here while it is away, it would wait on this computer and could reach it after its time.
+  "POST later": "now",
+  "POST later/:id": "now",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
