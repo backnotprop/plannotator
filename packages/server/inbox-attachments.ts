@@ -640,10 +640,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         } else await opened.handle.close().catch(() => {});
         const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
         if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
-        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
-        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
+        // Revalidated on every use (a 304 above): a file emptied from the trash is never shown again from a cache.
         const sized = scaled
-          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
         const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });

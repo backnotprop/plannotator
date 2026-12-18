@@ -10,6 +10,7 @@
  *     stays removed.
  *  4. Laptop away: a trash from Studio waits, and is applied once when Laptop is back.
  *     Studio's thread then shows the trashed picture's box with no picture; Restore brings it back, nothing moves.
+ *  4c. Trashed and emptied while Studio shows it: the picture says Removed without a reload; its bytes are refused.
  *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files show once, never as key, archived or in
  *     trash, offer no Move to trash, and nothing errors.
  *
@@ -303,6 +304,27 @@ test("4b. Studio's thread: the trashed picture keeps its box with no picture, an
   await expect.poll(async () => (await markOn(laptop, board))?.trashed, { timeout: 15_000 }).toBeUndefined();
   await expect(page.locator(`[data-gallery-image="${board}"] img`)).toHaveCount(1, { timeout: 15_000 });
   expect(Math.abs((await gallery.boundingBox())!.height - height)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});
+
+test("4c. Trashed and emptied while Studio shows the picture: without a reload it says Removed, and its bytes are refused", async () => {
+  const board = far.byName['board.png']!;
+  const preview = page.locator(`[data-gallery-image="${board}"]`);
+  const src = (await preview.locator('img').getAttribute('src'))!;
+  expect(await page.evaluate((url) => fetch(url).then((r) => r.status), src)).toBe(200);
+  const other = await context.newPage();
+  await other.goto(`${studio.url}#artifacts`);
+  const tile = wallTile(other, board);
+  await tile.hover();
+  await tile.locator('[data-artifact-trash]').click();
+  await expect.poll(async () => (await markOn(laptop, board))?.trashed !== undefined, { timeout: 15_000 }).toBe(true);
+  await other.goto(`${laptop.url}#artifacts=trash`);
+  await other.locator('[data-trash-empty]').click();
+  await expect.poll(async () => (await markOn(laptop, board))?.removed !== undefined, { timeout: 15_000 }).toBe(true);
+  await other.close();
+  await expect(preview).toContainText('Removed', { timeout: 20_000 });
+  await expect(preview.locator('img')).toHaveCount(0);
+  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u).then((r) => r.status), url)).not.toBe(200);
   expect(errors).toEqual([]);
 });
 
