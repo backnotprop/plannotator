@@ -16,6 +16,9 @@ const hasDom = typeof document !== 'undefined';
 
 /** The thread id of each ListRow drawn while `counting`: one entry per draw. */
 let drawn: string[] = [];
+/** The commit each of those draws was in. */
+let drawnIn: number[] = [];
+let commit = 0;
 let counting = false;
 type Fiber = { tag: number; flags: number; type: unknown; memoizedProps: unknown; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null };
 const nameOf = (type: unknown): string | null => {
@@ -26,7 +29,10 @@ const nameOf = (type: unknown): string | null => {
 /** Function and simple memo components; flag 1 is React's PerformedWork. ListRow is a memo with its own compare, so its body is a function fiber. */
 function walk(fiber: Fiber | null) {
   for (let f = fiber; f; f = f.sibling) {
-    if ((f.tag === 0 || f.tag === 15) && (f.flags & 1) === 1 && nameOf(f.type) === 'ListRow') drawn.push((f.memoizedProps as { row: InboxListRow }).row.thread_id);
+    if ((f.tag === 0 || f.tag === 15) && (f.flags & 1) === 1 && nameOf(f.type) === 'ListRow') {
+      drawn.push((f.memoizedProps as { row: InboxListRow }).row.thread_id);
+      drawnIn.push(commit);
+    }
     if (f.child && !(f.alternate && f.alternate.child === f.child)) walk(f.child);
   }
 }
@@ -38,7 +44,10 @@ if (hasDom) {
     inject: () => 1,
     onScheduleFiberRoot() {},
     onCommitFiberRoot(_id: number, root: { current: Fiber }) {
-      if (counting) walk(root.current.child);
+      if (counting) {
+        commit++;
+        walk(root.current.child);
+      }
     },
     onCommitFiberUnmount() {},
     onPostCommitFiberRoot() {},
@@ -88,6 +97,7 @@ const stored = new Map<string, string>();
 afterEach(() => {
   counting = false;
   drawn = [];
+  drawnIn = [];
   if (!hasDom) return;
   React.act(() => root?.unmount());
   host?.remove();
@@ -159,6 +169,27 @@ describe.if(hasDom)('the list beside an opened thread', () => {
     expect(commits() - before).toBeLessThanOrEqual(2);
     expect(buttons.every((button) => button.isConnected && button.classList.contains('ib-row'))).toBe(true);
     expect(new Set(drawn).size).toBe(N);
+  });
+
+  test('Back changes every row in the commit that widens the column, with no layout of the old rows at the new width', async () => {
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('ib-listcol') ? ({ width: this.classList.contains('ib-narrow') ? 380 : 1300 } as DOMRect) : real.call(this);
+    };
+    try {
+      const { draw } = await setup();
+      React.act(() => draw(SECTIONS[0]!.threads[0]!.thread_id));
+      expect(host!.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
+      drawn = [];
+      drawnIn = [];
+      const before = commit;
+      React.act(() => draw(null));
+      expect(host!.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
+      expect(new Set(drawn).size).toBe(N);
+      expect(new Set(drawnIn)).toEqual(new Set([before + 1]));
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = real;
+    }
   });
 
   test('opening and Back skip distant layouts, keep live text and cancel obsolete swaps', async () => {

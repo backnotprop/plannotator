@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ListRowMarks, useGivenRowMarks } from '../letterMarks';
 import { RowAvatar, RowProjectMark, useAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -54,7 +53,7 @@ import { bareKeyAllowed, isComposingKey, keyboardFocused, keyTarget, modalOpen }
 import { listKeyTarget, LIST_STOPS, type ListMove } from '../listKeys';
 import { fitCountsColumn, openCountsOf, useDevicePixelRatio } from './listFit';
 import { useKeyboardFocus } from './useKeyboardFocus';
-import { useDesktopRowLayout, useDesktopRowPlace, useSkippedRows } from './desktopRowLayout';
+import { useDesktopRowLayout, useSkippedRows } from './desktopRowLayout';
 import { sameListRow, type ListRowProps } from './listRowProps';
 import { useListPicks } from './useListPicks';
 import { PickBox, PickMark } from './PickBar';
@@ -385,8 +384,7 @@ function DesktopRow(props: DesktopRowProps) {
   const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
   const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
   const wordsId = useId(), dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
-  const marks = useGivenRowMarks()?.marks;
-  const avatarRow = marks?.style === 'avatar' && marks.what !== 'off';
+  const avatarRow = useAvatarRow();
   return (
     <>
     <button
@@ -760,7 +758,6 @@ export function InboxList(props: InboxListProps) {
   const [besideThread, setBesideThread] = useState(props.narrow);
   useLayoutEffect(() => setBesideThread(props.narrow), [props.narrow]);
   const twoLine = (narrowList && (props.narrow || !noProject)) || (thinList && (props.narrow || !besideThread));
-  useDesktopRowPlace(bodyRef, props.selectedThreadId, props.narrow, !asAgents && !props.phone && !props.covered);
   // Below FULL_WORDS_MIN_LIST_WIDTH a wide row keeps the short forms and marks alone.
   const fullWords = !twoLine && !shortWords;
   // The column beside a pane gets the sidebar's resize edge, except on a phone.
@@ -1162,7 +1159,7 @@ export const ListRow = memo(
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} picking={picking} tint={tint} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
-        {buttonRef ? desktop : <ListRowMarks>{desktop}</ListRowMarks>}
+        {desktop}
       </RowWithAction>
     );
   },
