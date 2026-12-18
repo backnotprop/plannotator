@@ -1,15 +1,30 @@
 import { expect, type Page } from './inbox-test';
 
-/** Sample the actual history traversal, including the frames before the destination exists. */
-export async function backToCoordinator(page: Page, worker?: string) {
+/**
+ * Sample the actual history traversal, including the frames before the destination exists. `sameTask`: from the end, the scroll is
+ * set in the task that leaves, so its scroll event has not come when the chat hides (a phone under load).
+ */
+export async function backToCoordinator(page: Page, worker?: string, sameTask = false) {
   const body = page.locator('[data-co-chat] .ib-pbody');
   await expect(body).toBeVisible();
   const phone = await page.locator('[data-co-phone-toggle]').isVisible();
   if (!phone) await expect(page.locator('.ib-co-dock')).toBeVisible();
   const destination = page.url();
   const previous = await body.elementHandle();
-  const scroll = await body.evaluate((el) => (el.scrollTop = Math.min(80, el.scrollHeight - el.clientHeight)));
-  if (worker) {
+  const scroll = await body.evaluate(async (el, leave) => {
+    if (leave) {
+      el.scrollTop = el.scrollHeight;
+      await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
+    }
+    el.scrollTop = Math.min(80, el.scrollHeight - el.clientHeight);
+    if (leave) location.hash = leave;
+    return el.scrollTop;
+  }, sameTask ? (worker ? `thread=${worker}` : 'artifacts') : null);
+  if (sameTask) {
+    if (worker) await expect(page.locator(`section.ib-pane[data-thread-id="${worker}"]`)).toBeVisible();
+    else await expect(page.locator('[data-artifacts-wall]')).toBeVisible();
+    await expect(body).toBeHidden();
+  } else if (worker) {
     await page.evaluate((id) => { location.hash = 'thread=' + id; }, worker);
     await expect(page.locator(`section.ib-pane[data-thread-id="${worker}"]`)).toBeVisible();
     await expect(body).toBeHidden();

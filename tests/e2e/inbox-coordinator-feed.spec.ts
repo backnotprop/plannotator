@@ -470,6 +470,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
+  await backToCoordinator(phone, undefined, true);
   await backThroughWall(page, seeded.thread_id);
   await coldCoordinator(page, chat, first.id);
   expect(errors).toEqual([]);

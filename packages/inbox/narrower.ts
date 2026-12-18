@@ -13,30 +13,54 @@ import { useLayoutEffect, useRef, useState } from 'react';
  * just before the swap and focused again (without scrolling) once the new
  * rows are in the DOM.
  */
-export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number, unmeasured: boolean, drawn = true) {
+export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number, unmeasured: boolean, drawn = true, beforeChange?: () => void) {
   const ref = useRef<T>(null);
   const [narrower, setNarrower] = useState(unmeasured);
   const current = useRef(unmeasured);
   const focused = useRef<{ attr: string; id: string } | null>(null);
+  const change = (next: boolean) => {
+    const el = ref.current;
+    const active = document.activeElement;
+    focused.current = null;
+    if (el && active instanceof HTMLElement && el.contains(active)) {
+      for (const attr of ROW_ATTRS) {
+        const id = active.closest(`[${attr}]`)?.getAttribute(attr);
+        if (id) {
+          focused.current = { attr, id };
+          break;
+        }
+      }
+    }
+    beforeChange?.();
+    setNarrower(next);
+  };
+  // The width last read with each value of `unmeasured`. Going back to one
+  // (Back beside a thread) renders its answer in the same commit, so the rows
+  // change once, not after a forced layout of the old ones at the new width.
+  // The read before paint corrects it if the window changed meanwhile. Not
+  // while focus is elsewhere: removing it (the pane Back closes) forces a
+  // style pass mid-commit, and the new rows would be styled twice.
+  const widths = useRef(new Map<boolean, number>());
+  const [mode, setMode] = useState(unmeasured);
+  if (mode !== unmeasured) {
+    setMode(unmeasured);
+    const width = widths.current.get(unmeasured);
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    const focusHere = !active || active === document.body || !!ref.current?.contains(active);
+    if (drawn && focusHere && width !== undefined && (width < min) !== narrower) change(width < min);
+  }
+  useLayoutEffect(() => {
+    current.current = narrower;
+  }, [narrower]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !drawn) return;
     const read = (width: number) => {
+      if (width > 0) widths.current.set(unmeasured, width);
       const next = width > 0 ? width < min : unmeasured;
       if (next === current.current) return;
-      const active = document.activeElement;
-      focused.current = null;
-      if (active instanceof HTMLElement && el.contains(active)) {
-        for (const attr of ROW_ATTRS) {
-          const id = active.closest(`[${attr}]`)?.getAttribute(attr);
-          if (id) {
-            focused.current = { attr, id };
-            break;
-          }
-        }
-      }
       current.current = next;
-      setNarrower(next);
+      change(next);
     };
     read(el.getBoundingClientRect().width);
     if (typeof ResizeObserver === 'undefined') return;
@@ -45,7 +69,7 @@ export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number
     const observer = new ResizeObserver((entries) => read(entries[0]?.borderBoxSize?.[0]?.inlineSize ?? el.getBoundingClientRect().width));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [min, unmeasured, drawn]);
+  }, [min, unmeasured, drawn, beforeChange]);
   useLayoutEffect(() => {
     const target = focused.current;
     focused.current = null;

@@ -566,6 +566,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
 .ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+.ib-co-pk[data-co-step="doing"] { flex-wrap: wrap; align-items: flex-start; height: auto; min-height: 20px; row-gap: 0; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-gl { margin-top: 3px; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-t { flex: 1 1 0; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-n { flex: 1 0 100%; margin: 0 0 3px; padding-inline-start: 20px; white-space: normal; overflow-wrap: anywhere; }
 /* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }

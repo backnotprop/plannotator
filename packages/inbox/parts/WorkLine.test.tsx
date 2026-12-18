@@ -44,6 +44,7 @@ test.skipIf(!dom)('one control groups actions only under a unique active goal fr
     expect(host.querySelector('[data-step-status=doing] .ib-st-t')?.textContent).toBe(longGoal);
     expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
     expect(host.querySelector('.ib-work-under')?.textContent).toContain('Ran bun test');
+    expect(host.querySelector('[data-work-now] [data-work-raw]')?.textContent).toBe('Ran bun test');
     render(['doing','doing']);
     expect(host.textContent).toContain('2 in progress');
     expect(host.querySelector('.ib-work-under')).toBeNull();

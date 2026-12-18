@@ -1184,7 +1184,8 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    reaches 48px past it: the hover Mark read's floating shadow (Soft's 0 16px 40px -10px, 46px below the button)
    still paints whole on the last row of a section. */
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
-.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
+.ib-listcol[data-three-lines="yes"] .ib-lbody > .ib-group > .ib-rw,
+.ib-listcol:not([data-three-lines]) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
 .ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto 66px; overflow-clip-margin: 48px; }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
@@ -7595,6 +7596,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-m { flex: 0 1 auto; min-width: 0; max-width: 50%; margin-left: auto; padding-left: 12px; color: var(--ib-st-mut); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A done step's time is never cut ("2:…"): only a note gives way, and the step's text before it. */
 .ib-st-m.ib-st-time, .ib-st-m.ib-st-wait { flex: none; max-width: none; }
+/* The step in hand is read whole: its note goes under its name, in full, never cut. */
+.ib-st-row[data-step-status="doing"] { flex-wrap: wrap; row-gap: 0; }
+.ib-st-row[data-step-status="doing"] .ib-st-t { white-space: normal; overflow-wrap: anywhere; flex: 1 1 0; }
+.ib-st-row[data-step-status="doing"] .ib-st-m:not(.ib-st-time) { flex: 1 0 100%; max-width: none; margin: 0; padding: 0 0 6px 24px; white-space: normal; overflow-wrap: anywhere; line-height: 20px; }
 .ib-st-row[data-step-status="done"] .ib-st-t, .ib-st-row[data-step-status="dropped"] .ib-st-t { color: var(--ib-st-mut); }
 .ib-st-row[data-step-status="dropped"] .ib-st-t { text-decoration: line-through; text-decoration-color: var(--ib-st-faint); }
 .ib-st-wait { color: var(--ib-st-amber); }
@@ -7644,6 +7649,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-pos[data-phone] .ib-st-gl { margin-top: 4px; }
 .ib-oq-pos[data-phone] .ib-st-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .ib-oq-pos[data-phone] .ib-st-m { line-height: 22px; }
+.ib-oq-pos[data-phone] .ib-st-row[data-step-status="doing"] .ib-st-t { display: block; -webkit-line-clamp: unset; }
+.ib-oq-pos[data-phone] .ib-st-row[data-step-status="doing"] .ib-st-m:not(.ib-st-time) { line-height: 22px; padding-left: 24px; }
 .ib-oq-pos[data-phone] .ib-st-jump { margin: -11px 0; }
 
 /* The checklist lives only in its thread (owner, 2026-11-09): no mark on a list row or a Board card. The panel's head
@@ -13927,9 +13934,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-pin-sub > :not(.ib-pin-proj) { flex: none; white-space: nowrap; margin-left: 0; }
 .ib-pin-st[data-k="new"] { color: var(--primary); font-weight: 550; }
 .ib-pin-sub .ib-spill { height: auto; min-height: 18px; }
-/* The foot: one row for Settings, Feedback and light/dark; the notices and Usage keep their rows above it. Under a
-   large text size the row wraps instead of cutting a word. */
-.pn-inbox .ib-sb-sheet-in .ib-side-foot { margin: 0 -10px -12px; padding: 6px 10px 10px; border-top: 1px solid color-mix(in oklch, var(--border) 50%, transparent); }
+/* The foot's row wraps under a large text size. A line above it only while rows hide below it (data-more); 1 px kept. */
+.pn-inbox .ib-sb-sheet-in .ib-side-foot { margin: 0 -10px -12px; padding: 6px 10px 10px; border-top: 1px solid transparent; transition: border-color 160ms ease-out; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll[data-more] ~ .ib-side-foot { border-top-color: color-mix(in oklch, var(--border) 50%, transparent); }
 .pn-inbox .ib-sb-sheet-in .ib-setrow { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
 .pn-inbox .ib-sb-sheet-in .ib-setrow > .ib-nav { flex: 1 1 auto; width: auto; min-width: max-content; padding-right: 9px; }
 .pn-inbox .ib-sb-sheet-in .ib-setrow .ib-theme-tg { position: static; transform: none; flex: none; width: 44px; height: 44px; margin-left: auto; border-radius: 10px; }
