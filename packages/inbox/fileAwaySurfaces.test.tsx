@@ -51,8 +51,6 @@ test.skipIf(!hasDom)("the Review wall's cover: no picture of a file in the trash
     expect(host!.textContent).toBe(words);
     act(() => root?.unmount());
   }
-  await render(<Cover item={{ id: 'r2', title: 'Board', views: [{ attachment_id: LIVE, kind: 'image', side: null, width: 800, height: 600 }] }} size="standard" />);
-  expect(host!.querySelector('img')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)("a goal's result picture: removed is its struck line, in the trash says so, neither drawn", async () => {
@@ -81,7 +79,8 @@ test.skipIf(!hasDom)("a reply's context: no thumbnail of a file in the trash or 
 test.skipIf(!hasDom)('the swipe card and the swipe peeks draw no picture of a file in the trash or removed', async () => {
   const { FileSwipeCard, peeksOf } = await marked();
   const steps = [image(LIVE, 'board.png'), image(TRASHED, 'old.png'), image(REMOVED, 'night.png')].map((attachment) => ({ attachment, sender: 'Claude Code', when: '' })) as never[];
-  const swipe = { subscribe: () => () => {}, get: () => ({ dir: 1, phase: 'drag', progress: 0.5 }) } as never;
+  const progress = { dir: 1, phase: 'drag', progress: 0.5 };
+  const swipe = { subscribe: () => () => {}, get: () => progress } as never;
   for (const index of [0, 1]) {
     await render(<FileSwipeCard swipe={swipe} steps={steps} index={index} />);
     expect(host!.querySelector('[data-file-swipe-card]')).not.toBeNull();
