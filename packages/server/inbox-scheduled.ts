@@ -36,7 +36,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_WHEN_OFFERED } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
@@ -269,9 +269,10 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Never a kind routines are not wired for (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
-      const notYet = (COORDINATOR_WHEN_OFFERED as readonly string[]).includes(input.agent as string);
-      if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
+      // A routine's kinds that this computer starts now (Antigravity unless its off switch is set). Not Muse Code (not
+      // tried on a real install) or Conductor (a cloud workspace on GitHub's copy, not the routine's folder).
+      const kinds: readonly string[] = [...COORDINATOR_START_AGENTS, "antigravity"];
+      if (typeof input.agent !== "string" || !kinds.includes(input.agent) || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");
