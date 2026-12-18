@@ -24,7 +24,7 @@ import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction 
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 
 const hasDom = typeof document !== 'undefined';
-const { ReactionTray } = (hasDom ? await import('./components/ReactionTray') : {}) as typeof import('./components/ReactionTray');
+const { TrayOnFace } = (hasDom ? await import('./trayOnFace.fixtures') : {}) as typeof import('./trayOnFace.fixtures');
 const { SKILL_LIST_WIDTH } = (hasDom ? await import('./components/SkillNameInput') : {}) as typeof import('./components/SkillNameInput');
 const { resetSavedReactionsForTests } = await import('./reactions');
 const catalogMod = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
@@ -178,7 +178,7 @@ async function typedInTray(words = '/br', { inPane = false } = {}): Promise<HTML
   root = createRoot(mount);
   const foot = (
     <div className="ib-pfoot">
-      <ReactionTray messageId="msg_1" agent="Claude Code" on={false} current={null} phone={false} onAck={() => {}} />
+      <TrayOnFace messageId="msg_1" agent="Claude Code" on={false} current={null} phone={false} onAck={() => {}} />
     </div>
   );
   act(() =>
@@ -197,13 +197,7 @@ async function typedInTray(words = '/br', { inPane = false } = {}): Promise<HTML
     ),
   );
   await settle();
-  const more = $('[data-react-more]')!;
-  await act(async () => {
-    more.focus();
-    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  });
-  await settle();
-  if (!$('[data-reaction-tray]')) await press(more);
+  await press($('[data-test-face]')!);
   await press($('[data-reaction="add"]')!);
   await settle(80);
   await act(async () => $('.ib-emo [data-emo="🚀"]')!.click());

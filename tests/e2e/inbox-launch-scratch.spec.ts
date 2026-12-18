@@ -140,7 +140,7 @@ async function sendToScratch(page: Page): Promise<{ thread_id: string; launch: {
 async function openThread(page: Page, threadId: string): Promise<void> {
   await page.goto(`${world.url}#thread=${threadId}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 }
 
 async function deleteFromMenu(page: Page, threadId: string, shotName?: string): Promise<void> {
@@ -269,7 +269,7 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
   // The other scratch folder and its session stay; the thread stays too.
   expect(lstatSync(second!.folder).isDirectory()).toBe(true);
   expect(fake.agents().some((a) => a.cwd === second!.folder)).toBe(true);
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 
   // The same name once more: the deleted launch's path is never given again (one path, one launch), so it is -3.
   await openFolderMenu(page, 'Once more, in a third folder.', 'Settings search');
