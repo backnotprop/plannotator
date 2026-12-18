@@ -130,6 +130,7 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
+import { clearAcpTurn } from "./inbox-launch-acp-cut";
 import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
@@ -3046,12 +3047,15 @@ ${result.text}`);
    */
   const resumeCutTurns = (): void => {
     if (closed) return;
+    // A routine's run is not picked up: its record is dropped, so none stays behind.
+    for (const run of store.scheduledRunLaunches()) if (hostOf(run.launch!)?.turnCut) clearAcpTurn(launchDir(run.launch!.id));
     for (const root of store.launchedRoots()) {
       const launch = root.launch!;
+      const host = hostOf(launch);
+      if (!host?.turnCut) continue;
       if (!launch.session_ref || !root.to || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || launch.boat || isAppOwned(launch) || inboxLaunchInRex(launch)) continue;
       if (threadLaunch(root.thread_id)?.id !== root.id || starting.has(launch.id) || respawning.has(launch.id)) continue;
-      const host = hostOf(launch);
-      if (!host?.turnCut?.(launch)) continue;
+      if (!host.turnCut(launch)) continue;
       startLog(launch.id, "The Inbox closed during a turn: it starts again and goes on");
       respawn(root, host, root.id);
     }
