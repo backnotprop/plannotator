@@ -3,12 +3,13 @@
  * Muse Code): the agent runs on the Inbox's stdio, so the restart ends it mid-turn. The next Inbox loads that session
  * again by itself and tells it to go on, once: the cut turn's own words are never sent again, a turn that had ended is
  * not run again, a session the person stopped or opened in Terminal stays theirs, a pickup is never picked up again by
- * itself (a crash loop sends the words at most once per cut), a failed pickup is not tried again by a later start, and
- * the pickup never loads the session while the last Inbox's process of it still runs. Against the fake `agy`,
+ * itself (a crash loop sends the words at most once per cut), a failed pickup is not tried again by a later start, a
+ * record skipped at a start is never picked up later, the pickup never loads the session while the last Inbox's process
+ * of it still runs (and, when `ps` is missing or hangs, signals nothing and still goes on), and Windows keeps the reply. Against the fake `agy`,
  * `vibe-acp` and `muse` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
  * started, and the osascript is a fake.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,14 +81,14 @@ function setup(which: (typeof AGENTS)[number]) {
   const clock = { ahead: 0 };
 
   /** One Inbox run: the launch engine and the agent's wake, on the same data dir as the runs before it. */
-  const inbox = () => {
+  const inbox = (platform: NodeJS.Platform = process.platform) => {
     const launch = createInboxLaunch({
       store,
       live: { runStateOf: () => null },
       dataDir,
       serverSession: "srv",
       homeDir: home,
-      platform: process.platform,
+      platform,
       loginEnv: async () => ({ HOME: home, PATH: path, VIBE_HOME: join(home, ".vibe"), PLANNOTATOR_TEST_SANDBOX: "1" }),
       ownEnv: () => ({ HOME: home, PATH: path }),
       installDirs: [],
@@ -216,16 +217,18 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
   }, 40_000);
 
-  test("a turn that ended as the Inbox closed is not cut: nothing goes on", async () => {
+  test("a turn that ended as the Inbox closed is not cut: nothing goes on (while one that was cut goes on)", async () => {
     const t = setup(VIBE);
+    const ended = await t.send("Ended SLOW job.");
     const cut = await t.send("Cut SLOW job.");
-    // The answer comes after close() began, before the agent exits.
-    t.set({ answerOnClose: true, lingerMs: 300 });
+    // Its answer comes after close() began, before the agent exits.
+    t.set({ answerOnClose: "Ended", lingerMs: 300 });
     await t.first.exit();
     t.set({});
     t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
+    await until("the cut one went on", () => t.goOns(cut.ref) === 1);
+    await Bun.sleep(1_000);
+    expect([t.loadsOf(ended.ref).length, t.goOns(ended.ref)]).toEqual([0, 0]);
   }, 40_000);
 
   test("a crash loop: the pickup's own turn, cut again, is not picked up by itself; the person's reply continues it", async () => {
@@ -348,20 +351,92 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([2, 0]);
   }, 40_000);
 
-  test("Stop during \"Starting … again\": nothing loads, nothing is said, now or after a restart", async () => {
+  test("Stop during \"Starting … again\": nothing loads, nothing is said, now or after a restart (while another cut one goes on)", async () => {
     const t = setup(VIBE);
     const cut = await t.send("Cut SLOW job.");
+    const other = await t.send("Other SLOW job.");
     t.set({ lingerMs: 600_000 });
     await t.first.exit(false);
     const second = t.inbox();
     await Bun.sleep(100);
     expect(await second.press(cut.launchId, "stop")).toBe(200);
-    await Bun.sleep(3_000);
+    await until("the other one went on", () => t.goOns(other.ref) === 1, 15_000);
+    await Bun.sleep(500);
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
-    await second.exit(false);
     t.set({});
+    await second.exit(false);
     t.inbox();
     await Bun.sleep(1_500);
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
   }, 40_000);
+
+  test("a record skipped at a start (the launch had failed) is not picked up by a later start once that clears", async () => {
+    const t = setup(VIBE);
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.store.settleLaunch(cut.root.id, { error: { code: "failed", text: "It did not start.", at: new Date().toISOString() } });
+    const second = t.inbox();
+    await Bun.sleep(1_000);
+    await second.exit();
+    t.store.settleLaunch(cut.root.id, { error: null });
+    t.inbox();
+    await Bun.sleep(1_500);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
+  }, 40_000);
+
+  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
+    const t = setup(VIBE);
+    const cut = await t.send("Cut SLOW job.");
+    const starts = t.fake.starts().length;
+    await t.first.exit();
+    const second = t.inbox("win32");
+    await Bun.sleep(1_500);
+    expect([t.fake.starts().length, t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([starts, 0, 0]);
+    expect((await second.launch.runOf(cut.root.id))?.state).not.toBe("failed");
+    await second.exit();
+    t.inbox();
+    await Bun.sleep(1_500);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
+  }, 40_000);
+
+  for (const how of ["missing", "hung"] as const) {
+    test(`\`ps\` ${how}: the pickup still goes on once, signals nothing, never freezes the Inbox, and later replies work`, async () => {
+      const t = setup(VIBE);
+      const cut = await t.send("Cut SLOW job.");
+      const left = await until("the turn's record", () => existsSync(cut.record) && readFileSync(cut.record, "utf8"));
+      await t.first.exit();
+      // The record names a process that still runs (as the last Inbox's agent would, had it not ended yet).
+      const startedAt = Date.now();
+      const old = Bun.spawn(["sleep", "60"], { stdout: "ignore", stderr: "ignore" });
+      cleanup.push(() => old.kill("SIGKILL")); // inbox-guard: own child (a sleep)
+      writeFileSync(cut.record, JSON.stringify({ ...JSON.parse(left), pid: old.pid, startedAt }));
+      // `ps` is missing (Bun throws), or never answers.
+      const realSpawn = Bun.spawn;
+      const realSync = Bun.spawnSync;
+      const isPs = (cmd: unknown) => Array.isArray(cmd) && cmd[0] === "ps";
+      const missing = () => {
+        throw new Error('Executable not found in $PATH: "ps"');
+      };
+      const spawnSpy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], options?: object) => (isPs(cmd) ? (how === "missing" ? missing() : realSpawn(["sleep", "20"], options as never)) : realSpawn(cmd, options as never))) as never);
+      const syncSpy = spyOn(Bun, "spawnSync").mockImplementation(((cmd: string[], options?: object) => (isPs(cmd) ? (how === "missing" ? missing() : realSync(["sleep", "20"], options as never)) : realSync(cmd, options as never))) as never);
+      cleanup.push(() => {
+        spawnSpy.mockRestore();
+        syncSpy.mockRestore();
+      });
+      const second = t.inbox();
+      // The Inbox stays responsive while the pickup asks `ps`.
+      let last = Date.now();
+      let gap = 0;
+      const beat = setInterval(() => {
+        gap = Math.max(gap, Date.now() - last);
+        last = Date.now();
+      }, 50);
+      cleanup.push(() => clearInterval(beat));
+      await until("it went on", () => t.goOns(cut.ref) === 1, 15_000);
+      expect(gap).toBeLessThan(1_000);
+      expect([old.exitCode, old.signalCode]).toEqual([null, null]);
+      await second.reply(cut.root.id, "Carry on.");
+      expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.sent("Carry on.")]).toEqual([1, 1, 1]);
+    }, 60_000);
+  }
 });

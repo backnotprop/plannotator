@@ -41,8 +41,8 @@ export interface FakeVibeLaunchState {
   inboxToolName?: string;
   /** A running `SPEAKLATER` turn says "Still here." once this is set. */
   speak?: boolean;
-  /** Once stdin closes: the running turn is answered `end_turn` (a turn that ended as the Inbox closed). */
-  answerOnClose?: boolean;
+  /** Once stdin closes: the running turn (only one whose words hold this text, when it is one) is answered `end_turn` (a turn that ended as the Inbox closed). */
+  answerOnClose?: boolean | string;
   /** Once stdin closes, it exits only this long after (ms): an agent slow to end. SIGTERM still ends it. */
   lingerMs?: number;
   /** `session/load` answers only this long after (ms). */
@@ -86,7 +86,7 @@ const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ 
 process.on("SIGTERM", () => stop("SIGTERM"));
 process.stdin.on("end", () => {
   const now = state();
-  if (now.answerOnClose && active) finish(active, { stopReason: "end_turn" });
+  if (now.answerOnClose && active && (now.answerOnClose === true || active.text.includes(now.answerOnClose))) finish(active, { stopReason: "end_turn" });
   if (now.lingerMs) setTimeout(() => stop("stdin"), now.lingerMs);
   else stop("stdin");
 });
