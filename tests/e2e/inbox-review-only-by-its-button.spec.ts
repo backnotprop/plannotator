@@ -87,8 +87,8 @@ const QUESTION = (prompt: string, lines: string[], choices: string[]) => [':::qu
 const BODY = [
   'The release notes are done.', '', '![Result](Finished.png)', '',
   QUESTION('Which day should the harbor release go out?', ['Shows: ![Finished notes](Finished.png) — what Bob Tully signed off', 'Shows: [Dock notes](dock-notes.md) — what Charlie Dunn asked for'],
-    ['Tuesday — ![Tuesday](Tuesday.png) Early in the week.', 'Thursday — ![Thursday](Thursday.png) After the second test run.']),
-  '', 'Recommended: Thursday', '',
+    ['Tuesday — ![Tuesday](Tuesday.png) Early in the week.', 'Thursday — ![Thursday](Thursday.png) After the second test run.']).replace(/\n:::$/, '\nRecommended: Thursday\n:::'),
+  '',
   QUESTION('Which file type does finance want?', [], ['CSV', 'JSON']),
 ].join('\n');
 
@@ -222,12 +222,12 @@ for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordin
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await press(page, tabs, where, 'picture choice zoom', pics.locator('[data-question-zoom]').nth(1), true);
       await press(page, tabs, where, 'Shows picture', pics.locator('[data-question-looks] button', { hasText: 'Finished notes' }).first(), true);
-      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       await press(page, tabs, where, 'picture in the message', message(page, thread, id).locator('img[alt="Result"]').first(), true);
       await expect(checked(pics, 'Tuesday')).toBeChecked();
       await expect(checked(words, 'CSV')).toBeChecked();
       await expect(words.locator('textarea').last()).toHaveValue('Charlie Dunn reads it in a spreadsheet.');
       await expect(review(page)).toHaveCount(0);
+      await press(page, tabs, where, 'Shows document', pics.locator('[data-question-looks] button', { hasText: 'Dock notes' }).first(), false, 'Back');
       expect(errors).toEqual([]);
     } finally {
       await close();
@@ -269,6 +269,34 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(review(page)).toHaveCount(0);
     await page.waitForTimeout(900);
     await shot(page, '05-back-on-the-card');
+    // The comment is kept where the person can see it: the chat's box counts it, its list jumps to it, edits and removes it.
+    const summary = paneOf(page, chat).locator('[data-reply-summary]');
+    await expect(summary).toContainText(/1 comment/);
+    const list = page.locator('[data-comments-list]');
+    const openList = async () => {
+      await summary.locator('[data-foot-summary]').first().click();
+      const row = page.locator('[data-foot-sheet-row="comments"] button').first();
+      if (!(await list.isVisible()) && (await row.isVisible())) await row.click();
+      await expect(list).toBeVisible();
+    };
+    await openList();
+    await expect(list).toContainText('second test run');
+    await shot(page, '05b-comment-list');
+    await list.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await list.getByRole('textbox', { name: 'Edit the comment' }).fill('Thursday gives Bob Tully the second test run and a quiet Friday.');
+    await list.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(list).toContainText('quiet Friday');
+    await list.locator('.ib-af').first().click();
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page)).toContainText('quiet Friday');
+    await page.waitForTimeout(700);
+    await shot(page, '05c-comment-again-on-its-picture');
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    await openList();
+    await list.getByRole('button', { name: 'Remove', exact: true }).first().click();
+    await expect(summary).not.toContainText(/comment/);
+    await expect(review(page)).toHaveCount(0);
   } finally {
     await close();
   }
