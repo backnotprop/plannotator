@@ -7,3 +7,4 @@
 .ib-away-stage .ib-removed { max-width: min(560px, 100%); }
 .ib-away-stage .ib-removed :is(.ib-nm, .ib-att-mark) { font-size: var(--ib-fs-14, 14px); }
 .ib-away-stage .ib-removed .ib-att-mark { color: var(--foreground); }
+.ib-goal-media > .ib-away-stage { position: static; align-items: flex-start; padding: 12px 0; }

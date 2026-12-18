@@ -1,5 +1,5 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { useMemo, useReducer, useState } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { pageDrawnIds } from '../data/actions/pageFiles';
 import { useViewsOn } from '../views/viewsOn';
@@ -17,7 +17,7 @@ import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
 import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
-import { MarkLine, RemovedLine } from './FileAway';
+import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -338,6 +338,16 @@ export function AttachmentTiles({
   const viewsOn = useViewsOn();
   // In trash, removed, or an older version of a file sent again (data/artifactMarks.ts).
   const marks = useThreadMarks(attachments[0] && pinOf ? pinOf(attachments[0]).threadId : null);
+  const block = useRef<HTMLDivElement>(null);
+  const removed = marks.filter((m) => m.removed_at).map((m) => m.key).join('\n');
+  const held = useRef({ removed, end: null as number | null });
+  // Noted before the commit that draws the new lines: the DOM is still the old one here.
+  if (held.current.removed !== removed) held.current = { removed, end: endAboveView(block.current) };
+  useLayoutEffect(() => {
+    const { end } = held.current;
+    held.current.end = null;
+    if (end !== null && block.current) keepEnd(block.current, end);
+  }, [removed]);
   const body = pageOf?.body, author = pageOf?.author?.kind;
   const drawn = useMemo(
     () => (viewsOn && placement === 'foot' && pageOf ? pageDrawnIds(inboxHtmlBlocksOf({ body, author: author ? { kind: author } : null }), attachments) : null),
@@ -358,7 +368,7 @@ export function AttachmentTiles({
   const tiles = allTiles.filter(shown);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
-    <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
+    <div ref={block} className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
       {!header && allTiles.length > 0 && (folds ? (
         <button type="button" className="ib-attach-h ib-attach-fold" data-fold-row="" data-page-drawn-fold="" aria-expanded={drawnOpen}
           aria-label={`${plural(attachments.length, 'attachment')}, ${drawn.size} shown in the page`} onClick={() => setDrawnOpen((was) => !was)}>

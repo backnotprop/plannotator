@@ -45,3 +45,25 @@ export function FileAwayStage({ away, attachment }: { away: { mark: ThreadArtifa
     </div>
   );
 }
+
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let at = el.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) return at;
+  return null;
+}
+
+/**
+ * A file that becomes removed shortens its message's files, and the browser's own anchoring does not hold the reader
+ * there (its anchor is in the block that changed; WebKit has none). Where the block ends in its scroller, when it
+ * starts above the view: `keepEnd` puts that end back, so what is read below it stays still.
+ */
+export function endAboveView(block: HTMLElement | null): number | null {
+  const box = block && scrollerOf(block);
+  if (!block || !box) return null;
+  const rect = block.getBoundingClientRect(), top = box.getBoundingClientRect().top;
+  return rect.top < top ? rect.bottom - top : null;
+}
+
+export function keepEnd(block: HTMLElement, was: number): void {
+  const box = scrollerOf(block);
+  if (box) box.scrollTop += block.getBoundingClientRect().bottom - box.getBoundingClientRect().top - was;
+}
