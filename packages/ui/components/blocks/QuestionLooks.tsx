@@ -26,6 +26,12 @@ export interface QuestionLooksHostValue {
 }
 export const QuestionLooksHost = createContext<QuestionLooksHostValue | null>(null);
 
+/**
+ * True: the first thing, when it is a picture or a recording, is marked `data-question-look-lead` for the host's CSS to
+ * draw large, a recording with its first frame. Off by default, so a card draws as it always did.
+ */
+export const QuestionLooksLead = createContext(false);
+
 export type LookKind = 'picture' | 'recording' | 'log' | 'pr' | 'web' | 'code' | 'file';
 
 const WEB_RE = /^https?:\/\//i;
@@ -79,6 +85,8 @@ interface QuestionLooksProps {
    * markdown link, as the `Shows` chip always drew it, so the card's own link handling still opens it.
    */
   renderLink?: (markdown: string) => React.ReactNode;
+  /** Places in `looks` drawn elsewhere (the pictures above the choices): no row, but the host still opens by place. */
+  skip?: ReadonlySet<number>;
 }
 
 const ROW =
@@ -93,8 +101,9 @@ const PREVIEW_EDGE: React.CSSProperties = { boxShadow: '0 0 0 0.5px color-mix(in
  * The things to look at, under the card's "Based on": each a small real preview (a picture) or a kind icon of the
  * same size, with its name and the agent's reason beside it. Two to a row from 520 px of card, one below.
  */
-export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: QuestionLooksProps) {
+export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink, skip }: QuestionLooksProps) {
   const host = useContext(QuestionLooksHost);
+  const leads = useContext(QuestionLooksLead);
   const resolveLink = useLocalLinkResolver();
   const matchLink = useLocalLinkMatch();
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
@@ -103,10 +112,14 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: Q
     <div className="annotation-exclude mt-1.5" data-pinpoint-ignore="" data-question-looks="">
       <ul className="m-0 grid list-none gap-x-4 gap-y-0.5 p-0 @min-[520px]/qcard:grid-cols-2">
         {looks.map((look, index) => {
+          if (skip?.has(index)) return null;
           const kind = lookKindOf(look.src);
           const open = openIndex === index;
           const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
           const shown = picture && !failed.has(picture) ? picture : null;
+          const clip = leads && index === 0 && kind === 'recording' ? pictureSrc(look.src) : null;
+          const playable = clip && !failed.has(clip) ? clip : null;
+          const lead = leads && index === 0 && !!(shown || playable);
           const hostOpen = host?.open?.(index, looks) ?? null;
           const opensHere = hostOpen !== null;
           // A file with no host to resolve it: its name is its markdown link (the card's own link handling).
@@ -116,6 +129,10 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: Q
               {shown ? (
                 <span className={PREVIEW} style={PREVIEW_EDGE} data-question-look-preview="">
                   <img src={shown} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" onError={() => setFailed((was) => new Set(was).add(shown))} />
+                </span>
+              ) : playable ? (
+                <span className={PREVIEW} style={PREVIEW_EDGE} data-question-look-preview="">
+                  <video src={`${playable}#t=0.1`} muted playsInline preload="metadata" className="h-full w-full object-cover" onError={() => setFailed((was) => new Set(was).add(playable))} />
                 </span>
               ) : (
                 <span className={`${PREVIEW} bg-muted text-muted-foreground`} style={PREVIEW_EDGE} aria-hidden="true" data-question-look-tile="">
@@ -167,7 +184,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: Q
             );
           }
           return (
-            <li key={index} className="min-w-0">
+            <li key={index} className="min-w-0" data-question-look-lead={lead ? "" : undefined} data-question-look-at={index}>
               {row}
             </li>
           );

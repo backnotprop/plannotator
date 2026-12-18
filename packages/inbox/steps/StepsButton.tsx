@@ -31,8 +31,6 @@ export interface StepsButtonProps {
   work?: {
     content: React.ReactNode;
     description: string;
-    history: React.ReactNode;
-    under?: { list: string; index: number };
     /** A coordinator's chat: now and before, with the checklist between them. */
     panel?: (list: React.ReactNode) => React.ReactNode;
   };
@@ -248,9 +246,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
             ref={also?.panel ? panel : undefined} initialFocus={also?.panel ? panel : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
-              {work && !work.under && work.history}
               <StepsLists
-                work={work}
                 lists={lists}
                 onWaiting={waitingFor}
                 folds={folds}

@@ -93,7 +93,7 @@ import { useTouchStepBar } from '../touchStepBar';
 import { FileSwipeCard } from './FileSwipeCard';
 import { ImageSwipePeek, isImageStep } from './ImageSwipePeek';
 import { OptionCaption } from './OptionCaption';
-import { FIRST_OPTION_NOTE, LAST_OPTION_NOTE, optionAnnouncement, type OptionSet } from '../optionSets';
+import { FIRST_OPTION_NOTE, LAST_OPTION_NOTE, optionAnnouncement, type OptionSet } from '../optionSets'; import type { OptionPick } from '../thread/optionSetOpener';
 import { createPortal } from 'react-dom';
 import { fileCardBody, type Notice } from './Markup';
 import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
@@ -241,7 +241,7 @@ export interface AttachmentPaneProps {
    * "inbox-image-swipe"): full screen captions the choice on screen, and the
    * ends say "Last option" / "First option". Absent: the thread's files.
    */
-  optionSet?: OptionSet | null;
+  optionSet?: OptionSet | null; optionPick?: OptionPick | null;
   /**
    * The file's place in `steps` when the host knows it: a picture two choices
    * share is in an option set twice, and only the host knows which choice was
@@ -1009,8 +1009,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       return 'linked';
     }
     if (document.querySelector(SELF_CLOSING_DRAFTS)) return null;
-    const inField = !!target && isEditableTarget(target) && !!target.closest('[data-image-composer], [data-fcomp-field]') && !!sectionRef.current?.contains(target);
-    if (target && !inField && (isEditableTarget(target) || inOverlay(target))) return null;
+    const field = !!target && isEditableTarget(target) && !!target.closest('[data-image-composer], [data-fcomp-field]') && !!sectionRef.current?.contains(target), inField = field && /\S/.test((target as HTMLTextAreaElement).value ?? target!.textContent ?? '');
+    if (target && !field && (isEditableTarget(target) || inOverlay(target))) return null;
     return escapeRung({
       full: true,
       popoverOpen: menuOpen || moreOpen || !!props.composer?.reply.comments.list,
@@ -2879,7 +2879,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       ) : full ? null : <div />}
       {full && optionSet && (
         // A question's picture choices: the caption names the choice on screen for as long as the set is open (in place of the chip).
-        <OptionCaption set={optionSet} index={index} phone={phone} onStep={(dir) => {
+        <OptionCaption set={optionSet} index={index} phone={phone} pick={props.optionPick} onStep={(dir) => {
           cardArrow.current = dir;
           step(dir, 'button');
         }}

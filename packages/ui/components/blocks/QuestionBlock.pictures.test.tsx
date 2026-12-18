@@ -352,7 +352,8 @@ describe('a picture that fails to load after the highlighter moved the text besi
     const card = el.querySelector<HTMLElement>('fieldset')!;
     expect(card).not.toBeNull();
     expect(card.textContent).toContain('Which checkout drawer should ship?');
-    expect(card.querySelector('[data-question-look]')!.textContent).toContain('Both drawers');
+    // With the tiles gone the Shows picture is drawn above the choices, its caption kept.
+    expect(card.querySelector('[data-question-seen]')!.textContent).toContain('Both drawers');
     expect(tiles(el)).toHaveLength(0);
     expect(el.querySelectorAll('label[data-question-option]').length).toBe(3);
   });
