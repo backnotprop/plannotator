@@ -10,8 +10,8 @@
  *     stays removed.
  *  4. Laptop away: a trash from Studio waits, and is applied once when Laptop is back.
  *     Studio's thread then shows the trashed picture's box with no picture; Restore brings it back, nothing moves.
- *  4c. Trashed and emptied while Studio shows it: without a reload the frame draws no picture and its bytes are refused;
- *     its line says Removed once the thread is read again.
+ *  4c. Trashed and emptied while Studio shows it open in the viewer: without a reload the viewer and the frame draw no
+ *     picture, both say Removed, and its bytes are refused.
  *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files show once, never as key, archived or in
  *     trash, offer no Move to trash, and nothing errors.
  *
@@ -313,6 +313,8 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   const preview = page.locator(`[data-gallery-image="${board}"]`);
   const src = (await preview.locator('img').getAttribute('src'))!;
   expect(await page.evaluate((url) => fetch(url).then((r) => r.status), src)).toBe(200);
+  await preview.locator('img').click();
+  await expect(page.locator('.ib-docarea img').first()).toBeVisible({ timeout: 15_000 });
   const other = await context.newPage();
   await other.goto(`${studio.url}#artifacts`);
   const tile = wallTile(other, board);
@@ -323,8 +325,10 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   await other.locator('[data-trash-empty]').click();
   await expect.poll(async () => (await markOn(laptop, board))?.removed !== undefined, { timeout: 15_000 }).toBe(true);
   await other.close();
-  // Not reloaded: the frame draws no picture and asks for nothing; every address of its bytes is refused.
-  await expect(preview).toContainText(/In trash|Removed/, { timeout: 20_000 });
+  // Not reloaded: the viewer and the frame draw no picture and say Removed; every address of its bytes is refused.
+  await expect(page.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
+  await expect(page.locator('.ib-docarea img')).toHaveCount(0);
+  await expect(preview).toContainText('Removed', { timeout: 20_000 });
   await expect(preview.locator('img')).toHaveCount(0);
   for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u).then((r) => r.status), url)).not.toBe(200);
   await page.reload();
