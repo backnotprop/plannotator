@@ -207,6 +207,14 @@ export function ImageAttachmentView({
   const boxesReady = usePartReady(Boxes, boxing || boxed);
   const boxingRef = useRef(boxing);
   boxingRef.current = boxing;
+  // The stage's viewport, kept without a render until boxes are drawn (every pan and zoom reports one).
+  const lastView = useRef<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
+  const boxesOn = boxing || boxed;
+  const boxesOnRef = useRef(boxesOn);
+  boxesOnRef.current = boxesOn;
+  useEffect(() => {
+    if (boxesOn) setBoxView(lastView.current);
+  }, [boxesOn]);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const zoomRef = useRef<ImageZoomStageHandle>(null);
   const source = useInboxFileSource();
@@ -660,7 +668,10 @@ export function ImageAttachmentView({
                     }
                   : undefined
               }
-              onViewChange={boxing || boxed ? (view, stage, eased) => setBoxView({ view, stage, eased }) : undefined}
+              onViewChange={(view, stage, eased) => {
+                lastView.current = { view, stage, eased };
+                if (boxesOnRef.current) setBoxView(lastView.current);
+              }}
               overlay={
                 markupSrc ? <img className="ib-zoommarkup" src={markupSrc} alt={`${attachment.name}, marked up`} draggable={false} data-markup-overlay="" /> : null
               }
