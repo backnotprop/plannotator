@@ -42,6 +42,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-app-icons.ts',
   'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
+  'packages/server/inbox-artifact-marks.ts',
   'packages/server/inbox-assistant-routes.ts',
   'packages/server/inbox-spaces-routes.ts',
   'packages/server/inbox-ask.ts',

@@ -311,6 +311,12 @@ export class InboxArtifactMarkBook {
     return { key: keyed ? [...keyed] : [], archived, not_found: notFound, not_yours: notYours, kept_key: keptKey };
   }
 
+  /** What each entry (a sent path or an att_ id) names in a thread: its artifact's key, or null. */
+  keysOf(threadId: string, entries: readonly string[]): { entry: string; key: string | null }[] {
+    const refs = this.store.threadArtifactRefs(threadId);
+    return entries.map((entry) => ({ entry, key: refs.find((ref) => familyIds(ref).includes(entry) || this.familyAttachments(ref).some((a) => namesPath(a, entry)))?.key ?? null }));
+  }
+
   private familyAttachments(ref: InboxArtifactRef<InboxMessage>): InboxAttachment[] {
     const ids = new Set(familyIds(ref));
     return this.store.threadMessages(ref.message.thread_id).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].filter((a) => ids.has(a.id)));

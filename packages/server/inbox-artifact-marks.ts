@@ -12,7 +12,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxTrashClock } from "@plannotator/core/inbox-artifact-marks";
-import type { InboxArtifactMarkBook, InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
+import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { commandByOf } from "./inbox-command-by";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
@@ -61,6 +61,20 @@ export function createInboxArtifactMarks(options: {
       return json({ emptied: done.artifacts, blobs: done.blobs.length });
     }
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
+    // A command's list (`plannotator inbox artifacts key|archive|unarchive`): paths as sent, or att_ ids.
+    if (Array.isArray(body.files)) {
+      const files = body.files.filter((f): f is string => typeof f === "string").map((f) => inboxSentPathOf(f, null));
+      const archived = flag(body, "archived");
+      if (body.key_list === true) {
+        if (caller.kind !== "agent") throw new InboxError("not_allowed", "Key artifacts are set by the agent that sent them.");
+        return json(book.agentMarks(body.thread_id, caller.session, { key: files }));
+      }
+      if (archived === undefined) throw new InboxError("validation_error", "key_list or archived: one change.");
+      if (archived && caller.kind === "agent") return json(book.agentMarks(body.thread_id, caller.session, { archive: files }));
+      const named = book.keysOf(body.thread_id, files);
+      for (const { key } of named) if (key) book.set(body.thread_id, key, { archived }, caller);
+      return json({ archived: archived ? named.flatMap((n) => (n.key ? [n.key] : [])) : [], not_found: named.filter((n) => !n.key).map((n) => n.entry) });
+    }
     if (typeof body.key !== "string") throw new InboxError("validation_error", "key: the artifact's key.", { field: "key" });
     const change = { key_set: flag(body, "key_set"), archived: flag(body, "archived"), trashed: flag(body, "trashed") };
     if (change.key_set === undefined && change.archived === undefined && change.trashed === undefined) throw new InboxError("validation_error", "key_set, archived or trashed: one change.");
