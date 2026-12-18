@@ -15,6 +15,7 @@ import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { commentsWithQuestion } from './passedUpComments';
+import { choiceSetOfPicture } from '../optionSets';
 
 const NONE: readonly InboxAnnotationRecord[] = [];
 
@@ -34,7 +35,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   message: InboxMessageWire;
   q: InboxQuestion;
   card: RefObject<HTMLElement | null>;
-  openFile?: (file: { id: string; name: string }, focus: string | null) => void;
+  openFile?: (file: { id: string; name: string }, focus: string | null, set: string | null) => void;
 }): PassedUpComments {
   // Read again when the thread is: a Send from its pane or another device took some.
   const { model, saveRecord, removeComment } = useThreadAttachments(thread.thread_id, thread, 0);
@@ -90,7 +91,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   const open = (record: InboxAnnotationRecord) => {
     if (!record.message) {
       const file = files.find((f) => f.id === record.attachment_id);
-      if (file) openFile?.(file, record.id);
+      if (file) openFile?.(file, record.id, choiceSetOfPicture(thread.messages, file.id));
       return;
     }
     const id = CSS.escape(record.id);

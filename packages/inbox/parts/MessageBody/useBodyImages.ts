@@ -223,6 +223,9 @@ export function useBodyImages({
   const onZoomChoice = useCallback(
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
+      // A card's one picture (a place, a Now or After alone) is a captured file: the viewer. A Now and After pair compares in the lightbox.
+      const single = card && !card.steps[card.index]?.before ? imageOf(card.steps[card.index]!.url) : null;
+      if (single && openImageRef.current) return openImageRef.current(single);
       if (openSetRef.current) return openSetRef.current(key, index, card);
       if (card) return setZoomed(cardPictures(card));
       // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.

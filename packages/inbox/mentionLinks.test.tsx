@@ -139,6 +139,7 @@ test.skipIf(!hasDom)("the Decisions page's action card links a bare @name in its
       onOpenMessage={() => {}}
       onOpenFileRef={() => {}}
       onImage={() => {}}
+      onPicture={() => {}}
       onOptionSet={() => {}}
       onTryPrototype={() => {}}
       fieldOpenRef={{ current: null }}
