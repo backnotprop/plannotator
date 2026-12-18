@@ -5,12 +5,11 @@ import type { ThreadPaneProps } from '../thread/paneProps';
 
 export type CoordinatorFile = NonNullable<ThreadPaneProps['file']>;
 
-export interface CoordinatorFileTab {
-  file: CoordinatorFile;
-  name: string;
-}
+export type CoordinatorFileTab = { file: CoordinatorFile; name: string } | { ref: OpenFileRef; name: string };
 
-export type ChatFile = CoordinatorFileTab | { ref: OpenFileRef; name: string };
+export type ChatFile = CoordinatorFileTab;
+
+export const sameFile = (a: CoordinatorFileTab | undefined, b: CoordinatorFileTab) => !!a && ('file' in b ? 'file' in a && a.file === b.file : 'ref' in a && a.ref === b.ref);
 
 /** In this window only. Keep tab identities across visits, never a mounted
  * viewer, worker transcript, focus or an instruction to navigate on Back. */

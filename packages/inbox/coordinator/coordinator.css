@@ -458,10 +458,6 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-.ib-co-receipt summary { cursor: pointer; width: fit-content; }
-.ib-co-receipt[open] > span { display: block; }
-
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
    hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
 .ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
@@ -788,7 +784,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message { --co-side: 84px; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-sf-foot { display: none; }
 /* A screen reader's status in a message (heldWrite.tsx) is 1 px and clipped; at its own start it never reaches past the
    column, so the chat never slides sideways (a card in the coordinator's own question put it 212 px out). */
 .pn-inbox [data-co-chat] > .ib-pbody .ib-sr { inset-inline-start: 0; }

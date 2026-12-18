@@ -665,7 +665,8 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
     const project = scratchProject(join(owner.root, 'src'), 'fleet');
     const send = (session: string, title: string, body: string, reply?: string) => say(session, title, body, reply, owner, project);
     const lead = 'fleet-lead';
-    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months.');
+    writeFileSync(join(project, 'estimate.md'), '# Estimate\n\nThree months of clusters.\n');
+    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months. The sheet is `estimate.md`.');
     await send('fleet-costs', '', Array.from({ length: 32 }, (_, i) => `Cluster ${i + 1} is included in the estimate.`).join('\n\n'), task);
     const personal = await send('fleet-docs', 'Release notes', `The docs shipped. See ${task} for the cost breakdown.`);
     const root = await send(lead, 'Release desk', `I checked [the estimate](#thread=${task}&msg=${task}). The [release notes](#thread=${personal}) are ready.`);
@@ -704,6 +705,13 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
       const dock = on.locator('.ib-co-dock');
       await expect(dock.locator(`[role="tab"][data-key="${task}"]`)).toHaveAttribute('aria-selected', 'true');
       await expect(dock.locator(`[data-message-id="${task}"]`)).toBeInViewport();
+      // A file its message names, held on the other computer: its own tab in the dock, the window still on the chat.
+      await dock.locator(`[data-message-article="${task}"] [data-file-ref="estimate.md"]`).click();
+      await expect(dock.locator(`[role="tab"][data-key="file:${task}"]`)).toHaveAttribute('aria-selected', 'true');
+      await expect(dock.locator('.ib-refview')).toContainText('Three months of clusters.', { timeout: 20_000 });
+      await expect(on).toHaveURL(new RegExp(`#thread=${root}$`));
+      // A phone folds the thread's tab into the picker behind the file.
+      if (!phone) await dock.locator(`[role="tab"][data-key="${task}"]`).click();
       if (phone) {
         expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
         continue;
