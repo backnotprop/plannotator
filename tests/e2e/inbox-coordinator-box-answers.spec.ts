@@ -1,12 +1,13 @@
 /**
  * A coordinator's box with answers waiting (docs/agent-guides/inbox-coordinator.md, "The box and its line"; the
  * person's pick "Apart", 2026-12-18), in a real browser against two compiled Inboxes linked through the real CLI
- * pairing, the coordinator on Studio running the fake Pi (tests/helpers/fake-pi/).
+ * pairing, the coordinator on Studio running the fake Pi (tests/helpers/fake-pi/). Each test starts with nothing
+ * waiting and asks its own questions.
  *
- *  1. A short answer stands whole beside a long question, on a computer and a phone, and a pick does not move the field.
- *  2. Past three answers the rest stand behind "5 more"; the group is named for a screen reader.
- *  3. Laptop's window on Studio's coordinator shows the same plate.
- *  4. Send takes the plate away and the field stays where it was.
+ *  1. A short answer stands whole beside a long question, on a computer and a phone.
+ *  2. A pick and a Send move neither the field nor the slim pill around it.
+ *  3. Past three answers the rest stand behind "5 more"; the group is named for a screen reader.
+ *  4. Laptop's window on Studio's coordinator shows the same plate.
  *
  * Temp HOME and PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the
  * binary first (see inbox.spec.ts).
@@ -36,6 +37,7 @@ const EIGHT: [string, string][] = [
   ['Which format for the crane schedule export?', 'CSV'],
   ['Drop the second pilot report or keep the newer?', 'Drop the second'],
   ['Backfill the February tide table now?', 'Yes'],
+  ['Keep the old harbor map link?', 'Keep the link'],
 ];
 
 const cli = (m: Machine, ...args: string[]) => {
@@ -60,14 +62,16 @@ async function start(name: string): Promise<Machine> {
   const dataDir = join(root, 'data');
   for (const dir of [join(root, 'home'), bin, dataDir]) mkdirSync(dir, { recursive: true });
   const home = realpathSync(join(root, 'home'));
-  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home });
+  // Under the test sandbox an Inbox finds agents only in this home and on PLANNOTATOR_TEST_LAUNCH_PATH.
+  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home: join(dataDir, 'agents-home') });
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({
     experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN },
     theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14,
   }));
   const env: Record<string, string> = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_TEST_SANDBOX: '1',
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
     PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
   };
@@ -106,6 +110,28 @@ async function chatIn(browser: Browser, here: Machine, phone = false): Promise<{
   return { page, pane };
 }
 
+/** The ground the field sits on: the nearest box around it that paints. */
+const pillOf = (pane: Locator) => fieldOf(pane).evaluate((field) => {
+  for (let el = field.parentElement; el; el = el.parentElement) {
+    const s = getComputedStyle(el);
+    if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.boxShadow !== 'none') {
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top * 10) / 10, height: Math.round(r.height * 10) / 10 };
+    }
+  }
+  return null;
+});
+
+/** Nothing waits in Studio's coordinator chat. */
+async function clear(browser: Browser): Promise<void> {
+  const { page, pane } = await chatIn(browser, studio);
+  if ((await rowsOf(pane).count()) > 0) {
+    await pane.locator('.ib-pfoot .ib-chat-main').click();
+    await expect(rowsOf(pane)).toHaveCount(0, { timeout: 20_000 });
+  }
+  await page.context().close();
+}
+
 async function pick(page: Page, pane: Locator, label: string): Promise<void> {
   const option = pane.locator('label[data-question-option]', { hasText: label }).first();
   await option.scrollIntoViewIfNeeded();
@@ -116,8 +142,6 @@ async function pick(page: Page, pane: Locator, label: string): Promise<void> {
 /** Every answer row's answer shows all its words. */
 const answersWhole = (pane: Locator) =>
   pane.locator('.ib-pfoot .ib-ranswer-a').evaluateAll((els) => els.filter((el) => (el as HTMLElement).offsetParent).map((el) => ({ words: el.textContent, cut: el.scrollWidth > el.clientWidth + 1 })));
-
-test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
@@ -156,17 +180,13 @@ test.afterAll(async () => {
   }
 });
 
-test('a short answer stands whole beside a long question, on a computer and a phone, and the pick does not move the field', async ({ browser }) => {
+test('a short answer stands whole beside a long question, on a computer and a phone', async ({ browser }) => {
   test.setTimeout(120_000);
+  await clear(browser);
   await ask(studio, [[LONG, ['Ship it', 'Hold until Bob Tully has read it']]]);
   const desk = await chatIn(browser, studio);
-  await expect(desk.pane.locator('label[data-question-option]', { hasText: 'Ship it' }).first()).toBeVisible({ timeout: 30_000 });
-  await desk.pane.locator('.ib-pbody').first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await desk.page.waitForTimeout(300);
-  const before = await fieldTop(desk.pane);
   await pick(desk.page, desk.pane, 'Ship it');
   await expect(rowsOf(desk.pane)).toHaveCount(1);
-  expect(await fieldTop(desk.pane), 'the field’s top after the pick').toBe(before);
   expect(await answersWhole(desk.pane)).toEqual([{ words: 'Ship it', cut: false }]);
   const phone = await chatIn(browser, studio, true);
   await expect(rowsOf(phone.pane)).toHaveCount(1, { timeout: 20_000 });
@@ -174,8 +194,32 @@ test('a short answer stands whole beside a long question, on a computer and a ph
   for (const { page } of [desk, phone]) await page.context().close();
 });
 
+test('a pick and a Send move neither the field nor the pill around it', async ({ browser }) => {
+  test.setTimeout(120_000);
+  await clear(browser);
+  await ask(studio, [['Which day should the crane schedule go out?', ['Tuesday morning', 'Thursday']]]);
+  const { page, pane } = await chatIn(browser, studio);
+  await expect(pane.locator('label[data-question-option]', { hasText: 'Tuesday morning' }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(fieldOf(pane)).toHaveValue('');
+  await expect(pane.locator('.ib-pfoot .ib-rfiles')).toHaveCount(0);
+  await pane.locator('.ib-pbody').first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(300);
+  const before = { field: await fieldTop(pane), pill: await pillOf(pane) };
+  await pick(page, pane, 'Tuesday morning');
+  await expect(rowsOf(pane)).toHaveCount(1);
+  await page.waitForTimeout(400);
+  expect({ field: await fieldTop(pane), pill: await pillOf(pane) }, 'after the pick').toEqual(before);
+  await pane.locator('.ib-pfoot .ib-chat-main').click();
+  await expect(rowsOf(pane)).toHaveCount(0, { timeout: 20_000 });
+  await expect(pane.locator('.ib-pfoot .ib-chat-context')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect({ field: await fieldTop(pane), pill: await pillOf(pane) }, 'after Send').toEqual(before);
+  await page.context().close();
+});
+
 test('past three answers the rest stand behind one line, and the group says how many go', async ({ browser }) => {
   test.setTimeout(150_000);
+  await clear(browser);
   await ask(studio, EIGHT.map(([q, a]) => [q, [a, 'Not yet']]));
   const { page, pane } = await chatIn(browser, studio);
   for (const [, a] of EIGHT) await pick(page, pane, a);
@@ -193,26 +237,21 @@ test('past three answers the rest stand behind one line, and the group says how 
 });
 
 test('Laptop’s window on Studio’s coordinator shows the same plate', async ({ browser }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
+  await clear(browser);
+  await ask(studio, [['Pin the harbor tide widget to the top?', ['Pin it', 'Leave it']], ['Rename the berth planner page?', ['Keep the name', 'Rename it']]]);
+  const desk = await chatIn(browser, studio);
+  await pick(desk.page, desk.pane, 'Pin it');
+  await pick(desk.page, desk.pane, 'Keep the name');
+  await expect(rowsOf(desk.pane)).toHaveCount(2);
+  await desk.page.context().close();
   const { pane } = await chatIn(browser, laptop);
-  await expect(rowsOf(pane)).toHaveCount(3, { timeout: 30_000 });
-  await expect(pane.locator('.ib-pfoot [data-reply-answers-more]')).toHaveText('5 more');
+  await expect(rowsOf(pane)).toHaveCount(2, { timeout: 30_000 });
   const look = await pane.locator('.ib-pfoot .ib-rbox').evaluate((box) => {
     const plate = box.querySelector('.ib-chat-context')!.getBoundingClientRect();
     const pill = box.querySelector('.ib-chatbar')!;
     return { box: getComputedStyle(box).backgroundColor, pill: getComputedStyle(pill).borderRadius, gap: Math.round(pill.getBoundingClientRect().top - plate.bottom) };
   });
   expect(look).toEqual({ box: 'rgba(0, 0, 0, 0)', pill: '26px', gap: 6 });
-});
-
-test('Send takes the plate away and the field stays where it was', async ({ browser }) => {
-  test.setTimeout(90_000);
-  const { page, pane } = await chatIn(browser, studio);
-  await expect(rowsOf(pane)).toHaveCount(3, { timeout: 20_000 });
-  const before = await fieldTop(pane);
-  await pane.locator('.ib-pfoot .ib-chat-main').click();
-  await expect(rowsOf(pane)).toHaveCount(0, { timeout: 20_000 });
-  await expect(pane.locator('.ib-pfoot .ib-chat-context')).toHaveCount(0);
-  await page.waitForTimeout(600);
-  expect(await fieldTop(pane), 'the field’s top after Send').toBe(before);
+  expect(await answersWhole(pane)).toEqual([{ words: 'Pin it', cut: false }, { words: 'Keep the name', cut: false }]);
 });
