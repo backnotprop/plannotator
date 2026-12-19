@@ -389,7 +389,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
 
 test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and a reload keeps it; showing puts it back', async () => {
   await act(async () => setInboxAgents([]));
-  draw();
+  draw({ projects: PROJECTS as never });
   expect(agentsHeading()).not.toBeNull();
   expect(document.querySelector('[data-agents-add="agent"]')).not.toBeNull();
   await act(async () => openSidebarCustomizer(null));
@@ -404,7 +404,7 @@ test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and 
   // The panel still lists it, switched off: the way back.
   expect(panel()!.querySelector('[data-sidebar-switch="agents"]')!.getAttribute('aria-checked')).toBe('false');
 
-  reload();
+  reload({ projects: PROJECTS as never });
   expect(agentsSection()).toBeNull();
   expect(document.querySelector('.ib-side [data-sidebar-section="projects"]')).not.toBeNull();
 

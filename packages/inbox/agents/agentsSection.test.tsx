@@ -244,7 +244,7 @@ test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the
   const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
   const release = { id: 'ini_release', name: 'Release', created_at: '2026-11-09T09:00:00.000Z', created_by: 'person', updated_at: '2026-11-09T09:00:00.000Z', deleted_at: null } as never;
   const tags = { tags: [release], waiting: new Map(), shown: true, tagId: null, onOpen: noop, onCreate: async () => null, onRename: async () => true, onDelete: noop };
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), pins: [pin], tags })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: machinesModel(null), pins: [pin], tags })} />);
   const headers = [...document.querySelectorAll<HTMLElement>('[data-sidebar-section]')];
   expect(headers.map((h) => h.getAttribute('data-sidebar-section'))).toEqual(['pinned', 'agents', 'tags', 'projects']);
   // Tab follows the page's order: every control of Agents comes before Tags' heading, and every one of Tags' before Projects'.
@@ -259,7 +259,7 @@ test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the
 test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine a quiet caption with its agents under it, no counts, no ended agent", () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Fix login redirect' }), agent('ses_s2', { host: 'codex', state: 'working' })], SELF), group([agent('ses_m1', { host: 'pi' }), agent('ses_m2', { state: 'ended', live: false })], MAC)]);
   const picked: string[] = [];
-  mount(<Sidebar {...sidebarProps({ machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
   const headers = [...document.querySelectorAll('[data-sidebar-section]')].map((h) => h.getAttribute('data-sidebar-section'));
   expect(headers).toContain('agents');
   expect(headers).not.toContain('machines');
