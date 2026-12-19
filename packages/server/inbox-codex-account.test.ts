@@ -77,7 +77,7 @@ describe("Codex's account, read from Codex", () => {
     expect(fake.starts()).toHaveLength(1);
     clock.now += 30_001;
     // `last` keeps what was read and when, past the 30 s too, and starts no Codex.
-    expect(reader.last()).toEqual({ at: 1_000_000, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null } });
+    expect(reader.last()).toEqual({ at: 1_000_000, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null, email: "someone@example.com" } });
     expect(fake.starts()).toHaveLength(1);
     await reader.read();
     expect(fake.starts()).toHaveLength(2);
