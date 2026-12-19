@@ -22,7 +22,7 @@ import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
-import { chatAgentHost, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
+import { chatAgentHost, chatFaceOf, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
 import { useMinuteClock } from './useCoordinatorLines';
 
 export { useChatAgent };
@@ -41,16 +41,17 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const picking = useTotPicker(chat, place);
   useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
   const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
-  const tot = useCoordinatorTot(chat, coordinator, agent, host);
+  const faceOf = chatFaceOf(agent, coordinator);
+  const tot = useCoordinatorTot(chat, coordinator, faceOf, host);
   // "Your own…" and "Sets" open the agents' icon dialog; an icon kept there is the one the coordinator shows.
   const [icons, setIcons] = useState<AgentIconPlace | null>(null);
-  const shownFace = useShownAgentFace(agent?.id ?? null);
-  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={agent} host={host} onIcons={setIcons} touch={touch} finger={picking.finger} /> : null;
+  const shownFace = useShownAgentFace(faceOf?.id ?? null);
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={faceOf} host={host} onIcons={setIcons} touch={touch} finger={picking.finger} /> : null;
   // Portaled out of the entry's or header's button; React still hands its events up the tree, so they stop here.
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
-  const dialog = icons && agent && coordinator && face.current ? createPortal(
+  const dialog = icons && faceOf && coordinator && face.current ? createPortal(
     <span onClick={stop} onPointerDown={stop} onKeyDown={stop}>
-      <AgentIconDialog place={icons} agent={agent} host={agent.host ?? host} name={name} face={shownFace} shared={!!coordinator.machine} onUsed={() => {
+      <AgentIconDialog place={icons} agent={faceOf} host={faceOf.host ?? host} name={name} face={shownFace} shared={!!coordinator.machine} onUsed={() => {
         if (coordinator.tot !== AGENT_FACE_PICK) void coordinatorWrites.tot(coordinator.id, AGENT_FACE_PICK).catch(() => {});
       }} onClose={() => setIcons(null)} />
     </span>,
@@ -60,7 +61,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={faceOf} host={host} />}
       {(checking || working) && (
         <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}

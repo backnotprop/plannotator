@@ -13,7 +13,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, CoordinatorComputersWire, InboxCoordinatorSettings } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, coordinatorInstructionsOf, coordinatorStartAgents, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
-import { COORDINATOR_TOTS, isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
+import { AGENT_FACE_PICK, COORDINATOR_TOTS, isCoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxCoordinatorRoutes } from "./inbox-coordinator-routes";
@@ -189,7 +189,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
   const set = async (ask: CoordinatorManageAsk, c: InboxCoordinator): Promise<{ c: InboxCoordinator; did: string }> => {
     // Everything that can be refused is, before anything is saved.
     const tot = ask.tot?.trim().toLowerCase();
-    if (tot !== undefined && tot !== "auto" && !isCoordinatorTot(tot)) throw bad("tot", `auto, or one of ${COORDINATOR_TOTS.join(", ")}.`);
+    if (tot !== undefined && tot !== "auto" && !isCoordinatorFacePick(tot)) throw bad("tot", `auto, ${AGENT_FACE_PICK} (its agent's own icon), or one of ${COORDINATOR_TOTS.join(", ")}.`);
     if (ask.name !== undefined && !ask.name.trim()) throw bad("name", "its new name.");
     const settings = await settingsOf(ask, c);
     const instructions = ask.instructions === undefined ? undefined : ask.instructions.trim() || null;

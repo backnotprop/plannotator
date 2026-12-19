@@ -1,15 +1,16 @@
 /** One radio group across the grids: the agents' icons (the face picker's, FaceFan.tsx), then the Tots. Picking even the automatic Tot keeps it through agent switches. */
 import { Popover } from '@base-ui/react/popover';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { inboxMarkFaceHost, isInboxMarkFace, type InboxAgent } from '@plannotator/core/inbox-types';
+import { inboxMarkFaceHost, isInboxMarkFace } from '@plannotator/core/inbox-types';
 import { AGENT_FACE_PICK, AGENT_TOTS, ORIGINAL_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Tip } from '../components/Tip';
-import { keepAgentFace, useAgentTakesTiles } from '../agents/agentFaces';
+import { keepAgentFace, machineKeepsFaces, useAgentTakesTiles } from '../agents/agentFaces';
 import { useAgentFaceSources } from '../agents/faceArtLoad';
 import { GLASS_FACES } from '../agents/faceChoices';
 import { FanFace, fanChoiceLabel, fanChoiceOf, fanKinds, OWN_CHOICE, SETS_CHOICE, type FanChoice } from '../agents/FaceFan';
 import { keptAgentFace, useAgentProjectTile, useProjectDefault, useShownAgentFace } from '../agents/projectFace';
+import type { ChatFace } from './CoordinatorStillFace';
 import { coordinatorWrites } from './coordinatorStore';
 import { closeTotPicker } from './totPick';
 import { TotRig } from './TotRig';
@@ -36,15 +37,15 @@ export function totPickerGroups(own: boolean, project: boolean, agent: boolean):
  * first group sets (agentFaces.ts, sent to the computer it runs on). `onIcons`: "Your own…" or "Sets" opens the agents'
  * icon dialog. `touch`: a finger's sizes. `finger`: a finger opened it.
  */
-export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIcons, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; agent: InboxAgent | null; host: string | null; onIcons: (place: 'own' | 'sets') => void; touch: boolean; finger: boolean }) {
+export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIcons, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; agent: ChatFace | null; host: string | null; onIcons: (place: 'own' | 'sets') => void; touch: boolean; finger: boolean }) {
   const id = agent?.id ?? null;
   const agentFace = useShownAgentFace(id);
   const projectDefault = useProjectDefault(id);
   const takesTiles = useAgentTakesTiles(id);
   const project = useAgentProjectTile(id) !== null && takesTiles;
   const sources = useAgentFaceSources(!!agent);
-  const linked = !!coordinator.machine;
-  const groups = totPickerGroups(!linked, project, !!agent);
+  const linked = coordinator.machine ?? null;
+  const groups = totPickerGroups(!linked, project, !!agent && (!linked || machineKeepsFaces(linked)));
   const flat = groups.flatMap((g) => g.grids.flat());
   const drawn = agentFace === 'project' && !project ? 'agent' : agentFace;
   const markHost = isInboxMarkFace(drawn) ? inboxMarkFaceHost(drawn) : (agent?.host ?? host);
@@ -62,7 +63,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
     }
     if (c.f === OWN_CHOICE || c.f === SETS_CHOICE) return onIcons(c.f);
     if (!agent) return;
-    keepAgentFace(agent, keptAgentFace(c.f, projectDefault));
+    keepAgentFace({ ...agent, ...(linked ? { machine: linked } : {}) }, keptAgentFace(c.f, projectDefault));
     if (coordinator.tot !== AGENT_FACE_PICK) void coordinatorWrites.tot(coordinator.id, AGENT_FACE_PICK).catch(() => {});
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
