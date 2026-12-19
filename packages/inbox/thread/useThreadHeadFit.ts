@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
+import { headLook } from './headLook';
+
+export { headTip } from './headLook';
 
 /** Fit the ordinary header after changes in its buttons, width or fonts.
  * Coordinator worker actions use the tab strip's own width budget. */
@@ -10,6 +13,7 @@ export function useThreadHeadFit(headSig: string, phone: boolean, worker: boolea
   fitHeadRef.current = (force = false) => {
     const head = headRef.current;
     if (!head || worker) return;
+    if (headLook) head.dataset.head = headLook;
     const key = `${head.getBoundingClientRect().width}|${headSig}`;
     if (!force && key === headFittedFor.current) return;
     headFittedFor.current = key;

@@ -1,0 +1,27 @@
+/* PROPOSAL ONLY (thread/headLook.ts, `?head=a|b|c`): the thread bar's quieter looks. Delete with that module. */
+
+/* a: no numbers. b: none on Work and decisions, Artifacts and Ghost. */
+.ib-phead[data-head="a"] .ib-artbtn-n,
+.ib-phead[data-head="b"] :is(.ib-tp-btn, .ib-ghostbtn, [data-artifacts-button]) > .ib-artbtn-n { display: none; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-phead[data-head="a"] .ib-iconbtn.ib-artbtn,
+  .pn-inbox .ib-phead[data-head="b"] .ib-iconbtn.ib-artbtn:is(.ib-tp-btn, .ib-ghostbtn, [data-artifacts-button]) { width: 44px; padding: 0; }
+}
+
+/* c: the bar's own buttons stay mounted, with no room; HeadContents presses them. A pressed Artifacts stays: it is the way back. */
+.ib-phead { --ib-hl-gap: 0px; }
+.pn-inbox .ib-phead[data-head="c"] :is([data-thread-pane-button], [data-pr-button], [data-questions-only-switch], [data-artifacts-button]:not([aria-pressed="true"])) { visibility: hidden; width: 0; min-width: 0; padding: 0; margin: 0 calc(-1 * var(--ib-hl-gap)) 0 0; overflow: hidden; }
+.pn-inbox .ib-hc-btn[data-open] { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
+.ib-hc-menu { min-width: 232px; }
+.ib-hc-n { margin-left: auto; padding-left: 28px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-phead { --ib-hl-gap: 6px; }
+  .pn-inbox .ib-phead[data-head="a"] .ib-iconbtn.ib-artbtn,
+  .pn-inbox .ib-phead[data-head="b"] .ib-iconbtn.ib-artbtn { width: 30px; padding: 0; justify-content: center; }
+  /* b: a count that is kept is a figure beside its icon, on the icon's centre line, never a raised badge. What waits
+     on the person (open questions) in full ink; what the thread holds (pull requests) in the button's colour. */
+  .pn-inbox .ib-phead[data-head="b"] .ib-iconbtn.ib-artbtn:is(.ib-prbtn, .ib-qo-switch):has(> .ib-artbtn-n) { width: auto; padding: 0 8px 0 6px; gap: 5px; }
+  .pn-inbox .ib-phead[data-head="b"] .ib-iconbtn:is(.ib-prbtn, .ib-qo-switch) > .ib-artbtn-n { align-self: center; margin: 0; font-size: var(--ib-fs-12, 12px); line-height: 1; font-weight: 500; color: inherit; -webkit-text-stroke: 0; }
+  .pn-inbox .ib-phead[data-head="b"] .ib-qo-switch:not([aria-pressed="true"]) > .ib-artbtn-n { font-weight: 600; color: var(--foreground); }
+}

@@ -20,6 +20,7 @@ import { useThreadPaneSwitch } from './threadPaneOn';
 import { takePaneOpenAsk, usePaneOpenAsked, useReportPaneFill } from './paneOffer';
 import { ThreadSidePane, type PaneFocus } from './ThreadSidePane';
 import { usePaneKeepsPlace } from './usePaneKeepsPlace';
+import { headTip } from '../thread/headLook';
 
 /** What the pane shows: the model with permission prompts left out, and the way to a card. */
 export interface ThreadSidePaneShown {
@@ -198,7 +199,7 @@ export function useThreadSidePane(input: {
   // As the foot's button counts: a question picked in the draft is listed, not counted.
   const waitingCount = threadPaneWaitingCount(shownModel.waiting);
   const button = (
-    <Tip content={openOn ? 'Close Work and decisions' : 'Work and decisions'}>
+    <Tip content={openOn ? 'Close Work and decisions' : headTip('Work and decisions', waitingCount > 0 ? `Work and decisions · ${waitingCount} waiting on you` : null)}>
       <button
         type="button"
         className="ib-iconbtn ib-artbtn ib-tp-btn"

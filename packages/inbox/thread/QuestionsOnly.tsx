@@ -23,6 +23,8 @@ import { placeOf, type OpenActionItem, type OpenQuestion, type OpenQuestionPlace
 import type { ThreadSpeaker } from './speaker';
 import { questionsOnlyModel, threadHasQuestions, type QuestionsExtra, type QuestionsOnlyGroup } from './questionsOnlyModel'; import { PlanWaitingRow, usePlanWaiting } from '../plan/PlanWaiting';
 import './questionsOnly.css';
+import { headLook, headTip } from './headLook';
+import { HeadContents } from './HeadContents';
 
 /** The ring a card gets when a jump lands on it (the thread's own, `.ib-q-target`). */
 function ring(element: HTMLElement) {
@@ -149,9 +151,18 @@ export type QuestionsOnlyState = ReturnType<typeof useQuestionsOnly>;
  * button's numbers). A phone's bar short of room gives it to the ⋯ sheet (headFit.ts `questions`,
  * thread/QuestionsOnlyMenuItem.tsx); it stays here, hidden, and the sheet's item presses it.
  */
-export function QuestionsOnlySwitch({ state, count }: { state: QuestionsOnlyState; count: number }) {
+export function QuestionsOnlySwitch(props: { state: QuestionsOnlyState; count: number }) {
+  return (
+    <>
+      <QuestionsSwitchButton {...props} />
+      {headLook === 'c' && <HeadContents />}
+    </>
+  );
+}
+
+function QuestionsSwitchButton({ state, count }: { state: QuestionsOnlyState; count: number }) {
   if (!state.shown(count)) return null;
-  const tip = state.on ? 'Back to the whole thread' : 'Only the questions: every question in this thread, without the messages around them';
+  const tip = state.on ? 'Back to the whole thread' : headTip('Only the questions: every question in this thread, without the messages around them', count > 0 && headLook === 'a' ? `${formatCount(count)} open ${count === 1 ? 'question' : 'questions'}` : null);
   return (
     <Tip content={tip}>
       <button
