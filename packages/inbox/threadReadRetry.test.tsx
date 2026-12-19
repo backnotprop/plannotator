@@ -103,7 +103,7 @@ async function agentSends(body: string, reply_to: string): Promise<string> {
 /** The stand-in stream's `record` frame, as a store line would send it. */
 let pokeStream: (() => void) | null = null;
 
-const TESTS = 7;
+const TESTS = 11;
 
 beforeAll(async () => {
   if (!hasDom) return;
