@@ -235,3 +235,5 @@ export interface InboxArtifactsPage {
 /** The Wall's page size: the default and the most one read takes. */
 export const INBOX_ARTIFACTS_PAGE = 60;
 export const INBOX_ARTIFACTS_PAGE_MAX = 200;
+/** At most this many thread ids in the Wall read's `threads=` (a coordinator's newest; the address stays under the server's 16 KB line). */
+export const INBOX_ARTIFACTS_THREADS_MAX = 300;

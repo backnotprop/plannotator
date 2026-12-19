@@ -166,7 +166,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     await expect(dock(page).locator('[data-co-dockedge] .ib-handle-hit')).toBeVisible();
     await shots2(page, '1-chat-picture-tab');
 
-    // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
+    // Full screen (as in Spaces): the tabs over the chat; Show chat brings the chat back as it was.
     await page.locator('[data-co-wide-toggle]').click();
     await expect(chatPane(page)).toBeHidden();
     const main = (await page.locator('.ib-main').boundingBox())!;
@@ -176,7 +176,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(Math.abs(wide.x - tabs.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
     await shots2(page, '1b-chat-picture-full-screen');
-    await dock(page).getByRole('button', { name: '‹ Chat' }).click();
+    await dock(page).getByRole('button', { name: 'Show chat' }).click();
     await expect(chatPane(page)).toBeVisible();
     await expect(page.locator('[data-co-wide-toggle]')).toHaveAttribute('aria-pressed', 'false');
     expect(Math.abs((await chatPane(page).boundingBox())!.width - beside)).toBeLessThanOrEqual(1);
