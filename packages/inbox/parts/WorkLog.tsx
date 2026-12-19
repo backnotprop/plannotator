@@ -450,13 +450,6 @@ const LogHead = ({ words }: { words: string }) => (
   </section>
 );
 
-/** A Send is out and its turn has not begun: the log stands where it will, so the turn's start moves nothing. */
-function SendLog({ machine }: { machine: string | null }) {
-  const [from] = useState(() => inboxNow(machine));
-  useSecondClock(true);
-  return <LogHead words={`Working for ${stepTime(Math.max(inboxNow(machine) - from, 1000))}`} />;
-}
-
 const READS_AT_ONCE = 6;
 
 /** Finished turns at one place in the chat: one "Worked for" line, their steps read when it opens. */
@@ -497,8 +490,8 @@ function DoneLog({ thread, launchId, machine, turns }: { thread: string; launchI
  * Where a launch's turns stand in its chat: each before the first message that came after it began, the turns between two
  * messages together. `live`: its run says it works now. The newest turn comes from the live steps until the Inbox lists it.
  */
-export function useWorkLogs({ thread, launchId, machine, live, sending, feed, windowed, lists }: {
-  thread: string; launchId: string | null; machine: string | null; live: boolean; sending: boolean; feed: readonly InboxMessageWire[]; windowed: boolean; lists?: readonly InboxStepsWire[];
+export function useWorkLogs({ thread, launchId, machine, live, feed, windowed, lists }: {
+  thread: string; launchId: string | null; machine: string | null; live: boolean; feed: readonly InboxMessageWire[]; windowed: boolean; lists?: readonly InboxStepsWire[];
 }): { at: (index: number) => ReactNode; end: ReactNode } {
   const now = useRunSteps(launchId, machine, live, live ? null : (feed.at(-1)?.id ?? null));
   const kept = useRunTurns(launchId, machine, `${now?.turn_at ?? ''}:${now?.ended_at ?? ''}`);
@@ -522,16 +515,14 @@ export function useWorkLogs({ thread, launchId, machine, live, sending, feed, wi
       byPlace.set(place, [...(byPlace.get(place) ?? []), t]);
     }
     const livePlace = underWay ? placeOf(underWay.turn_at) : -1;
-    const sendPlace = !underWay && (sending || live) ? feed.length : -1;
     const draw = (place: number): ReactNode => {
       const done = byPlace.get(place);
       const parts = [
         done && <DoneLog key={`done-${done[0]!.turn_at}`} thread={thread} launchId={launchId} machine={machine} turns={done} />,
         place === livePlace && <LiveLog key="live" thread={thread} launchId={launchId} machine={machine} lists={lists} />,
-        place === sendPlace && <SendLog key="send" machine={machine} />,
       ].filter(Boolean);
       return parts.length ? parts : null;
     };
     return { at: (index) => (index < feed.length ? draw(index) : null), end: draw(feed.length) };
-  }, [launchId, machine, thread, kept, now?.turn_at, now?.ended_at, now?.count, feed, windowed, lists, sending, live]);
+  }, [launchId, machine, thread, kept, now?.turn_at, now?.ended_at, now?.count, feed, windowed, lists]);
 }

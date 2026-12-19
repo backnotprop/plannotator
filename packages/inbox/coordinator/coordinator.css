@@ -935,7 +935,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
    read (a command, a restart, an undelivered band), or with more under them than a screen reader's line, keep their height. */
 .pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > .ib-delivered[data-delivery="queued"]:not(.ib-undl, [data-t3-wait], [data-link-command], :has(> .ib-rw-note), :has(~ :not(.ib-sr))) { height: 26px; }
 .pn-inbox [data-co-chat] .ib-pbody:has(.ib-co-runfoot) [data-send-tail] .ib-send-status { display: none; }
-.pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot)) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 40px; }
+.pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot, [data-work-log="live"])) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 40px; }
+/* The turn's log (WorkLog.tsx) takes the working line's place: the reserve's 48px from its first frame, and the line says nothing it does not. */
+.pn-inbox [data-co-chat] .ib-wl[data-work-log="live"] { margin-top: 6px; }
+.pn-inbox [data-co-chat] .ib-pbody:has([data-work-log="live"]) .ib-co-runfoot:not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
 
 .pn-inbox .ib-co-tabs .ib-co-wide:is([aria-expanded="true"], [data-on]) { background: var(--muted); color: var(--foreground); }
 /* A place is chosen: the button alone says so. */
