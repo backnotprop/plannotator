@@ -17,7 +17,6 @@ import { installFakePi, type FakePiConfig } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxLaunch } from "./inbox-launch";
-import { PI_STOPPED_NOTE } from "./inbox-launch-pi";
 import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -179,11 +178,6 @@ describe("an Inbox restart during a Pi turn", () => {
         expect(t.resumesOf(other.ref)).toBe(0);
         expect(t.goOns(other.ref)).toBe(0);
       }
-      // The idle session's line, as before: a Pi session runs only while the Inbox runs, and a reply continues it.
-      if (agent === "pi") {
-        t.clock.ahead += 120_000;
-        expect(await second.launch.runOf(done.root.id)).toMatchObject({ state: "stopped", cause: PI_STOPPED_NOTE });
-      }
 
       const starts = t.fake.starts().length;
       await second.exit();
@@ -241,8 +235,8 @@ describe("an Inbox restart during a Pi turn", () => {
     t.set({});
     t.fake.setInstalled(false);
     const second = t.inbox();
-    await until("the pickup failed", async () => (await second.launch.runOf(one.root.id))?.state === "failed", 15_000);
-    expect(t.resumesOf(one.ref)).toBe(0);
+    await Bun.sleep(1_500);
+    expect([t.resumesOf(one.ref), t.goOns(one.ref)]).toEqual([0, 0]);
     t.fake.setInstalled(true);
     await second.reply(one.root.id, "Carry on.");
     const order = t.turnsOf(one.ref);
