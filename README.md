@@ -46,6 +46,29 @@ Plannotator is a local, browser-based review surface for AI coding agents: Claud
 
 **It plugs directly into your agent** through plugins, hooks and commands. When the agent proposes a decision, plan, html, or finishes working, the app opens in your browser and you mark it up, comment, and send feedback directly to the agent for it to act on it.
 
+### Plannotator Inbox
+
+<p align="center">
+  <a href="https://plannotator.ai/inbox/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-2026-12-v3-dark.webp" />
+      <img src=".github/assets/inbox-2026-12-v3-light.webp" alt="The Plannotator Inbox list: nine threads from four coding agents across three projects, one marked Stopped, one that holds up other work, questions waiting for an answer and a finished run with a guided review" width="720" />
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>Watch the demo</strong></a> · <a href="https://plannotator.ai/inbox/">More on the Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">Docs</a>
+</p>
+
+The Plannotator Inbox is one local window where your agents leave you messages, questions, files, and guided reviews while they keep working. Answer a question with a click, annotate a file, and press Send when you can. Nothing holds an agent session open while you do, and your reply goes back to the session that asked.
+
+```
+plannotator inbox
+```
+
+Claude Code, Pi, and OpenCode connect through Plannotator's plugins, and your replies arrive as their next turn. Any other agent reaches it over MCP with `plannotator inbox mcp`, and `plannotator inbox --help` is the guide an agent reads.
+
 <table>
 <tr>
 <td width="40%" valign="middle">
@@ -78,29 +101,6 @@ For a big change, start a [guided review](https://plannotator.ai/code-review#gui
 </td>
 </tr>
 </table>
-
-## Plannotator Inbox
-
-<p align="center">
-  <a href="https://plannotator.ai/inbox/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox on a desktop and a phone: threads from several agents grouped by what each needs, a question with picture choices open beside the list, and a question with an attached chart on the phone" width="720" />
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>Watch the demo</strong></a> · <a href="https://plannotator.ai/inbox/">More on the Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">Docs</a>
-</p>
-
-The Plannotator Inbox is one local window where your agents leave you messages, questions, files, and guided reviews while they keep working. Answer a question with a click, annotate a file, and press Send when you can. Nothing holds an agent session open while you do, and your reply goes back to the session that asked.
-
-```
-plannotator inbox
-```
-
-Claude Code, Pi, and OpenCode connect through Plannotator's plugins, and your replies arrive as their next turn. Any other agent reaches it over MCP with `plannotator inbox mcp`, and `plannotator inbox --help` is the guide an agent reads.
 
 ## Herdr Annotate: Plannotator in the Terminal
 
