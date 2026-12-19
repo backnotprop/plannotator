@@ -1,15 +1,15 @@
 /**
  * One fake for each agent of the ACP table (packages/server/inbox-launch-acp-agents.ts): `kiro-cli`, `copilot`,
  * `devin` or `droid` in a scratch `bin/`, whose documented ACP command (`kiro-cli acp`, `copilot --acp --stdio`,
- * `devin acp`, `droid exec --output-format acp`) speaks the subset of the Agent Client Protocol a launch uses:
+ * `devin acp`, `droid acp`) speaks the subset of the Agent Client Protocol a launch uses:
  * `initialize` (`agentInfo` with a version, `agentCapabilities.loadSession`), `session/new`, `session/load`,
  * `session/prompt` (answered when the turn ends), `session/cancel`. A turn whose text holds `APPROVE` sends a shell
  * command as a `tool_call` and then `session/request_permission`; one holding `SLOW` runs until cancelled. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real CLIs are never run.
  *
- * Modelled on tests/helpers/fake-grok-launch.ts. The makers' docs were read; no real ACP server was run. The shapes the
- * docs leave open are INVENTED and are switches in its state: the signed-out error, a CLI without the ACP command,
- * whether `initialize` advertises `loadSession`, and the version it names. MCP servers passed in `session/new` and
+ * Modelled on tests/helpers/fake-grok-launch.ts. Real signed-out runs (2026-12-19) gave Kiro's signed-out error, the
+ * older CLIs' lines and Devin's shapes (signed out only at its first turn, `session/close`); the rest is INVENTED and
+ * is switches in its state: signed out, a CLI without the ACP command, `loadSession`, and the version it names. MCP servers passed in `session/new` and
  * `session/load` are logged as an `mcp` event with only the entry's own env.
  *
  * Runs under Bun and node. POSIX only.
@@ -24,14 +24,30 @@ export interface FakeAcpCli {
   /** The env name the Inbox names the session by (logged when set). */
   sessionEnv: string;
   name: string;
+  /** What a CLI without the ACP command prints (its real words). */
+  tooOld: string;
+  /** Signed out, where it refuses: `session/new` (Kiro's real shape) or the first `session/prompt` (Devin's). */
+  signedOutAt: "new" | "prompt";
+  /** Its signed-out error (Kiro's real words; the others invented). */
+  signedOutMessage: string;
+  /** It advertises `sessionCapabilities.close` and answers `session/close` (Devin's real shape). */
+  closes?: boolean;
 }
 
 /** Each agent's command, as its maker documents it (packages/server/inbox-launch-acp-agents.ts). */
 export const FAKE_ACP_CLIS = {
-  kiro: { bin: "kiro-cli", args: ["acp"], sessionEnv: "PLANNOTATOR_KIRO_SESSION", name: "Kiro CLI" },
-  copilot: { bin: "copilot", args: ["--acp", "--stdio"], sessionEnv: "PLANNOTATOR_COPILOT_SESSION", name: "GitHub Copilot CLI" },
-  devin: { bin: "devin", args: ["acp"], sessionEnv: "PLANNOTATOR_DEVIN_SESSION", name: "Devin" },
-  droid: { bin: "droid", args: ["exec", "--output-format", "acp"], sessionEnv: "PLANNOTATOR_DROID_SESSION", name: "Droid" },
+  kiro: {
+    bin: "kiro-cli",
+    args: ["acp"],
+    sessionEnv: "PLANNOTATOR_KIRO_SESSION",
+    name: "Kiro CLI",
+    tooOld: "error: unrecognized subcommand 'acp'",
+    signedOutAt: "new",
+    signedOutMessage: "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro session.",
+  },
+  copilot: { bin: "copilot", args: ["--acp", "--stdio"], sessionEnv: "PLANNOTATOR_COPILOT_SESSION", name: "GitHub Copilot CLI", tooOld: "error: unexpected argument '--acp' found", signedOutAt: "new", signedOutMessage: "Authentication required: sign in first" },
+  devin: { bin: "devin", args: ["acp"], sessionEnv: "PLANNOTATOR_DEVIN_SESSION", name: "Devin Agent", tooOld: "error: unrecognized subcommand 'acp'", signedOutAt: "prompt", signedOutMessage: "Authentication required: log in first", closes: true },
+  droid: { bin: "droid", args: ["acp"], sessionEnv: "PLANNOTATOR_DROID_SESSION", name: "Droid", tooOld: "droid requires a terminal for interactive mode. Use droid exec for non-interactive use.", signedOutAt: "new", signedOutMessage: "Authentication required: sign in first" },
 } as const satisfies Record<string, FakeAcpCli>;
 
 export interface FakeAcpCliLaunchState {
@@ -64,7 +80,7 @@ const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "ut
 const cli = JSON.parse(fs.readFileSync(path.join(dir, "cli.json"), "utf8"));
 const args = process.argv.slice(2);
 log({ event: "exec", argv: args });
-if (JSON.stringify(args) !== JSON.stringify(cli.args) || state().noAgent) { process.stderr.write("error: unrecognized command 'acp'\n"); process.exit(2); }
+if (JSON.stringify(args) !== JSON.stringify(cli.args) || state().noAgent) { process.stderr.write(cli.tooOld + "\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR", cli.sessionEnv, "PLANNOTATOR_GROK_SESSION", "MUSE_SESSION_ID", "T3CODE_THREAD_ID", "QWEN_CODE_SESSION_ID"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 let started = false;
@@ -134,9 +150,11 @@ function handle(msg) {
   const fail = (message, code) => send({ id: msg.id, error: { code: code ?? -32603, message } });
   switch (msg.method) {
     case "initialize":
-      return reply({ protocolVersion: 1, agentCapabilities: now.noLoad ? {} : { loadSession: true }, agentInfo: { name: cli.name, version: now.version ?? "9999.0.0" } });
+      return reply({ protocolVersion: 1, agentCapabilities: { ...(now.noLoad ? {} : { loadSession: true }), ...(cli.closes ? { sessionCapabilities: { close: {} } } : {}) }, agentInfo: { name: cli.name, version: now.version ?? "9999.0.0" } });
+    case "session/close":
+      return reply({});
     case "session/new":
-      if (now.signedOut) return fail("Authentication required: sign in first", -32000);
+      if (now.signedOut && cli.signedOutAt === "new") return fail(cli.signedOutMessage, -32000);
       session = hex(8) + "-" + hex(4) + "-4" + hex(3) + "-a" + hex(3) + "-" + hex(12);
       runMcp(p.mcpServers);
       return reply({ sessionId: session });
@@ -147,6 +165,7 @@ function handle(msg) {
       return reply({});
     case "session/prompt":
       if (active) return fail("a prompt is already running");
+      if (now.signedOut && cli.signedOutAt === "prompt") return fail(cli.signedOutMessage, -32000);
       return void runTurn({ rpcId: msg.id, text: textOf(p.prompt), cancelled: false });
     default: return fail("Method not found: " + msg.method, -32601);
   }

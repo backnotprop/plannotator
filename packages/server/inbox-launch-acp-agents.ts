@@ -5,12 +5,14 @@
  * (inbox-launch-acp.ts): one ACP process per launched session, in its folder, with the person's own login env through
  * the launch filter; `initialize`, `session/new { cwd, mcpServers: [the Inbox's own MCP server] }`; the root and every
  * reply go in as `session/prompt` through the wake (inbox-vibe-wake.ts, the host's claim folder); Stop is
- * `session/cancel`, then stdin closes; a reply after it ended (or after an Inbox restart) starts a new process that
+ * `session/cancel` (then `session/close` for Devin CLI), then stdin closes; a reply after it ended (or after an Inbox
+ * restart) starts a new process that
  * `session/load`s it, only when `initialize` advertises `loadSession`: otherwise that reply fails with the row's
  * `cannotLoad` words on the run line. A session the person started has no marker: it is not woken.
  *
  * Read from the makers' docs on 2026-12-19 (docs/agent-guides/inbox-launch.md, "Kiro, Copilot CLI, Devin CLI and Droid",
- * lists the pages), never from a real run. Each thing a real run must settle is marked ASSUMPTION below.
+ * lists the pages) and checked signed out against the real CLIs; never a signed-in run. What only a signed-in run can
+ * settle is marked ASSUMPTION below.
  */
 
 import { isAbsolute, resolve } from "node:path";
@@ -36,34 +38,60 @@ import { createVibePermissions } from "./inbox-launch-vibe-permission";
 type Meta = (typeof INBOX_ACP_TABLE_AGENTS)[number];
 
 interface AcpTableRow {
-  /** After the program's path. ASSUMPTION each: the documented ACP command answers on stdio with no other flag. */
+  /** After the program's path: the ACP command, as each maker documents it and a real run of it parsed. */
   args: readonly string[];
   /** How to sign in, in the signed-out words. */
   signIn: string;
-  /** ASSUMPTION: an older CLI without this ACP command names one of these words in its unknown-command line and exits. */
-  commandWords: RegExp;
+  /** A line an older CLI without this ACP command prints before it exits (seen on real CLIs, 2026-12-19). */
+  tooOldLine: (line: string) => boolean;
   /** A floor the maker's docs name, read from `initialize`'s `agentInfo.version` when it names one. */
   minVersion?: string;
-  /** ASSUMPTION: the id ACP answers is the one the CLI's own resume takes. */
   resume: (ref: string) => string[];
   fresh: readonly string[];
+  /** The MCP entry's name: the Inbox's own unless the agent drops a passed entry whose name the person's config has. */
+  mcpName?: string;
+  /** It advertises `sessionCapabilities.close` (seen on a real run): Stop sends `session/close`. */
+  closes?: boolean;
+  /** `session/new` succeeds signed out (seen on a real run): the first turn's auth error is the signed-out line. */
+  signedOutAtPrompt?: boolean;
 }
 
+const unknownCommand = (line: string) => /\bacp\b|--stdio/i.test(line) && /unknown|unrecognized|unexpected|no such|invalid|not a valid/i.test(line);
+
 /**
- * - Kiro: `kiro-cli acp` (kiro.dev/docs/cli/acp, updated 2026-12-17); resume `kiro-cli chat --resume-id <ID>`
- *   (kiro.dev/docs/reference/cli-commands). `--trust-all-tools` is V2 only: full permissions are answered by the host.
- * - Copilot CLI: `copilot --acp --stdio` (docs.github.com/en/copilot/reference/acp-server, public preview); resume
- *   `copilot --resume=<id>` (cli-command-reference).
- * - Devin: `devin acp`, resume `devin --resume <id>` (docs.devin.ai/cli/reference/commands). MCP servers passed in
+ * Read from the makers' docs and checked against the real CLIs signed out (2026-12-19; no handshake of Copilot CLI or
+ * Droid, whose logins are in the Keychain):
+ * - Kiro: `kiro-cli acp` (kiro.dev/docs/cli/acp; hidden from `--help`, works in 3.13.0); an older CLI says
+ *   "unrecognized subcommand 'acp'". Resume `kiro-cli chat --resume-id <ID>`. Signed out, `initialize` advertises no
+ *   `loadSession` (signed in unverified) and `session/new` answers -32000 "Authentication required… run kiro-cli login".
+ *   `--trust-all-tools` is V2 only and never passed.
+ * - Copilot CLI: `copilot --acp --stdio` (docs.github.com/en/copilot/reference/acp-server, public preview; `--stdio`
+ *   hidden but accepted in 1.0.129); resume `copilot --resume=<id>`. A second `session/prompt` replaces the running
+ *   one: the host never sends one while a turn runs (no `steers`).
+ * - Devin CLI: `devin acp`, resume `devin --resume <id>` (docs.devin.ai/cli/reference/commands). 3000.17.20 advertises
+ *   `loadSession` and `sessionCapabilities.close`, answers `session/new` signed out, and drops a passed MCP entry whose
+ *   name the person's config already has (it imports Claude Code's): its entry gets its own name. MCP servers passed in
  *   `session/new` work from v3000.11.1 (docs.devin.ai/cli/changelog/stable): older is too old.
- * - Droid: `droid exec --output-format acp` (docs.factory.com/ide-integrations; the CLI reference lists no `acp`
- *   format); resume `droid --resume <id>` (docs.factory.com/reference/cli-reference).
+ * - Droid: `droid acp` (its `--help` in 1.38.0; docs.factory.com/ide-integrations shows `droid exec --output-format
+ *   acp`). An older droid takes an unknown word as a prompt and says it "requires a terminal for interactive mode".
+ *   Resume `droid --resume <id>` (docs.factory.com/reference/cli-reference).
  */
 const ROWS: Record<InboxAcpTableAgent, AcpTableRow> = {
-  kiro: { args: ["acp"], signIn: "Run kiro-cli login in Terminal", commandWords: /\bacp\b/i, resume: (ref) => ["chat", "--resume-id", ref], fresh: ["chat"] },
-  copilot: { args: ["--acp", "--stdio"], signIn: "Run copilot login in Terminal", commandWords: /\bacp\b|--stdio/i, resume: (ref) => [`--resume=${ref}`], fresh: [] },
-  devin: { args: ["acp"], signIn: "Run devin auth login in Terminal", commandWords: /\bacp\b/i, minVersion: "3000.11.1", resume: (ref) => ["--resume", ref], fresh: [] },
-  droid: { args: ["exec", "--output-format", "acp"], signIn: "Run droid in Terminal and sign in with /login", commandWords: /\bacp\b|output-format/i, resume: (ref) => ["--resume", ref], fresh: [] },
+  kiro: { args: ["acp"], signIn: "Run kiro-cli login in Terminal", tooOldLine: unknownCommand, resume: (ref) => ["chat", "--resume-id", ref], fresh: ["chat"] },
+  copilot: { args: ["--acp", "--stdio"], signIn: "Run copilot login in Terminal", tooOldLine: unknownCommand, resume: (ref) => [`--resume=${ref}`], fresh: [] },
+  devin: {
+    args: ["acp"],
+    signIn: "Run devin auth login in Terminal",
+    tooOldLine: unknownCommand,
+    minVersion: "3000.11.1",
+    resume: (ref) => ["--resume", ref],
+    fresh: [],
+    mcpName: `${INBOX_MCP_SERVER_NAME}-session`,
+    closes: true,
+    signedOutAtPrompt: true,
+  },
+  // ASSUMPTION: an older droid prints this line for `acp` as it does for any unknown word.
+  droid: { args: ["acp"], signIn: "Run droid in Terminal and sign in with /login", tooOldLine: (line) => /requires a terminal for interactive mode/i.test(line), resume: (ref) => ["--resume", ref], fresh: [] },
 };
 
 export const acpTableWords = (name: string, signIn: string) => ({
@@ -77,7 +105,7 @@ export const acpTableWordsOf = (agent: InboxAcpTableAgent) => acpTableWords(meta
 
 const metaOf = (agent: InboxAcpTableAgent): Meta => INBOX_ACP_TABLE_AGENTS.find((a) => a.host === agent)!;
 
-/** ASSUMPTION (as Grok Build's): a signed-out agent answers `session/new` with -32000 and words about signing in. */
+/** A signed-out agent's -32000 with words about signing in (Kiro's real one: "Authentication required. Not logged in."). */
 export function acpTableSignedOut(code: number | null, message: string): boolean {
   return code === -32000 && /auth|credential|sign.?in|log.?in|api.?key|token/i.test(message);
 }
@@ -116,7 +144,7 @@ export function acpTableSpec(agent: InboxAcpTableAgent): AcpAgentSpec {
     find: (platform, env, folder) => findAcpTableCli(agent, platform, env, folder),
     // ASSUMPTION: full permissions are answered `allow_once` by the host, as Grok Build's: no row documents a flag for its ACP server.
     argv: (path) => [path, ...row.args],
-    exitedEarly: (stderr) => (stderr.split(/\r?\n/).some((line) => row.commandWords.test(line) && /unknown|unrecognized|unexpected|no such|invalid|not a valid/i.test(line)) ? words.tooOld : null),
+    exitedEarly: (stderr) => (stderr.split(/\r?\n/).some(row.tooOldLine) ? words.tooOld : null),
     spawnEnv: (login: Readonly<LaunchEnv>, _model, identity) => {
       const env = launchSpawnEnv(login);
       for (const marker of DROPPED_MARKERS) delete env[marker];
@@ -125,7 +153,7 @@ export function acpTableSpec(agent: InboxAcpTableAgent): AcpAgentSpec {
     mcpServer: (selfCommand, session, dataDir) => {
       const [command = "plannotator", ...args] = selfCommand;
       return {
-        name: INBOX_MCP_SERVER_NAME,
+        name: row.mcpName ?? INBOX_MCP_SERVER_NAME,
         command,
         args: [...args, "inbox", "mcp"],
         env: [
@@ -137,8 +165,9 @@ export function acpTableSpec(agent: InboxAcpTableAgent): AcpAgentSpec {
     ...(row.minVersion ? { initialized: (result: AcpRpc) => (tooOld(result, row.minVersion!) ? words.tooOld : null) } : {}),
     cannotLoad: words.cannotLoad,
     startFailure: (code, message) => (acpTableSignedOut(code, message) ? words.signedOut : null),
-    // ASSUMPTION: no row documents `session/close`; Stop closes stdin.
-    closeSession: false,
+    // ASSUMPTION: the auth error of Devin's first turn signed out is -32000 about signing in, as its `session/new` would be.
+    ...(row.signedOutAtPrompt ? { promptFailure: (code: number | null, message: string) => (acpTableSignedOut(code, message) ? words.signedOut : null) } : {}),
+    closeSession: row.closes === true,
     stopNote: (stopReason) => {
       if (stopReason === "refusal") return launchTurnErrorNote(name, "the model refused to answer");
       if (stopReason === "max_tokens") return launchTurnErrorNote(name, "it reached its token limit");

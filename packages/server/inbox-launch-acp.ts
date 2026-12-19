@@ -203,6 +203,8 @@ export interface AcpAgentSpec {
   cannotLoad?: string;
   /** A start step's error: the run line's words for it, or null for the agent's own words. */
   startFailure(code: number | null, message: string): string | null;
+  /** For an agent that reports signing out only at its first turn (Devin CLI): the run line's words for a turn's error, or null. */
+  promptFailure?(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
   steers?: boolean;
   /** Whether Stop sends `session/close` (once the session is ready). */
@@ -404,8 +406,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (turn.latest !== turnKey) return;
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
-        note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
-        failed(text, item);
+        const said = spec.promptFailure?.(error instanceof AcpRpcError ? error.code : null, text) ?? null;
+        note(p, said ?? launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(said ?? text, item);
       })
       .finally(() => {
         turn.prompts.delete(turnKey);

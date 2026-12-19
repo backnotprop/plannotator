@@ -1629,7 +1629,10 @@ export const AGENTS: Agent[] = [
         src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
       },
     ],
-    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
+    limits: [
+      { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' },
+      { text: 'A Devin CLI session the Inbox starts also loads the MCP servers and hooks from your Claude Code settings.', src: 'docs/agent-guides/inbox-launch.md (Devin CLI and Claude Code’s settings; seen on a real devin acp run)' },
+    ],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
   // Grok Build, xAI's coding agent (CLI), which Cursor's CLI became. Its MCP setup: https://docs.grok.com/build/features/mcp-servers

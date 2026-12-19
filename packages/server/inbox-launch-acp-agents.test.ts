@@ -169,7 +169,7 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
 
       const [made] = t.fake.rpc("session/new");
       expect(made!.params.mcpServers).toEqual([
-        { name: "plannotator-inbox", command: "/opt/plannotator", args: ["inbox", "mcp"], env: [{ name: envOf(agent), value: to.session }, { name: "PLANNOTATOR_DATA_DIR", value: t.dataDir }] },
+        { name: agent === "devin" ? "plannotator-inbox-session" : "plannotator-inbox", command: "/opt/plannotator", args: ["inbox", "mcp"], env: [{ name: envOf(agent), value: to.session }, { name: "PLANNOTATOR_DATA_DIR", value: t.dataDir }] },
       ]);
       const [server] = t.fake.mcp();
       expect(inboxHostSessionFromEnv(server!.env)).toEqual({ host: agent, session: to.session, name });
@@ -197,6 +197,8 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
       const pid = t.fake.starts()[0]!.pid;
       await until("the process ended", () => !t.fake.alive(pid));
       expect(t.fake.calls().find((call) => call.event === "stop" && call.pid === pid)).toMatchObject({ why: "stdin" });
+      // Devin advertises `session/close` (a real run); the others close stdin only.
+      expect(t.fake.rpc("session/close").map((call) => call.params)).toEqual(agent === "devin" ? [{ sessionId: ref }] : []);
 
       t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
       const again = await until("a second process", () => t.fake.starts()[1]);
@@ -243,7 +245,7 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
 
     test("signed out and a CLI without the ACP command: one plain line each, and the message is kept", async () => {
       const cases: [FakeAcpCliLaunchState, string][] = [
-        [{ signedOut: true }, words.signedOut],
+        ...(agent === "devin" ? [] : ([[{ signedOut: true }, words.signedOut]] as [FakeAcpCliLaunchState, string][])),
         [{ noAgent: true }, words.tooOld],
         ...(agent === "devin" ? ([[{ version: "3000.10.21" }, words.tooOld]] as [FakeAcpCliLaunchState, string][]) : []),
       ];
@@ -256,5 +258,13 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
         expect([message.body, message.delivery ?? null]).toEqual(["Hello there", null]);
       }
     }, 60_000);
+
+    if (agent === "devin")
+      test("signed out, Devin CLI opens the session and refuses the first turn: that turn says it isn't signed in, and the message is kept", async () => {
+        const t = setup(agent, { state: { signedOut: true } });
+        const root = await t.send("Hello there");
+        await until("the turn said why", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.body === words.signedOut), 20_000);
+        expect(t.store.message(root.id)!.body).toBe("Hello there");
+      }, 30_000);
   });
 }
