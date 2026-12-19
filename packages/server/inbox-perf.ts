@@ -65,18 +65,24 @@ interface SectionMinute {
   runs: number;
   ms: number;
   max: number;
+  skipped: number;
 }
 
 /** Per section name: one slot per minute, `INBOX_TIMER_STATS_MINUTES` of them, reused as the minutes go by. */
 const sectionMinutes = new Map<string, SectionMinute[]>();
 
-const countSection = (name: string, ms: number, at: number): void => {
+const minuteOf = (name: string, at: number): SectionMinute => {
   const minute = Math.floor(at / 60_000);
   let slots = sectionMinutes.get(name);
   if (!slots) sectionMinutes.set(name, (slots = []));
   const slot = minute % INBOX_TIMER_STATS_MINUTES;
   let one = slots[slot];
-  if (!one || one.minute !== minute) slots[slot] = one = { minute, runs: 0, ms: 0, max: 0 };
+  if (!one || one.minute !== minute) slots[slot] = one = { minute, runs: 0, ms: 0, max: 0, skipped: 0 };
+  return one;
+};
+
+const countSection = (name: string, ms: number, at: number): void => {
+  const one = minuteOf(name, at);
   one.runs += 1;
   one.ms += ms;
   if (ms > one.max) one.max = ms;
@@ -88,6 +94,8 @@ export interface InboxTimerStat {
   runs: number;
   ms: number;
   max_ms: number;
+  /** Runs a periodic timer skipped because the loop was behind (`periodicSection`); absent when none. */
+  skipped?: number;
 }
 
 /** Every section that ran in the last `INBOX_TIMER_STATS_MINUTES` minutes (this one included), the costliest first. */
@@ -98,13 +106,15 @@ export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
     let runs = 0;
     let ms = 0;
     let max = 0;
+    let skipped = 0;
     for (const one of slots) {
       if (!one || one.minute <= from) continue;
       runs += one.runs;
       ms += one.ms;
       max = Math.max(max, one.max);
+      skipped += one.skipped;
     }
-    if (runs > 0) out.push({ name, runs, ms: Math.round(ms), max_ms: Math.round(max) });
+    if (runs > 0 || skipped > 0) out.push({ name, runs, ms: Math.round(ms), max_ms: Math.round(max), ...(skipped > 0 ? { skipped } : {}) });
   }
   return out.sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
 }
@@ -122,6 +132,34 @@ export function syncSection<T>(name: string, fn: () => T): T {
     countSection(name, ms, Date.now());
     if (loopWatches > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
   }
+}
+
+/** A periodic timer firing this much later than its period says (the loop was held) skips its run... */
+export const INBOX_TIMER_LATE_MS = 250;
+/** ...but never this many in a row: the next one runs however late, so a busy computer delays the work, never starves it. */
+export const INBOX_TIMER_MAX_SKIPS = 3;
+
+/**
+ * A periodic timer's tick (`setInterval(periodicSection(name, ms, fn), ms)`): `fn` as the section `name`, unless this
+ * tick came more than `INBOX_TIMER_LATE_MS` late, then the run is skipped (counted as `skipped`) and the requests that
+ * waited behind the held loop go first. Only for work that looks at the state as it is now (a signature compared, a
+ * sweep): a skipped run is the next run's to do, so it is delayed, never lost or done twice.
+ */
+export function periodicSection(name: string, everyMs: number, fn: () => void, clock: () => number = () => performance.now()): () => void {
+  let due = clock() + everyMs;
+  let skips = 0;
+  return () => {
+    const at = clock();
+    const late = at - due;
+    due = at + everyMs;
+    if (late > INBOX_TIMER_LATE_MS && skips < INBOX_TIMER_MAX_SKIPS) {
+      skips += 1;
+      minuteOf(name, Date.now()).skipped += 1;
+      return;
+    }
+    skips = 0;
+    syncSection(name, fn);
+  };
 }
 
 /**

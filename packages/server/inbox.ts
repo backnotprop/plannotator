@@ -191,11 +191,12 @@ import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
+import { INBOX_LIST_SLICE_MS, inboxListSliced, inboxListWhole } from "./inbox-list-slices";
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
 import { firstThreadWindow } from "./inbox-thread-window";
-import { inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
+import { inboxTimerStats, perfPhase, periodicSection, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
@@ -2858,7 +2859,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return near ? { ...row, plan_limit: near } : row;
     };
   };
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, machineRead = false, agentsRead: "listed" | "held" | "every" = "listed", coordinatorRows = false) => {
+  // The list in slices (inbox-list-slices.ts): the route yields between them, so one read never holds the loop whole. The
+  // cursor is read before the first slice: a write during the build is news after it, and the window reads again.
+  const listModel = (...args: Parameters<typeof listModelSlices>) => inboxListWhole(listModelSlices(...args));
+  function* listModelSlices(projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, machineRead = false, agentsRead: "listed" | "held" | "every" = "listed", coordinatorRows = false) {
+    const cursor = store.cursor();
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2921,15 +2926,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
     const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
-    const allOwn = store
-      .listRows()
-      .map((row) => {
-        const pinned = pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row;
-        // A shipping thread sits in Quiet while its agent works. Keep its plan limit on the final row.
-        const waiting = withStepsWaiting(shipIt.row(decorate(pinned)));
-        const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))));
-        return withPlanLimit(withDone(withGrid(withActed(withHidePulls(tagged)))));
-      });
+    const allOwn: InboxListRow[] = [];
+    let slice = performance.now();
+    for (const row of store.listRows()) {
+      const pinned = pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row;
+      // A shipping thread sits in Quiet while its agent works. Keep its plan limit on the final row.
+      const waiting = withStepsWaiting(shipIt.row(decorate(pinned)));
+      const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))));
+      allOwn.push(withPlanLimit(withDone(withGrid(withActed(withHidePulls(tagged))))));
+      if (performance.now() - slice >= INBOX_LIST_SLICE_MS) {
+        yield;
+        slice = performance.now();
+      }
+    }
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -3008,7 +3017,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return {
       serverSession,
       version,
-      cursor: store.cursor(),
+      cursor,
       /**
        * This Inbox's clock as it answered (additive; a Grid read, and a linked machine's read Grid on or off, as the Inbox
        * list's Nudge says how long a linked thread has been quiet with Grid off too): a linked machine reads how far apart
@@ -6977,7 +6986,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
-  const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
+  // Skipped while the loop is behind (inbox-perf.ts `periodicSection`): it compares signatures, so a skip only delays.
+  const deliveryWatch = setInterval(periodicSection("timer:delivery", INBOX_DELIVERY_WATCH_MS, () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
@@ -7874,7 +7884,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // A command still on its way when the person ends its coordinator is taken back.
   coordinators.subscribe(() => machines?.cancelCoordinatorLinked((id) => coordinators.list().some((c) => c.id === id && !c.ended_at)));
-  const linkedTimer = setInterval(() => syncSection("timer:linked-threads", () => void linkedThreads.tick()), 3_000);
+  const linkedTimer = setInterval(periodicSection("timer:linked-threads", 3_000, () => void linkedThreads.tick()), 3_000);
   (linkedTimer as { unref?: () => void }).unref?.();
   /** This computer's reads, with those threads beside its own. */
   const withLinked = <R extends typeof coordinatorReads>(reads: R): R => ({
@@ -9724,7 +9734,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (path === "/api/inbox/threads" && req.method === "GET") {
         const since = url.searchParams.get("since");
-        const build = () => {
+        const build = async () => {
           const projectFilter = projectFilterOf(url);
           const archivedMode = archivedModeOf(url);
           const merged = url.searchParams.get("machines") === "1";
@@ -9736,7 +9746,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
           const coordinatorWindow = coordinatorOn() && !fromDeviceDoor.get(req);
           const coordinatorRows = coordinatorWindow && gridRead && merged && archivedMode === "exclude" && req.headers.get("sec-fetch-site") === "same-origin";
-          const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorWindow || (machineRead && coordinatorOn()) ? "held" : "listed", coordinatorRows));
+          const rows = await inboxListSliced(listModelSlices(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorWindow || (machineRead && coordinatorOn()) ? "held" : "listed", coordinatorRows), (slice) => perfPhase("rows", slice));
           const liveNow = new Set(live.allLive().map((s) => s.session));
           const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
           // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here
@@ -9764,7 +9774,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         // Door reads have per-device fields. Only window reads with matching
         // visibility and query options may share work across different bases.
-        if (since === null || fromDeviceDoor.has(req)) return json(build()(since ?? ""));
+        if (since === null || fromDeviceDoor.has(req)) return json((await build())(since ?? ""));
         const query = new URLSearchParams(url.searchParams);
         query.delete("since");
         const key = JSON.stringify([thisComputersWindow(req, via), req.headers.get("sec-fetch-site"), query.toString()]);
