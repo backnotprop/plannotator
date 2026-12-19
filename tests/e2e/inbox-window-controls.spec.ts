@@ -137,11 +137,12 @@ async function bandDrags(on: Page, from = W): Promise<boolean> {
   return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [from + 40, H / 2]);
 }
 
-/** The window strip's right edge while it shows; null while a layer covers it. */
+/** The window strip's right edge while a pointer reaches its sidebar button; null while a layer hides or covers it. */
 const stripRight = (on: Page) =>
   on.locator('[data-window-strip]').evaluate((el) => {
-    const style = getComputedStyle(el);
-    return style.display === 'none' || style.visibility !== 'visible' ? null : el.getBoundingClientRect().right;
+    const trigger = el.querySelector('.ib-sb-trigger')!.getBoundingClientRect();
+    const hit = document.elementFromPoint(trigger.left + trigger.width / 2, trigger.top + trigger.height / 2);
+    return hit && el.contains(hit) ? el.getBoundingClientRect().right : null;
   });
 
 /** Nothing in the page asks to drag, and the band does not exist. */
@@ -356,13 +357,14 @@ test('the other pages: the header at the left edge clears the width, its control
 });
 
 test('full-window layers clear the height, their controls click and their band drags', async () => {
-  // A full-screen file covers the strip; the other layers keep it (its sidebar button and Back), and the band starts past it.
+  // A full-screen file hides the strip, and a guided review over the open sidebar covers it (it has its own back);
+  // the other layers keep it (its sidebar button and Back), and the band starts past it.
   const layers: { name: string; open: () => Promise<void>; first: string; strip: boolean }[] = [
     { name: 'full-screen-file', open: () => openFullScreenFile(page, world, world.picture), first: '.ib-view.ib-full .ib-vbody', strip: false },
     { name: 'settings', open: () => openRoute(page, world, '#settings', 'collapsed'), first: '.ib-sback', strip: true },
     { name: 'settings-sidebar-open', open: () => openRoute(page, world, '#settings', 'open'), first: '.ib-sback', strip: true },
     { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead', strip: true },
-    { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead', strip: true },
+    { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead', strip: false },
     { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead', strip: true },
   ];
   for (const layer of layers) {
@@ -372,13 +374,13 @@ test('full-window layers clear the height, their controls click and their band d
       await setControls(page);
       expect(await top(page, layer.first), layer.name).toBeGreaterThanOrEqual(H);
       const right = await stripRight(page);
-      expect(right !== null, layer.name).toBe(layer.strip);
+      expect.soft(right !== null, layer.name).toBe(layer.strip);
       expect(await bandDrags(page, Math.max(W, right ?? 0)), layer.name).toBe(true);
       const { reached, dragging } = await controlsThatDrag(page);
       expect(reached, layer.name).toBeGreaterThan(0);
       expect(dragging, layer.name).toEqual([]);
       await shot(page, layer.name);
-      if (!layer.strip) return;
+      if (right === null) return;
       const sidebar = page.locator('.ib-sb');
       const before = await sidebar.getAttribute('data-state');
       await page.locator('[data-window-strip] .ib-sb-trigger').click({ timeout: 10_000 });
