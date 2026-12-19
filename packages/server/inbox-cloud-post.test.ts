@@ -125,6 +125,12 @@ describe("the one POST a cloud wake makes", () => {
     const content = (sent[1]!.body.message as { content: string }).content;
     expect(content.length).toBeLessThanOrEqual(8_000);
     expect(content).toContain("the rest is in the Inbox thread");
+    // The cut never splits a character in two, whichever side of a pair it lands on.
+    for (const lead of ["", "a"]) {
+      const emoji = (inboxCloudWakeBody("manus", { ...wake, items: [{ ...wake.items[0]!, body: lead + "\u{1F600}".repeat(10_000) }] }).message as { content: string }).content;
+      expect(emoji).toContain("the rest is in the Inbox thread");
+      expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji)).toBe(false);
+    }
     await postCloudWebhook({ preset: "manus", url, key: "manus-SECRET" }, inboxCloudTestBody("manus", "Nightly fixer"), { fetch: fake });
     expect(sent[2]!.body).toEqual({ task_id: "TaskAbc123", message: { content: expect.any(String) }, delivery_mode: "queue" });
   });
@@ -137,5 +143,10 @@ describe("the one POST a cloud wake makes", () => {
       expect(inboxCloudAnswer(preset, 503, null, null, 0)).toEqual({ kind: "retry", status: 503 });
       for (const status of [400, 404, 409]) expect(inboxCloudAnswer(preset, status, null, null, 0)).toEqual({ kind: "failed", status });
     }
+    expect(inboxCloudAnswer("capy", 403, null, null, 0)).toEqual({ kind: "key_rejected", status: 403 });
+    // Manus's 403 is a task on the owner's own computer, not the key; its full queue or a message awaiting approval goes later.
+    expect(inboxCloudAnswer("manus", 403, null, { ok: false, error: { code: "permission_denied" } }, 0)).toEqual({ kind: "failed", status: 403 });
+    expect(inboxCloudAnswer("manus", 400, null, { ok: false, error: { code: "failed_precondition" } }, 0)).toEqual({ kind: "retry", status: 400 });
+    expect(inboxCloudAnswer("manus", 400, null, { ok: false, error: { code: "invalid_argument" } }, 0)).toEqual({ kind: "failed", status: 400 });
   });
 });

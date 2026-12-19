@@ -239,7 +239,8 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput, max = INBOX_CLOUD
   const note = "\n\n(Cut here: the rest is in the Inbox thread.)";
   // Cut inside the assistant's passed-on words: the words are cut and their fence closed before the note (inbox-assistant-fence.ts).
   const room = max - note.length - (hasAssistantRelayFence(text) ? ASSISTANT_RELAY_FENCE_END_ROOM : 0);
-  return closeAssistantRelayFence(text.slice(0, room)) + note;
+  const cut = text.slice(0, room);
+  return closeAssistantRelayFence(/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut) + note;
 }
 
 // Capy drops a second send with the same `clientKey` to the same thread: a retried wake of the same messages delivers once.
@@ -312,14 +313,24 @@ export function inboxCloudAnswer(preset: InboxCloudPreset, status: number, retry
     return typeof url === "string" && /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/.test(url) ? { kind: "started", run_url: url } : { kind: "started" };
   }
   if (status === 429) return { kind: "rate_limited", wait_ms: inboxRetryAfterMs(retryAfter, now) };
+  // Manus answers 403 for a task on the owner's own computer, never for a key (open.manus.ai/docs/v2/authentication.md), and
+  // 400 failed_precondition while its queue is full or an earlier message awaits approval: that one goes later.
+  if (preset === "manus" && status === 403) return { kind: "failed", status };
+  if (preset === "manus" && status === 400 && manusErrorCode(body) === "failed_precondition") return { kind: "retry", status };
   if (status === 401 || status === 403) return { kind: "key_rejected", status };
   if (status >= 500) return { kind: "retry", status };
   return { kind: "failed", status };
 }
 
-export function inboxCloudStatusWords(status: number | undefined): string {
+function manusErrorCode(body: unknown): unknown {
+  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+  return error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+}
+
+export function inboxCloudStatusWords(status: number | undefined, preset?: InboxCloudPreset | null): string {
   if (status === undefined) return "no answer";
-  if (status === 400) return "it refused the request (a paused routine answers this)";
+  if (preset === "manus" && status === 403) return "it refused the task (Manus refuses a task that runs on your own computer)";
+  if (status === 400) return preset === "capy" || preset === "manus" ? "it refused the request" : "it refused the request (a paused routine answers this)";
   if (status === 404) return "it was not found";
   if (status >= 300 && status < 400) return `it answered ${status}, a redirect`;
   return `it answered ${status}`;
@@ -338,13 +349,13 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
     case "retrying":
-      return `Could not reach ${name} (${inboxCloudStatusWords(wake.status)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
+      return `Could not reach ${name} (${inboxCloudStatusWords(wake.status, preset)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
       return `${name} is at its hourly limit. Next wake at ${time(wake.next_at ?? wake.at)}.`;
     case "key_rejected":
       return `${name} refused its key. Nothing was started.`;
     case "failed":
-      return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status)}. Nothing was started.`;
+      return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status, preset)}. Nothing was started.`;
     case "unpaired":
       return `Not sent: ${name} was removed.`;
   }

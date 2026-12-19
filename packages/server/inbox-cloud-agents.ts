@@ -351,7 +351,7 @@ export function createInboxCloudAgents(options: {
       case "rate_limited":
         return { started: false, words: `The routine is at its hourly limit. Try again in ${Math.max(1, Math.round(answer.wait_ms / 60_000))} min.` };
       default:
-        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status)}.` };
+        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status, agent.preset)}.` };
     }
   };
 
