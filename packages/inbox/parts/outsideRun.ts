@@ -22,9 +22,9 @@ function outsideRunOf(threadId: string, turnAt: number): InboxRun {
   };
 }
 
-const CLAUDE_HOSTS = new Set(['claude-code', 't3']);
+const CLAUDE_HOSTS = new Set(['claude-code', 't3', 'codex']);
 
-/** Whether a Claude Code agent (as itself, or as the T3 Code thread it runs in) has a part in the thread: only then is this computer or a linked one asked for its steps. */
+/** Whether a Claude Code agent (as itself, or as the T3 Code thread it runs in) or a Codex one has a part in the thread: only then is this computer or a linked one asked for its steps. */
 const hasClaudeAgent = (messages: readonly InboxMessageWire[]): boolean =>
   messages.some((m) => (m.author.kind === 'agent' && CLAUDE_HOSTS.has(m.author.host ?? '')) || (m.to && CLAUDE_HOSTS.has(m.to.host)));
 

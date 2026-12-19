@@ -9,6 +9,9 @@
  *
  * The turn's start comes from the session's own `busy`, so a window opened in the middle of one has its time; the steps
  * before that are not known. Its end comes from its steps, or from the session going idle or away without one.
+ *
+ * A Codex session has no connection: its turns and steps are read from its own rollout file instead, under the same
+ * rule (inbox-codex-rollout.ts), and its turn's start is that file's.
  */
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import type { RunSteps } from "./inbox-run-steps";
@@ -25,7 +28,7 @@ export interface OutsideState {
 
 export interface OutsideStepsDeps {
   steps: RunSteps;
-  feeds: Pick<RunStepFeeds, "claude">;
+  feeds: Pick<RunStepFeeds, "claude" | "codex">;
   /** The threads some window shows now, here or on a linked machine. */
   watched(): Iterable<string>;
   /** The Claude Code session that is the thread's agent now and that the Inbox did not start; null: none. */
@@ -37,6 +40,10 @@ export interface OutsideStepsDeps {
   /** The session works in other open threads too (inbox-shared-session.ts): its steps are no one thread's. */
   quiet(session: string, thread: string): boolean;
   now(): number;
+  /** The windows show other threads (a follower of a session's own record looks again: inbox-codex-rollout.ts). */
+  onWatch?(): void;
+  /** A turn of a thread's agent ended, with its last words when its host says them. */
+  onTurnEnd?(thread: string, session: string, words: string): void;
 }
 
 interface Track {
@@ -129,10 +136,13 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     },
     /** The windows show other threads: a session not told yet is told now, its held poll answered. */
     watchChanged(): void {
+      deps.onWatch?.();
       this.sync();
       const sessions = new Set([...deps.watched()].map((thread) => deps.agentOf(thread)));
       for (const session of sessions) if (session && !told.has(session) && wanted(session)) for (const listener of listeners) listener(session);
     },
+    /** Whether a shown thread wants the session's steps now. */
+    wants: (session: string): boolean => wanted(session),
     /** Hears each session that is to be told at once. */
     onWanted(listener: (session: string) => void): () => void {
       listeners.add(listener);
@@ -151,21 +161,27 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       if (told.delete(session)) for (const [thread, track] of tracks) if (track.session === session && !track.quiet) drop(thread, track);
       return false;
     },
-    /** The session's steps, as its connection sends a launched one's. */
+    /** The session's steps, as its connection sends a launched one's; a Codex session's as `{ kind: "codex", method, params }`. */
     take(session: string, events: unknown): void {
       const list = Array.isArray(events) ? events : [];
+      for (const thread of threadsOf(session)) if (!tracks.has(thread)) settle(thread);
       for (const [thread, known] of [...tracks]) {
         if (known.session !== session) continue;
         for (const event of list) {
-          const kind = (event as { kind?: unknown } | null)?.kind;
+          const { kind, at, words, method, params } = (event ?? {}) as { kind?: unknown; at?: unknown; words?: unknown; method?: unknown; params?: unknown };
           const track = settle(thread);
           if (!track || track.session !== session || track.quiet) break;
           if (kind === "turn_start") {
-            if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, deps.now());
+            if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, typeof at === "number" ? at : deps.now());
             else if (track.open) end(thread, track);
           } else if (kind === "turn_end") {
-            if (track.open) end(thread, track);
-          } else if (track.open) deps.feeds.claude(thread, [event]);
+            if (!track.open) continue;
+            end(thread, track);
+            if (typeof words === "string" && words) deps.onTurnEnd?.(thread, session, words);
+          } else if (track.open) {
+            if (kind === "codex") deps.feeds.codex(thread, String(method), params);
+            else deps.feeds.claude(thread, [event]);
+          }
         }
       }
     },
