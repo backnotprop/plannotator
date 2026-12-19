@@ -69,6 +69,10 @@ Run one Inbox at a time.
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md
 ```
 
+## Records
+
+- 2026-12-19, under load (large preset; starved = the Inbox pinned to one CPU beside 8 busy loops; before = main `1d8e2500812c`, after = the list built in slices and late timer ticks skipped). Starved, before -> after: loop delay max 9,590 -> 3,195 ms, p99 823 -> 419 ms; stalls over 500 ms in the list's rows 46 -> 8; a thread read sent while a list read builds 1,052 -> 307 ms; the window's steady list read 594 -> 994 ms (not better: most of the list's cost is outside the sliced loop). Free: steady list 37 -> 45 ms, thread read 2.0 -> 1.4 ms. RSS flat at about 390 MB over 10 minutes.
+
 ## A budget check in CI (not wired)
 
 A CI job could seed `medium` (about 1 s), run `bench-store.ts --runs 9`, and compare chosen medians with a checked-in budget file. A job fails when a median is over its budget by more than a margin that covers shared-runner noise (for example 2x). The best candidates are the measurements that grow with sessions × messages:
