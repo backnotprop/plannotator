@@ -11,7 +11,8 @@ import { waitFor } from "../../tests/helpers/inbox-world";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexAccountOf, codexLimitsOf, codexPlanName, createInboxCodexAccount } from "./inbox-codex-account";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

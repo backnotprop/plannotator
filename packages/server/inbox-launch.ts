@@ -3839,7 +3839,7 @@ ${result.text}`);
      * reply starts it again (`maybeRespawn`, so a Stop holds across an Inbox restart too), and a deleted launch's
      * session never gets it.
      */
-    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery> {
+    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }): Promise<LaunchDelivery> {
       if (!Object.hasOwn(hosts, agent)) return "queue";
       const host = hosts[agent]!;
       if (!host.deliver) return "queue";

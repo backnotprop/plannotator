@@ -180,7 +180,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
     );
   });
   await settle();
-  await until(() => !!host!.querySelector('[data-artifacts-button]'), 'the Artifacts button');
+  await until(() => !!host!.querySelector(over.coordinatorChat ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
 }
 
 async function until(check: () => boolean, what: string, ms = 3000) {
@@ -239,6 +239,18 @@ test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked
     for (const coordinatorChat of [false, true]) {
       await render(pulls, false, THREAD, 'quiet', null, { machine, coordinatorChat });
       expect(!!head().querySelector('[data-pr-button]')).toBe(!coordinatorChat);
+      act(() => root!.unmount());
+      host!.remove();
+    }
+  }
+});
+
+test.skipIf(!hasDom)("a coordinator's chat has no Artifacts button, here or on a linked computer; an ordinary thread keeps it", async () => {
+  const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  for (const machine of [null, far]) {
+    for (const coordinatorChat of [false, true]) {
+      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat });
+      expect(!!head().querySelector('[data-artifacts-button]')).toBe(!coordinatorChat);
       act(() => root!.unmount());
       host!.remove();
     }
