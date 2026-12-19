@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, DeepSeekIcon, DevinIcon, GrokBotIcon, GrokBuildIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CopilotIcon, CursorIcon, DeepSeekIcon, DevinIcon, GrokBotIcon, GrokBuildIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -368,7 +368,10 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'grok':
       return <GrokBuildIcon />;
     case 'cloud-devin':
+    case 'devin':
       return <DevinIcon />;
+    case 'copilot':
+      return <CopilotIcon />;
     default:
       return null;
   }

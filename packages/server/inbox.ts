@@ -94,6 +94,9 @@ import {
   INBOX_MUSE_HOST,
   INBOX_CONDUCTOR_HOST,
   INBOX_MUSE_NAME,
+  INBOX_GROK_HOST,
+  INBOX_GROK_NAME,
+  INBOX_ACP_TABLE_AGENTS,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
@@ -352,7 +355,7 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { codexReachable } from "./inbox-codex-reachable";
-import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { combineInboxVibeWakes, createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
@@ -365,7 +368,7 @@ import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect }
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
-import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
@@ -405,6 +408,8 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
+import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
+import { antigravityPidAlive } from "@plannotator/shared/inbox/antigravity-links";
 import { createCodexRollouts, createCodexTurnWords, type CodexRollouts } from "./inbox-codex-rollout";
 import { postTurnWords } from "./inbox-turn-words";
 import { createSharedSessions } from "./inbox-shared-session";
@@ -499,6 +504,7 @@ import {
 } from "@plannotator/shared/inbox/reveals";
 import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } from "@plannotator/shared/inbox/launch-tip";
 import { seenTipWritten, type SeenTipStep } from "@plannotator/shared/inbox/seen-tip";
+import { refreshTipClaim, refreshTipDue, refreshTipSeen, refreshTipUsed, type RefreshTipState } from "@plannotator/shared/inbox/refresh-tip";
 import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { swarmTipClaim } from "@plannotator/shared/inbox/swarm-tip";
 import { heldTipClaim, heldTipDue, type HeldTipState } from "@plannotator/shared/inbox/held-tip";
@@ -700,7 +706,7 @@ const BRIDGE_WAKING_HOSTS: ReadonlySet<string> = new Set(INBOX_WAKING_HOSTS.filt
  * Orca's, for a chat whose plugin polls as it. Only a session that polls now is woken (`live.pollsNow`).
  */
 /** Whose connection sends a session's steps when asked, and in which host's words: Claude Code's plugin (also as the T3 Code thread it runs in), Pi's extension, OpenCode's plugin. */
-const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"], [INBOX_CODEX_HOST, "codex"]]);
+const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"], [INBOX_CODEX_HOST, "codex"], [INBOX_ANTIGRAVITY_HOST, "claude"]]);
 const stepsFeedOf = (host: string | null): OutsideFeed | null => (host !== null && OUTSIDE_STEP_HOSTS.get(host)) || null;
 const pollingWakeHost = (host: string): boolean => BRIDGE_WAKING_HOSTS.has(host) || host === INBOX_T3_HOST || host === "orca";
 
@@ -1753,12 +1759,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
+  /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
+  const antigravityAgents = new Set<string>();
   const outsideWatched = () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_")));
   /** A thread's agent now that this Inbox did not start, that lives here and whose steps reach it, and its host's feed. */
   const outsideAgentOf = (thread: string): { feed: OutsideFeed; session: string } | null => {
     const agent = threadAgents.now(thread);
     const feed = stepsFeedOf(agent?.host ?? null);
     if (!agent || !feed || threadAgents.machineOf(thread, agent.session)) return null;
+    // One New message started has its steps from its own `agy acp`.
+    if (agent.host === INBOX_ANTIGRAVITY_HOST) {
+      if (launchedAntigravity().has(agent.session)) return null;
+      antigravityAgents.add(agent.session);
+      return { feed, session: agent.session };
+    }
     const session = live.continuedBy(agent.session) ?? agent.session;
     // One the Inbox started has its steps from its launch.
     if (feed !== "claude") return launch.launchedSessions().has(session) ? null : { feed, session };
@@ -1773,6 +1787,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     state: (session) => {
       const rollout = codexRollouts.state(session);
       if (rollout) return rollout;
+      if (isAntigravityAgent(session)) return antigravitySteps.state(session);
       const state = live.runStateOf(session);
       if (!state) return null;
       // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
@@ -1809,6 +1824,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     post: (session, item, since, text) =>
       void postTurnWords({ store, onChange: () => {} }, { item, since, author: { host: INBOX_CODEX_HOST, session, name: inboxHostName(INBOX_CODEX_HOST) }, text }, (line) => process.stderr.write(`${line}\n`)),
   });
+  const isAntigravityAgent = (session: string): boolean => antigravityAgents.has(session);
+  /** What an Antigravity conversation's hooks say, while a window wants it (inbox-antigravity-steps.ts). */
+  const antigravitySteps = createAntigravitySteps({
+    dir: join(inboxDir(dataDir), ...INBOX_ANTIGRAVITY_STEPS_FOLDER),
+    now: () => live.clock(),
+    live: (conversation) => live.isSessionLive(conversation),
+    running: (pid) => antigravityPidAlive(pid),
+    moved: () => outsideSteps.sync(),
+    take: (conversation, events) => outsideSteps.take(conversation, events),
+  });
+  /** Before the outside lines look again: the Antigravity conversations asked for their steps are the ones wanted now. */
+  const wantAntigravitySteps = (): void => antigravitySteps.want([...outsideSteps.wantedSessions()].filter(isAntigravityAgent));
+  const outsideWatchChanged = (): void => {
+    wantAntigravitySteps();
+    outsideSteps.watchChanged();
+  };
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -2520,6 +2551,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       vibeWake.wakes(host, session) ||
       antigravityStartedWake.wakes(host, session) ||
       museStartedWake.wakes(host, session) ||
+      grokStartedWake.wakes(host, session) ||
+      acpTableStartedWake.wakes(host, session) ||
       claudeBoatWake.wakes(host, session) ||
       conductorWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
@@ -4851,7 +4884,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
       // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip, the message rail pointer), the launch
       // dialog and the "Update Claude Code" alert: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.rail_tip?.shownAt, reveals?.held_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.rail_tip?.shownAt, reveals?.refresh_tip?.shownAt, reveals?.held_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };
@@ -5005,8 +5038,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null,
       tenure: snoozeIntroRelease,
       saved: config.inboxReveals?.sidebar_tip,
-      // The rail pointer's card held unseen in some window: its gap has not started yet, so this one waits (seen-tip.ts).
-      other: config.inboxReveals?.rail_tip,
+      // The rail pointer's or Refresh tip's card held unseen in some window: its gap has not started yet, so this one waits (seen-tip.ts).
+      other: [config.inboxReveals?.rail_tip, config.inboxReveals?.refresh_tip],
     };
   };
   // At start too: an Inbox upgraded after a day of agents drops the pill
@@ -5091,7 +5124,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const ticksTipState = (): TicksTipState => ({
     shown: threadTicksOn(),
     saved: loadConfig().inboxReveals?.rail_tip,
-    other: loadConfig().inboxReveals?.sidebar_tip,
+    other: [loadConfig().inboxReveals?.sidebar_tip, loadConfig().inboxReveals?.refresh_tip],
   });
   /** `step`: held for that page until it says the card was seen (seen-tip.ts); none: an older page, stamped now. */
   const claimTicksTip = (key: string | null, step: SeenTipStep | null): boolean => {
@@ -5111,6 +5144,34 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!seen.save) return seen.seen;
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, rail_tip: seen.save } });
     return loadConfig().inboxReveals?.rail_tip?.shownAt === at;
+  };
+  /**
+   * The Refresh tip (packages/shared/inbox/refresh-tip.ts): at the Inbox control, a day or more after first use, until
+   * it was seen once or the person refreshed by clicking Inbox themselves. Outside the line, as the Sidebar tip.
+   */
+  const refreshTipState = (): RefreshTipState => {
+    const reveals = loadConfig().inboxReveals;
+    return { firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null, tenure: snoozeIntroRelease, saved: reveals?.refresh_tip, other: [reveals?.sidebar_tip, reveals?.rail_tip] };
+  };
+  const claimRefreshTip = (key: string | null, step: SeenTipStep | null): boolean => {
+    const at = new Date().toISOString();
+    const claim = refreshTipClaim(refreshTipState(), key, at, step);
+    if (!claim.save) return claim.show;
+    if (!tipFree()) return false;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: claim.save } });
+    return seenTipWritten(loadConfig().inboxReveals?.refresh_tip, at);
+  };
+  const seenRefreshTip = (key: string): boolean => {
+    const at = new Date().toISOString();
+    const seen = refreshTipSeen(refreshTipState(), key, at);
+    if (!seen.save) return seen.seen;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: seen.save } });
+    return loadConfig().inboxReveals?.refresh_tip?.shownAt === at;
+  };
+  /** The person clicked Inbox to refresh: the tip is not needed (never shown, and no gap started). */
+  const usedRefreshTip = (): void => {
+    const kept = refreshTipUsed(loadConfig().inboxReveals?.refresh_tip, new Date().toISOString());
+    if (kept) saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: kept } });
   };
   /**
    * What a settings read reports of the line (`reveal`), from one read of its state (one walk of the threads for heavy
@@ -5152,6 +5213,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       search_tip: searchTipDue(searchTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The message rail pointer (outside the line): the page may claim it at the ⋯ of a thread of more than five messages.
       rail_tip: ticksTipDue(ticksTipState()) && revealLineFree("setup", state, now),
+      // The Refresh tip (outside the line): the page may claim it at a calm moment on the Inbox list.
+      refresh_tip: refreshTipDue(refreshTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The "straight into the list" tip (outside the line): the page may claim it when the "N new · Show" line appears.
       held_tip: heldTipDue(heldTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The launch dialog (launch-switch.ts): due on this computer, so the page claims it now (`/api/inbox/launch-switch`).
@@ -6503,15 +6566,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
-    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
+    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -6648,6 +6711,36 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_MUSE_HOST, name: INBOX_MUSE_NAME, claimDir: "muse-deliver" },
   });
+
+  // The same for a Grok Build session New message started (inbox-launch-grok.ts). One the person started is not woken.
+  const launchedGrok = (): Set<string> =>
+    new Set(
+      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
+        .filter((m) => m.launch?.agent === INBOX_GROK_HOST && !m.launch.deleted_at && m.to?.host === INBOX_GROK_HOST)
+        .map((m) => m.to!.session),
+    );
+  const grokStartedWake = createInboxVibeWake({
+    store: farHosts.store,
+    commandOf: wakeCommandOf,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_GROK_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: launchedGrok,
+    skip: (item) => withdrawnTidy(item),
+    agent: { host: INBOX_GROK_HOST, name: INBOX_GROK_NAME, claimDir: "grok-deliver" },
+  });
+
+  // The same, one wake each, for Kiro, Copilot CLI, Devin CLI and Droid sessions New message started (inbox-launch-acp-agents.ts).
+  const acpTableStartedWake = combineInboxVibeWakes(
+    INBOX_ACP_TABLE_AGENTS.map(({ host, name }) =>
+      createInboxVibeWake({
+        store: farHosts.store,
+        commandOf: wakeCommandOf,
+        deliver: (session, text, item) => (launchReady ? launch.deliver(host, session, text, item) : Promise.resolve("hold" as const)),
+        launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === host && !m.launch.deleted_at && m.to?.host === host).map((m) => m.to!.session)),
+        skip: (item) => withdrawnTidy(item),
+        agent: { host, name, claimDir: `${host}-deliver` },
+      }),
+    ),
+  );
 
   // The same wake for a Claude Code that runs on boat (inbox-launch-claude-boat.ts): its plugin can't poll this Inbox
   // from there, so its items go in as turns over the `claude -p` its host runs. Every other Claude Code polls, as before.
@@ -6885,7 +6978,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,
@@ -6925,6 +7018,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     if (deliveryListeners.size === 0) return;
     syncSection("timer:delivery:outside-steps", () => {
+      wantAntigravitySteps();
       outsideSteps.sync();
       codexRollouts.sync();
     });
@@ -7221,7 +7315,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     lookAgain: () => {
-      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
+      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, grokStartedWake, acpTableStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
     },
     onChange: () => {
       // A run line moved: a delivery move to every window, no label change; the Agents section shows the launch's state.
@@ -7236,7 +7330,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onStart: (threadId) => {
       coordinatorWatch?.agentStarted(threadId);
       setTimeout(() => {
-        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake, claudeBoatWake]) void wake.sweep();
+        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake, grokStartedWake, acpTableStartedWake, claudeBoatWake]) void wake.sweep();
       }, 0);
     },
     log: (line) => process.stderr.write(`${line}\n`),
@@ -7261,6 +7355,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   void vibeWake.sweep();
   void antigravityStartedWake.sweep();
   void museStartedWake.sweep();
+  void grokStartedWake.sweep();
+  void acpTableStartedWake.sweep();
   void claudeBoatWake.sweep();
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
@@ -9525,7 +9621,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json({ ok: true, stopping: true, tailscale_run_only: tailscaleRunOnly });
       }
-      // `plannotator inbox --tailscale` while this Inbox runs: publish for this run.
       // A Claude Code session's Bash prompt (the hooks module's remembered-permission.ts): covered by an Always allow line
       // for the repo of that folder, by this Inbox's own name for it.
       if (path === "/api/inbox/control/permission-covered") {
@@ -9536,6 +9631,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const repo = named ? (store.projectByRoot(named.root)?.name ?? null) : null;
         return json({ covered: !!repo && permissionCovered(asked.command, repo, rememberedLines()) });
       }
+      // `plannotator inbox --tailscale` while this Inbox runs: publish for this run.
       if (path === "/api/inbox/control/tailscale") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ tailscale: await tailscale.enableForRun() });
@@ -9592,6 +9688,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = (await req.json().catch(() => null)) as { conversation?: unknown } | null;
         if (!isAntigravityConversationId(body?.conversation)) return json({ error: "Name the conversation." }, 400);
         void antigravityHandovers.notice(body.conversation);
+        return json({ ok: true });
+      }
+      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation a window wants now.
+      if (path === "/api/inbox/control/antigravity-steps") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const fact = readAntigravityHookFact(await req.json().catch(() => null));
+        if (!fact) return json({ error: "Not a hook's step." }, 400);
+        antigravitySteps.take(fact);
         return json({ ok: true });
       }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
@@ -11312,8 +11416,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "search_tip" || id === "rail_tip" || id === "held_tip" || id === "old_claude_code" || (id === "swarm_tip" && swarmOn()) || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, search_tip, rail_tip, held_tip, old_claude_code${swarmOn() ? ", swarm_tip" : ""} or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "search_tip" || id === "rail_tip" || id === "refresh_tip" || id === "held_tip" || id === "old_claude_code" || (id === "swarm_tip" && swarmOn()) || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, search_tip, rail_tip, refresh_tip, held_tip, old_claude_code${swarmOn() ? ", swarm_tip" : ""} or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -11321,9 +11425,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The page's own key for this claim (a retry after a lost answer sends it again): optional, as an older page sends none.
         const key = body.key;
         if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(key))) throw new InboxError("validation_error", "key: 8 to 64 letters, digits, - or _.", { field: "key" });
-        // `step`: the message rail pointer and the Sidebar tip only, with a key (seen-tip.ts): "hold" claims it for that
-        // page, "keep" renews that hold, "seen" makes it shown for good.
-        if (body.step !== undefined && ((body.step !== "hold" && body.step !== "keep" && body.step !== "seen") || (id !== "rail_tip" && id !== "sidebar_tip") || typeof key !== "string")) throw new InboxError("validation_error", "step: hold, keep or seen, with id rail_tip or sidebar_tip and a key only.", { field: "step" });
+        // `step`: the message rail pointer, the Sidebar and Refresh tips only, with a key (seen-tip.ts): "hold" claims it
+        // for that page, "keep" renews that hold, "seen" makes it shown for good; "used" (the Refresh tip only): the
+        // person clicked Inbox to refresh, so it is not needed.
+        const stepOk = body.step === "hold" || body.step === "keep" || body.step === "seen" ? id === "rail_tip" || id === "sidebar_tip" || id === "refresh_tip" : body.step === "used" && id === "refresh_tip";
+        if (body.step !== undefined && (!stepOk || typeof key !== "string")) throw new InboxError("validation_error", "step: hold, keep or seen, with id rail_tip, sidebar_tip or refresh_tip, or used with refresh_tip, and a key only.", { field: "step" });
         const load = revealLoadId(req.headers.get("x-plannotator-load"));
         // Not now on an offer already shown: the line waits three days. Nothing is claimed.
         if (body.answer === "not_now") {
@@ -11371,6 +11477,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The message rail pointer: outside the line, its own stamp only (packages/shared/inbox/ticks-tip.ts).
         if (id === "rail_tip") {
           const show = body.step === "seen" ? seenTicksTip(key as string) : claimTicksTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
+          return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+        }
+        // The Refresh tip: outside the line too (packages/shared/inbox/refresh-tip.ts).
+        if (id === "refresh_tip") {
+          if (body.step === "used") usedRefreshTip();
+          const show = body.step === "used" ? false : body.step === "seen" ? seenRefreshTip(key as string) : claimRefreshTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
           return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The star ask: its claim waits on the already-starred check (gh, up to 3 s) and says how the button works.
@@ -11460,7 +11572,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const at = Number(url.searchParams.get("at"));
         if (!(at > 0)) return json({ error: "at: when that Inbox said it, in ms.", code: "validation_error", field: "at" }, 422);
         stepWatches.set(caller.device_id, launches, at);
-        outsideSteps.watchChanged();
+        outsideWatchChanged();
         return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, screenVia(req, via), door);
@@ -12938,7 +13050,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     phones = devices;
     usageTick = () => usage.tick();
     machines = createInboxMachines({
-      ownStepsWatched: () => outsideSteps.watchChanged(),
+      ownStepsWatched: () => outsideWatchChanged(),
       dataDir,
       serverSession,
       follows,
@@ -13139,6 +13251,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
+    grokStartedWake.stop();
+    acpTableStartedWake.stop();
     claudeBoatWake.stop();
     conductorWake.stop();
     orcaWake.stop();

@@ -1071,6 +1071,7 @@ packages/inbox/projectPlus.test.tsx
 packages/inbox/contextNotes/contextNotes.test.tsx
 packages/inbox/composeLaunchTip.test.tsx
 packages/inbox/sidebarTip.test.tsx
+packages/inbox/refreshTip.test.tsx
 packages/inbox/attachmentDownload.test.tsx
 packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx

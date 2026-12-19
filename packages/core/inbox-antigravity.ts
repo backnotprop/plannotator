@@ -22,6 +22,7 @@
  * so the agent hands them over once per agy launch with
  * `plannotator inbox antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
  */
+import { INBOX_RUN_OUTPUT_MAX } from "./inbox-run-steps";
 
 /** The host id an Antigravity conversation is recorded under. */
 export const INBOX_ANTIGRAVITY_HOST = "antigravity";
@@ -139,4 +140,82 @@ export interface InboxAntigravityLink {
   cwd?: string;
   /** Where it lives, as a poll's `place` says it (`InboxSessionPlace`, read through `parseInboxPlace`). Absent: none, or an older command. */
   place?: { kind: string };
+}
+
+/**
+ * Where under `inbox/` a conversation's steps are asked for: an empty file named for it, there only while a window
+ * shows a thread whose agent it is (packages/server/inbox-antigravity-steps.ts). Its hooks look for it before sending
+ * anything, so a conversation nobody looks at sends nothing.
+ */
+export const INBOX_ANTIGRAVITY_STEPS_FOLDER = ["antigravity", "steps"] as const;
+
+/** The control route the hooks send a step to (`InboxAntigravityHookFact`, the Inbox token). */
+export const INBOX_ANTIGRAVITY_STEPS_ROUTE = "/api/inbox/control/antigravity-steps";
+
+/**
+ * The hooks Plannotator adds to Antigravity (`~/.gemini/config/hooks.json`, under `plannotator-inbox`), each with what
+ * it prints when it has nothing to decide. PreToolUse prints nothing: any JSON there, even `{}`, decides the call.
+ */
+export const INBOX_ANTIGRAVITY_HOOK_EVENTS = { PreInvocation: "{}", PreToolUse: "", PostToolUse: "{}", Stop: '{"decision":""}' } as const;
+export type InboxAntigravityHookEvent = keyof typeof INBOX_ANTIGRAVITY_HOOK_EVENTS;
+export const isAntigravityHookEvent = (value: unknown): value is InboxAntigravityHookEvent => typeof value === "string" && Object.hasOwn(INBOX_ANTIGRAVITY_HOOK_EVENTS, value);
+
+/** One hook run, as the Inbox takes it: the turn goes on (`PreInvocation`), a tool starts or ends, or the turn ends. */
+export interface InboxAntigravityHookFact {
+  event: InboxAntigravityHookEvent;
+  conversation: string;
+  tool?: { id: string; name: string; input: Record<string, string | number | boolean | string[]> };
+  failed?: boolean;
+  detail?: string;
+  /** PostToolUse: what the tool gave back (`result`), else its `error`; its tail, as a step keeps it. */
+  output?: string;
+  /** Stop: nothing of the conversation runs any more (`fullyIdle`). */
+  idle?: boolean;
+  /** PreInvocation: the agy process it runs in, found above the hook (none on Windows): its turn lasts no longer. */
+  pid?: number;
+}
+
+const HOOK_TEXT_MAX = 500;
+const HOOK_INPUT_KEYS = 24;
+const hookText = (value: unknown, max = HOOK_TEXT_MAX): string | null => (typeof value === "string" && value.trim() ? value.slice(0, max) : null);
+const lastLine = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const lines = value.split("\n").map((line) => line.trim()).filter(Boolean);
+  return lines.length ? lines[lines.length - 1]!.slice(0, 160) : undefined;
+};
+
+/**
+ * A hook's stdin as the Inbox takes it, or null when it is not this conversation's own (a subagent's) or names none.
+ * Every field read here is from Antigravity's hooks page (antigravity.google/docs/hooks): `conversationId`,
+ * `rootConversationId`, `toolCall` (`id`, `name`, `args`), `stepIdx`, `error` and `fullyIdle`. ASSUMED, not seen on a
+ * real install: `toolCall.args` holds the tool's own argument names (`CommandLine`, `AbsolutePath`, `TargetFile`, as
+ * T3 Code reads them over ACP), and `result` is the tool's output as text (a command's last line becomes the detail).
+ */
+export function antigravityHookFact(event: InboxAntigravityHookEvent, payload: unknown, envConversation?: string): InboxAntigravityHookFact | null {
+  const input = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
+  const conversation = isAntigravityConversationId(input.conversationId) ? input.conversationId : isAntigravityConversationId(envConversation) ? envConversation : null;
+  if (!conversation) return null;
+  const root = input.rootConversationId;
+  if (typeof root === "string" && root && root.toLowerCase() !== conversation.toLowerCase()) return null;
+  if (event === "PreInvocation") return { event, conversation };
+  if (event === "Stop") return { event, conversation, idle: input.fullyIdle !== false };
+  const call = input.toolCall && typeof input.toolCall === "object" ? (input.toolCall as Record<string, unknown>) : {};
+  const name = hookText(call.name, 120) ?? "tool";
+  const step = typeof input.stepIdx === "number" ? input.stepIdx : null;
+  const id = hookText(call.id, 200) ?? (step !== null ? `step-${step}` : null);
+  if (!id) return null;
+  const args: Record<string, string | number | boolean | string[]> = {};
+  const raw = call.args && typeof call.args === "object" && !Array.isArray(call.args) ? (call.args as Record<string, unknown>) : {};
+  for (const [key, value] of Object.entries(raw).slice(0, HOOK_INPUT_KEYS)) {
+    if (typeof value === "string") args[key] = value.slice(0, HOOK_TEXT_MAX);
+    else if (typeof value === "number" || typeof value === "boolean") args[key] = value;
+    else if (Array.isArray(value) && value.every((part) => typeof part === "string")) args[key] = value.slice(0, 8).map((part) => part.slice(0, HOOK_TEXT_MAX));
+  }
+  const tool = { id, name, input: args };
+  if (event === "PreToolUse") return { event, conversation, tool };
+  const error = hookText(input.error);
+  const detail = error ? lastLine(error) : name === "run_command" ? lastLine(input.result) : undefined;
+  const result = typeof input.result === "string" && input.result.trim() ? input.result : typeof input.error === "string" && input.error.trim() ? input.error : null;
+  const output = result?.slice(-INBOX_RUN_OUTPUT_MAX);
+  return { event, conversation, tool, ...(error ? { failed: true } : {}), ...(detail ? { detail } : {}), ...(output ? { output } : {}) };
 }

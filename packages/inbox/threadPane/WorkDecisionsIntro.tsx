@@ -101,7 +101,6 @@ function WorkDecisionsPicture() {
             </span>
             <span className="ib-iconbtn ib-artbtn ib-tp-btn ib-wdi-btn" aria-pressed="true">
               <ListCheckGlyph size={17} />
-              <span className="ib-artbtn-n">2</span>
               <Pointer />
             </span>
             <span className="ib-iconbtn ib-wdi-dim">
