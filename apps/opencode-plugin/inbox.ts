@@ -383,6 +383,8 @@ interface SessionState {
    * Absent: none. The kind only goes to the Inbox (blocked.ts).
    */
   prompts?: Map<string, "permission" | "question">;
+  /** The text of the run's latest model step: its last words when the run succeeds. */
+  words?: string;
 }
 
 /** The session's terminal prompts, as the Inbox hears them: a permission prompt first, then a question; null when none. */
@@ -638,12 +640,21 @@ class OpenCode2Wakes {
         return;
       case "session.execution.started":
         state.running = true;
+        state.words = "";
         this.discover(sessionID);
+        return;
+      case "session.step.started":
+        state.words = "";
+        return;
+      case "session.text.ended":
+        if (typeof data?.text === "string" && data.text.trim()) state.words = state.words ? `${state.words}\n\n${data.text}` : data.text;
         return;
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         state.running = false;
+        if (type === "session.execution.succeeded" && state.words) this.wakes.get(sessionID)?.turnWords(state.words);
+        state.words = "";
         // A steer row of this session not delivered yet: OpenCode may still promote it; past the grace, it is sent queued.
         for (const entry of this.steering.values()) if (entry.sessionID === sessionID) this.startGrace(entry);
         return;

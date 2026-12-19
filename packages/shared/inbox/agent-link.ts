@@ -42,6 +42,7 @@ import {
   inboxAskBridgeBase,
   parseInboxAskWaits,
   INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
@@ -777,6 +778,12 @@ export class InboxWake {
         .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "state", busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: steerable, ...inboxBlockedField(this.blocked, this.blockedAt) })
         .catch(() => null);
     }
+  }
+
+  /** The turn's last words (never a stopped turn's): the Inbox posts them in the thread whose item began the turn, if nothing was said there. */
+  turnWords(text: string): void {
+    if (!this.leader || this.disposed || !text.trim()) return;
+    void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: INBOX_BRIDGE_WORDS_EVENT, text }).catch(() => null);
   }
 
   /**

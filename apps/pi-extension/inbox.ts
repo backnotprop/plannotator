@@ -52,6 +52,7 @@ import {
 	InboxWake,
 } from "./generated/inbox/agent-link.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
+import { getAssistantMessageText } from "./assistant-message.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
 import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
@@ -895,6 +896,13 @@ export function registerPiInbox(
 	});
 	pi.on("agent_start", () => {
 		runOpen = true;
+	});
+	pi.on("agent_end", (event) => {
+		const messages: unknown[] = Array.isArray(event?.messages) ? event.messages : [];
+		const last = [...messages].reverse().find((message) => (message as { role?: unknown } | null)?.role === "assistant") as { stopReason?: unknown } | undefined;
+		if (!last || last.stopReason === "aborted" || last.stopReason === "error") return;
+		const text = getAssistantMessageText(last);
+		if (text) wake?.turnWords(text);
 	});
 	pi.on("agent_settled", () => {
 		settleEvents = true;
