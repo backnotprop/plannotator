@@ -22,11 +22,11 @@ function tabName(tab: SpaceTab, className: string, hidden: boolean, detail?: str
 
 // Keep the result stable through a drag until the number of visible tabs changes.
 export type TabCapacity = number | 'pair';
-export function tabCapacity(width: number, phone: boolean, reserved: number, file = false): TabCapacity {
+export function tabCapacity(width: number, phone: boolean, reserved: number, shrinks = false): TabCapacity {
   // `width` already excludes the actions, picker and expand button; `reserved` is what the fixed tabs (Threads, Context) take.
-  // An open file's tab may shrink to its icon, a few letters and its close; a thread's keeps room for its platform ending.
+  // The selected tab may shrink to its icon, a few letters and its close, unless its ending (a platform) must stay whole.
   const room = width - reserved;
-  if (room < (file ? 96 : 136)) return 0;
+  if (room < (shrinks ? 96 : 136)) return 0;
   if (phone || room < 136) return 1;
   if (room < 304) return 'pair';
   return Math.floor(room / 152);

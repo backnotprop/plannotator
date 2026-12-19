@@ -176,7 +176,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const [tight, setTight] = useState(phone);
   // Below this the open thread's own tab needs the room Full screen would take; a file keeps it (as before the panel bar).
   const [narrow, setNarrow] = useState(false);
-  const fileActive = useRef(false);
+  const shrinkable = useRef(false); // the selected tab may shrink to a few letters
   const remeasure = useRef<() => void>(undefined);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>(() => tabsByCoordinator.get(coordinator.id)?.tabs ?? []);
@@ -197,7 +197,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (!parent || typeof ResizeObserver === 'undefined') return;
     const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
     const measure = () => {
-      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list), fileActive.current));
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list), shrinkable.current));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
       if (dock.current?.clientWidth) {
         setTight(phone && dock.current.clientWidth < 370);
@@ -340,9 +340,11 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   // Full screen holds a thread, a file or Context; closing the last of them brings the chat back.
   useLayoutEffect(() => { if (wide && !onFile && !id && !context) onWide?.(); }, [wide, onFile, id, context]); // eslint-disable-line react-hooks/exhaustive-deps
   const canWide = onFile || (!narrow && (!!id || context || lines.lines.length > 0));
-  const fileOn = active.startsWith(FILE);
-  fileActive.current = fileOn;
-  useLayoutEffect(() => remeasure.current?.(), [fileOn]);
+  // Only a tab whose ending names its platform or project must keep room for that ending; the others shrink.
+  const activeTab = strip.find((t) => t.key === active);
+  const shrinks = !activeTab || (!details?.has(active) && !(!activeTab.mono && activeTab.label.includes(' · ')));
+  shrinkable.current = shrinks;
+  useLayoutEffect(() => remeasure.current?.(), [shrinks]);
   const openArtifact: StripOpen = (at) => {
     if (at.thread_id === thread.thread_id) return openChatArtifact?.(at);
     if (!lines.byId.has(at.thread_id)) return openOutside(at.thread_id);
