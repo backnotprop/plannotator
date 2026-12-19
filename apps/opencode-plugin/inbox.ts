@@ -39,6 +39,7 @@ import {
   discoverInboxTools,
   InboxAgentConnection,
   inboxRegistryFileOf,
+  inboxStepInput,
   InboxWake,
   type InboxLoadedPluginReport,
   type InboxWakeTarget,
@@ -439,6 +440,18 @@ export function noteOpenCodePrompt(state: SessionState, type: string, data: Reco
   return false;
 }
 
+const OPENCODE_STEP_EDGES = new Set(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
+
+/** Its steps while a window shows its thread, as OpenCode says them: the Inbox reads them as it reads a launched OpenCode's. */
+function sendOpenCodeStep(wake: InboxWake, type: string, data: Record<string, unknown>): void {
+  if (OPENCODE_STEP_EDGES.has(type)) return wake.step({ type });
+  if ((type === "session.reasoning.delta" || type === "session.text.delta") && typeof data.delta === "string") return wake.words(type, data.delta, (delta) => ({ type, data: { delta } }));
+  if (typeof data.id !== "string") return;
+  const name = typeof data.name === "string" ? { name: data.name } : {};
+  if (type === "session.tool.input.started" || type === "session.tool.success" || type === "session.tool.failed") return wake.step({ type, data: { id: data.id, ...name } });
+  if (type === "session.tool.called") wake.step({ type, data: { id: data.id, ...name, input: inboxStepInput(data.input) } });
+}
+
 /** The session is not running (its turn ended, a lost end event found out, the session went): nothing waits in it. */
 export function endOpenCodePrompts(state: Pick<SessionState, "prompts"> | undefined): void {
   state?.prompts?.clear();
@@ -633,6 +646,8 @@ class OpenCode2Wakes {
     if (typeof type !== "string" || !sessionID) return;
     const state = this.state(sessionID);
     state.lastEventAt = Date.now();
+    const wake = this.wakes.get(sessionID);
+    if (wake?.wantsSteps) sendOpenCodeStep(wake, type, data ?? {});
     if (noteOpenCodePrompt(state, type, data)) return;
     switch (type) {
       case "session.created":

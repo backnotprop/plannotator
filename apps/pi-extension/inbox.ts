@@ -49,6 +49,7 @@ import {
 	InboxAgentConnection,
 	InboxDeliverLater,
 	inboxRegistryFileOf,
+	inboxStepInput,
 	InboxWake,
 } from "./generated/inbox/agent-link.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
@@ -896,6 +897,7 @@ export function registerPiInbox(
 	});
 	pi.on("agent_start", () => {
 		runOpen = true;
+		wake?.step({ type: "agent_start" });
 	});
 	pi.on("agent_end", (event) => {
 		const messages: unknown[] = Array.isArray(event?.messages) ? event.messages : [];
@@ -908,6 +910,26 @@ export function registerPiInbox(
 		settleEvents = true;
 		runOpen = false;
 		prompts.clear();
+		wake?.step({ type: "agent_settled" });
+	});
+	// Its steps while a window shows its thread, as Pi says them: the Inbox reads them as it reads a launched Pi's.
+	// A run can retry after `agent_end`; where Pi says `agent_settled`, that is its end.
+	pi.on("agent_end", () => {
+		if (!settleEvents) wake?.step({ type: "agent_end" });
+	});
+	pi.on("tool_execution_start", (event) => {
+		if (wake?.wantsSteps) wake.step({ type: "tool_execution_start", toolCallId: event?.toolCallId, toolName: event?.toolName, args: inboxStepInput(event?.args) });
+	});
+	pi.on("tool_execution_end", (event) => {
+		const diff = event?.result?.details?.diff;
+		if (wake?.wantsSteps) wake.step({ type: "tool_execution_end", toolCallId: event?.toolCallId, isError: event?.isError === true, ...(typeof diff === "string" ? { result: { details: { diff } } } : {}) });
+	});
+	pi.on("message_update", (event) => {
+		const part = event?.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
+		if ((part?.type === "thinking_delta" || part?.type === "text_delta") && typeof part.delta === "string") {
+			const type = part.type;
+			wake?.words(type, part.delta, (delta) => ({ type: "message_update", assistantMessageEvent: { type, delta } }));
+		}
 	});
 	// A blocking prompt in the terminal (an extension's confirm, select, input or editor): only its being up is told.
 	pi.on("ui_prompt_start", () => prompts.up());

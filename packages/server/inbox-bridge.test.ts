@@ -287,7 +287,8 @@ describe("steps from a launched Claude Code session", () => {
     expect(await check()).toBe(true);
   }
 
-  test("a launched Claude Code session is asked for its steps and they reach its lines; no other session is asked or heard", async () => {
+  // "t3": Claude Code in a T3 Code thread the Inbox started polls and writes as that thread.
+  test.each(["claude-code", "t3"])("a launched Claude Code session (as %s) is asked for its steps and they reach its lines; no other session is asked or heard", async (host) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-run-steps-bridge-")));
     restore.push(() => rmSync(root, { recursive: true, force: true }));
     const dataDir = join(root, "data");
@@ -324,8 +325,8 @@ describe("steps from a launched Claude Code session", () => {
     const launchId = launched.launch!.id;
 
     // Asked on an answer at once, and on a held poll's answer.
-    expect((await poll(session, "claude-code", 0))[INBOX_STEPS_WANTED_FIELD]).toBe(true);
-    expect((await poll(session, "claude-code", 50))[INBOX_STEPS_WANTED_FIELD]).toBe(true);
+    expect((await poll(session, host, 0))[INBOX_STEPS_WANTED_FIELD]).toBe(true);
+    expect((await poll(session, host, 50))[INBOX_STEPS_WANTED_FIELD]).toBe(true);
     // Never another session, nor this one's id under another host's name.
     expect((await poll("ses-person", "claude-code", 0))[INBOX_STEPS_WANTED_FIELD]).toBeUndefined();
     expect((await poll(session, "codex", 0))[INBOX_STEPS_WANTED_FIELD]).toBeUndefined();
@@ -336,7 +337,7 @@ describe("steps from a launched Claude Code session", () => {
     await Bun.sleep(300);
     expect(await steps(launchId)).toBeNull();
 
-    expect((await event(session, "claude-code", [{ kind: "turn_start" }, { kind: "tool", id: "toolu_1", name: "Read", input: { file_path: "/w/sync.ts" } }])).status).toBe(200);
+    expect((await event(session, host, [{ kind: "turn_start" }, { kind: "tool", id: "toolu_1", name: "Read", input: { file_path: "/w/sync.ts" } }])).status).toBe(200);
     await until(async () => (await steps(launchId))?.steps.map((step) => step.label).join() === "Read sync.ts");
   });
 });
