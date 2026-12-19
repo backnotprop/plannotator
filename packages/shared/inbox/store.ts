@@ -174,6 +174,7 @@ import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/ques
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import type { InboxSessionStuck, InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -950,6 +951,11 @@ export interface InboxDeliveryPresence {
    * longer paired): nothing will send it a reply later (`owedToAnother`). Absent: never.
    */
   wakeGone?(session: string): boolean;
+  /**
+   * Whether the session a reply was delivered to (at `deliveredAt`, ms) is stuck: it has not answered and by what its
+   * connection says will not on its own (core inbox-session-stuck.ts). Null: not, or not known here. Absent: never.
+   */
+  sessionStuck?(session: string, deliveredAt: number): { kind: InboxSessionStuckKind; since: number } | null;
 }
 
 /** The review app's comment types a guided-review line comment can be. */
@@ -3159,7 +3165,23 @@ export class InboxStore {
     const section = inboxSectionOf({ ...(sentNotLook && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, guideUnanswered);
-    return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+    // "Session ended" says it already where it shows; elsewhere the delivered reply's own reading stands.
+    const sessionStuck = sessionEnded && section !== "quiet" ? null : this.rowStuck(root, lastReal);
+    return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), ...(sessionStuck ? { session_stuck: sessionStuck } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+  }
+
+  /**
+   * The row's "Not answering" (`session_stuck`): the person's reply is the thread's latest real message, its session's
+   * connection took it as a turn (a delivery, not an agent's own read past it), the thread is open, and that session's
+   * connection says it is stuck (`InboxDeliveryPresence.sessionStuck`). The session wrote nothing after it: it is last.
+   */
+  private rowStuck(root: InboxMessage, last: InboxMessage): InboxSessionStuck | null {
+    const delivery = last.delivery;
+    const ask = this.deliveryPresence?.sessionStuck;
+    if (!ask || root.resolved_at !== null || last.author.kind !== "person" || !delivery || delivery.read_by || !delivery.at) return null;
+    const at = Date.parse(delivery.at);
+    const stuck = Number.isFinite(at) ? ask(delivery.session, at) : null;
+    return stuck ? { kind: stuck.kind, message_id: last.id, host: delivery.host, session: delivery.session, since: new Date(stuck.since).toISOString() } : null;
   }
 
   /**
@@ -3254,6 +3276,7 @@ export class InboxStore {
       stuck: noted("stuck", bound(presence.stuck)),
       autoSendAfterMs: presence.autoSendAfterMs,
       waitOf: noted("waitOf", bound(presence.waitOf)),
+      sessionStuck: noted("sessionStuck", bound(presence.sessionStuck)),
     };
   }
 

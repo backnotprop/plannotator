@@ -3,6 +3,8 @@ import { DeliveryLineText } from '../components/DeliveryLineText';
 import { RestartLine } from '../components/RestartNote';
 import { TakeBackButton, UndeliveredBand } from '../components/Undelivered';
 import { Tip } from '../components/Tip';
+import type { InboxSessionStuck } from '@plannotator/core/inbox-session-stuck';
+import { StuckLine } from './StuckLine';
 
 interface DeliveryProps {
   name: string;
@@ -15,10 +17,13 @@ interface DeliveryProps {
   restartName: string;
   /** The run line above says the agent is working. */
   underRun?: boolean;
+  /** Set when the session the reply went to will not answer it. */
+  stuck?: InboxSessionStuck | null;
+  messageId: string;
 }
 
 /** The current delivery and its recovery actions stay together, including when the chat folds older receipts. */
-export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendingNow, sendNow, restart, restartName, underRun }: DeliveryProps) {
+export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendingNow, sendNow, restart, restartName, underRun, stuck, messageId }: DeliveryProps) {
   if (delivered.wait) {
     return (
       <UndeliveredBand
@@ -48,6 +53,7 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
         )}
       </DeliveryLineText>
       {restart && <RestartLine note={restart} name={restartName} />}
+      <StuckLine stuck={stuck} messageId={messageId} name={name} />
     </div>
   );
 }

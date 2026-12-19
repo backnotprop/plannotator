@@ -10,7 +10,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
-import { INBOX_ASSISTANT_WAITING_HOST, inboxRowBackFromDone, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
@@ -36,6 +36,7 @@ import { ActionBadge, QuestionMark, WaitCard, badgeDescription, rowHasBadge, row
 import { StatusMark } from './RowStatus';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { InArchivedGroup } from './ArchivedGroup';
+import { StuckMark } from '../parts/StuckLine';
 
 /**
  * Whom a row is about: the agent that wrote the thread, or, for a thread the
@@ -379,6 +380,8 @@ export function ArchivedSaid({ row }: { row: InboxListRow }) {
 /** "Session ended": the session this row's thread would reach has ended (the server's `session_ended`; only a host that can tell). */
 export function EndedMark({ row }: { row: InboxListRow }) {
   // A message the Inbox assistant could not place never had a session to end: it waits for the person, not a resume.
+  // A delivered reply its session will not answer (core inbox-session-stuck.ts): "Not answering".
+  if (!row.session_ended && row.session_stuck) return <StuckMark stuck={row.session_stuck} name={inboxHostName(row.session_stuck.host)} />;
   if (!row.session_ended || row.addressee?.host === INBOX_ASSISTANT_WAITING_HOST) return <ScheduledBadge row={row} />;
   return (
     <span className="ib-gone ib-rended" data-row-ended="">

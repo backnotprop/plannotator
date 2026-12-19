@@ -82,5 +82,5 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const { text, result } = farThreadReadText(answer, far.name, url);
   // What it showed whole, as its computer says (one that predates it says nothing: none).
   const whole = Array.isArray(answer.whole) ? answer.whole.filter((id): id is string => typeof id === "string") : [];
-  return wholeTo(whole, okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
+  return wholeTo(whole, okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}), ...(answer.stuck ? { stuck: answer.stuck } : {}) }));
 }
