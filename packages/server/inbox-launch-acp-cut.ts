@@ -8,7 +8,7 @@
  * started), so the pickup waits for that process to be gone before it loads the session.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const FILE = "acp-turn.json";
@@ -26,7 +26,10 @@ export interface AcpTurnRecord {
 export function markAcpTurn(launchDir: string, record: AcpTurnRecord): void {
   if (!record.ref || !existsSync(launchDir)) return;
   try {
-    writeFileSync(join(launchDir, FILE), JSON.stringify(record));
+    // Whole or not at all: the next Inbox reads it after this one may have been killed.
+    const temp = join(launchDir, `${FILE}.${process.pid}.tmp`);
+    writeFileSync(temp, JSON.stringify(record));
+    renameSync(temp, join(launchDir, FILE));
   } catch {
     // Not kept: a restart then leaves the turn as before, for the person's reply.
   }

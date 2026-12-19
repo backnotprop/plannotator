@@ -55,11 +55,12 @@
  *
  * A session the Inbox launched (packages/server/inbox-launch-codex.ts) is
  * asked first (`deliver`): its host puts the text in as a turn over the
- * `codex app-server` the Inbox runs for it, and it is delivered once that
- * turn starts. One Codex holds behind a running turn is on record meanwhile
+ * `codex app-server` the Inbox runs for it, and it is delivered once Codex
+ * shows it in the thread. One Codex holds in memory meanwhile (steered into
+ * the running turn, or queued after it) is on record with that turn
  * (`queued.json` `launched`): an Inbox that ends first gives it back at its
- * next start, and the host sends it once (not again if the resumed thread
- * shows it started). That
+ * next start, and the host sends it once (not again if the thread shows it
+ * from that turn on). That
  * needs no `codex queue`, so it never waits for a Codex CLI that queues; only
  * `queue` from the host sends an item the CLI's way.
  *
@@ -76,7 +77,7 @@
  */
 
 import { INBOX_ROWS_ASK_CLOSE, INBOX_ROWS_ASK_OPEN } from "@plannotator/core/inbox-types";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
@@ -127,6 +128,12 @@ const DEAD_DIR = "dead";
 /** Items an app-server of a launched thread held unstarted when it ended: their next delivery asks `again`. */
 const AGAIN_DIR = "again";
 const RETRY_FIRST_MS = 30_000;
+/** Whole or not at all: an Inbox killed mid-write leaves the old file (or none), never half of the new one. */
+const writeWhole = (file: string, text: string) => {
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, text);
+  renameSync(temp, file);
+};
 const RETRY_MAX_MS = 10 * 60_000;
 const CLI_FOUND_TTL_MS = 5 * 60_000;
 const CLI_MISSING_TTL_MS = 60_000;
@@ -399,7 +406,7 @@ export function createInboxCodexWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** A launched session's host, asked before `codex queue` (the launch engine's `deliver`): `queue` lets the CLI carry it. */
-  deliver?: (session: string, text: string, item: string, how?: { again?: boolean; queued?: () => void }) => Promise<LaunchDelivery>;
+  deliver?: (session: string, text: string, item: string, how?: { again?: string; queued?: (turn: string) => void }) => Promise<LaunchDelivery>;
   /** Whether a launch of this Inbox owns the session (its host can take an item with no Codex CLI that queues). */
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
@@ -526,23 +533,26 @@ export function createInboxCodexWake(options: {
    * look for that call's output. The claim stays until it is found (the copy is taken out) or a later turn started.
    */
   const wholeReads = new Map<string, WholeRead>();
-  /** Claim keys a launched app-server held unstarted when it ended (`againDir`): given back, and asked `again`. */
-  const handedAgain = new Set<string>();
-  const markAgain = (key: string, on: boolean) => {
-    if (on === handedAgain.has(key)) return;
-    if (on) handedAgain.add(key);
-    else handedAgain.delete(key);
+  /**
+   * Claim keys a launched app-server held in memory when it ended (`againDir`), with the turn it held each for ("": not
+   * known): given back, and asked `again` from that turn.
+   */
+  const handedAgain = new Map<string, string>();
+  const markAgain = (key: string, turn: string | null) => {
+    if (turn === (handedAgain.get(key) ?? null)) return;
+    if (turn === null) handedAgain.delete(key);
+    else handedAgain.set(key, turn);
     try {
-      if (on) {
+      if (turn !== null) {
         mkdirSync(againDir, { recursive: true });
-        writeFileSync(join(againDir, key), "");
+        writeWhole(join(againDir, key), turn);
       } else rmSync(join(againDir, key), { force: true });
     } catch {
       // Kept in memory.
     }
   };
   try {
-    for (const key of readdirSync(againDir)) handedAgain.add(key);
+    for (const key of readdirSync(againDir)) if (!key.endsWith(".tmp")) handedAgain.set(key, readFileSync(join(againDir, key), "utf8"));
   } catch {
     // None.
   }
@@ -555,10 +565,10 @@ export function createInboxCodexWake(options: {
       if (!isCodexThreadId(session)) continue;
       claimed.add(name);
       try {
-        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown; queued_id?: unknown; whole_read?: Partial<WholeRead>; launched?: unknown };
-        // Its app-server ended with that Inbox, and the queue it held with it: the item waits again.
+        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown; queued_id?: unknown; whole_read?: Partial<WholeRead>; launched?: unknown; turn?: unknown };
+        // Its app-server ended with that Inbox, and what it held in memory with it: the item waits again.
         if (record.launched === true) {
-          markAgain(name, true);
+          markAgain(name, typeof record.turn === "string" ? record.turn : "");
           claimed.delete(name);
           rmSync(join(dir, name), { recursive: true, force: true });
           continue;
@@ -640,20 +650,22 @@ export function createInboxCodexWake(options: {
     // An idle thread starts its turn while `codex queue` still runs; that turn's tool call is kept until the call exits 0.
     const flight = { at, session, itemId: id, taken: false };
     inFlight.set(key, flight);
-    // A launched session: its host puts it in as a turn now (delivered once it starts), or leaves it to `codex queue`.
-    // Held behind a running turn, in its app-server's memory: on record, so an Inbox that ends first gives it back.
-    let held = false;
-    const queuedThere = () => {
-      held = true;
+    // A launched session: its host puts it in as a turn now (delivered once Codex shows it), or leaves it to `codex queue`.
+    // Held in its app-server's memory first (steered into the running turn, or queued after it): on record with that
+    // turn, so an Inbox that ends first gives it back, and the next delivery looks for it from that turn on.
+    let held = null as string | null;
+    const queuedThere = (turn: string) => {
+      held = turn;
       try {
-        writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, launched: true })}\n`);
+        writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, launched: true, turn })}\n`);
       } catch {
         // Never thrown into the host's send: an Inbox that ends now leaves it uncertain, as a call cut short.
       }
     };
-    const own = options.deliver ? await options.deliver(session, text, id, { ...(handedAgain.has(key) ? { again: true } : {}), queued: queuedThere }).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
-    // Held and not seen to start: it may have started as its app-server ended, so the next delivery asks `again`.
-    markAgain(key, own === "delivered" || own === "queue" ? false : held || handedAgain.has(key));
+    const before = handedAgain.get(key);
+    const own = options.deliver ? await options.deliver(session, text, id, { ...(before !== undefined ? { again: before } : {}), queued: queuedThere }).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
+    // Held and not seen in the thread: it may have gone in as its app-server ended, so the next delivery asks `again`.
+    markAgain(key, own === "delivered" || own === "queue" ? null : (held ?? before ?? null));
     if (own === "delivered") {
       inFlight.delete(key);
       retryAt.delete(key);
@@ -674,7 +686,7 @@ export function createInboxCodexWake(options: {
       log(`the Codex launch may have delivered ${item.id} to ${session} (${own.uncertain}); it is not sent again: the agent sees it when it reads the thread.`);
       if (!claimed.has(key)) return;
       uncertain.add(key);
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
+      writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
       return;
     }
     if (own !== "queue") {
@@ -705,7 +717,7 @@ export function createInboxCodexWake(options: {
       log(`codex queue ran out of time for ${item.id} (thread ${session}); it may not have gone, and is not sent again: the agent sees it when it reads the thread.`);
       if (!claimed.has(key)) return;
       uncertain.add(key);
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
+      writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
       return;
     }
     if (run.exitCode === 0) {
@@ -864,7 +876,7 @@ export function createInboxCodexWake(options: {
       store.handover.giveBack(itemId, session);
       uncertain.add(`${itemId}.${session}`);
       try {
-        writeFileSync(join(claimDir(itemId, session), "queued.json"), `${JSON.stringify({ at: now(), uncertain: true })}\n`);
+        writeWhole(join(claimDir(itemId, session), "queued.json"), `${JSON.stringify({ at: now(), uncertain: true })}\n`);
       } catch {
         // Kept in memory.
       }
@@ -909,7 +921,7 @@ export function createInboxCodexWake(options: {
       dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
-    for (const key of [...handedAgain]) if (!pendingKeys.has(key) && !claimed.has(key)) markAgain(key, false);
+    for (const key of [...handedAgain.keys()]) if (!pendingKeys.has(key) && !claimed.has(key)) markAgain(key, null);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
     for (const key of t3Claims.keys()) {
       if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
@@ -973,7 +985,7 @@ export function createInboxCodexWake(options: {
     const read = wholeReads.get(key);
     const queuedId = queuedIds.get(key);
     try {
-      writeFileSync(join(dir, key, "queued.json"), `${JSON.stringify({ at, ...(queuedId ? { queued_id: queuedId } : {}), ...(read ? { whole_read: read } : {}) })}\n`);
+      writeWhole(join(dir, key, "queued.json"), `${JSON.stringify({ at, ...(queuedId ? { queued_id: queuedId } : {}), ...(read ? { whole_read: read } : {}) })}\n`);
     } catch {
       // Dropped meanwhile.
     }

@@ -430,6 +430,125 @@ describe("a reply Codex holds behind a running turn (it is delivered when that t
   }, 60_000);
 });
 
+describe("a reply Codex steers into the running turn (as Codex does today: in once that turn takes it)", () => {
+  const claimOf = (t: ReturnType<typeof setup>, id: string, ref: string) => join(t.store.dir, "codex-queue", `${id}.${ref}`, "queued.json");
+  const steeredIn = (t: ReturnType<typeof setup>, words: string) => t.fake.began().filter((line) => line.steer && line.text.includes(words)).length;
+
+  test("steered into the go-on, then a second restart before the turn took it: not delivered, then sent once by the next start", async () => {
+    const t = setup();
+    t.set({ steer: true, holdSteer: true });
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ steer: true, holdSteer: true, turnMs: 600_000 });
+    const words = "Also check the docs.";
+    const id = t.store.sendReply(cut.root.id, { words, idempotency_key: "docs" }).reply!.id;
+    const second = t.inbox();
+    await until("go-on and reply handed to Codex", () => t.goOns(cut.ref) === 1 && t.sent(words) === 1, 20_000);
+    const goOn = t.fake.began().find((line) => line.text.includes(RESTART_WORDS))!;
+    await until("on disk with the turn it was steered into", () => existsSync(claimOf(t, id, cut.ref)) && JSON.parse(readFileSync(claimOf(t, id, cut.ref), "utf8")).turn === goOn.id);
+    await Bun.sleep(500);
+    expect([t.store.message(id)!.delivery ?? null, t.ran(words)]).toEqual([null, 0]);
+    await second.exit();
+    t.set({ steer: true });
+    const third = t.inbox();
+    await t.sweepUntil(third, "the reply went in and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    await Bun.sleep(500);
+    expect([t.ran(words), t.sent(words), t.goOns(cut.ref)]).toEqual([1, 2, 1]);
+  }, 60_000);
+
+  test("steered into a running turn when the Inbox exits, with no pickup: delivered once by the next start; one the turn took is never sent again", async () => {
+    const t = setup();
+    t.set({ steer: true, holdSteer: true });
+    const one = await t.send("First SLOW job.");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "handed to Codex", () => t.sent(words) === 1);
+    await Bun.sleep(300);
+    expect([t.ran(words), t.store.message(id)!.delivery ?? null]).toEqual([0, null]);
+    await t.first.exit();
+    rmSync(one.record, { force: true });
+    t.set({ steer: true, holdSteer: true, turnMs: 600_000 });
+    const second = t.inbox();
+    await t.sweepUntil(second, "the reply went in and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    expect([t.ran(words), t.sent(words), t.goOns(one.ref)]).toEqual([1, 2, 0]);
+
+    // A second reply steered into the turn that now runs, and taken at its next model call: delivered then, never again.
+    const more = "And the docs.";
+    const next = t.store.sendReply(one.root.id, { words: more, idempotency_key: "docs" }).reply!.id;
+    await t.sweepUntil(second, "the second reply handed to Codex", () => t.sent(more) === 1);
+    await Bun.sleep(300);
+    expect(t.store.message(next)!.delivery ?? null).toBeNull();
+    t.set({ steer: true, holdSteer: true, turnMs: 600_000, modelCalls: 1 });
+    await until("taken by the turn, and delivered", () => steeredIn(t, more) === 1 && !!t.store.message(next)!.delivery);
+    await second.exit();
+    t.set({ steer: true });
+    const third = t.inbox();
+    for (let i = 0; i < 10; i++) {
+      t.clock.ahead += 31_000;
+      third.launch.sweep(true);
+      void third.wake.sweep();
+      await Bun.sleep(100);
+    }
+    expect([t.ran(more), t.sent(more)]).toEqual([1, 1]);
+  }, 60_000);
+
+  test("two held at once across a restart: each goes in once, in the order they were written", async () => {
+    const t = setup();
+    t.set({ steer: true, holdSteer: true });
+    const one = await t.send("First SLOW job.");
+    const a = t.store.sendReply(one.root.id, { words: "Reply A.", idempotency_key: "a" }).reply!.id;
+    await t.sweepUntil(t.first, "A handed to Codex", () => t.sent("Reply A.") === 1);
+    const b = t.store.sendReply(one.root.id, { words: "Reply B.", idempotency_key: "b" }).reply!.id;
+    for (let i = 0; i < 5; i++) {
+      t.clock.ahead += 31_000;
+      void t.first.wake.sweep();
+      await Bun.sleep(100);
+    }
+    expect([t.ran("Reply A."), t.ran("Reply B."), t.store.message(a)!.delivery ?? null, t.store.message(b)!.delivery ?? null]).toEqual([0, 0, null, null]);
+    await t.first.exit();
+    t.set({ steer: true });
+    const second = t.inbox();
+    await t.sweepUntil(second, "both went in and are delivered", () => !!t.store.message(a)!.delivery && !!t.store.message(b)!.delivery);
+    await Bun.sleep(500);
+    expect([t.ran("Reply A."), t.ran("Reply B.")]).toEqual([1, 1]);
+    const order = t.fake.began().map((line) => line.text);
+    expect(order.findIndex((text) => text.includes("Reply A."))).toBeLessThan(order.findIndex((text) => text.includes("Reply B.")));
+  }, 60_000);
+
+  test("an idle start answered startedAt null (as Codex always answers) is delivered once its turn starts, and nothing stays on record", async () => {
+    const t = setup();
+    t.set({ steer: true });
+    const one = await t.send("First job.");
+    await until("its turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "delivered", () => !!t.store.message(id)!.delivery);
+    expect([t.ran(words), t.sent(words), existsSync(claimOf(t, id, one.ref)), existsSync(join(t.store.dir, "codex-queue", "again", `${id}.${one.ref}`))]).toEqual([1, 1, false, false]);
+  }, 40_000);
+
+  test("Try again of an item whose earlier turn is in the thread, held and cut: sent for real by the next start", async () => {
+    const t = setup();
+    t.set({ steer: true, holdSteer: true });
+    const one = await t.send("First job.");
+    await until("its turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "delivered once", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    const slow = t.store.sendReply(one.root.id, { words: "Now the SLOW part.", idempotency_key: "slow" }).reply!.id;
+    await t.sweepUntil(t.first, "the slow turn runs", () => !!t.store.message(slow)!.delivery && t.ran("Now the SLOW part.") === 1);
+    t.store.sendAgain(id, one.ref);
+    await t.sweepUntil(t.first, "sent again, steered into the slow turn", () => t.sent(words) === 2);
+    await Bun.sleep(300);
+    expect([t.store.message(id)!.delivery ?? null, t.ran(words)]).toEqual([null, 1]);
+    await t.first.exit();
+    t.set({ steer: true });
+    const second = t.inbox();
+    await t.sweepUntil(second, "went in again and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 2);
+    await Bun.sleep(500);
+    expect([t.ran(words), t.sent(words)]).toEqual([2, 3]);
+  }, 60_000);
+});
+
 describe("the cut turn's record, read at the next start", () => {
   test("half-written: removed, and nothing goes on", async () => {
     const t = setup();

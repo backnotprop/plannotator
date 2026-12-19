@@ -577,10 +577,11 @@ export interface LaunchHost {
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    * `how.now` (Send now, only where `steerable`): into the turn that runs; `hold` when it can't go in now.
-   * `how.queued`: called when the agent holds the turn behind a running one (`delivered` once it starts). `how.again`:
-   * the last Inbox ended while its agent held the item that way; `delivered` with no new turn if it had started.
+   * `how.queued`: called with the turn the agent holds the text for in memory (`delivered` once it is in the thread).
+   * `how.again`: the turn the last Inbox's agent held the item for when it ended; `delivered` with no new turn if it
+   * is in that turn or a later one.
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean; again?: boolean; queued?: () => void }): Promise<LaunchHostDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }): Promise<LaunchHostDelivery>;
   /** Whether `deliver` with `how.now` can put an item into the session's running turn now. Absent: never. */
   steerable?(session: string): boolean;
   /**
