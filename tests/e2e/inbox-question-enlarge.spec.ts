@@ -21,7 +21,6 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
-import { png } from './test-png';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -44,11 +43,32 @@ const TILES = [':::question', 'Which empty state for quill-docs?', '',
   'Recommended: B · Plain', ':::'].join('\n');
 
 /** A made-up screen of the app, drawn by the browser: what an agent's before and after screenshots look like. */
-const screen = (title: string, after: boolean, tone: string) => `<body style="margin:0;font:14px system-ui;background:#0f1115;color:#d7dae0"><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:${after ? 14 : 12}px 28px;border-bottom:1px solid #23262d"><b style="font-size:17px">${title}</b><span style="flex:1"></span><span style="width:${after ? 420 : 300}px;height:32px;border-radius:8px;background:#1a1d24"></span>${after ? '' : ['Status', 'Owner', 'Updated'].map((f) => `<span style="padding:6px 12px;border-radius:8px;background:#1a1d24;width:${f === 'Updated' ? 1500 : 90}px">${f}</span>`).join('')}<span style="width:32px;height:32px;border-radius:50%;background:${tone}"></span></div><div style="padding:24px 28px">${after ? '<div style="display:flex;gap:8px;margin-bottom:16px"><span style="padding:5px 12px;border-radius:999px;background:#1a1d24">Status</span><span style="padding:5px 12px;border-radius:999px;background:#1a1d24">Owner</span><span style="padding:5px 12px;border-radius:999px;background:#1a1d24">Updated</span></div>' : ''}${['fern-api · Rate limits', 'quill-docs · Search page', 'harbor · Billing export', 'fern-api · Webhooks retry', 'quill-docs · Dark theme', 'harbor · Audit log', 'harbor · Team invites', 'fern-api · SDK 3.2'].map((row, i) => `<div style="display:flex;gap:16px;align-items:center;padding:16px 0;border-bottom:1px solid #1c1f26"><span style="width:10px;height:10px;border-radius:50%;background:${i % 3 ? '#3fb27f' : tone}"></span><span style="flex:1">${row}</span><span style="color:#8a8f99">${i % 2 ? 'Charlie Dunn' : 'Bob Tully'}</span><span style="color:#8a8f99;width:120px;text-align:right">${i + 2} h ago</span></div>`).join('')}</div></body>`;
+const ROWS = [['Rate limits', 'fern-api', 'Bob Tully', 'In review', 62], ['Search page', 'quill-docs', 'Charlie Dunn', 'Shipped', 100], ['Billing export', 'harbor', 'Bob Tully', 'Shipped', 100], ['Webhooks retry', 'fern-api', 'Charlie Dunn', 'In review', 48], ['Dark theme', 'quill-docs', 'Bob Tully', 'Building', 35], ['Audit log', 'harbor', 'Charlie Dunn', 'Shipped', 100], ['Team invites', 'harbor', 'Bob Tully', 'In review', 80], ['SDK 3.2', 'fern-api', 'Charlie Dunn', 'Building', 22], ['Changelog feed', 'quill-docs', 'Bob Tully', 'Shipped', 100], ['Usage alerts', 'harbor', 'Charlie Dunn', 'Building', 54], ['Key rotation', 'fern-api', 'Bob Tully', 'In review', 71], ['Sidebar search', 'quill-docs', 'Charlie Dunn', 'Building', 15]] as const;
+const screen = (title: string, after: boolean, tone: string) => {
+  const pill = (text: string) => `<span style="padding:7px 14px;border-radius:8px;background:#1a1e27;color:#aab1bf;white-space:nowrap">${text} ▾</span>`;
+  const filters = ['Status: any', 'Owner: everyone', 'Updated: this week'].map(pill).join('');
+  const colour = (state: string) => (state === 'Shipped' ? '#3fb27f' : state === 'In review' ? '#e0a23a' : '#6c8cff');
+  const stat = (label: string, value: string, change: string) => `<div style="flex:1;padding:18px 20px;border-radius:12px;background:#151922"><div style="color:#8b93a3">${label}</div><div style="margin-top:6px;font-size:30px;font-weight:650;color:#eef0f4">${value}</div><div style="margin-top:4px;color:${change.startsWith('+') ? '#3fb27f' : '#e0a23a'}">${change}</div></div>`;
+  const bars = [38, 52, 44, 61, 58, 73, 66, 80, 71, 92, 84, 97].map((h, n) => `<span style="flex:1;height:${h}%;border-radius:5px 5px 0 0;background:${n === 11 ? tone : '#2a3040'}"></span>`).join('');
+  return `<body style="margin:0;font:15px system-ui;background:#0f1218;color:#d7dae0">
+<div style="display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:${tone}"></span><b style="font-size:18px;color:#eef0f4">${title}</b><span style="margin-left:18px;color:#eef0f4">Overview</span><span style="color:#8b93a3">Work</span><span style="color:#8b93a3">People</span><span style="color:#8b93a3">Reports</span><span style="flex:1"></span><span style="width:${after ? 460 : 380}px;padding:8px 14px;border-radius:8px;background:#1a1e27;color:#6f7787;box-sizing:border-box">Search work, people, projects</span>${after ? '' : `<span style="display:flex;gap:10px;flex-basis:${title === 'Harbor' ? '100%' : 'auto'}">${filters}</span>`}<span style="width:32px;height:32px;border-radius:50%;background:#3a4256;display:grid;place-items:center;color:#eef0f4;font-size:13px">CD</span></div>
+<div style="padding:24px 32px"><div style="display:flex;gap:16px">${stat('Open work', '48', '+6 this week')}${stat('In review', '17', '+3 this week')}${stat('Shipped this month', '112', '+21 on last month')}${stat('Waiting on a person', '5', '2 over a day')}<div style="flex:1.4;display:flex;gap:6px;align-items:flex-end;height:118px;padding:14px 18px 0;border-radius:12px;background:#151922;box-sizing:border-box">${bars}</div></div>
+<div style="display:flex;gap:10px;align-items:center;margin:26px 0 10px"><b style="font-size:17px;color:#eef0f4">Work in flight</b><span style="color:#8b93a3">12 of 48</span><span style="flex:1"></span>${after ? filters : ''}</div>
+<div style="border-radius:12px;background:#151922;overflow:hidden">${ROWS.map(([name, where, who, state, done]) => `<div style="display:flex;gap:16px;align-items:center;padding:14px 20px;border-top:1px solid #1d222d"><span style="width:8px;height:8px;border-radius:50%;background:${colour(state)}"></span><span style="width:260px;color:#eef0f4">${name}</span><span style="width:160px;color:#8b93a3">${where}</span><span style="width:120px;color:${colour(state)}">${state}</span><span style="flex:1;height:6px;border-radius:3px;background:#222733"><span style="display:block;width:${done}%;height:100%;border-radius:3px;background:${colour(state)}"></span></span><span style="width:60px;text-align:right;color:#8b93a3">${done}%</span><span style="width:160px;text-align:right">${who}</span></div>`).join('')}</div></div></body>`;
+};
+const EMPTY = (drawing: boolean) => `<body style="margin:0;font:15px system-ui;background:#0f1218;color:#d7dae0;height:100vh;display:grid;grid-template-rows:auto 1fr"><div style="display:flex;gap:14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:#c084fc"></span><b style="font-size:18px;color:#eef0f4">quill-docs</b><span style="margin-left:18px;color:#8b93a3">Pages</span><span style="color:#eef0f4">Search</span><span style="color:#8b93a3">Themes</span></div><div style="display:grid;place-content:center;justify-items:center;gap:16px">${drawing ? '<svg width="220" height="150" viewBox="0 0 220 150"><rect x="30" y="20" width="160" height="110" rx="12" fill="#151922" stroke="#2a3040" stroke-width="2"/><rect x="48" y="40" width="90" height="10" rx="5" fill="#2a3040"/><rect x="48" y="60" width="124" height="10" rx="5" fill="#222733"/><rect x="48" y="80" width="70" height="10" rx="5" fill="#222733"/><circle cx="160" cy="100" r="22" fill="none" stroke="#c084fc" stroke-width="5"/><path d="M176 116l20 20" stroke="#c084fc" stroke-width="6" stroke-linecap="round"/></svg>' : ''}<b style="font-size:22px;color:#eef0f4">No pages match “webhook retries”</b><span style="color:#8b93a3">Try fewer words, or search every project.</span><span style="padding:9px 18px;border-radius:9px;background:#c084fc;color:#16101f;font-weight:600">Search every project</span></div></body>`;
+const MANY = [':::question', 'Which of the twelve header trials goes to fern-api?', '', 'Each trial ran for a day on quill-docs.', '',
+  ...Array.from({ length: 12 }, (_, n) => `- [ ] Trial ${n + 1} — the header with ${n + 2} items in its row`), '',
+  ...Array.from({ length: 12 }, (_, n) => `Shows: ![Trial ${n + 1} · ${n % 2 ? 'fern-api' : 'Harbor'}](shots/${n % 2 ? 'after-project' : 'before-dashboard'}.png) ${n === 3 ? 'the longest note of them all: the filters, the search field and the account menu all stay on one line down to a window 1,100 px wide, and wrap under the title below that' : 'what Charlie Dunn saw on day ' + (n + 1)}`), ':::'].join('\n');
+const ONE = [':::question', 'Keep the long project page as it is?', '', '- [ ] Keep it', '- [ ] Shorten it', '', 'Shows: ![The whole page](shots/tall.png) quill-docs from top to bottom', ':::'].join('\n');
+const MULTI = [':::question-multi', 'Which parts of the header ship this week?', '', '- [ ] The search field', '- [ ] The filters over the table', '- [ ] The account menu', '',
+  'Shows: ![The header alone](shots/wide.png) Harbor, cut to its top strip', 'Shows: ![After · dashboard](shots/after-dashboard.png) the whole page', ':::'].join('\n');
 
 let url: string;
 let thread: string;
 let tilesThread: string;
+let closedThread: string;
+let moreThread: string;
 let claude: SimAgent;
 let project: string;
 
@@ -66,18 +86,30 @@ test.beforeAll(async ({ browser }) => {
   project = scratchProject(join(root, 'src'), 'harbor');
   mkdirSync(join(project, 'shots'), { recursive: true });
   const draw = await browser.newPage({ viewport: { width: 1900, height: 1100 } });
-  for (const [name, title, after, tone] of [['before-dashboard', 'Harbor', false, '#e0a23a'], ['after-dashboard', 'Harbor', true, '#e0a23a'], ['before-project', 'fern-api', false, '#6c8cff'], ['after-project', 'fern-api', true, '#6c8cff'], ['empty-a', 'quill-docs', true, '#c084fc'], ['empty-b', 'quill-docs', false, '#3fb27f']] as const) {
+  for (const [name, title, after, tone] of [['before-dashboard', 'Harbor', false, '#e0a23a'], ['after-dashboard', 'Harbor', true, '#e0a23a'], ['before-project', 'fern-api', false, '#6c8cff'], ['after-project', 'fern-api', true, '#6c8cff']] as const) {
     await draw.setContent(screen(title, after, tone));
     await draw.screenshot({ path: join(project, 'shots', `${name}.png`) });
   }
+  for (const [name, drawing] of [['empty-a', true], ['empty-b', false]] as const) {
+    await draw.setContent(EMPTY(drawing));
+    await draw.screenshot({ path: join(project, 'shots', `${name}.png`) });
+  }
+  await draw.setContent(screen('Harbor', true, '#e0a23a'));
+  await draw.screenshot({ path: join(project, 'shots', 'wide.png'), clip: { x: 0, y: 0, width: 1900, height: 240 } });
+  await draw.setViewportSize({ width: 1100, height: 3300 });
+  await draw.setContent(screen('quill-docs', true, '#c084fc') + screen('quill-docs', true, '#c084fc').replace('<body', '<div').replace('</body>', '</div>') + screen('quill-docs', true, '#c084fc').replace('<body', '<div').replace('</body>', '</div>'));
+  await draw.screenshot({ path: join(project, 'shots', 'tall.png') });
   await draw.close();
-  writeFileSync(join(project, 'shots', 'tall.png'), png(390, 1600, [217, 119, 6]));
   claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   // A hundred messages before the card: what the open is measured over.
   thread = (await claude.send({ project_path: project, subject: 'Harbor header: ready to look at', thread: 'enlarge', body: 'Starting on the header.' })).thread_id as string;
   for (let i = 2; i <= (shots ? 100 : 3); i++) await claude.send({ project_path: project, thread: 'enlarge', body: `Step ${i}: moved a filter, ran the dashboard tests, all passing.` });
   await claude.send({ project_path: project, thread: 'enlarge', body: `The header is built.\n\n${SHOWS}` });
   tilesThread = (await claude.send({ project_path: project, subject: 'quill-docs: the empty state', thread: 'enlarge-tiles', body: TILES })).thread_id as string;
+  closedThread = (await claude.send({ project_path: project, subject: 'Harbor header: one more look', thread: 'enlarge-closed', body: SHOWS })).thread_id as string;
+  moreThread = (await claude.send({ project_path: project, subject: 'Header trials', thread: 'enlarge-more', body: ONE })).thread_id as string;
+  await claude.send({ project_path: project, thread: 'enlarge-more', body: MULTI });
+  await claude.send({ project_path: project, thread: 'enlarge-more', body: MANY });
 });
 
 test.afterAll(async () => {
@@ -101,7 +133,7 @@ const shot = async (page: Page, name: string) => {
 
 async function open(browser: Browser, width: number, height: number, id = thread, extra: object = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'dark', deviceScaleFactor: shots ? 2 : 1, ...extra });
-  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }]);
+  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }, ...('colorScheme' in extra ? [{ name: 'plannotator-theme', value: 'light', url }] : [])]);
   const page = await context.newPage();
   await page.goto(`${url}#thread=${id}`);
   await expect(card(page)).toBeVisible({ timeout: 30_000 });
@@ -117,7 +149,7 @@ test('the card grows into the dialog: the picture large, a pick and a note there
   try {
     await expect(enlarge(page)).toHaveText('Enlarge');
     await card(page).scrollIntoViewIfNeeded();
-    await shot(page, '02-card-with-enlarge');
+    await shot(page, 'p1-card');
     if (shots) {
       await enlarge(page).hover();
       await page.waitForTimeout(300);
@@ -153,18 +185,36 @@ test('the card grows into the dialog: the picture large, a pick and a note there
     expect(large.width).toBeGreaterThan(small.width * 1.8);
     expect(large.height).toBeGreaterThan(small.height * 1.8);
     expect(await box.evaluate((b) => b.contains(document.activeElement))).toBe(true);
-    await shot(page, '03-dialog-first-picture');
+    // One surface: no box round the card, the stage and the column as tall as the dialog, the same margin on every side.
+    const laid = await box.evaluate((d) => {
+      const at = (el: Element | null) => el!.getBoundingClientRect();
+      const [p, stage, names, foot, x, head] = [at(d), at(d.querySelector('.ib-qx-stage')), at(d.querySelector('.ib-qx-list')), at(d.querySelector('fieldset > div.border-t')), at(d.querySelector('[data-question-enlarged-close]')), at(d.querySelector('[data-question-heading]'))];
+      const style = getComputedStyle(d.querySelector('fieldset')!);
+      const tag = d.querySelector('[data-question-heading] > :last-child')!.getBoundingClientRect();
+      return { border: style.borderTopWidth, shadow: style.boxShadow, left: stage.left - p.left, top: stage.top - p.top, under: p.bottom - names.bottom, foot: Math.round(p.bottom - foot.bottom), xRight: p.right - x.right, xInHead: x.top >= head.top && x.bottom <= head.bottom, tagClear: x.left - tag.right,
+        kids: [...d.querySelector('fieldset')!.children].map((c) => `${[...c.attributes].filter((a) => a.name.startsWith('data-question')).map((a) => a.name.slice(14)).join(',') || c.className.toString().slice(0, 30)} ${Math.round(c.getBoundingClientRect().top - p.top)}-${Math.round(c.getBoundingClientRect().bottom - p.top)}`) };
+    });
+    console.log('MEASURE layout', JSON.stringify(laid));
+    expect(laid).toMatchObject({ border: '0px', shadow: 'none', left: 24, top: 24, under: 24, foot: 0, xInHead: true });
+    expect(laid.tagClear).toBeGreaterThanOrEqual(8);
+    await expect(box.locator('[data-question-accept]')).toBeVisible();
+    await shot(page, 'p2-dialog-open');
+    // The arrow keys step the pictures, as in the picture viewer; a choice keeps them for itself.
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => stageAlt(page)).toEqual(['After · dashboard']);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(() => stageAlt(page)).toEqual(['Before · dashboard']);
 
     const caption = box.locator('[data-question-seen-pick]', { hasText: 'After · dashboard' });
     await caption.click();
     await expect.poll(() => stageAlt(page)).toEqual(['After · dashboard']);
     expect(await box.locator('.ib-qx-stage [data-question-seen-frame]').boundingBox()).toEqual(large);
-    await shot(page, '04-dialog-stepped');
+    await shot(page, 'p3-dialog-stepped');
 
     await box.locator('label[data-question-option]', { hasText: 'Keep today' }).click();
     await box.getByRole('button', { name: 'Add note' }).click();
     await box.locator('textarea').last().fill('Bob Tully wants the filters back on quill-docs.');
-    await shot(page, '05-dialog-picked');
+    await shot(page, 'p4-dialog-picked');
     // Tab stays inside.
     for (let i = 0; i < 30; i++) await page.keyboard.press('Tab');
     expect(await page.evaluate(() => !!document.activeElement?.closest('[data-question-enlarged]'))).toBe(true);
@@ -174,7 +224,7 @@ test('the card grows into the dialog: the picture large, a pick and a note there
     const picked = card(page).locator('label[data-question-option]', { hasText: 'Keep today' }).locator('input');
     await expect(picked).toBeChecked();
     await expect(card(page).locator('textarea').last()).toHaveValue('Bob Tully wants the filters back on quill-docs.');
-    await shot(page, '06-card-with-the-pick');
+    await shot(page, 'p5-back-on-card');
 
     console.log('MEASURE again', JSON.stringify(await timed()));
     await page.keyboard.press('Escape');
@@ -213,7 +263,8 @@ test('an answer made in another window while the dialog is open shows in it; a n
     const m = await dialog(page).evaluate((d) => ({ stage: d.querySelector('.ib-qx-stage')!.getBoundingClientRect().bottom, side: d.querySelector('.ib-qx-side')!.getBoundingClientRect().top, over: document.documentElement.scrollWidth > innerWidth }));
     expect(m.side).toBeGreaterThanOrEqual(m.stage);
     expect(m.over).toBe(false);
-    if (shots) await page.screenshot({ path: join(shots, 'x-window-800.png') });
+    await expect(dialog(page).locator('.ib-qx-list [data-question-seen-pick]').nth(3)).toBeVisible();
+    if (shots) await page.screenshot({ path: join(shots, 'p12-window-800.png') });
   } finally {
     await page.context().close();
     await other.context().close();
@@ -224,7 +275,7 @@ test('a phone: a sheet over the whole screen, the picture on top of the choices'
   const page = await open(browser, 390, 844, thread, { hasTouch: true, isMobile: true });
   try {
     await enlarge(page).scrollIntoViewIfNeeded();
-    if (shots) await page.screenshot({ path: join(shots, '08-phone-card.png') });
+    if (shots) await page.screenshot({ path: join(shots, 'p8-phone-card.png') });
     await enlarge(page).tap();
     const box = dialog(page);
     await expect(box).toBeVisible();
@@ -234,7 +285,9 @@ test('a phone: a sheet over the whole screen, the picture on top of the choices'
     expect(m.bottom).toBe(844);
     expect(m.option).toBeGreaterThan(m.stage);
     expect(m.over).toBe(false);
-    if (shots) await page.screenshot({ path: join(shots, '08-phone-sheet.png') });
+    // Close is in the sheet's head, over no part of the picture.
+    expect(await box.evaluate((d) => d.querySelector('[data-question-enlarged-close]')!.getBoundingClientRect().bottom <= d.querySelector('.ib-qx-stage')!.getBoundingClientRect().top)).toBe(true);
+    if (shots) await page.screenshot({ path: join(shots, 'p8-phone-sheet.png') });
     await page.setViewportSize({ width: 320, height: 640 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     if (shots) await page.screenshot({ path: join(shots, 'x-phone-320.png') });
@@ -254,11 +307,100 @@ test('a card whose choices are pictures enlarges too: the pictures larger, a pic
     await page.waitForTimeout(500);
     expect((await tile.boundingBox())!.width).toBeGreaterThan(small.width * 1.2);
     await dialog(page).locator('[data-question-tile]', { hasText: 'Plain' }).locator('input').check();
-    await shot(page, '09-picture-choices-enlarged');
+    await shot(page, 'p9-picture-choices-dialog');
     await page.keyboard.press('Escape');
     await expect(card(page).locator('[data-question-tile]', { hasText: 'Plain' }).locator('input')).toBeChecked();
   } finally {
     await page.context().close();
+  }
+});
+
+test('one picture, twelve pictures and twelve choices, a tall and a wide picture, a pick-many question, the light theme', async ({ browser }) => {
+  const page = await open(browser, 1900, 1100, moreThread);
+  const cards = page.locator('section.ib-pane fieldset.question-block');
+  const openAt = async (n: number) => {
+    await cards.nth(n).locator('[data-question-enlarge]').scrollIntoViewIfNeeded();
+    await cards.nth(n).locator('[data-question-enlarge]').click();
+    await expect(page.locator('[data-question-enlarged][data-shown] .ib-qx-stage img')).not.toHaveCount(0);
+    await page.waitForTimeout(600);
+  };
+  /** The picture on the stage, whole: inside the stage, and the shape it was drawn in. */
+  const whole = () => dialog(page).evaluate((d) => {
+    const stage = d.querySelector('.ib-qx-stage')!.getBoundingClientRect();
+    const frame = d.querySelector('.ib-qx-stage [data-question-seen-frame]')!.getBoundingClientRect();
+    return { inside: frame.left >= stage.left && frame.right <= stage.right && frame.top >= stage.top && frame.bottom <= stage.bottom, fit: [...d.querySelectorAll<HTMLImageElement>('.ib-qx-stage img')].every((img) => getComputedStyle(img).objectFit === 'contain'), over: document.documentElement.scrollWidth > innerWidth };
+  });
+  try {
+    await expect(cards).toHaveCount(3);
+    // One picture, a tall one: its caption under the stage, no list.
+    await openAt(0);
+    expect(await whole()).toEqual({ inside: true, fit: true, over: false });
+    await expect(dialog(page).locator('[data-question-seen-pick]')).toHaveCount(0);
+    await expect(dialog(page).locator('.ib-qx-list')).toContainText('The whole page');
+    await shot(page, 'x-one-tall');
+    await page.keyboard.press('Escape');
+    // Pick many, a wide picture: both picks are the card's.
+    await openAt(1);
+    expect(await whole()).toEqual({ inside: true, fit: true, over: false });
+    await dialog(page).locator('label[data-question-option]', { hasText: 'The search field' }).click();
+    await dialog(page).locator('label[data-question-option]', { hasText: 'The account menu' }).click();
+    await shot(page, 'x-multi-wide');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
+    await expect(cards.nth(1).locator('input:checked')).toHaveCount(2);
+    // Twelve pictures and twelve choices: the names scroll in their row, the choices scroll in the column, the foot stays put.
+    await openAt(2);
+    const names = dialog(page).locator('[data-question-seen-list]');
+    expect(await names.evaluate((l) => l.scrollWidth > l.clientWidth && l.getBoundingClientRect().height < 80)).toBe(true);
+    for (let i = 0; i < 11; i++) await page.keyboard.press('ArrowRight');
+    await expect.poll(() => stageAlt(page)).toEqual(['Trial 12 · fern-api']);
+    await page.waitForTimeout(400);
+    expect(await names.evaluate((l) => { const last = l.querySelector('li:last-child')!.getBoundingClientRect(); const box = l.getBoundingClientRect(); return last.left >= box.left && last.right <= box.right; })).toBe(true);
+    const column = () => dialog(page).evaluate((d) => {
+      const side = d.querySelector('.ib-qx-side')!;
+      return { scrolls: side.scrollHeight > side.clientHeight, foot: Math.round(d.getBoundingClientRect().bottom - d.querySelector('fieldset > div.border-t')!.getBoundingClientRect().bottom), head: Math.round(d.querySelector('[data-question-heading]')!.getBoundingClientRect().top - d.getBoundingClientRect().top) };
+    });
+    await page.setViewportSize({ width: 1900, height: 700 });
+    await page.waitForTimeout(300);
+    expect(await column()).toEqual({ scrolls: true, foot: 0, head: 0 });
+    await dialog(page).locator('.ib-qx-side').evaluate((side) => side.scrollTo(0, side.scrollHeight));
+    expect(await column()).toEqual({ scrolls: true, foot: 0, head: 0 });
+    await shot(page, 'x-twelve-short-window');
+    await page.setViewportSize({ width: 1900, height: 1100 });
+    await shot(page, 'x-twelve');
+  } finally {
+    await page.context().close();
+  }
+  const light = await open(browser, 1900, 1100, thread, { colorScheme: 'light' });
+  try {
+    await expect(light.locator('html')).toHaveClass(/light/);
+    await enlarge(light).click();
+    await expect(light.locator('[data-question-enlarged][data-shown] .ib-qx-stage img')).not.toHaveCount(0);
+    await light.waitForTimeout(600);
+    await shot(light, 'p10-light-dialog');
+  } finally {
+    await light.context().close();
+  }
+});
+
+test('a question answered and sent from another window while the dialog is open: the dialog shows it closed, nothing to press', async ({ browser }) => {
+  const page = await open(browser, 1900, 1100, closedThread);
+  const other = await open(browser, 1440, 900, closedThread);
+  try {
+    await enlarge(page).click();
+    await expect(dialog(page)).toBeVisible();
+    await card(other).locator('label[data-question-option]', { hasText: 'Ship it — the header' }).click();
+    const send = other.getByRole('button', { name: /^Send/ }).last();
+    if (!(await send.isVisible().catch(() => false))) console.log('MEASURE closed buttons', JSON.stringify(await other.locator('section.ib-pane button').evaluateAll((all) => all.map((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().slice(0, 30)).filter(Boolean).slice(-30))));
+    await send.click();
+    await expect.poll(() => dialog(page).locator('input[data-question-control]').evaluateAll((all) => all.length > 0 && all.every((input) => (input as HTMLInputElement).disabled)), { timeout: 20_000 }).toBe(true);
+    await expect(dialog(page).locator('[data-question-accept]')).toHaveCount(0);
+    expect(await dialog(page).locator('fieldset').evaluate((f) => [getComputedStyle(f).borderTopWidth, getComputedStyle(f).boxShadow])).toEqual(['0px', 'none']);
+    console.log('MEASURE closed', JSON.stringify(await dialog(page).locator('.ib-qx-side').evaluate((side) => [...side.querySelectorAll('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')].map((b) => (b.getAttribute('aria-label') ?? b.textContent ?? b.tagName).trim().slice(0, 24)))));
+    await shot(page, 'p11-closed-card-dialog');
+  } finally {
+    await page.context().close();
+    await other.context().close();
   }
 });
 
@@ -298,6 +440,6 @@ test('pictures of the way in, and a recording', async ({ browser }) => {
   const data = (pct: number) => `data:image/png;base64,${readFileSync(join(shots, `motion-${String(pct).padStart(3, '0')}.png`)).toString('base64')}`;
   await sheet.setContent(`<body style="margin:0;background:#0b0c0f;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;font:13px system-ui;color:#9aa0aa">${[0, 33, 66, 100].map((p) => `<div><div style="padding:0 0 6px 2px">${p} %</div><img src="${data(p)}" style="width:100%;display:block"></div>`).join('')}</body>`);
   await sheet.waitForTimeout(500);
-  await sheet.screenshot({ path: join(shots, '07-motion-contact-sheet.png') });
+  await sheet.screenshot({ path: join(shots, 'p6-motion-sheet.png') });
   await sheet.close();
 });

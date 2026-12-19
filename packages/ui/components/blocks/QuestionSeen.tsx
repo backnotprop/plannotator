@@ -31,10 +31,11 @@ type Settled = ReadonlyMap<string, 'ok' | 'failed'>;
 
 /**
  * A host's own place for the pictures (the Inbox's enlarged question): the frame is drawn in `el`, as large as the
- * host makes it, and the card keeps the captions. `at`: the picture up first, by its place among the pictures.
+ * host makes it, and the captions in `list` (the card keeps them without one). `at`: the picture up first, by its
+ * place among the pictures.
  * No provider (the default): the card draws exactly as before.
  */
-export const QuestionSeenStage = createContext<{ el: HTMLElement; at?: number } | null>(null);
+export const QuestionSeenStage = createContext<{ el: HTMLElement; list?: HTMLElement; at?: number } | null>(null);
 
 export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed }: Props) {
   const host = useContext(QuestionLooksHost);
@@ -103,7 +104,10 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
       </ul>
     </div>
   );
-  if (stage) return <div className="annotation-exclude mb-4 mt-3" data-pinpoint-ignore="" data-question-seen="" data-question-seen-staged="">{createPortal(frame, stage.el)}{one ? caption(items[0]!) : list}</div>;
+  if (stage) {
+    const words = one ? caption(items[0]!) : list;
+    return <div className={stage.list ? 'hidden' : 'annotation-exclude mb-4 mt-3'} data-pinpoint-ignore="" data-question-seen="" data-question-seen-staged="">{createPortal(frame, stage.el)}{stage.list ? createPortal(words, stage.list) : words}</div>;
+  }
   return (
     <div className={`annotation-exclude mb-4 mt-3 grid gap-x-3 gap-y-2 ${one ? '' : '@min-[520px]/qcard:grid-cols-[var(--q-seen-w)_minmax(0,1fr)]'}`} style={{ '--q-seen-w': STAGE } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="">
       <div className={`min-w-0 ${one ? '@min-[520px]/qcard:w-[var(--q-seen-w)]' : ''}`}>{frame}</div>

@@ -1,13 +1,16 @@
 /**
- * The enlarged question (QuestionEnlarge.tsx): the card's pictures in a stage as large as the window allows, the card
- * beside it (under it in a narrow window). On a phone it is a sheet over the whole screen: the picture on top, the
- * choices under it, closed by a drag down on its head, as the other sheets are (sheetDrag.ts).
+ * The enlarged question (QuestionEnlarge.tsx): the card's pictures in a stage as tall as the window allows, their
+ * names in a row under it (they move the stage, so they sit with it), the card in a column beside them (under them in
+ * a narrow window): the question stays at its top, the foot at its bottom, the rest scrolls between. On a phone it is
+ * a sheet over the whole screen: the picture on top, the choices under it, closed by a drag down on its head, as the
+ * other sheets are (sheetDrag.ts).
  *
  * Motion (enlarge.css): opened by a press, the panel grows from the part of the card on screen (260 ms) and settles
  * back into it on Close (200 ms), by `transform` and `opacity` alone, as transitions, so a Close in the middle of the
  * way in turns round from where it is. Opened by the keyboard it is there at once. Reduced motion: a fade.
  *
  * Keys: Escape lets go of a field first, then closes (the picture viewer and a menu over the dialog keep theirs).
+ * ArrowLeft and ArrowRight step the pictures, as they do in the picture viewer, unless a field or a choice has them.
  * Focus goes to the dialog, stays in it, and comes back to the card's Enlarge.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
@@ -24,6 +27,8 @@ import { QuestionEnlarged } from './QuestionEnlarge';
 const OUT_MS = 200;
 const SHEET_OUT_MS = 260;
 const ABOVE = '[data-image-lightbox], [role="menu"], [role="listbox"]';
+/** What uses the arrow keys itself. */
+const ARROWS = 'input, textarea, select, video, [contenteditable], [role="slider"]';
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), video[controls], [tabindex]:not([tabindex="-1"])';
 
 export interface EnlargeDialogProps {
@@ -45,6 +50,7 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const [list, setList] = useState<HTMLDivElement | null>(null);
   const card = () => from.closest('fieldset') ?? from;
   // The picture the card shows now comes up first.
   const at = useMemo(() => [...card().querySelectorAll('[data-question-seen-pick]')].findIndex((pick) => pick.getAttribute('aria-current') === 'true'), []);
@@ -117,6 +123,18 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
         else close();
         return;
       }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (!target || !wrap.contains(target) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (document.querySelector('[data-image-lightbox]') || target.closest(`${ABOVE}, ${ARROWS}`)) return;
+        const picks = [...wrap.querySelectorAll<HTMLElement>('[data-question-seen-pick]')];
+        const next = picks[picks.findIndex((pick) => pick.getAttribute('aria-current') === 'true') + (event.key === 'ArrowRight' ? 1 : -1)];
+        if (!next || picks.length < 2) return;
+        event.preventDefault();
+        event.stopPropagation();
+        next.click();
+        next.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
       if (event.key !== 'Tab' || !target || !wrap.contains(target)) return;
       const stops = [...wrap.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
       const first = stops[0];
@@ -164,7 +182,7 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     if (dragCloses(d.dy, event.timeStamp - d.t, el.offsetHeight || 400)) close();
   };
 
-  const seen = useMemo(() => (stage ? { el: stage, at: at >= 0 ? at : undefined } : null), [stage, at]);
+  const seen = useMemo(() => (stage && list ? { el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
   return createPortal(
     <div ref={root} className="ib-qx" data-question-enlarged="" data-instant={keyboard ? '' : undefined}>
       <div className="ib-qx-scrim" aria-hidden="true" onClick={close} />
@@ -173,7 +191,10 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
           <span className="ib-sheet-grab" aria-hidden="true" />
         </div>
         <div className="ib-qx-in">
-          <div className="ib-qx-stage" ref={setStage} />
+          <div className="ib-qx-left">
+            <div className="ib-qx-stage" ref={setStage} />
+            <div className="ib-qx-list" ref={setList} />
+          </div>
           <div className="ib-qx-side">
             {seen && (
               <QuestionSeenStage.Provider value={seen}>
