@@ -47,6 +47,9 @@
   position: sticky; bottom: 0; z-index: 1; margin: auto -12px 0 !important; padding: 22px 12px var(--qx-foot, 20px) !important; border-top: 0 !important;
   background: linear-gradient(var(--qx-line), var(--qx-line)) 12px 12px / calc(100% - 24px) 1px no-repeat, var(--qx-bg);
 }
+/* A line over the question (which question of how many) keeps the panel's top margin, on Close's line; the question follows close under it. */
+.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) { margin-bottom: 0 !important; padding: var(--qx-top) var(--qx-x) 0 0; }
+.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) + [data-question-heading] { padding-top: 6px; }
 /* One step between the parts of the question: its paragraphs, what rides on it, its choices. */
 .pn-inbox .ib-qx-side fieldset.question-block > [data-question-part] + [data-question-part], .pn-inbox .ib-qx-side fieldset.question-block > [data-question-seen-staged] + [data-question-part] { margin-top: 12px !important; }
 /* Picture choices take the room the dialog has: one line of them, or two for four to six. */

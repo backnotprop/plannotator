@@ -394,6 +394,8 @@ test('one picture, twelve pictures and twelve choices, a tall and a wide picture
     expect(await whole()).toEqual({ inside: true, fit: true, over: false });
     await dialog(page).locator('label[data-question-option]', { hasText: 'The search field' }).click();
     await dialog(page).locator('label[data-question-option]', { hasText: 'The account menu' }).click();
+    // The line over the question keeps the panel's top margin.
+    expect(await dialog(page).evaluate((d) => Math.round(d.querySelector('fieldset.question-block')!.firstElementChild!.firstElementChild!.getBoundingClientRect().top - d.getBoundingClientRect().top))).toBeGreaterThanOrEqual(20);
     await shot(page, 'x-multi-wide');
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
