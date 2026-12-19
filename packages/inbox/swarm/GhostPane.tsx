@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxAuthorShownName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
@@ -165,7 +165,7 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
   // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
   const nameOf = useThreadAuthorName(threadId);
   const shared = nameOf(message as InboxMessageWire);
-  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : inboxAuthorShownName(author)));
   const to = ghostToWords(message, nameOf);
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>

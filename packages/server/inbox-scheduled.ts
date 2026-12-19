@@ -6,7 +6,7 @@
  * Nothing here runs, writes or sets a timer while the capability switch is off (`on()`).
  */
 import type { InboxMessage, InboxProject, InboxRun } from "@plannotator/core/inbox-types";
-import { inboxId, INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
+import { inboxId, INBOX_HOST_NAMES, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type {
   InboxScheduledBefore,
   InboxScheduledChange,
@@ -188,7 +188,7 @@ export function createInboxScheduled(deps: {
     const ids = record.thread_id ? store.threadMessageIds(record.thread_id) : [];
     for (let i = ids.length - 1; i >= 0; i--) {
       const m = store.message(ids[i]!);
-      if (m?.scheduled_change?.scheduled_id !== record.id || m.author.kind !== "agent") continue;
+      if (m?.scheduled_change?.scheduled_id !== record.id || !isAgentAuthor(m.author)) continue;
       return { op: m.scheduled_change.op, by: m.author.name || INBOX_HOST_NAMES[m.author.host ?? ""] || "An agent", at: m.created_at };
     }
     return null;
@@ -729,7 +729,7 @@ export function createInboxScheduled(deps: {
       const message = store.message(messageId);
       const root = message ? store.message(message.thread_id) : null;
       if (!message || !root?.scheduled_run || picked !== undefined) return;
-      const session = message.author.kind === "agent" ? message.author.session : message.author.kind === "person" ? message.to?.session : null;
+      const session = message.author.kind === "agent" ? message.author.session : isPersonAuthor(message.author) ? message.to?.session : null;
       const newest = store.scheduledRunOf(root.id) ?? (root.launch ? root : null);
       if (!session || !newest || newest.to?.session === session) return;
       const mine = store.threadMessageIds(root.id).find((id) => {

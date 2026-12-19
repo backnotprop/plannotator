@@ -1,4 +1,5 @@
 
+import { isAgentAuthor } from "./inbox-author";
 import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
 
 // The fence is reached through this export (the package adds no export of its own for it).
@@ -102,7 +103,7 @@ export function isInboxCloudOwnPlace(root: string, session: string): boolean {
  * is read from this computer later (the image route, the capture on open, a Markdown file's pictures).
  */
 export function isInboxCloudAuthor(author: { kind: string; host?: unknown; session?: unknown } | null | undefined): boolean {
-  if (!author || author.kind !== "agent") return false;
+  if (!author || !isAgentAuthor(author)) return false;
   return isInboxCloudHost(typeof author.host === "string" ? author.host.trim() : author.host) || isInboxCloudSession(typeof author.session === "string" ? author.session.trim() : author.session);
 }
 

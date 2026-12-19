@@ -7,7 +7,7 @@
  */
 import { inboxDecided, type InboxDecided } from "@plannotator/shared/inbox/decided";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { isInboxId, type InboxMessage, type InboxRuleSavedBy } from "@plannotator/core/inbox-types";
+import { isInboxId, type InboxMessage, type InboxRuleSavedBy, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
 
@@ -59,7 +59,7 @@ export function ownDecided(store: InboxStore, query: DecidedQuery, rules: readon
         if (rule?.by === "agent") exact.set(rule.text, message);
       }
     }
-    if (author.kind !== "person" || note?.kind !== "answer" || !ask || !older(message.created_at)) continue;
+    if (!isPersonAuthor(author) || note?.kind !== "answer" || !ask || !older(message.created_at)) continue;
     const where = place(message);
     if (!where) continue;
     for (const q of store.questionsOf(ask)) {

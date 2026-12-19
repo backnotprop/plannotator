@@ -5,6 +5,7 @@
  * "Ticks"), so a row and its thread never disagree. Pure, browser-safe.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import { isInboxPermissionSession } from "./inbox-permission";
 import { inboxRemovedNow, type RemovalMessage } from "./inbox-removed";
 import type { InboxT3WaitReason } from "./inbox-t3";
@@ -317,7 +318,7 @@ export function inboxTagsOnly(
   message: { author: { kind: string }; to?: unknown; tags?: readonly unknown[] | null },
   answers: { author: { kind: string; session?: string | null } } | null | undefined,
 ): boolean {
-  if (message.author.kind !== "person" || message.to || (message.tags?.length ?? 0) === 0) return false;
+  if (!isPersonAuthor(message.author) || message.to || (message.tags?.length ?? 0) === 0) return false;
   return !(answers?.author.kind === "agent" && answers.author.session);
 }
 
@@ -367,7 +368,7 @@ export function inboxAskingMessage<M extends WordsAuthorMessage>(
   let latest: M | null = null;
   let answered: M | null = null;
   for (const message of messages) {
-    if (message.author.kind !== "agent") continue;
+    if (!isAgentAuthor(message.author)) continue;
     latest = message;
     if (statesOf(message).some((state) => state === "picked" || (skip && state === "open"))) answered = message;
   }

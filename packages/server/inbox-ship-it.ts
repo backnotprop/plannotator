@@ -21,7 +21,7 @@
  */
 import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
 import { inboxSectionWhileShipping, SHIP_IT_REMIND_MS, shipItNoteOf, shipItOn, shipItWaiting } from "@plannotator/core/inbox-ship-it";
-import { isInboxNote, type InboxListRow, type InboxMessage, type InboxShipIt } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxListRow, type InboxMessage, type InboxShipIt, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -65,7 +65,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
   /** The session waits on the person: its question or action is open and they have written nothing since. */
   const asking = (all: readonly InboxMessage[], session: string | null): boolean => {
     for (const m of [...all].reverse()) {
-      if (m.author.kind === "person" && !isInboxNote(m)) return false;
+      if (isPersonAuthor(m.author) && !isInboxNote(m)) return false;
       if (session && m.author.kind === "agent" && m.author.session === session && store.questionsOf(m.id).some((q) => q.state === "open" || q.state === "picked")) return true;
     }
     return false;
@@ -177,7 +177,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
         }
         continue;
       }
-      const spoke = newest.find((m) => m.author.kind === "person" && !isInboxNote(m))?.created_at;
+      const spoke = newest.find((m) => isPersonAuthor(m.author) && !isInboxNote(m))?.created_at;
       const since = Math.max(Date.parse(shipIt.at), last ? Date.parse(last.created_at) : 0, spoke ? Date.parse(spoke) : 0);
       if (at - since < SHIP_IT_REMIND_MS) continue;
       store.tellShip(threadId, { body: SHIP_IT_REMINDER, to: who, ship_note: { ship: note, kind: "remind" } });

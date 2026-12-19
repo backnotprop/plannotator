@@ -13,7 +13,7 @@
  */
 import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -379,7 +379,7 @@ export function replyTagLines(
 
 /** The tags of the person's message the window reads (a wire message may carry them). */
 export function messageTags(message: InboxMessageWire): InboxTag[] {
-  return message.author.kind === 'person' && Array.isArray(message.tags) ? message.tags : [];
+  return isPersonAuthor(message.author) && Array.isArray(message.tags) ? message.tags : [];
 }
 
 /**

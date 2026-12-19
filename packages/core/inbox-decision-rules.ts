@@ -7,6 +7,7 @@
  * path (`packages/shared/inbox/decision-data.ts`, `decision-export.ts`), so each rule has one definition. Pure and
  * browser-safe (no `node:`).
  */
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import type { DecisionExportState } from "./inbox-decisions";
 import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "./inbox-types";
 
@@ -83,7 +84,7 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
   // Asked in place of a worker's question, which carries the same answer: one decision, not two.
   if (question.stand_in) return null;
   const message = byId.get(question.message_id);
-  if (!message || message.author.kind !== "agent") return null;
+  if (!message || !isAgentAuthor(message.author)) return null;
   const asked = ms(message.created_at);
   if (asked === null) return null;
   const sent = question.sent_reply_id ? ms(byId.get(question.sent_reply_id)?.created_at) : null;
@@ -116,7 +117,7 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
  * "Answered in words" both read it.
  */
 export function ownWordsTime(message: InboxMessage, carried: ReadonlySet<string>): number | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || isInboxCoordinatorReply(message) || (message.reask?.length ?? 0) > 0) return null;
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || isInboxCoordinatorReply(message) || (message.reask?.length ?? 0) > 0) return null;
   const at = ms(message.created_at);
   if (!readableTime(at) || carried.has(message.id)) return null;
   return at;

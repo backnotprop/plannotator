@@ -7,7 +7,7 @@
  */
 
 import { useState } from 'react';
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
 import { useSharedAuthorName } from '../thread/authorNameContext';
@@ -17,7 +17,7 @@ import { Tip } from './Tip';
 
 /** The author as the line names it; in a thread with more than one agent, as the thread does (thread/authorNames.tsx). */
 function whoOf(message: InboxMessageWire): string {
-  return message.author.kind === 'agent' ? messageAuthorName(message) : 'You';
+  return message.author.kind === 'agent' ? messageAuthorName(message) : inboxAuthorShownName(message.author);
 }
 
 /**
