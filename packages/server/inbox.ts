@@ -200,6 +200,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
+import { askedBefore, forgeChangedSince } from "./inbox-asked-before";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
@@ -5309,6 +5310,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   mcpContext.dontAsk = dontAsk;
+  // A question already answered, or a merge of a look the person approved, is not posted (inbox-asked-before.ts).
+  const changedSince = forgeChangedSince(options.refRunner ?? refCliRunner);
+  mcpContext.askedBefore = (threadId, body, base) => askedBefore({ store, changedSince }, threadId, body, base);
   mcpContext.rulesTold = rulesTold;
 
   /**

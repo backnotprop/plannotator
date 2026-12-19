@@ -330,6 +330,11 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(mergeRunSteps(ended, turn([step(2, 'B')], { heard_at: T0 + 4000 })).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
+  // A frame carries the agent's checklist only when it changed: one without it keeps the last, a new turn has none.
+  const plan = [{ content: 'Cap the delay', status: 'in_progress' as const }];
+  const planned = mergeRunSteps(merged, turn([step(3, 'C', { end: T0 + 3000 })], { heard_at: T0 + 6000, plan }));
+  expect(mergeRunSteps(planned, turn([step(4, 'E')], { heard_at: T0 + 7000 })).plan).toEqual(plan);
+  expect(mergeRunSteps(planned, next).plan).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): a step’s clock counts from the Inbox’s time, not the window’s', () => {
