@@ -12,7 +12,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { stubbedAgentClis } from "../../tests/helpers/agent-cli-guard";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { removeStubbedHtml, stubHookDistHtml } from "../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopProvenInboxes, waitGone } from "../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes, waitGone } from "../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -53,6 +53,7 @@ describe("a reply Codex holds in memory when the Inbox is killed", () => {
   test("SIGKILL with the reply steered into the running turn: the next start sends it once, and it is delivered", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-kill-")));
     roots.push(root);
+    stopInboxesUnderWhenGone(root);
     const dataDir = join(root, "data");
     const home = join(dataDir, "agents-home");
     mkdirSync(join(home, ".codex"), { recursive: true });
