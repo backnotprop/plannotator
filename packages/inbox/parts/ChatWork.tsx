@@ -22,11 +22,15 @@ import './chatWork.css';
 const PACE_MS = 1150;
 /** Steps that are the agent's words or thoughts, not something it did. */
 const WORDS = new Set(['Writing', 'Thinking']);
+// A checklist update shows as the checklist, never as what the agent is doing.
+const CHECKLIST = new Set(['Updated its checklist', 'Used steps']);
 
 /** The current step and the agent's last whole message this turn. While it writes, the slot keeps its last action, so the rows stay where they are. */
 export function chatTurn(steps: InboxRunSteps) {
   const latest = latestRunStep(steps.steps);
-  const current = latest?.label === 'Writing' ? steps.steps.findLast((step) => !WORDS.has(step.label)) : latest;
+  const current = latest && (latest.label === 'Writing' || CHECKLIST.has(latest.label))
+    ? steps.steps.findLast((step) => !WORDS.has(step.label) && !CHECKLIST.has(step.label))
+    : latest;
   const writing = steps.steps.findLast((step) => step.label === 'Writing');
   return { said: (writing?.body || writing?.detail || '').trim(), current };
 }

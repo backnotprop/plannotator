@@ -64,20 +64,22 @@ test.skipIf(!dom)('a press says in plain words what happens now; what came befor
   }
 });
 
-test.skipIf(!dom)('while the agent writes, the slot keeps its last action; an open panel outlasts the turn as its summary', async () => {
+test.skipIf(!dom)('while the agent writes or updates its checklist, the slot keeps its last action; an open panel outlasts the turn as its summary', async () => {
   const told: boolean[] = [];
   const all = [
     step(1, 'Ran bun test', { description: 'Run the chat tests', body: 'bun test packages/inbox' }),
-    step(2, 'Writing', { body: 'The tests pass.', end: undefined }),
+    step(2, 'Writing', { body: 'The tests pass.' }),
+    step(3, 'Updated its checklist', { end: undefined }),
   ];
   const { panel, take, close } = await opened(all, [['Review', 'doing']], () => null, (open) => told.push(open));
   try {
     expect(told).toEqual([true]);
     expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('the chat tests');
+    expect(panel.querySelector('[data-cw-now]')!.textContent).not.toContain('checklist');
     take(all.map((one) => ({ ...one, end: one.end ?? now })), now);
     await beat();
     expect(panel.isConnected).toBe(true);
-    expect(panel.querySelector('[data-cw-now] h4')!.textContent).toBe('Worked for 10 min · 2 steps');
+    expect(panel.querySelector('[data-cw-now] h4')!.textContent).toBe('Worked for 10 min · 3 steps');
     expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Ran the chat tests');
   } finally {
     close();
