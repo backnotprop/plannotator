@@ -39,13 +39,13 @@ async function ticks(host: FakeHost, n: number) {
   }
 }
 
-function world() {
+function world(commands: readonly InboxReplyCommand[] = [REPLY]) {
   const host = fakeHost()
   host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
   const polls: Record<string, unknown>[] = []
   // Every `delivered` the Inbox is told, as sent: a reply delivered twice shows twice.
   const delivered: string[] = []
-  const waiting = new Map([[REPLY.id, REPLY]])
+  const waiting = new Map(commands.map((one) => [one.id, one]))
   host.onFetch = (url, body) => {
     const record = body as Record<string, unknown>
     if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) {
@@ -149,11 +149,11 @@ describe('a wake is delivered when its turn starts', () => {
     w.link.dispose()
   })
 
-  test('fail closed: a turn of the mod\'s own whose words differ (rewritten by another hook) still delivers it', async () => {
+  test('fail closed: a turn of the mod\'s own whose words differ (rewritten by another hook) but name the reply still delivers it', async () => {
     const w = world()
     w.link.start()
     await ticks(w.host, 3)
-    const turn = await w.start(framed('[Pasted text #1 +12 lines]'))
+    const turn = await w.start(framed(`Inbox reply (${REPLY.id}), shortened by another hook.`))
     await turn.end()
     await ticks(w.host, 70)
     expect(w.delivered).toEqual([REPLY.id])
@@ -189,15 +189,69 @@ describe('a wake is delivered when its turn starts', () => {
     w.link.dispose()
   })
 
-  test('disposed while taken (session end, /clear): the claim is kept, not given back', async () => {
+  // Nobody renews a disposed link's claim: read as abandoned it could go to another session while the held submit
+  // still runs here. So it is delivered, as before #5897, never given back.
+  test('disposed while taken (session end, /clear, a reload): delivered once, the claim never given back', async () => {
     const w = world()
     w.link.start()
     await ticks(w.host, 3)
     expect(w.host.files.has(`${CLAIM}/by`)).toBe(true)
     w.link.dispose()
     await ticks(w.host, 3)
-    expect(w.host.files.has(`${CLAIM}/by`)).toBe(true)
+    expect(w.host.files.has(`${CLAIM}/delivered`)).toBe(true)
     expect(w.host.runs.some((run) => run.argv.includes('plannotator-inbox-release'))).toBe(false)
+    expect(w.delivered).toEqual([REPLY.id])
+  })
+
+  test('a turn with neither its words nor this plugin\'s frame (the person\'s "hello?" with no prompt hook) never delivers it', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 3)
+    const theirs = await w.start('hello?')
+    await theirs.end()
+    await ticks(w.host, 70)
     expect(w.delivered).toEqual([])
+    expect(w.said()?.reason).toBe('taken_no_turn')
+    w.link.dispose()
+  })
+
+  test('another prompt of this plugin with its frame (a plan decision) starting after the wake was taken never delivers it', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 70)
+    expect(w.said()?.reason).toBe('taken_no_turn')
+    const decision = await w.start(framed('Plan approved. Proceed with the implementation.'))
+    await decision.end()
+    await ticks(w.host, 5)
+    expect(w.delivered).toEqual([])
+    expect(w.said()?.reason).toBe('taken_no_turn')
+    w.link.dispose()
+  })
+
+  test('two replies taken as one wake with no turn: the poll names the newest, the one the thread\'s line is for', async () => {
+    const later = { ...REPLY, id: 'msg_later', body: 'And pin the image.' } as InboxReplyCommand
+    const w = world([REPLY, later])
+    w.link.start()
+    await ticks(w.host, 3)
+    expect(w.host.submits).toHaveLength(1)
+    expect(w.host.submits[0]).toContain(later.body)
+    await ticks(w.host, 70)
+    expect(w.said()).toEqual(expect.objectContaining({ id: later.id, reason: 'taken_no_turn' }))
+    w.link.dispose()
+  })
+
+  test('taken_no_turn is said over an older hand-over still unsettled: the one the window shows wins', async () => {
+    const other = { ...REPLY, id: 'msg_other', thread_id: 'msg_thread2', subject: 'Other', body: 'Other thread.' } as InboxReplyCommand
+    const w = world([REPLY, other])
+    const submit = w.host.submit
+    // The first hand-over never answers; the second is taken and starts no turn.
+    w.host.submit = async (text) => (text.includes(REPLY.body) ? void w.host.submits.push(text) || new Promise<void>(() => undefined) : submit(text))
+    w.link.start()
+    await ticks(w.host, 70)
+    expect(w.said()?.reason).toBe('handover_unsettled')
+    await ticks(w.host, 70)
+    expect(w.host.submits.some((text) => text.includes(other.body))).toBe(true)
+    expect(w.said()).toEqual(expect.objectContaining({ id: other.id, reason: 'taken_no_turn' }))
+    w.link.dispose()
   })
 })

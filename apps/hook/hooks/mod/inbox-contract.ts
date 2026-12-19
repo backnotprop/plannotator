@@ -2157,8 +2157,9 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  * `handover_unsettled`; `since`: the hand-over; its claim stays live, as the
  * prompt may still land), or that Claude Code took a reply and started no turn
  * for it after about a minute of idle (`reason`: `taken_no_turn`; `since`: the
- * hand-over; its claim stays held, as the turn may still start, and it is not
- * submitted again). Sent on every poll
+ * hand-over; `id`: the newest reply of the wake; its claim stays held, as the
+ * turn may still start, and it is not submitted again). One per poll,
+ * `taken_no_turn` before the others. Sent on every poll
  * while it lasts; a poll without it says none. The window says `taken_no_turn`
  * as "Not delivered" with Try again (the sessions route's `asker.no_turn`);
  * every other reason is diagnosis only: the reply still waits and the window

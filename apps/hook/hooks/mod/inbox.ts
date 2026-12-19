@@ -1902,6 +1902,10 @@ export class InboxLink {
     this.timer = null
     if (this.leader) void this.host.writeFile(this.leasePath, JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
     this.leader = false
+    // A taken wake goes back to the rule before #5897: delivered. Nobody renews its claim from here, and a claim read as
+    // abandoned could go to another session while the held submit still runs here: twice. One still submitting is
+    // marked once the engine answers (`deliverNext`).
+    for (const wake of this.taken.splice(0)) if (!wake.submitting) void this.markDelivered(wake.group.map((one) => one.id))
   }
 
   /** The person acted in this process: replies should land here, from now on. */
@@ -2667,11 +2671,13 @@ export class InboxLink {
 
   private undeliverableField(): { [INBOX_UNDELIVERABLE_POLL_FIELD]?: InboxUndeliverable } {
     const failing = this.failing.current()
+    // One per poll. `taken_no_turn` first: it is the one the window shows ("Not delivered", Try again); the others are
+    // diagnosis only. Its id is the group's newest, the one the thread's line is for.
+    const noTurn = this.taken.find((one) => one.flagged)
+    if (noTurn) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: noTurn.group.at(-1)!.id, reason: 'taken_no_turn', since: noTurn.since } }
     if (failing) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: failing }
     const stuck = this.stuckHandovers.entries().next().value as [string, number] | undefined
-    if (stuck) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: stuck[0], reason: 'handover_unsettled', since: stuck[1] } }
-    const noTurn = this.taken.find((one) => one.flagged)
-    return noTurn ? { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: noTurn.group[0]!.id, reason: 'taken_no_turn', since: noTurn.since } } : {}
+    return stuck ? { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: stuck[0], reason: 'handover_unsettled', since: stuck[1] } } : {}
   }
 
   private settle(id: string): void {
@@ -2868,7 +2874,7 @@ export class InboxLink {
     if (taken) {
       // Answered only now, with nothing awaited after this: a turn start from here on delivers it (`onMainTurnStart`).
       taken.submitting = false
-      if (!taken.started) {
+      if (!taken.started && !this.disposed) {
         // Taken, its turn not started yet: watched by the tick until it starts (`watchTaken`). The claims stay held.
         for (const id of ids) {
           this.pending.delete(id)

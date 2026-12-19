@@ -10,8 +10,10 @@
  * held submit may still run, and nothing is submitted again. A late start delivers it then, once.
  *
  * Only the mod's own main turns count: never one `prompt.submit` announced as someone else's (`fromUs: false`),
- * a question's, or one the mod aborts. Among the mod's own a missed match must not leave a reply that ran looking not
- * delivered, so a turn whose words match no taken wake counts as the oldest one (fail closed).
+ * a question's, or one the mod aborts. A turn counts for a taken wake when its words match it, or when it names one
+ * of that wake's reply ids (`(msg_…)`, as a wake another hook rewrote still does). Anything else never counts: the
+ * person's prompt with no hook, a slash command, a task notification, or another prompt of this plugin's own (a plan
+ * decision, a Send now pointer, a question) that carries the same frame.
  */
 import type { InboxReplyCommand } from './inbox-contract'
 import { sameQuestion } from './turns'
@@ -42,11 +44,10 @@ export interface TakenWake {
 /**
  * The taken wake a main turn of the mod's own with `turnText` runs: the one whose words it holds whole (the longest,
  * as a group's wake holds its last reply's), else the one whose first and last lines it holds (the engine's frame and
- * trimming do not matter), else the oldest (fail closed). Null when none is waiting for its turn.
+ * trimming do not matter), else the oldest one whose reply ids it names. Null when none matches.
  */
 export function takenWakeOf(taken: readonly TakenWake[], turnText: string): TakenWake | null {
   const waiting = taken.filter((one) => !one.started)
-  if (waiting.length === 0) return null
   const whole = waiting.filter((one) => turnText.includes(one.text.trim())).sort((a, b) => b.text.length - a.text.length)[0]
-  return whole ?? waiting.find((one) => sameQuestion(turnText, one.text)) ?? waiting[0]!
+  return whole ?? waiting.find((one) => sameQuestion(turnText, one.text)) ?? waiting.find((one) => one.group.some((reply) => turnText.includes(`(${reply.id})`))) ?? null
 }
