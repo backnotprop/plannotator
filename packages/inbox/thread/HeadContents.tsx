@@ -33,9 +33,12 @@ export function HeadContents() {
   const mark = useRef<HTMLSpanElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [open, setOpen] = useState(false);
+  // Drawn inside the window's root, so its styles reach the menu's icons.
+  const [root, setRoot] = useState<HTMLElement | null>(null);
   const sig = useRef('');
   useLayoutEffect(() => {
     const head = mark.current?.closest('.ib-phead') ?? null;
+    setRoot(mark.current?.closest<HTMLElement>('.pn-inbox') ?? null);
     const read = () => {
       const next = rowsOf(head);
       const nextSig = next.map((r) => `${r.key}:${r.label}:${r.count}`).join('|');
@@ -60,7 +63,7 @@ export function HeadContents() {
               <Icon name="artifacts" size={17} />
             </Menu.Trigger>
           </Tip>
-          <Menu.Portal>
+          <Menu.Portal container={root ?? undefined}>
             {phone && <Menu.Backdrop className="ib-pm-scrim" />}
             <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
               <Menu.Popup className="ib-pm ib-hc-menu" aria-label="In this thread" data-head-contents-menu="">

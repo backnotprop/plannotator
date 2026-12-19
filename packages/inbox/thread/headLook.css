@@ -2,6 +2,7 @@
 
 /* a: no numbers. b: none on Work and decisions, Artifacts and Ghost. */
 .ib-phead[data-head="a"] .ib-artbtn-n,
+.ib-phead[data-head="a"] .ib-prbtn .ib-cnt,
 .ib-phead[data-head="b"] :is(.ib-tp-btn, .ib-ghostbtn, [data-artifacts-button]) > .ib-artbtn-n { display: none; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-phead[data-head="a"] .ib-iconbtn.ib-artbtn,
@@ -13,6 +14,7 @@
 .pn-inbox .ib-phead[data-head="c"] :is([data-thread-pane-button], [data-pr-button], [data-questions-only-switch], [data-artifacts-button]:not([aria-pressed="true"])) { visibility: hidden; width: 0; min-width: 0; padding: 0; margin: 0 calc(-1 * var(--ib-hl-gap)) 0 0; overflow: hidden; }
 .pn-inbox .ib-hc-btn[data-open] { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 .ib-hc-menu { min-width: 232px; }
+.ib-hc-menu .ib-pmi > svg { flex: none; color: var(--muted-foreground); }
 .ib-hc-n { margin-left: auto; padding-left: 28px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
