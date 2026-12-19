@@ -109,10 +109,10 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[]): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[], more: Record<string, unknown> = {}): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
   const text = await post(`${base(laptop)}/mcp`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}) } },
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}), ...more } },
   });
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
 }
@@ -599,10 +599,17 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await press(`/api/inbox/messages/${fee.worker.message}/reply`, { idempotency_key: 'own-words-there', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['HALF_UP'] } }] });
   const tax = await ask('tax');
   await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
+  // Its agent takes one back and says why: the coordinator's card closes, its record says who and why.
+  const vat = await ask('vat');
+  await say(`ses-own-${rounds}-vat`, null, 'VAT rounding is set by the ledger.', vat.worker.message, undefined, { supersedes: [`${vat.worker.message}/${vat.worker.key}`], reason: '  VAT rounding is set\nby the ledger.  ' });
   for (const page of pages) {
     await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
     await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+    await expect(mineCard(page, vat.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
   }
+  const closed = (await questionOf(vat.mine)) as Q & { stand_in?: { settled?: Record<string, unknown> } };
+  expect(closed).toMatchObject({ state: 'closed', stand_in: { settled: { state: 'replaced', closed_by: 'Claude Code', reason: 'VAT rounding is set by the ledger.' } } });
+  expect(((await questionOf(vat.worker)) as Q & { superseded_by?: { reason?: string } }).superseded_by?.reason).toBe('VAT rounding is set by the ledger.');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   await shot(w.here, '7-answered-there');
   await shot(w.phone, '7-answered-there-phone');
