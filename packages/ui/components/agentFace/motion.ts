@@ -45,7 +45,7 @@ export { AGENT_FACES, type AgentFace } from './faceChoices';
 
 /** The rig an agent host's mark has; null for a host with none (its plain mark, moved as a whole). */
 export function agentRigOf(host: string | null | undefined): AgentRigKind | null {
-  if (host === 'claude-code' || host === 'claude' || host === 'claude-app' || host === 'cloud-claude') return 'claude';
+  if (host === 'claude-code' || host === 'claude' || host === 'claude-app' || host === 'cloud-claude' || host === 'cloud-claude-session') return 'claude';
   if (host === 'cloud-grok') return 'grok';
   if (host === 'codex' || host === 'pi' || host === 'opencode') return host;
   return null;

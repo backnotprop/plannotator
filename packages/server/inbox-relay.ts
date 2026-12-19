@@ -265,10 +265,11 @@ export interface InboxAgentCommandPlaintext {
   id: string;
   tool: string;
   arguments: unknown;
+  cloud_session?: unknown;
 }
 
 export interface InboxRelayAgents {
-  apply: (deviceId: string, request: { tool: string; arguments: unknown }, commandId: string) => Promise<Response>;
+  apply: (deviceId: string, request: { tool: string; arguments: unknown; cloud_session?: unknown }, commandId: string) => Promise<Response>;
   signalsFor: (line: InboxLine) => string[];
 }
 
@@ -699,7 +700,7 @@ export function createInboxRelay(context: InboxRelayContext) {
         log(`agent command ${frame.device_id} repeated`);
         answer = repeat;
       } else {
-        const first = await context.agents!.apply(frame.device_id, { tool: opened.tool, arguments: opened.arguments }, opened.id);
+        const first = await context.agents!.apply(frame.device_id, { tool: opened.tool, arguments: opened.arguments, ...(opened.cloud_session !== undefined ? { cloud_session: opened.cloud_session } : {}) }, opened.id);
         const body = await first.text();
         applied?.record(frame.device_id, opened.id, first.status, body);
         log(`agent command ${frame.device_id} ${first.status}`);

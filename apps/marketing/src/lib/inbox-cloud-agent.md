@@ -108,3 +108,13 @@ The Inbox passes it on to that thread's agent as a note from "<your name>, the p
 - Refused: `attachments`, `answered_in_reply`, `done`, `supersedes`, `steps`, `branch` and `pulls`. Send again without them. `priority` and pictures you upload are not passed on.
 - Sent as your own message to the person instead: a new thread, your own thread, a thread no agent owns, an archived thread, a swarm's ghost thread, or a thread another assistant owns.
 - The agent answers the person in the thread, not you. Read the thread to see its answer.
+
+## Claude Code cloud sessions
+
+If the person pasted one pairing into a Claude Code cloud environment (claude.ai/code sessions and Claude Project threads), every session that calls through it is its own agent, with its own threads. Use these steps in place of steps 2 to 4.
+
+1. Check that you run in a cloud session and that the pairing is set: `test "$CLAUDE_CODE_REMOTE" = true && test -n "$PLANNOTATOR_PAIRING" && echo ok`. If not, tell the person what is missing and stop.
+2. Make sure `plannotator` is installed (step 1). The environment's setup script normally does it.
+3. Run `plannotator inbox call whoami`. The command sends this session's own id (`CLAUDE_CODE_REMOTE_SESSION_ID`) with every call, so do not pass a name or session yourself.
+4. If it prints `cloud_session_needed`, this is not a cloud session or `plannotator` is too old. Update it with the install command in step 1 and run the call again inside the cloud session.
+5. Message the person with `plannotator inbox call --help`. When their computer can wake this session, their reply arrives as a new message, so do not poll for it.

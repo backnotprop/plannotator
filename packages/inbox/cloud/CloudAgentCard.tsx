@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { inboxCloudHostOf, INBOX_CLOUD_PRESET_NAMES, type InboxCloudAgentView, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { inboxCloudHostOf, inboxCloudPresetTakesWebhook, INBOX_CLOUD_PRESET_NAMES, type InboxCloudAgentView, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { errorText, type Fresh } from './cloudShared';
 import { CloudSetup } from './CloudSetup';
 import { CloudStatus } from './CloudStatus';
+import { CloudLaunchRow } from './CloudLaunch';
 import { CloudLine, CloudNewKey, CloudWakeRow } from './CloudWake';
 
 export function CloudAgentCard({
@@ -52,6 +53,7 @@ export function CloudAgentCard({
           <span className="ib-l">{agent.name}</span>
           <span className="ib-desc">
             {INBOX_CLOUD_PRESET_NAMES[agent.preset]}
+            {agent.sessions !== undefined ? <> · {agent.sessions === 0 ? 'no session has called yet' : agent.sessions === 1 ? '1 session has called' : `${agent.sessions} sessions have called`}</> : null}
             {agent.project ? <> · new threads go in {agent.project.name}</> : null}
           </span>
           {!fresh && <CloudStatus agent={agent} />}
@@ -66,8 +68,9 @@ export function CloudAgentCard({
         <CloudSetup agent={agent} setup={fresh.setup} busy={busy === 'pairing'} onRetry={newPairing} onDone={onDone} />
       ) : (
         <div className="ib-cl-more">
-          {agent.key_rejected_at && agent.preset !== 'muse' && <CloudNewKey agent={agent} onModel={onModel} />}
+          {agent.key_rejected_at && inboxCloudPresetTakesWebhook(agent.preset) && <CloudNewKey agent={agent} onModel={onModel} />}
           <CloudWakeRow agent={agent} onModel={onModel} />
+          <CloudLaunchRow agent={agent} onModel={onModel} />
           <CloudLine k="Pairing" v="A new one stops the old one working." data={{ 'data-cloud-pairing-row': '' }}>
             <button type="button" className="ib-btn" disabled={busy !== null} onClick={newPairing} data-cloud-new-pairing="">
               {busy === 'pairing' ? 'Making…' : 'New pairing'}

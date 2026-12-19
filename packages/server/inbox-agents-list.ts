@@ -46,7 +46,7 @@
 import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentCloudSession, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -137,6 +137,8 @@ export interface InboxAgentsEvidence {
   runsIn?: (session: string, host: string | null, full: boolean) => InboxAgent["runs_in"];
   /** Labels are shown (this computer's owner). */
   labels: boolean;
+  /** A cloud session's environment, repository and branch. Null for any other session. */
+  cloudSessionOf?: (session: string) => InboxAgentCloudSession | null;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -322,7 +324,10 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.
   const facts = new Map(evidence.sessions.map((entry) => [entry.session, { busy: entry.busy, blocked: entry.blocked ?? null }] as const));
-  const mark = (agent: InboxAgent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null);
+  const mark = (agent: InboxAgent) => {
+    const cloud = evidence.cloudSessionOf?.(agent.session) ?? null;
+    return withAgentStatusMark(cloud ? { ...agent, cloud_session: cloud } : agent, facts.get(agent.session) ?? null);
+  };
   const listed = new Set(kept);
   const pastCap: InboxAgent[] = [];
   const boats: string[] = [];

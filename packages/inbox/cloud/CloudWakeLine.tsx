@@ -1,4 +1,4 @@
-import { inboxCloudWakeLine, type InboxCloudWake } from '@plannotator/core/inbox-cloud';
+import { inboxCloudRunLinkWords, inboxCloudWakeLine, type InboxCloudWake } from '@plannotator/core/inbox-cloud';
 import { Icon } from '../icons';
 
 const TONE: Record<InboxCloudWake['state'], 'delivered' | 'queued' | 'undelivered'> = {
@@ -26,7 +26,7 @@ export function CloudWakeLine({ wake, fallbackName, time }: { wake: InboxCloudWa
             <>
               {' · '}
               <a href={shown.run_url} target="_blank" rel="noreferrer noopener" data-cloud-run="">
-                Open the run
+                {inboxCloudRunLinkWords(shown)}
               </a>
             </>
           )}
