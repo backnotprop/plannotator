@@ -22,7 +22,7 @@
  *  - a list of files, `reply`, or a session without UI opens anything.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateToolArguments } from "@earendil-works/pi-ai";
@@ -33,7 +33,7 @@ import {
 	PLANNOTATOR_TOOL_INPUT_SCHEMA,
 	PLANNOTATOR_TOOL_NAME,
 } from "./generated/plannotator-tool.ts";
-import type { PlanReviewDecision } from "./plannotator-browser.ts";
+import { startCodeReviewBrowserSession, type PlanReviewDecision } from "./plannotator-browser.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
 import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
 import { startAnnotateServer } from "./server/serverAnnotate.ts";
@@ -41,7 +41,7 @@ import { startReviewServer } from "./server/serverReview.ts";
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
 const PATCH = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n";
-const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL"] as const;
+const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL", "PLANNOTATOR_BROWSER"] as const;
 
 const tempDirs: string[] = [];
 const servers: Array<{ stop: () => void }> = [];
@@ -672,6 +672,29 @@ describe("plannotator tool on Pi", () => {
 		expect(harness.launches).toHaveLength(1);
 		delete process.env.PLANNOTATOR_PORT;
 		expect((await harness.call({ action: "annotate", target: "spec.md" })).terminate).toBe(true);
+	});
+
+	test("review serves the selected patch relative to the invoking cwd and rejects directories", async () => {
+		process.env.PLANNOTATOR_BROWSER = "none";
+		const htmlPath = join(import.meta.dir, "review-editor.html");
+		const needsStub = !existsSync(htmlPath);
+		const harness = createHarness({ deps: { startCodeReview: startCodeReviewBrowserSession } });
+		const patch = "diff --git a/selected.txt b/selected.txt\n--- a/selected.txt\n+++ b/selected.txt\n@@ -1 +1 @@\n-original\n+selected patch contents\n";
+		if (needsStub) writeFileSync(htmlPath, MINIMAL_HTML, { flag: "wx" });
+		try {
+			await expect(harness.call({ action: "review", options: { patchFile: "." } })).rejects.toThrow("existing regular file");
+			harness.writeFile("review patch.diff", patch);
+			const result = await harness.call({ action: "review", options: { patchFile: "review patch.diff" } });
+			const response = await fetch(new URL("/api/diff", result.details?.url as string), { signal: AbortSignal.timeout(3_000) });
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({ rawPatch: patch, diffType: "static-patch" });
+		} finally {
+			try {
+				await harness.call({ action: "close", session: "all" });
+			} finally {
+				if (needsStub) rmSync(htmlPath, { force: true });
+			}
+		}
 	});
 
 	test("review maps the call to the slash command's arguments", async () => {
