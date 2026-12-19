@@ -822,6 +822,7 @@ const App: React.FC = () => {
   // chrome for the frames before the restore effect runs. A fresh cookie still
   // wins in both directions (the restore effect applies it).
   const [htmlToolsHidden, setHtmlToolsHidden] = useState(true);
+  const [htmlMarksHidden, setHtmlMarksHidden] = useState(false);
   const [imageBaseDir, setImageBaseDir] = useState<string | undefined>(undefined);
   // Plan review: the directory of the plan file on disk, when its contents match the plan.
   const [planDir, setPlanDir] = useState<string | undefined>(undefined);
@@ -6870,14 +6871,24 @@ const App: React.FC = () => {
             }]
           : []),
         ...(isHtmlSurface
-          ? [{
-              id: 'tools' as const,
-              label: htmlToolsHidden ? 'Show tools' : 'Hide tools',
-              subtitle: htmlToolsHidden
-                ? 'Bring the annotation chrome back over the page'
-                : 'Remove all floating chrome from over the page',
-              onSelect: handleHtmlToolsToggle,
-            }]
+          ? [
+              {
+                id: 'tools' as const,
+                label: htmlToolsHidden ? 'Show tools' : 'Hide tools',
+                subtitle: htmlToolsHidden
+                  ? 'Bring the annotation chrome back over the page'
+                  : 'Remove all floating chrome from over the page',
+                onSelect: handleHtmlToolsToggle,
+              },
+              {
+                id: 'marks' as const,
+                label: htmlMarksHidden ? 'Show highlights & pins' : 'Hide highlights & pins',
+                subtitle: htmlMarksHidden
+                  ? 'Restore saved highlights and numbered pins on the page'
+                  : 'Temporarily hide saved highlights and numbered pins on the page',
+                onSelect: () => setHtmlMarksHidden((v) => !v),
+              },
+            ]
           : []),
         // The desktop header's Refresh is header-only too; local HTML files
         // (never URL or live-app sessions) get the same action here.
@@ -7349,6 +7360,8 @@ const App: React.FC = () => {
           htmlAnnotateArmed={htmlAnnotateArmed}
           onToggleHtmlAnnotate={isHtmlSurface && !documentReadOnly ? handleHtmlAnnotateToggle : undefined}
           htmlToolsHidden={htmlToolsHidden}
+          htmlMarksHidden={htmlMarksHidden}
+          onToggleHtmlMarks={isHtmlSurface ? () => setHtmlMarksHidden((v) => !v) : undefined}
           onToggleHtmlTools={isHtmlSurface ? handleHtmlToolsToggle : undefined}
           canRefreshHtml={htmlRefresh.canRefresh}
           isRefreshingHtml={htmlRefresh.isRefreshing}
@@ -7860,6 +7873,7 @@ const App: React.FC = () => {
                     // menu "Show tools" action (compactDocumentActions), so
                     // a restored toolsHidden:true always has a way back.
                     hideControls={isHtmlSurface && htmlToolsHidden}
+                    marksHidden={isHtmlSurface && htmlMarksHidden}
                     diffAvailable={!liveApp && !!htmlDiffHtml}
                     diffActive={!liveApp && isPlanDiffActive && !!htmlDiffHtml}
                     onToggleDiff={() => setIsPlanDiffActive((v) => !v)}
