@@ -17,7 +17,7 @@
  * Decided on the coordinator's own computer, from what it reads of each thread, a linked computer's too: the commands, the
  * counts and the notices read it here, and the windows get it on the record (`stuck_threads`).
  */
-import { isInboxNote, type InboxMessageWire } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxMessageWire, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxTagsOnly } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorThreadIn } from "./coordinator-view";
@@ -35,7 +35,7 @@ const ms = (iso: string | null | undefined): number => {
 
 /** Words the agent is meant to act on: the person's, or the coordinator's (a tell is stored as a note). Not those for other agents only. */
 const toAgent = (m: InboxMessageWire, all: readonly InboxMessageWire[]) =>
-  m.author.kind === "person" && !m.ack_of && (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !inboxTagsOnly(m, m.reply_to ? all.find((one) => one.id === m.reply_to) : undefined);
+  isPersonAuthor(m.author) && !m.ack_of && (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !inboxTagsOnly(m, m.reply_to ? all.find((one) => one.id === m.reply_to) : undefined);
 /** The agent's own words: not its permission prompt, nor the Inbox's note of a start, a machine or a failed turn. */
 const fromAgent = (m: InboxMessageWire) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.launch_note && !m.machine_note && !m.turn_error;
 

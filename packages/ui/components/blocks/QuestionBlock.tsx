@@ -152,6 +152,12 @@ const DiamondGlyph = () => (
   </svg>
 );
 
+const ViewGlyph = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <path d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 const ZoomGlyph = () => (
   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
     <circle cx="11" cy="11" r="7" />
@@ -309,6 +315,8 @@ export interface QuestionBlockProps {
    *  given for every picture of a question that shows a before and after in
    *  two pictures (index -1 for the question's own places). */
   onZoomChoice?: (key: string, index: number, url: string, alt: string, card?: QuestionPictureSet) => void;
+  /** A host's second way to open a picture tile (the Plannotator Inbox's file viewer), on hover beside the zoom. Absent: none. */
+  onViewChoice?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -454,6 +462,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   pictureChoices = true,
   pictureBadge,
   onZoomChoice,
+  onViewChoice,
   pictureSize,
   acceptBehavior,
   layout,
@@ -1336,6 +1345,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     ? (url, alt, index) => (paired ? openStep(index, -1) : onZoomChoice(question.key, index, url, alt))
                     : onImageClick
                 }
+                onView={onViewChoice ? (url, alt, index) => onViewChoice(question.key, index, url, alt) : undefined}
                 onPictureError={markPictureFailed}
                 heldTitle={pictureHeldTitle}
                 renderText={inline}
@@ -1727,6 +1737,8 @@ export interface QuestionPictureTilesProps {
   onPick: (label: string, checked: boolean) => void;
   /** The separate zoom button (absent: no zoom button). Never picks. `index`: the choice's place in `choices`. */
   onZoom?: (url: string, alt: string, index: number) => void;
+  /** A second way to open the picture, shown on the tile's hover beside the zoom (absent: none). Never picks. */
+  onView?: (url: string, alt: string, index: number) => void;
   onPictureError?: (url: string) => void;
   /** The host's reason a picture is held (its image resolver's `unavailable` title). */
   heldTitle?: (src: string) => string | null;
@@ -1764,6 +1776,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
   readOnly = false,
   onPick,
   onZoom,
+  onView,
   onPictureError,
   heldTitle,
   renderText,
@@ -1803,7 +1816,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
           <div
             key={choice.label}
             className={cx(
-              'relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
+              'group/tile relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
               checked ? 'border-primary/70 bg-primary/10' : 'border-border/80 bg-background/40',
               !readOnly && !checked && 'hover:border-foreground/30',
             )}
@@ -1901,6 +1914,22 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
                 data-question-zoom=""
               >
                 <ZoomGlyph />
+              </button>
+            )}
+            {shown && onView && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onView(shown, alt, index);
+                }}
+                aria-label={`Open in viewer: ${alt}`}
+                title="Open in viewer"
+                className="annotation-exclude absolute right-[38px] top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-sm ring-1 ring-border/70 transition-opacity duration-150 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary group-hover/tile:opacity-100 motion-reduce:transition-none"
+                data-pinpoint-ignore=""
+                data-question-view=""
+              >
+                <ViewGlyph />
               </button>
             )}
           </div>

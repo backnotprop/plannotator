@@ -23,7 +23,7 @@ import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 
 /**
@@ -47,7 +47,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
  * (`inboxPersonTypedText`: never words the Inbox wrote in their name, which quote other authors); else the whole body.
  */
 export function inboxMessagePictureBody(message: InboxMessage): string {
-  return message.author.kind === "person" ? inboxPersonTypedText(message) : message.body;
+  return isPersonAuthor(message.author) ? inboxPersonTypedText(message) : message.body;
 }
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;

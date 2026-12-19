@@ -9,7 +9,7 @@
  */
 
 import { inboxPlanStates, parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
-import { isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxQuestion, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxQuestionWaitsOnPerson } from "@plannotator/core/inbox-questions";
 import { type Command, type Ctx, type Kind, localTime, type Parsed, refuse } from "./commands";
 import { threadShape, THREADS_KIND, type ThreadRef } from "./threads";
@@ -183,7 +183,7 @@ function ownOnly(ctx: Ctx<Target>, f: Found, verb: string): void {
   if (!session) refuse("session_unknown", `${verb} is for the agent that asked, and this shell names no session. Pass --session <host>:<id>. Nothing changed.`);
   const is = (who: { host?: string | null; session?: string | null } | null | undefined) => !!who && who.session === session && (who.host ?? null) === host;
   const id = `${f.question.message_id}/${f.question.key}`;
-  const handed = (f.messages ?? []).some((m) => m.author.kind === "person" && (m.reask ?? []).includes(id) && is(m.to));
+  const handed = (f.messages ?? []).some((m) => isPersonAuthor(m.author) && (m.reask ?? []).includes(id) && is(m.to));
   if (!is(f.message.author) && !handed) {
     const who = f.message.author.name ?? f.message.author.host ?? "another agent";
     refuse("not_yours", `${f.question.message_id}/${f.question.key} was asked by ${who} (${f.message.author.session ?? "no session"}), not by ${session}. Only the agent that asked may ${verb} it. Nothing changed.`, "question");

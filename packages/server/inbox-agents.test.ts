@@ -587,6 +587,18 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
     expect(fake.calls()).toEqual([]);
   });
 
+  test("Amp with Plannotator's plugin holding the Inbox connection: inboxTool on for it, no MCP entry, and amp is never run", async () => {
+    fake.install("amp");
+    const plugins = join(fake.home, ".config", "amp", "plugins");
+    mkdirSync(plugins, { recursive: true });
+    writeFileSync(join(plugins, "plannotator.ts"), readFileSync(join(import.meta.dir, "../../apps/amp-plugin/plannotator.ts"), "utf8"));
+    const report = await connect();
+    expect(report.added).toEqual(["amp"]);
+    expect(loadConfig().inboxTool).toEqual({ amp: true });
+    expect(fake.calls()).toEqual([]);
+    expect(existsSync(join(fake.home, ".config", "amp", "settings.json"))).toBe(false);
+  });
+
   test("OpenClaw without the plugin is left to the person; a ClawHub install under OPENCLAW_STATE_DIR is found", async () => {
     const state = join(fake.root, "claw-state");
     mkdirSync(join(state, "extensions", "plannotator"), { recursive: true });

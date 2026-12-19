@@ -93,7 +93,7 @@ plannotator inbox coordinator --of "<name>" end
 \`\`\`
 
 - \`create\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
-- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face.
+- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face, \`--tot agent\` its agent's own icon.
 - \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
 - \`clear\`: hides lines of the summary the person sees, as their own Clear does. Give each exactly as \`coordinators "<name>"\` prints it. \`summary --clear\` is another thing: the coordinator's own, and it empties its summary.
 - \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.

@@ -68,6 +68,7 @@ const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'cline', name: 'Cline' },
   { host: 'openclaw', name: 'OpenClaw' },
   { host: 'hermes', name: 'Hermes Agent' },
+  { host: 'amp', name: 'Amp' },
 ];
 
 const SECTION_ICON: Record<SettingsSection, IconName> = {

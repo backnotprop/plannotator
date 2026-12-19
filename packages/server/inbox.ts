@@ -46,7 +46,7 @@ import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -94,6 +94,9 @@ import {
   INBOX_MUSE_HOST,
   INBOX_CONDUCTOR_HOST,
   INBOX_MUSE_NAME,
+  INBOX_GROK_HOST,
+  INBOX_GROK_NAME,
+  INBOX_ACP_TABLE_AGENTS,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
@@ -352,7 +355,7 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { codexReachable } from "./inbox-codex-reachable";
-import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { combineInboxVibeWakes, createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
@@ -2068,7 +2071,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (line.kind !== "message" || line.at !== line.record.created_at || !store.isGhostSay(line.record)) return;
     const { record } = line;
     const parent = store.ghostParentOf(record.thread_id);
-    if (!parent || record.author.kind !== "agent") return;
+    if (!parent || !isAgentAuthor(record.author)) return;
     for (const tag of record.tags ?? []) {
       const key = `${record.id}\n${tag.session}`;
       if (tag.delivery || ghostKept.has(key) || !store.ghostWaitsFor(record).includes(tag.session)) continue;
@@ -2548,6 +2551,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       vibeWake.wakes(host, session) ||
       antigravityStartedWake.wakes(host, session) ||
       museStartedWake.wakes(host, session) ||
+      grokStartedWake.wakes(host, session) ||
+      acpTableStartedWake.wakes(host, session) ||
       claudeBoatWake.wakes(host, session) ||
       conductorWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
@@ -3600,7 +3605,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (problem) problems.push(problem);
     }
     if (typeof body.tool === "boolean") {
-      if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(agent)) throw new InboxError("validation_error", "tool: only Claude Code, Pi, OpenCode, DeepSeek Harness, Cline, OpenClaw and Hermes Agent have one.", { field: "tool" });
+      if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(agent)) throw new InboxError("validation_error", "tool: only Claude Code, Pi, OpenCode, DeepSeek Harness, Cline, OpenClaw, Hermes Agent and Amp have one.", { field: "tool" });
       const problem = setInboxTool(agent as InboxToolHost, body.tool, agentEnvironment);
       if (problem) problems.push(problem);
     }
@@ -4037,7 +4042,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // would (inbox-connect-pill-off.ts): checked at each settings read and each agent message.
   const connectPillOff = createConnectPillOff({ firstAgentAt: () => firstAgentMessageAt(store), saveSidebar: (layout) => saveSidebar(layout) });
   const unsubscribeConnectPill = store.subscribe((line) => {
-    if (line.kind !== "message" || line.record.author.kind !== "agent") return;
+    if (line.kind !== "message" || !isAgentAuthor(line.record.author)) return;
     connectPillOff.heard(line.record.created_at);
     connectPillOff.check();
   });
@@ -5504,7 +5509,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const changes: Partial<Record<InboxToolHost, boolean>> = {};
     for (const [host, value] of Object.entries(input as Record<string, unknown>)) {
       if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(host)) {
-        throw new InboxError("validation_error", `inbox_tool.${host}: not a host (claude-code, pi, opencode, dsh, cline, openclaw, hermes).`, { field: `inbox_tool.${host}` });
+        throw new InboxError("validation_error", `inbox_tool.${host}: not a host (claude-code, pi, opencode, dsh, cline, openclaw, hermes, amp).`, { field: `inbox_tool.${host}` });
       }
       if (typeof value !== "boolean") {
         throw new InboxError("validation_error", `inbox_tool.${host}: must be a boolean.`, { field: `inbox_tool.${host}` });
@@ -6294,7 +6299,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
         const unsubscribe = store.subscribe((line) => {
-          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
+          if (line.kind === "message" && (isPersonAuthor(line.record.author) || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
             // A New coordinator's root and setup are saved together in this turn. Read the recap after both.
             if (line.record.id === line.record.thread_id) queueMicrotask(finish);
             else finish();
@@ -6561,15 +6566,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
-    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
+    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -6706,6 +6711,36 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_MUSE_HOST, name: INBOX_MUSE_NAME, claimDir: "muse-deliver" },
   });
+
+  // The same for a Grok Build session New message started (inbox-launch-grok.ts). One the person started is not woken.
+  const launchedGrok = (): Set<string> =>
+    new Set(
+      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
+        .filter((m) => m.launch?.agent === INBOX_GROK_HOST && !m.launch.deleted_at && m.to?.host === INBOX_GROK_HOST)
+        .map((m) => m.to!.session),
+    );
+  const grokStartedWake = createInboxVibeWake({
+    store: farHosts.store,
+    commandOf: wakeCommandOf,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_GROK_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: launchedGrok,
+    skip: (item) => withdrawnTidy(item),
+    agent: { host: INBOX_GROK_HOST, name: INBOX_GROK_NAME, claimDir: "grok-deliver" },
+  });
+
+  // The same, one wake each, for Kiro, Copilot CLI, Devin CLI and Droid sessions New message started (inbox-launch-acp-agents.ts).
+  const acpTableStartedWake = combineInboxVibeWakes(
+    INBOX_ACP_TABLE_AGENTS.map(({ host, name }) =>
+      createInboxVibeWake({
+        store: farHosts.store,
+        commandOf: wakeCommandOf,
+        deliver: (session, text, item) => (launchReady ? launch.deliver(host, session, text, item) : Promise.resolve("hold" as const)),
+        launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === host && !m.launch.deleted_at && m.to?.host === host).map((m) => m.to!.session)),
+        skip: (item) => withdrawnTidy(item),
+        agent: { host, name, claimDir: `${host}-deliver` },
+      }),
+    ),
+  );
 
   // The same wake for a Claude Code that runs on boat (inbox-launch-claude-boat.ts): its plugin can't poll this Inbox
   // from there, so its items go in as turns over the `claude -p` its host runs. Every other Claude Code polls, as before.
@@ -6874,7 +6909,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const waits = line.at === line.record.created_at ? store.ghostWaitsFor(line.record) : [];
       return cloudAgents.list().flatMap((agent) => (agent.device_id && waits.includes(agent.session) ? [agent.device_id] : []));
     }
-    if (line.kind !== "message" || line.record.author.kind !== "person" || line.at !== line.record.created_at) return [];
+    if (line.kind !== "message" || !isPersonAuthor(line.record.author) || line.at !== line.record.created_at) return [];
     const threadId = line.record.thread_id;
     return cloudAgents
       .list()
@@ -6919,7 +6954,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
   const unsubscribeWaits = store.subscribe((line) => {
-    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record)) || waitsQueued) return;
+    if (line.kind !== "message" || (!isPersonAuthor(line.record.author) && !store.isGhostSay(line.record)) || waitsQueued) return;
     waitsQueued = true;
     queueMicrotask(() => {
       waitsQueued = false;
@@ -6943,7 +6978,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,
@@ -7026,7 +7061,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
   const unsubscribeFarTags = store.subscribe((line) => {
-    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record))) return;
+    if (line.kind !== "message" || (!isPersonAuthor(line.record.author) && !store.isGhostSay(line.record))) return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
     // Swarm: a person's message naming `/swarm` starts its thread's swarm, once, when written (inbox-swarm-on-write.ts).
@@ -7280,7 +7315,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     lookAgain: () => {
-      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
+      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, grokStartedWake, acpTableStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
     },
     onChange: () => {
       // A run line moved: a delivery move to every window, no label change; the Agents section shows the launch's state.
@@ -7295,7 +7330,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onStart: (threadId) => {
       coordinatorWatch?.agentStarted(threadId);
       setTimeout(() => {
-        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake, claudeBoatWake]) void wake.sweep();
+        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake, grokStartedWake, acpTableStartedWake, claudeBoatWake]) void wake.sweep();
       }, 0);
     },
     log: (line) => process.stderr.write(`${line}\n`),
@@ -7320,6 +7355,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   void vibeWake.sweep();
   void antigravityStartedWake.sweep();
   void museStartedWake.sweep();
+  void grokStartedWake.sweep();
+  void acpTableStartedWake.sweep();
   void claudeBoatWake.sweep();
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
@@ -8330,7 +8367,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
     runsIn: () => runsInNow(),
-    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && m.author.kind === "person" && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
+    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && isPersonAuthor(m.author) && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
     computers: () => {
       const all = machines.machinesView();
       const self = all.find((m) => m.id === machines.selfId);
@@ -8483,7 +8520,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A failed turn is no failed start: its session runs on.
       return run?.state === "stopped" || run?.state === "missing" || (run?.state === "failed" && !run.turn_error);
     },
-    personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
+    personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && isPersonAuthor(m.author) && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // The person gives the chat to another agent (inbox-coordinator-switch.ts): one running, or a new one.
@@ -9212,7 +9249,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   let agentWorkIndex: { reloads: number; seen: Set<string>; byProject: Map<string, InboxAgentWork[]> } | null = null;
   const addAgentWork = (index: NonNullable<typeof agentWorkIndex>, message: InboxMessage) => {
-    if (message.author.kind !== "agent" || index.seen.has(message.id)) return;
+    if (!isAgentAuthor(message.author) || index.seen.has(message.id)) return;
     index.seen.add(message.id);
     const work = index.byProject.get(message.project_id) ?? [];
     work.push({ session: message.author.session, folder: message.base_path ?? null });
@@ -13214,6 +13251,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
+    grokStartedWake.stop();
+    acpTableStartedWake.stop();
     claudeBoatWake.stop();
     conductorWake.stop();
     orcaWake.stop();

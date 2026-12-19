@@ -116,7 +116,7 @@ test('one agent: no ghost thread; the second agent brings the Ghost button; thei
   const before = JSON.stringify(rowBefore.sections.flatMap((s) => s.threads).find((t) => t.thread_id === threadId));
   expect((await ghostSay(claudeSession, threadId, 'Does the 429 body carry Retry-After?', 'Codex')).status).toBe(200);
   expect((await ghostSay(codexSession, threadId, 'It does now: 30 seconds, from the limiter.')).status).toBe(200);
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('2', { timeout: 20_000 });
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 2 new', { timeout: 20_000 });
   const rowAfter = await read<{ sections: { threads: { thread_id: string }[] }[] }>('/api/inbox/threads');
   expect(JSON.stringify(rowAfter.sections.flatMap((s) => s.threads).find((t) => t.thread_id === threadId))).toBe(before);
 

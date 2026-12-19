@@ -1,9 +1,9 @@
 /**
- * A question's picture choices in the lightbox: what the zoom on one opens where no thread's viewer is (a passed-up
- * card, Decide), on this computer and for a linked one's thread. A thread, a coordinator's chat and a worker's tab open
- * the full screen viewer over the choices instead (thread/optionSetOpener.ts).
+ * The lightbox a picture opens in on a computer (the person, 2026-12-19: "nine times out of ten I just want to open in a
+ * lightbox"): a question's choices, a card's pictures or a message's own, each with Open in viewer for annotating. A
+ * phone opens the full screen viewer instead (approval "inbox-image-swipe").
  */
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from './viewerParts';
@@ -20,6 +20,8 @@ export interface LightboxPicture {
   alt?: string;
   /** Today's picture: the lightbox compares it with `src`. */
   before?: string;
+  /** Opens this picture in the file viewer, to annotate it (absent: a picture the Inbox has not kept). */
+  open?: () => void;
 }
 /** Pictures to step through, and the place of the one opened. */
 export interface LightboxPictures {
@@ -40,6 +42,7 @@ export function choicePictures(
   message: Pick<InboxMessageWire, 'id' | 'author' | 'coordinator_note' | 'inline_images'>,
   choices: readonly { label: string; image?: { alt: string; src: string } | null }[],
   zoomed: number,
+  view?: (choice: number, kept: InboxInlineImage) => () => void,
 ): LightboxPictures | null {
   const labels = choices.map((c) => c.label);
   const pictures: LightboxPicture[] = [];
@@ -53,18 +56,19 @@ export function choicePictures(
       name: choiceName(c.label, i, labels),
       alt: alt || c.label,
       src: kept ? attachmentPictureUrl(kept.id) : /^(https?:|data:|blob:)/i.test(src) ? src : inboxMessageImageUrl(message.id, src),
+      open: kept && view ? view(i, kept) : undefined,
     });
   });
   return pictures.length > 0 ? { pictures, index } : null;
 }
 
 /** The pictures of a card that shows a before and after, each pair one stop, named by its choice and its place. */
-export function cardPictures({ steps, index, labels }: QuestionPictureSet): LightboxPictures {
+export function cardPictures({ steps, index, labels }: QuestionPictureSet, view?: (url: string) => (() => void) | undefined): LightboxPictures {
   return {
     index,
     pictures: steps.map((s) => {
       const name = [s.choice >= 0 ? choiceName(labels[s.choice]!, s.choice, labels) : '', s.where].filter(Boolean).join(' · ') || s.alt || 'Picture';
-      return { name, src: s.url, alt: s.before ? '' : s.alt, before: s.before };
+      return { name, src: s.url, alt: s.before ? '' : s.alt, before: s.before, open: s.before ? undefined : view?.(s.url) };
     }),
   };
 }
@@ -73,12 +77,32 @@ export function cardPictures({ steps, index, labels }: QuestionPictureSet): Ligh
 export function PicturesLightbox({ pictures, index, onClose }: LightboxPictures & { onClose: () => void }) {
   const shown = pictures[index]!;
   const phone = useIsMobile();
+  const tools = (p: LightboxPicture) =>
+    p.open && !phone ? (
+      <button
+        type="button"
+        className="h-9 whitespace-nowrap rounded-md border border-border bg-card px-3 text-[13.5px] text-foreground shadow-sm hover:bg-muted"
+        data-lightbox-open-viewer=""
+        onClick={() => {
+          onClose();
+          // After the lightbox is gone: its unmount gives focus back to what opened it, which would take it from the viewer.
+          requestAnimationFrame(() => p.open!());
+        }}
+      >
+        Open in viewer
+      </button>
+    ) : undefined;
   return (
     <ImageLightbox
       src={shown.src}
       alt={shown.name}
-      images={pictures.length > 1 || shown.before ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) })) : undefined}
+      images={
+        pictures.length > 1 || shown.before || shown.open
+          ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, tools: tools(p), ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) }))
+          : undefined
+      }
       swipe
+      closeBeside
       countUnder
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}
