@@ -355,7 +355,8 @@ describe("a Pi pickup, with Pi's own start order", () => {
     const before = t.fake.starts().length;
     const second = t.inbox();
     await until("the pickup's first start", () => t.fake.starts().length > before);
-    expect(await second.press(one.launchId, "open")).not.toBe(200);
+    // Terminal did not open: the route answers with that error.
+    expect(await second.press(one.launchId, "open").catch((error: unknown) => String(error))).toContain("Terminal did not open");
     t.set({});
     await until("it reopened without the flag", () => t.fake.starts().slice(before).some((start) => !start.argv.includes("--approval-mode")), 15_000);
     await Bun.sleep(1_000);
