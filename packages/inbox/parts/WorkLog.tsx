@@ -3,9 +3,11 @@
  * ("Worked for 34 s · 9 steps"); open, the steps grouped by kind, each opening to what it did. The calm line above the box
  * opens it (WorkLine.tsx). `localStorage['pn-worklog']`: 'a' folded until opened, 'b' open while the turn runs.
  */
-import { useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
-import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { readInboxRunSteps, type InboxRunPlanEntry, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { apiGet } from '../api';
+import { inboxUrl } from '../inboxUrl';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { Icon } from '../icons';
 import { inboxNow, useRunSteps } from '../data/runSteps';
@@ -44,6 +46,27 @@ export const workLogOpen = {
   },
 };
 const useOpen = (thread: string, fallback: boolean) => useSyncExternalStore(subscribe, () => opened.get(thread) ?? fallback);
+
+type Detail = Pick<InboxRunStep, 'output' | 'diff' | 'text'>;
+
+/**
+ * Each step's detail stays out of frames (feat/run-step-detail): read with `?detail=1` only while the log is open, once a
+ * pace while the turn runs and once when it is over. `version` changes when there is more to read.
+ */
+function useDetail(launchId: string, machine: string | null, on: boolean, version: string): Map<number, Detail> {
+  const [held, setHeld] = useState<{ version: string; byN: Map<number, Detail> }>({ version: '', byN: new Map() });
+  useEffect(() => {
+    if (!on || held.version === version) return;
+    let live = true;
+    void apiGet<{ steps: unknown }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`, 'detail=1', machine)).then((answer) => {
+      const turn = readInboxRunSteps(answer.steps);
+      if (!live || !turn) return;
+      setHeld({ version, byN: new Map(turn.steps.map((step) => [step.n, { output: step.output, diff: step.diff, text: step.text }])) });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [launchId, machine, on, version, held.version]);
+  return held.byN;
+}
 
 type Kind = 'thought' | 'read' | 'search' | 'edit' | 'command' | 'agents' | 'words' | 'other';
 const AGENT_VERB = /\bplannotator\s+inbox\s+coordinator\s+([a-z-]+)/;
@@ -101,7 +124,8 @@ function agentWords(verb: string | undefined, steps: InboxRunStep[]): string {
 
 /** Gemini's thoughts start with a bold subject: that is the row; the rest opens. */
 function thought(step: InboxRunStep): { title: string; rest: string } {
-  const text = (step.body || step.detail || '').trim();
+  if (step.title) return { title: step.title.replace(/[.:]$/, ''), rest: (step.text ?? '').replace(/^\s*\*\*.+?\*\*\s*/, '').trim() };
+  const text = (step.text || step.body || step.detail || '').trim();
   const subject = /^\*\*(.+?)\*\*\s*/.exec(text);
   if (subject) return { title: subject[1]!.replace(/[.:]$/, ''), rest: text.slice(subject[0].length) };
   const first = /^(.{1,90}?[.!?])(\s|$)/.exec(text)?.[1] ?? text.slice(0, 90);
@@ -133,20 +157,14 @@ function counts(steps: InboxRunStep[]): string | null {
   return add || del ? `+${add} −${del}` : null;
 }
 
-/** Line diff by longest common subsequence: enough for an edit's few lines; a large one shows whole, as removed then added. */
-function lineDiff(a: string, b: string): { sign: ' ' | '+' | '-'; text: string }[] {
-  const x = a.replace(/\n$/, '').split('\n'), y = b.replace(/\n$/, '').split('\n');
-  if (x.length * y.length > 250_000) return [...x.map((text) => ({ sign: '-' as const, text })), ...y.map((text) => ({ sign: '+' as const, text }))];
-  const t = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
-  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) t[i]![j] = x[i] === y[j] ? t[i + 1]![j + 1]! + 1 : Math.max(t[i + 1]![j]!, t[i]![j + 1]!);
-  const out: { sign: ' ' | '+' | '-'; text: string }[] = [];
-  let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { out.push({ sign: ' ', text: x[i]! }); i++; j++; }
-    else if (j < y.length && (i === x.length || t[i]![j + 1]! >= t[i + 1]![j]!)) out.push({ sign: '+', text: y[j++]! });
-    else out.push({ sign: '-', text: x[i++]! });
-  }
-  return out;
+/** A unified patch's lines, without its file headers: hunks read as a quiet `@@` line. */
+function patchLines(patch: string): { sign: ' ' | '+' | '-' | '@'; text: string }[] {
+  return patch.replace(/\n$/, '').split('\n').filter((line) => !/^(?:---|\+\+\+|diff |index )/.test(line)).map((line) => {
+    const first = line[0];
+    if (first === '@') return { sign: '@' as const, text: line.replace(/^@@.*?@@\s?/, '') || '⋯' };
+    if (first === '+' || first === '-') return { sign: first, text: line.slice(1) };
+    return { sign: ' ' as const, text: line.startsWith(' ') ? line.slice(1) : line };
+  });
 }
 
 function Detail({ step, kind }: { step: InboxRunStep; kind: Kind }): ReactNode {
@@ -157,27 +175,27 @@ function Detail({ step, kind }: { step: InboxRunStep; kind: Kind }): ReactNode {
   if (kind === 'edit' && step.diff) {
     return (
       <div className="ib-wl-code ib-wl-diff" data-wl-diff="">
-        {lineDiff(step.diff.old, step.diff.new).map((line, i) => (
-          <div key={i} data-sign={line.sign === ' ' ? undefined : line.sign}><span aria-hidden="true">{line.sign}</span>{line.text || ' '}</div>
+        {patchLines(step.diff).map((line, i) => (
+          <div key={i} data-sign={line.sign === ' ' ? undefined : line.sign}><span aria-hidden="true">{line.sign === '@' ? '' : line.sign}</span>{line.text || ' '}</div>
         ))}
       </div>
     );
   }
   if (kind === 'command' || kind === 'agents') {
-    if (!step.body && !step.out) return null;
+    if (!step.body && !step.output) return null;
     return (
       <div className="ib-wl-code" data-wl-out="">
         {step.body && <div className="ib-wl-cmd">{step.body}</div>}
-        {step.out && <div className="ib-wl-output">{step.out}</div>}
+        {step.output && <div className="ib-wl-output">{step.output}</div>}
       </div>
     );
   }
-  if (kind === 'search' && step.out) return <div className="ib-wl-code" data-wl-out=""><div className="ib-wl-output">{step.out}</div></div>;
+  if (kind === 'search' && step.output) return <div className="ib-wl-code" data-wl-out=""><div className="ib-wl-output">{step.output}</div></div>;
   return null;
 }
 
 const hasDetail = (step: InboxRunStep, kind: Kind) => kind === 'thought' ? !!thought(step).rest : kind === 'edit' ? !!step.diff
-  : kind === 'command' || kind === 'agents' ? !!(step.body || step.out) : kind === 'search' ? !!step.out : false;
+  : kind === 'command' || kind === 'agents' ? !!(step.body || step.output) : kind === 'search' ? !!step.output : false;
 
 function Row({ open, onToggle, words, end, failed, current, quiet, children }: {
   open: boolean; onToggle: (() => void) | null; words: ReactNode; end?: ReactNode; failed?: boolean; current?: boolean; quiet?: boolean; children?: ReactNode;
@@ -241,19 +259,23 @@ function GroupRow({ g, live, now, isOpen, toggle }: { g: Group; live: boolean; n
   );
 }
 
-function Checklist({ list }: { list: InboxStepsWire }) {
-  const done = list.steps.filter((s) => s.status === 'done').length;
+const PLAN_STATUS = { pending: 'todo', in_progress: 'doing', completed: 'done' } as const;
+
+function Checklist({ items }: { items: { step: string; status: InboxStepsWire['steps'][number]['status'] }[] }) {
+  const done = items.filter((s) => s.status === 'done').length;
   const [open, setOpen] = useState(false);
   return (
-    <Row open={open} onToggle={() => setOpen(!open)} words="Checklist" end={`${done} of ${list.steps.length}`}>
+    <Row open={open} onToggle={() => setOpen(!open)} words="Checklist" end={`${done} of ${items.length}`}>
       <ul className="ib-wl-list">
-        {list.steps.map((s, i) => (
+        {items.map((s, i) => (
           <li key={i} data-step-status={s.status}><StepGlyph status={s.status} /><span dir="auto">{s.step}</span></li>
         ))}
       </ul>
     </Row>
   );
 }
+
+const planItems = (plan: InboxRunPlanEntry[]) => plan.map((entry) => ({ step: entry.content, status: PLAN_STATUS[entry.status] }));
 
 const PACE_MS = 1150;
 /** Groups a long log shows before its "N steps before these" row. */
@@ -272,12 +294,14 @@ export function WorkLog({ thread, launchId, machine, live, reply = null, look, l
   const paced = useMemo(() => ({ turn: raw, now: second * 1000 }), [raw, second]);
   const { turn, now } = usePaced<{ turn: InboxRunSteps | null; now: number }>(paced, PACE_MS);
   const open = useOpen(thread, look === 'b' && !!raw && raw.ended_at === undefined);
+  const paced0 = paced.turn;
+  const detail = useDetail(launchId, machine, open && !!paced0, paced0 ? `${paced0.turn_at}:${paced0.count}:${paced0.ended_at ?? ''}:${paced0.steps.filter((s) => s.end !== undefined).length}` : '');
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   if (!turn || !turn.steps.length) return null;
   const over = turn.ended_at !== undefined;
   // A: while the turn runs the line above the box speaks; the log shows here once opened, or once the turn is over.
   if (!over && !open && look === 'a') return null;
-  const all = groups(turn.steps);
+  const all = groups(detail.size ? turn.steps.map((step) => ({ ...step, ...detail.get(step.n) })) : turn.steps);
   const earlier = turn.count - turn.steps.length;
   const ms = (turn.ended_at ?? now) - turn.turn_at;
   const head = over ? `Worked for ${stepTime(ms)} · ${stepCount(turn.count)}` : `Working for ${stepTime(ms)} · ${stepCount(turn.count)}`;
@@ -286,7 +310,7 @@ export function WorkLog({ thread, launchId, machine, live, reply = null, look, l
     if (!next.delete(key)) next.add(key);
     return next;
   });
-  const list = lists?.find((l) => l.steps.length);
+  const list = turn.plan?.length ? planItems(turn.plan) : lists?.find((l) => l.steps.length)?.steps.map((s) => ({ step: s.step, status: s.status }));
   // A long turn reads from its end: the newest groups, and the rest behind one row.
   const hidden = all.length > SHOWN + 2 && !shown.has('earlier') ? all.length - SHOWN : 0;
   const hiddenSteps = all.slice(0, hidden).reduce((sum, g) => sum + g.steps.length, 0) + earlier;
@@ -302,7 +326,7 @@ export function WorkLog({ thread, launchId, machine, live, reply = null, look, l
             <Row open={false} onToggle={() => toggle('earlier')} words={`${stepCount(hiddenSteps)} before these`} quiet />
           ) : earlier > 0 && <li className="ib-wl-earlier">{stepCount(earlier)} before these, not kept</li>}
           {all.slice(hidden).map((g) => <GroupRow key={g.key} g={g} live={!over} now={now} isOpen={(k) => shown.has(k)} toggle={toggle} />)}
-          {list && <Checklist list={list} />}
+          {list && <Checklist items={list} />}
         </ul>
       )}
     </section>

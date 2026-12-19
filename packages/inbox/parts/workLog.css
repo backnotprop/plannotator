@@ -57,3 +57,4 @@
   .ib-wl-open { animation: ib-wl-in 160ms ease-out; }
   @keyframes ib-wl-in { from { opacity: 0; } }
 }
+.ib-wl-diff > div[data-sign='@'] { color: var(--wl-quiet); opacity: .8; }

@@ -36,24 +36,36 @@ const edit = async (file, oldText, newText, ms) => {
   up({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", content: [{ type: "diff", path: p, oldText, newText }] });
 };
 
+// Antigravity's checklist: an `update_steps` call (agy never sends ACP `plan`).
+const steps = (st) => {
+  const id = `t${++n}`;
+  const items = ["See who is free and what is left", "Start agents on signing and the download page", "Write the 2.4 changelog", "Cut the tag once signing lands"];
+  up({ sessionUpdate: "tool_call", toolCallId: id, title: "Running update_steps", kind: "other", status: "in_progress", rawInput: { steps: items.map((title, i) => ({ title, status: st[i] })) } });
+  up({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" });
+};
+
 const OLD_LOG = "# Changelog\n\n## 2.3.1\n\n- Fix the upload retry storm on flaky networks.\n- The download page shows the right size for the phone app.\n";
 const NEW_LOG = "# Changelog\n\n## 2.4.0\n\n- Coordinators start agents on cloud machines as well as this Mac.\n- Signed and notarized macOS builds.\n- The download page lists checksums for every build.\n\n## 2.3.1\n\n- Fix the upload retry storm on flaky networks.\n- The download page shows the right size for the phone app.\n";
 
 async function coord(P) {
   up({ sessionUpdate: "session_info_update", title: "2.4 release" });
+  steps(["in_progress", "pending", "pending", "pending"]);
   await words("agent_thought_chunk", "**Reading where the release stands.** Three threads are open on 2.4. Before I start anyone I want to know which agents are free and what the changelog still lacks.");
   await sleep(P * 0.6);
   await run("plannotator inbox coordinator agents", "See which agents are free", "Claude Code   this Mac   free\nCodex         boat       free\nAntigravity   this Mac   busy (this chat)", P);
   await read("CHANGELOG.md", P * 0.7);
   await read("docs/release.md", P * 0.7);
   await search("notarize", "scripts/release/sign.ts:41      await notarize(app, { retries: 3 })\nscripts/release/sign.ts:88      // Apple's service answers slowly before 10:00 PT\n.github/workflows/release.yml:212  run: bun scripts/release/sign.ts", P * 0.8);
+  steps(["completed", "in_progress", "pending", "pending"]);
   await words("agent_thought_chunk", "**Splitting the work.** Signing and the download page don't touch each other, so two agents can run at once. I'll write the changelog entry myself while they work.");
   await sleep(P * 0.6);
   await run(`plannotator inbox coordinator start --agent claude-code --name "Download page" - <<'EOF'\nUpdate the download page for 2.4: new links, a checksum under each build, and the phone screenshot from the design folder.\nEOF`, "Start an agent on the download page", "Started Download page (Claude Code, this Mac). Thread: msg_01MA8D0WNLPAGE", P);
   await run(`plannotator inbox coordinator start --agent codex --name "Signing" --on boat - <<'EOF'\nGet the macOS build signed and notarized. Apple's service was slow this morning: retry with backoff and tell me when it lands.\nEOF`, "Start an agent on signing", "Started Signing (Codex, boat). Thread: msg_01MA8D0SIGNING", P);
+  steps(["completed", "completed", "in_progress", "pending"]);
   await edit("CHANGELOG.md", OLD_LOG, NEW_LOG, P);
   await run("bun run changelog:check", "Check the changelog", "$ bun scripts/changelog-check.ts\n✓ 14 entries, newest 2.4.0\n✓ every link resolves (31)\n✓ no version appears twice\n✓ dates are in order\n\nchangelog ok in 412 ms", P * 1.6);
   await run(`plannotator inbox coordinator tell msg_01MA8D0SIGNING - <<'EOF'\nThe changelog is in. Tell me the moment notarization passes and I'll cut the tag.\nEOF`, "Tell Signing the changelog is in", "Told Signing.", P * 0.6);
+  steps(["completed", "completed", "completed", "pending"]);
   await words("agent_message_chunk", "Two agents are on it: Download page on this Mac and Signing on boat. I wrote the 2.4 changelog entry and it passes the check. I'll cut the tag once Signing says notarization passed.");
   await sleep(P * 0.5);
 }
