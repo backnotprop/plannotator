@@ -29,7 +29,7 @@ function inboxPageImages(item) {
   if (!item.url.startsWith('https://plannotator.ai/inbox/') || !existsSync(file)) return item;
   const html = readFileSync(file, 'utf8');
   const urls = new Set();
-  for (const [, src] of html.matchAll(/<img\b[^>]*?\ssrc="(\/assets\/[^"]+\.(?:webp|jpg|png))"/g)) urls.add(`https://plannotator.ai${src}`);
+  for (const [, src] of html.matchAll(/<img\b[^>]*?\ssrc="(\/assets\/inbox[^"]*\.(?:webp|jpg|png))"/g)) urls.add(`https://plannotator.ai${src}`);
   for (const [, src] of html.matchAll(/<meta property="og:image" content="(https:\/\/plannotator\.ai\/assets\/[^"]+)"/g)) urls.add(src);
   return urls.size ? { ...item, img: [...urls].map((url) => ({ url })) } : item;
 }
