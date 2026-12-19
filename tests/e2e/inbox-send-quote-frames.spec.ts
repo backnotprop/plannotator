@@ -414,12 +414,13 @@ for (const chat of [false, true]) for (const view of ['desktop', 'phone', 'linke
         await expect(send).toBeEnabled({ timeout: 4000 });
         if (phone) await send.tap();
         else await send.click();
-        if (!chat && !index) {
-          await expect(field).toBeHidden();
+        const last = index === lines.length - 1;
+        if (!chat) await expect(field).toBeHidden();
+        if (!chat && !last) {
           await open();
           await expect(pane.locator('[data-draft-stamp]:visible')).toHaveCount(0);
         }
-        await expect(field).toHaveValue('');
+        if (chat || !last) await expect(field).toHaveValue('');
         await expect(pane.locator('article[data-author="person"]').filter({ hasText: line })).toHaveCount(1);
         if (!index) await expect.poll(() => requests).toBe(1);
         await ticks(page, 3);
