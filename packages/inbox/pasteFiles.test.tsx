@@ -57,6 +57,8 @@ let savedXhr: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** While set, a reply POST waits for it before it reaches the server (a Send in flight). */
 let replyGate: Promise<void> | null = null;
+/** While set, a read of a thread's files waits for it (a Send that went, still reading the thread again). */
+let filesGate: Promise<void> | null = null;
 /** Set: the next reply POST reaches the server, and the window is told it failed (it went through). */
 let replyFailsAfter = false;
 /** The Inbox is down: a reply and a thread read fail before reaching it. */
@@ -124,7 +126,7 @@ beforeAll(async () => {
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(dir, 'bin', 'tailscale'), 0o755);
-  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '10'], {
+  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '12'], {
     env: { ...process.env, DOM_TESTS: '0', PLANNOTATOR_DATA_DIR: join(dir, 'data'), HOME: dir, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_BROWSER: NO_BROWSER },
     stdout: 'pipe',
     stderr: 'inherit',
@@ -163,6 +165,7 @@ beforeEach(() => {
     const isReply = method === 'POST' && path.endsWith('/reply');
     if (inboxDown && (isReply || /\/api\/inbox\/threads\/[^/?]+$/.test(path))) throw new TypeError('Failed to fetch');
     if (isReply && replyGate) await replyGate;
+    if (method === 'GET' && filesGate && path.includes('/attachments')) await filesGate;
     const answer = await loopback(path, method, body);
     if (isReply && replyFailsAfter) {
       replyFailsAfter = false;
@@ -185,6 +188,7 @@ afterEach(() => {
   if (!hasDom) return;
   inboxDown = false;
   replyFailsAfter = false;
+  filesGate = null;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -460,6 +464,66 @@ test.skipIf(!hasDom)('a file pasted while a Send is in flight stays in the box f
     open();
     replyGate = null;
   }
+}, 30_000);
+
+/** Sends the reply box's words with a pasted image, and holds that Send after its reply went, while it reads the thread's files again. */
+async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAreaElement; open: () => void }> {
+  await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
+  act(() => button(el, 'Reply').click());
+  await until(() => replyBox(el) !== null, 'the reply box');
+  const text = replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement;
+  expect(paste(text, { files: [image()] })).toBe(true);
+  await until(() => tiles(replyBox(el)!)[0]?.getAttribute('data-compose-file') === 'done', 'the first upload');
+  type(text, 'First shot.');
+  let open: () => void = () => {};
+  filesGate = new Promise<void>((r) => (open = r));
+  act(() => button(el, 'Send').click());
+  await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the first Send');
+  return { text, open };
+}
+
+test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thread: the file goes as its own reply, the box closes, and no draft is left', async () => {
+  const el = await renderApp(`#thread=${world.waiting}`);
+  const { text, open } = await sendHeldAfterItWent(el);
+  try {
+    expect(paste(text, { files: [image()] })).toBe(true);
+    // The first Send went and left the box holding only the file pasted since; it is still reading the thread.
+    await until(() => tiles(replyBox(el) ?? document.createElement('div')).length === 1 && tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file') === 'done' && !button(el, 'Send').disabled, 'Send for the pasted file');
+    const second = tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!;
+    act(() => button(el, 'Send').click());
+    await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second reply');
+    await until(() => el.querySelector('.ib-rbox') === null, 'the box closed');
+  } finally {
+    open();
+  }
+  await until(async () => (JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`)).text) as { thread: { messages: InboxMessage[] } }).thread.messages.filter((m) => m.author.kind === 'person').length === 2, 'both replies');
+  const mine = (JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`)).text) as { thread: { messages: InboxMessage[] } }).thread.messages.filter((m) => m.author.kind === 'person');
+  expect(mine.map((m) => (m.attachments ?? []).length)).toEqual([1, 1]);
+  expect(mine[0]!.body.startsWith('First shot.')).toBe(true);
+  // The Send before it has ended: the box stays closed, and nothing of either reply is a draft.
+  for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  expect(el.querySelector('.ib-rbox')).toBeNull();
+  expect(JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft).toBeNull();
+}, 30_000);
+
+test.skipIf(!hasDom)('words typed while the Send before them still reads the thread are kept as the draft, and come back after a reload', async () => {
+  const el = await renderApp(`#thread=${world.waiting}`);
+  const { open } = await sendHeldAfterItWent(el);
+  try {
+    // The first Send went (its words left the box); the person starts the next reply while it reads the thread.
+    await until(() => el.querySelector('.ib-rbox') === null, 'the first Send went');
+    act(() => button(el, 'Reply').click());
+    await until(() => (replyBox(el)?.querySelector('textarea') as HTMLTextAreaElement | null)?.value === '', 'the box free for the next words');
+    type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'Second thought.');
+  } finally {
+    open();
+  }
+  await until(async () => JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft?.body === 'Second thought.', 'the newer words saved as the draft');
+  expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
+  act(() => root?.unmount());
+  host?.remove();
+  const again = await renderApp(`#thread=${world.waiting}`);
+  await until(() => (replyBox(again)?.querySelector('textarea') as HTMLTextAreaElement | null)?.value === 'Second thought.', 'the draft back in the box');
 }, 30_000);
 
 test.skipIf(!hasDom)('a Send that went through but answered an error is read back: the box closes, and the reply is in the thread once', async () => {

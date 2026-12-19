@@ -206,6 +206,8 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
   answers: readonly { id: string }[];
   toEnd: () => void;
+  /** The box holds nothing once this reply took its files: a Send that went closes it (a chat's box never closes). */
+  emptied: () => void;
   sending: boolean;
   blocked: boolean;
   setError: (line: string) => void;
@@ -246,8 +248,10 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
       host.setError('Could not save the next reply. Your draft is still here.');
       return;
     }
+    const left = files.current().some(f => !going.has(f.key));
     files.forget(going);
     draft.clear();
     host.toEnd();
+    if (!left) host.emptied();
   } };
 }
