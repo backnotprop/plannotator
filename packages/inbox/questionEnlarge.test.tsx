@@ -13,6 +13,7 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { cleanup, hasDom, message, mount, rerender, ROOT } from './questionLooks.fixtures';
 import type { MessageBodyData } from './parts/MessageBodyView';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const { drawMessageBody } = (hasDom ? await import('./parts/MessageBodyView') : {}) as typeof import('./parts/MessageBodyView');
 const { questionHasPictures } = (hasDom ? await import('./parts/QuestionEnlarge/QuestionEnlarge') : {}) as typeof import('./parts/QuestionEnlarge/QuestionEnlarge');
@@ -69,7 +70,7 @@ describe.skipIf(!hasDom)('a question card enlarged', () => {
     expect(el.querySelectorAll<HTMLInputElement>('input[data-question-control]')[1]!.checked).toBe(true);
     act(() => dialog()!.querySelector<HTMLButtonElement>('[data-question-enlarged-close]')!.click());
     expect(dialog()).toBeNull();
-    expect(document.activeElement).toBe(enlarge(el));
+    expectFocusOn(enlarge(el));
     expect(w.picks.length).toBe(1);
   });
 
