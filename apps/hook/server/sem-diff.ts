@@ -1,9 +1,7 @@
 import type { SemDiffSources } from "@plannotator/shared/sem-diff-assets";
-import { readEmbeddedZstd } from "./embedded-zstd";
+import { readEmbeddedZstd as read } from "./embedded-zstd";
 
 let pending: Promise<SemDiffSources | null> | null = null;
-
-const read = async (module: Promise<{ default: unknown }>): Promise<Uint8Array> => new Uint8Array(await readEmbeddedZstd(module));
 
 export function loadEmbeddedSemDiff(): Promise<SemDiffSources | null> {
   pending ??= (async () => {

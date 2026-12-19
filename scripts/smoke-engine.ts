@@ -17,11 +17,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { configure, languageForPath, semanticDiffFile } from "@plannotator/sem-jiff";
 
 const [binaryArg, distArg] = process.argv.slice(2);
 if (!binaryArg || !distArg) throw new Error("usage: bun scripts/smoke-engine.ts <binary> <apps/hook/dist>");
 const binary = resolve(binaryArg);
+// sem-jiff is a dependency of packages/shared, not of the repository root.
+const { configure, languageForPath, semanticDiffFile } = await import(Bun.resolveSync("@plannotator/sem-jiff", resolve(import.meta.dir, "../packages/shared")));
 const dist = resolve(distArg);
 const port = 19590;
 const base = `http://127.0.0.1:${port}`;
