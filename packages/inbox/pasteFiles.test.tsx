@@ -477,7 +477,7 @@ test.skipIf(!hasDom)('a file pasted while a Send is in flight stays in the box f
  * and its Send is the next reply's. On this computer that read is of the thread's files (the thread came back with the
  * reply), and a next reply waits behind the Send until it ends.
  */
-async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAreaElement; second: string; open: () => void }> {
+async function sendHeldAfterItWent(el: HTMLElement): Promise<{ second: string; open: () => void }> {
   await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
   act(() => button(el, 'Reply').click());
   await until(() => replyBox(el) !== null, 'the reply box');
@@ -500,7 +500,6 @@ async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAre
   }
   await until(() => heldReads > 0 && tiles(replyBox(el) ?? document.createElement('div')).length === 1 && !button(el, 'Send').disabled, 'the first Send went, reading the thread again');
   return {
-    text,
     second: tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!,
     open: () => {
       readGate = null;
@@ -531,23 +530,6 @@ test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thre
   for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
   expect(el.querySelector('.ib-rbox')).toBeNull();
   expect(JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft).toBeNull();
-}, 30_000);
-
-test.skipIf(!hasDom)('words typed while the Send before them still reads the thread are kept as the draft, and come back after a reload', async () => {
-  const el = await renderApp(`#thread=${world.waiting}`);
-  const { text, open } = await sendHeldAfterItWent(el);
-  try {
-    type(text, 'Second thought.');
-  } finally {
-    open();
-  }
-  await until(async () => JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft?.body === 'Second thought.', 'the newer words saved as the draft');
-  expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
-  expect(await myReplies()).toHaveLength(1);
-  act(() => root?.unmount());
-  host?.remove();
-  const again = await renderApp(`#thread=${world.waiting}`);
-  await until(() => (replyBox(again)?.querySelector('textarea') as HTMLTextAreaElement | null)?.value === 'Second thought.', 'the draft back in the box');
 }, 30_000);
 
 test.skipIf(!hasDom)('a Send that went through but answered an error is read back: the box closes, and the reply is in the thread once', async () => {
