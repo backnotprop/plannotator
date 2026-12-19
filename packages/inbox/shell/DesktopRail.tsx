@@ -2,7 +2,7 @@
 // the sidebar toggle, then Back and Forward at the sidebar's right edge. It follows the sidebar's animated width, so it
 // moves with the sidebar; closed, the three sit together and the headers clear them (inbox.css "Desktop").
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { SidebarTrigger } from '@plannotator/ui/components/shell';
 import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
 
@@ -34,7 +34,7 @@ const chevron = (d: string) => (
 );
 
 /** Back and Forward over the window's own history: the same entries the browser's buttons and the swipe walk. */
-export function HistoryButtons({ tips = false }: { tips?: boolean }) {
+function HistoryButtons({ tips = false }: { tips?: boolean }) {
   const edges = useHistoryEdges();
   const back = (
     <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()} data-history-back="">
@@ -47,16 +47,15 @@ export function HistoryButtons({ tips = false }: { tips?: boolean }) {
     </button>
   );
   if (!tips) return <>{back}{forward}</>;
-  // A disabled button takes no pointer: no tip on one.
   return (
     <>
-      {edges.back ? <Tip content="Back">{back}</Tip> : back}
-      {edges.forward ? <Tip content="Forward">{forward}</Tip> : forward}
+      <Tip content="Back">{back}</Tip>
+      <Tip content="Forward">{forward}</Tip>
     </>
   );
 }
 
-export function DesktopRail({ nav = true, tips = false }: { nav?: boolean; tips?: boolean }) {
+export function DesktopRail({ tips = false, children }: { tips?: boolean; children?: ReactNode }) {
   const rail = useRef<HTMLDivElement>(null);
   // The sidebar's allocated width (`.ib-sb-gap`, animated); 0 while closed.
   useLayoutEffect(() => {
@@ -72,8 +71,9 @@ export function DesktopRail({ nav = true, tips = false }: { nav?: boolean; tips?
   return (
     <div ref={rail} className="ib-drail" data-desktop-rail="">
       <SidebarTrigger />
-      {nav && <span className="ib-drail-sp" />}
-      {nav && <HistoryButtons tips={tips} />}
+      <span className="ib-drail-sp" />
+      <HistoryButtons tips={tips} />
+      {children}
     </div>
   );
 }
