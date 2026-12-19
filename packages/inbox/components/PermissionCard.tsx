@@ -32,7 +32,7 @@ import {
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
-import { isPermissionAlwaysLabel } from '@plannotator/core/inbox-permission-scope';
+import { isPermissionAlwaysLabel, PERMISSION_ALWAYS_PREFIX } from '@plannotator/core/inbox-permission-scope';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
@@ -345,7 +345,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
   const verb =
     outcome === 'once' ? `${who} approved`
     : outcome === 'session' ? `${who} approved for this session`
-    : outcome === 'always' ? `${who} approved from now on`
+    : outcome === 'always' ? `${who} allowed from now on`
     : outcome === 'auto' ? `${who} approved and switched to Auto mode`
     : outcome === 'full' ? `${who} approved and switched to Full permissions`
     : outcome === 'deny' ? `${who} denied`
@@ -357,13 +357,14 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
   const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
+  const kept = outcome === 'always' ? alwaysLabelOf(labels)?.slice(PERMISSION_ALWAYS_PREFIX.length) ?? null : null;
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
-        {command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
+        <span className="pc-rec-what">{kept ? <Ticks text={kept} /> : command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
+        {!kept && command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
         <span className="pc-sp" />
         <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
         <Icon name={open ? 'chevD' : 'chevR'} size={14} />
@@ -380,7 +381,6 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
           <p className="pc-title">{agentNameOf(message.author)} asked</p>
           {reason && <p className="pc-title">You said: “{reason}”</p>}
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
-          {outcome === 'always' && <p className="pc-title"><Ticks text={alwaysLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
           {command?.purpose && <p className="pc-agent-words">Agent says “<bdi>{command.purpose}</bdi>”</p>}
           <p className="pc-title">{command?.effectLine ?? title}</p>

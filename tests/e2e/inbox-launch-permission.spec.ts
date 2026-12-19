@@ -432,7 +432,7 @@ test('always allow: one upload to a bucket, kept in the person\'s rules for this
   await expect(always).toHaveText(/^Always allow aws s3 cp on s3:\/\/acme-install in \S+$/);
   await always.click();
   expect((await waitFor('the prompt decided', () => fake.permissions()[before])).output?.hookSpecificOutput?.decision).toEqual({ behavior: 'allow' });
-  await expect(record(page, 'always')).toContainText('approved from now on');
+  await expect(record(page, 'always')).toContainText(/allowed from now on aws s3 cp on s3:\/\/\S+ in \S+/);
   const rules = String((JSON.parse(readFileSync(join(world.dataDir, 'config.json'), 'utf8')) as { prompts?: { inbox?: { rules?: string } } }).prompts?.inbox?.rules ?? '');
   expect(rules).toMatch(/^In \S+, agents may run `aws s3 cp` on `s3:\/\/acme-install` without asking\.$/m);
   // The next upload to that bucket: allowed by the hook with no card in its thread.
