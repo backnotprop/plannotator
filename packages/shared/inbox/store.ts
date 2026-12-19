@@ -209,6 +209,7 @@ import type { InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeUnusedInboxBlobs } from "./attachments";
+import { withInboxBlobCopySizes } from "./blob-copies";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
 import { INBOX_VIEWING_TIME, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
@@ -5586,7 +5587,7 @@ export class InboxStore {
    */
   diskUsage(): InboxDiskUsage {
     const projects: InboxProjectUsage[] = [];
-    const blobSizes = inboxBlobSizes(this.dir);
+    const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));
     // Every blob once in the total; a project and a thread count each blob they use once.
     // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted.
     let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes();

@@ -3,7 +3,7 @@
  * blob-copies.ts), so the viewer's first look at a picture draws a copy at about the size it shows it instead of
  * waiting for the Inbox to scale the original (or decoding a 4K original to draw it 700 pixels wide).
  *
- * Made when a picture is stored (an agent's send, an upload), off the request: a short while after, one picture at a
+ * Made when a picture is stored (an agent's send, an upload, a picture a message's text shows), off the request: a short while after, one picture at a
  * time, through the same two-at-once scaler the image routes use. Not made for a picture too small to gain from it,
  * an SVG, a GIF, an animated PNG, or one past the scaler's byte or pixel cap. Made on first request otherwise (the
  * route then keeps it here too). Removed with the blob (removeOrphanInboxBlobCopies).
@@ -16,11 +16,11 @@ import { imageQuarterTurned, readImageDimensions, sniffImageContentType } from "
 import { inboxImageScales, scaleInboxImage, type ScaledImage } from "./inbox-image-scale";
 
 /**
- * The copies made when a picture is stored: the viewer's (a desktop, then a phone). A tile's icon (128 wide) is made
- * on its first request and kept on disk too (the route keeps every copy it makes): tiles are the most drawn, a few KB
- * each, and the scaler's memory cache does not outlive a restart.
+ * The copies made when a picture is stored: every width the window asks for (the viewer's, then a tile's and a card's),
+ * so no first view waits on a scale. One still missing (an older store, a stop before the job ran) is made on its first
+ * request and kept here too.
  */
-export const STORED_COPY_WIDTHS = [1600, 800] as const;
+export const STORED_COPY_WIDTHS = [1600, 800, 320, 128] as const;
 /** How long after the store the copies start: the send's answer goes first. */
 const STORE_DELAY_MS = 250;
 /** The header read to sniff a picture and find its EXIF orientation (APP1 sits at the front, at most 64 KB). */
