@@ -3076,6 +3076,22 @@
       "relay": true
     },
     {
+      "name": "POST launch/settings",
+      "method": "POST",
+      "path": "launch/settings",
+      "params": [],
+      "call": "postLaunchSettings",
+      "window": "/api/inbox/launch/settings",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST launch/:id/stop",
       "method": "POST",
       "path": "launch/{launch}/stop",

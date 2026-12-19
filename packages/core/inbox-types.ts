@@ -14,6 +14,7 @@
  * Browser-safe and dependency-free apart from core's own question model.
  */
 
+import type { InboxAcpTableAgent } from "./inbox-acp-agents";
 import type { InboxApprovalLinks } from "./inbox-approvals";
 import type { InboxLooked, InboxLookSeen, InboxLookMark } from "./inbox-looks";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
@@ -53,6 +54,8 @@ export * from "./inbox-delivery";
 export * from "./inbox-codex";
 export * from "./inbox-qwen";
 export * from "./inbox-muse";
+export * from "./inbox-grok";
+export * from "./inbox-acp-agents";
 export * from "./inbox-vibe";
 export * from "./inbox-t3";
 export * from "./inbox-conductor";
@@ -588,6 +591,10 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-devin": "Devin",
   "cloud-capy": "Capy",
   "cloud-manus": "Manus",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
+  devin: "Devin CLI",
+  droid: "Droid",
 };
 
 /**
@@ -1650,7 +1657,9 @@ export interface InboxAddressee {
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
  * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
- * Linux). Each but Oh My Pi, Mistral Vibe, Antigravity and Muse Code can also start in
+ * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin CLI and Droid
+ * (inbox-acp-agents.ts, each owned by the Inbox over ACP; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
+ * Antigravity, Muse Code, Grok Build and the ACP table's can also start in
  * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
@@ -1662,6 +1671,8 @@ export type InboxLaunchAgent =
   | "mistral-vibe"
   | "antigravity"
   | "muse"
+  | "grok"
+  | InboxAcpTableAgent
   | "conductor";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */

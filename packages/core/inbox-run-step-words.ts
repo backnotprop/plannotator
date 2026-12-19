@@ -74,9 +74,9 @@ export function inboxDiffCounts(diff: string): string | null {
   return add || del ? `+${add} −${del}` : null;
 }
 
-const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path", "TargetFile", "AbsolutePath", "target_file", "file"] as const;
+const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path", "TargetFile", "AbsolutePath", "DirectoryPath", "target_file", "file"] as const;
 const COMMAND_KEYS = ["command", "cmd", "CommandLine", "commandLine", "script"] as const;
-const PATTERN_KEYS = ["pattern", "query", "Query", "regex", "glob", "SearchPath"] as const;
+const PATTERN_KEYS = ["pattern", "Pattern", "query", "Query", "regex", "glob", "SearchPath"] as const;
 
 function kindOf(call: InboxToolCall): Kind {
   const name = (call.name ?? "").toLowerCase();

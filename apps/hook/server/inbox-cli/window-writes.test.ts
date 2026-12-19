@@ -89,6 +89,9 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST launch/:id/trust": "person",
   // Opens Terminal on that computer at the person's press.
   "POST launch/:id/open": "person",
+  // Full permissions for the agents a computer starts: the person's own switch (a linked computer's coordinator card),
+  // never an agent's, which would turn off its own approvals.
+  "POST launch/settings": "person",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",

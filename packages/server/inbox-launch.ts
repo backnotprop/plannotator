@@ -120,6 +120,8 @@ import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import { createMuseLaunchHost } from "./inbox-launch-muse";
+import { createGrokLaunchHost } from "./inbox-launch-grok";
+import { createAcpTableLaunchHosts } from "./inbox-launch-acp-agents";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
 import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
@@ -406,6 +408,8 @@ export function createInboxLaunch(options: {
   /** Folders agents install themselves in (Claude Code's), searched after the Inbox's PATH (none in a sandboxed test). */
   installDirs: readonly string[];
   displayFolder: (path: string) => string;
+  /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
+  rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   /** The windows should read the list and open thread again (a start settled, a stop). */
@@ -803,6 +807,8 @@ export function createInboxLaunch(options: {
     createVibeLaunchHost(context),
     createAntigravityLaunchHost({ ...context, ...(options.sessionTitle ? { sessionTitle: options.sessionTitle } : {}) }),
     createMuseLaunchHost(context),
+    createGrokLaunchHost(context),
+    ...createAcpTableLaunchHosts(context),
     ...(options.conductor ? [createConductorLaunchHost(context, options.conductor)] : []),
   ];
   /**
@@ -956,6 +962,7 @@ export function createInboxLaunch(options: {
         onChange: options.onChange,
         now,
         log,
+        remembered: options.rememberedPermissions,
       }),
     });
   }
@@ -3045,7 +3052,7 @@ ${result.text}`);
 
   /**
    * Turns this computer's last Inbox closed (or died) during, on agents it runs over its own stdio (ACP: Antigravity,
-   * Vibe, Muse Code): each session is started again at once and goes on, as a reply would start it ("Starting … again").
+   * Vibe, Muse Code, Grok Build): each session is started again at once and goes on, as a reply would start it ("Starting … again").
    * Not one the person or a coordinator stopped, a deleted one, or one whose thread has another agent by now.
    */
   const resumeCutTurns = (): void => {

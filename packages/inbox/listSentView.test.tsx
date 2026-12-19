@@ -17,7 +17,6 @@ import type { ListModel, ProjectFolder } from './api';
 import type { MachinesModel } from './machines';
 import type { Route } from './app/route';
 import { shortTime } from './format';
-import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -199,7 +198,7 @@ const menu = () => $('[data-list-filter-menu]');
 const barWith = (key: string) => $(`[data-view-switch] [data-view-switch-to="${key}"][aria-pressed="true"]`)?.closest<HTMLElement>('[data-view-switch]') ?? null;
 const sentBar = () => barWith('sent');
 const recentBar = () => barWith('recent');
-const done = () => $('[data-view-switch-done]')!;
+const done = () => $('[data-view-switch-to][aria-pressed="true"]')!;
 const rowIds = () => [...new Set([...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id')))];
 const bands = () => [...host!.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
 const menuWords = () => [...menu()!.querySelectorAll('.ib-pmi')].map((n) => n.querySelector('.ib-pmi-l')?.textContent ?? '');
@@ -224,7 +223,8 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     await press(sentRow);
     expect(menu()).toBeNull();
     expect(sentBar()).not.toBeNull();
-    expect(done().getAttribute('aria-label')).toBe('Done, leave Last sent');
+    expect(done().getAttribute('data-view-switch-to')).toBe('sent');
+    expect($('[data-view-switch-done]')).toBeNull();
     await press(funnel());
     expect($('[data-list-filter-menu] [data-list-filter-sent]')?.getAttribute('aria-checked')).toBe('true');
   });
@@ -243,7 +243,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     expect(sentBar()).not.toBeNull();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
-    // Turned on again after Done: said again.
+    // Turned on again after leaving: said again.
     await act(async () => done().click());
     await turnOn();
     await settle();
@@ -278,7 +278,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     expect(timeIn('t-ledger')).toContain(shortTime(hoursAgo(3)));
   });
 
-  test('Done leaves it: the groups, every thread and their own previews come back, focus on the funnel', async () => {
+  test('its button again leaves it: the groups, every thread and their own previews come back', async () => {
     draw();
     await turnOn();
     await act(async () => done().click());
@@ -286,7 +286,6 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     expect(bands()).toEqual(['waiting', 'sent']);
     expect(rowIds()).toEqual(['t-harbor', 't-fern', 't-ledger', 't-quill']);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
-    expectFocusOn(funnel(), 'the funnel');
   });
 
   test('it and Recent activity never show together: turning one on leaves the other', async () => {

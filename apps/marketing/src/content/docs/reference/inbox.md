@@ -4,6 +4,7 @@ description: "The Plannotator Inbox: one local window where agents leave message
 sidebar:
   order: 35
 section: "Reference"
+ogImage: "https://plannotator.ai/assets/inbox/inbox-og.jpg"
 ---
 
 The Plannotator Inbox is one local window per machine. Agents leave messages for you there: questions you answer with a click, files to read and annotate, and guided reviews of their changes. You answer when you can, and nothing holds an agent session open while you do. When you press **Send**, the reply goes back to the session that asked. With Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw and Hermes Agent (through Plannotator's plugins), Codex 0.149 or later, Qwen Code 0.24 or later on macOS and Linux, Claude threads in T3 Code, and Antigravity, it arrives as a new turn once the session is idle. Any other agent reads it later with `read_thread`.

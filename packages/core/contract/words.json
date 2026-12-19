@@ -431,6 +431,26 @@
       "text": "Manus",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-manus"
+    },
+    "host.kiro": {
+      "text": "Kiro",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES kiro"
+    },
+    "host.copilot": {
+      "text": "Copilot CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES copilot"
+    },
+    "host.devin": {
+      "text": "Devin CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES devin"
+    },
+    "host.droid": {
+      "text": "Droid",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES droid"
     }
   }
 }
