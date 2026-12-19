@@ -2129,6 +2129,10 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 .question-block[data-question-ended] > :not([data-question-ended-reason]) {
   opacity: 0.6;
 }
+/* Nothing is recommended on a card that takes no answer. */
+.question-block[data-question-ended] :has(> [data-question-recommendation]) {
+  display: none;
+}
 
 /* Document font (Settings → Display → Document font, #1657; see
    utils/documentFont). The app sets data-doc-font and --doc-font-family on the

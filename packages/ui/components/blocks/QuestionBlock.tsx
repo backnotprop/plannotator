@@ -1163,7 +1163,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         // keeps the page's own color-scheme.
         '[:root[class*=theme-]:not(.light)_&]:[color-scheme:dark]',
         'bg-[color-mix(in_oklab,var(--background)_35%,var(--card))]',
-        answered ? 'border-primary/45' : 'border-border/85',
+        answered && !ended ? 'border-primary/45' : 'border-border/85',
       )}
       data-block-id={blockId}
       data-block-type="directive"
@@ -1299,7 +1299,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default', readOnly && (answer?.text ? 'min-h-0 resize-none border-transparent bg-transparent px-0' : 'hidden'),
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default', readOnly && (answer?.text ? 'field-sizing-content min-h-0! resize-none! border-transparent! bg-transparent! px-0! py-0!' : 'hidden'),
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
