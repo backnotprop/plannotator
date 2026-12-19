@@ -385,6 +385,19 @@ describe("the copies folder's limit", () => {
     expect(await trimInboxImageCopies(dir, 3_000)).toBe(2_000);
     expect(names.map((path) => existsSync(path))).toEqual([true, false, false, true]);
   });
+
+  test("removes only copies: a blob, a write in progress and any other file stay", async () => {
+    const dir = realpathSync(mkdtempSync(join(root, "copies-limit-only-")));
+    mkdirSync(inboxBlobCopiesDir(dir), { recursive: true });
+    mkdirSync(join(dir, "blobs"), { recursive: true });
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const copy = inboxBlobCopyPath(dir, "e".repeat(64), 800);
+    const kept = [join(inboxBlobCopiesDir(dir), "notes.webp"), `${copy}.123.456.tmp`, inboxBlobPath(dir, "e".repeat(64))];
+    for (const path of [copy, ...kept]) (writeFileSync(path, new Uint8Array(1_000)), utimesSync(path, old, old));
+    expect(await trimInboxImageCopies(dir, 0)).toBe(0);
+    expect(existsSync(copy)).toBe(false);
+    expect(kept.every((path) => existsSync(path))).toBe(true);
+  });
 });
 
 describe("an import of hundreds of pictures", () => {
