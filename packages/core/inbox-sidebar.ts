@@ -17,7 +17,7 @@
  * - `brand`: the logo row, always first at the top. It hides; it does not move.
  * - `stack`: a row in the top or bottom stack. It moves, and hides unless it is locked.
  * - `settings-row`: an icon button on the Settings row. It hides; it rides with Settings.
- * - `middle`: a section that scrolls between the two stacks (Starred, Agents, Tags, Projects). It hides; it does not move.
+ * - `middle`: a section that scrolls between the two stacks (Starred, Swarms, Agents, Tags, Projects). It hides; it does not move.
  */
 export type InboxSidebarPlace = 'brand' | 'stack' | 'settings-row' | 'middle';
 export type InboxSidebarStack = 'top' | 'bottom';
@@ -58,6 +58,8 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
   // Agents above Tags (the owner, 2026-12-01). A layout never holds the middle's order, so this moves them for everyone.
+  // Swarms between Coordinators and Agents (the owner, 2026-12-19): drawn only while Swarm is on and a swarm's thread is in the list.
+  { id: 'swarms', label: 'Swarms', place: 'middle', hideable: true },
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },

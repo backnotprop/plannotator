@@ -226,3 +226,8 @@
 .pn-inbox .ib-ss-make[aria-disabled] { opacity: 0.5; cursor: default; }
 .ib-ss[data-phone] .ib-ss-make { min-height: 44px; font-size: 14px; }
 .ib-ss-make-err { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
+
+/* The sidebar's Swarms rows (SwarmsSection.tsx): a coordinator row's look, the swarm mark in the icon's place. */
+.ib-sw-nav > .ib-sw-g { color: var(--muted-foreground); }
+.ib-sw-nav.ib-on > .ib-sw-g { color: var(--primary); }
+.ib-sw-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
