@@ -25,10 +25,12 @@
 .ib-qx-stage > [data-question-seen-frame] { position: absolute !important; inset: var(--qx-mat, 24px); width: auto; height: auto; aspect-ratio: auto; border-radius: 6px; background: transparent !important; }
 .ib-qx-list { flex: none; min-width: 0; }
 .ib-qx-list:empty { display: none; }
+/* The names scroll sideways; a side fades only while it has more to scroll to (EnlargeDialog.tsx sets --qx-more-l/r). */
 .ib-qx-list > span { padding: 2px 8px 0; }
 .ib-qx-list [data-question-seen-list] {
-  flex-direction: row !important; gap: 4px; max-height: none !important; padding-inline-end: 32px !important; overflow: auto hidden !important; scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 32px); mask-image: linear-gradient(to left, transparent, #000 32px);
+  --qx-fade: linear-gradient(to right, transparent, #000 var(--qx-more-l, 0px), #000 calc(100% - var(--qx-more-r, 0px)), transparent);
+  flex-direction: row !important; gap: 4px; max-height: none !important; overflow: auto hidden !important; scrollbar-width: none; scroll-padding-inline: 40px;
+  -webkit-mask-image: var(--qx-fade); mask-image: var(--qx-fade);
 }
 .ib-qx-list [data-question-seen-list] > li { flex: none; max-width: 280px; }
 .ib-qx-list [data-question-seen-pick] > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
@@ -50,6 +52,19 @@
 /* Picture choices take the room the dialog has: one line of them, or two for four to six. */
 .pn-inbox .ib-qx-side .question-block [data-question-tiles] { --ib-qpic-max: max(200px, 100vh - 360px) !important; }
 .pn-inbox .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: max(150px, (100vh - 520px) / 2) !important; }
+/* Picture choices with no stage beside them fill the dialog, from the question down to "Other…": one row of tiles,
+   or two (five and six; four in a window too narrow for one row). The picture is whole and centred in its tile, never
+   past its natural width. Sets the fill leaves alone (panoramas, a choice with no picture, seven or more) keep the
+   heights above and scroll. */
+@media (min-width: 1000px) {
+  .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block :not(fieldset):has([data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change]))) { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; }
+  .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change])) { flex: 1 0 auto; grid-template-rows: minmax(180px, 1fr) auto; }
+  .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change])):is([data-question-tiles-count="5"], [data-question-tiles-count="6"]), .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change]))[data-question-tiles-count="4"]:not([data-question-tiles-shape="tall"]) { grid-template-rows: minmax(140px, 1fr) auto minmax(140px, 1fr) auto; }
+  @container ib-pics (min-width: 1400px) {
+    .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change]))[data-question-tiles-count="4"]:not([data-question-tiles-shape="tall"]) { --ib-qpic-cols: 4; grid-template-rows: minmax(180px, 1fr) auto; }
+  }
+  .pn-inbox .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change])) [data-question-tile-picture] > img { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; max-width: var(--question-picture-width, 100%); max-height: none; aspect-ratio: auto; object-fit: contain; object-position: center; }
+}
 /* Close: on the question's line. */
 .ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-qx-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -75,7 +90,11 @@
   .ib-qx-head { position: relative; display: block; flex: none; height: 44px; touch-action: none; }
   .ib-qx-left { height: min(42%, 70vw); margin: 0 12px; }
   .ib-qx-stage { --qx-mat: 10px; }
-  .ib-qx-side, .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side { --qx-x: 0px; --qx-top: 12px; --qx-foot: calc(16px + env(safe-area-inset-bottom, 0px)); padding: 0 16px; }
+  .ib-qx-side, .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side { --qx-x: 0px; --qx-top: 12px; --qx-foot: calc(4px + env(safe-area-inset-bottom, 0px)); padding: 0 16px; }
+  /* The foot is short: its buttons in one row, the status small over them only when there is one. It is the last thing in the scroll, so the choices end clear of it. */
+  .pn-inbox .ib-qx-side fieldset.question-block > div.border-t { row-gap: 0 !important; padding-top: 10px !important; background-position: 12px 4px; }
+  .pn-inbox .ib-qx-side fieldset.question-block > div.border-t > div.ml-auto { row-gap: 0 !important; }
+  .pn-inbox .ib-qx-side fieldset.question-block > div.border-t > div.ml-auto > [data-question-host-footer] { padding-top: 4px; font-size: 12px; line-height: 16px; }
   .pn-inbox .ib-qx-side fieldset.question-block > [data-question-heading] { position: static; }
   .ib-qx-close { top: 0; right: 4px; width: 44px; height: 44px; }
 }

@@ -41,6 +41,9 @@ const SHOWS = [':::question', 'Ship the calmer header on the Harbor dashboard?',
 const TILES = [':::question', 'Which empty state for quill-docs?', '',
   '- [ ] A · Drawing — ![Drawing](shots/empty-a.png) a drawing and one line.', '- [ ] B · Plain — ![Plain](shots/empty-b.png) one line and the button.', '',
   'Recommended: B · Plain', ':::'].join('\n');
+const TILES3 = [':::question', 'Which empty state for fern-api?', '',
+  '- [ ] A · Drawing — ![Drawing](shots/empty-a.png) a drawing and one line.', '- [ ] B · Plain — ![Plain](shots/empty-b.png) one line and the button.', '- [ ] C · Drawing, no button — ![Drawing, no button](shots/empty-a.png) the drawing alone.', '',
+  'Recommended: B · Plain', ':::'].join('\n');
 
 /** A made-up screen of the app, drawn by the browser: what an agent's before and after screenshots look like. */
 const ROWS = [['Rate limits', 'fern-api', 'Bob Tully', 'In review', 62], ['Search page', 'quill-docs', 'Charlie Dunn', 'Shipped', 100], ['Billing export', 'harbor', 'Bob Tully', 'Shipped', 100], ['Webhooks retry', 'fern-api', 'Charlie Dunn', 'In review', 48], ['Dark theme', 'quill-docs', 'Bob Tully', 'Building', 35], ['Audit log', 'harbor', 'Charlie Dunn', 'Shipped', 100], ['Team invites', 'harbor', 'Bob Tully', 'In review', 80], ['SDK 3.2', 'fern-api', 'Charlie Dunn', 'Building', 22], ['Changelog feed', 'quill-docs', 'Bob Tully', 'Shipped', 100], ['Usage alerts', 'harbor', 'Charlie Dunn', 'Building', 54], ['Key rotation', 'fern-api', 'Bob Tully', 'In review', 71], ['Sidebar search', 'quill-docs', 'Charlie Dunn', 'Building', 15], ['Export to CSV', 'harbor', 'Bob Tully', 'Shipped', 100], ['Token scopes', 'fern-api', 'Charlie Dunn', 'In review', 66], ['Print styles', 'quill-docs', 'Bob Tully', 'Building', 41], ['Seat limits', 'harbor', 'Charlie Dunn', 'In review', 88], ['Retry budget', 'fern-api', 'Bob Tully', 'Shipped', 100], ['Version picker', 'quill-docs', 'Charlie Dunn', 'Building', 29]] as const;
@@ -67,6 +70,7 @@ const MULTI = [':::question-multi', 'Which parts of the header ship this week?',
 let url: string;
 let thread: string;
 let tilesThread: string;
+let tiles3Thread: string;
 let closedThread: string;
 let moreThread: string;
 let claude: SimAgent;
@@ -106,6 +110,7 @@ test.beforeAll(async ({ browser }) => {
   for (let i = 2; i <= (shots ? 100 : 3); i++) await claude.send({ project_path: project, thread: 'enlarge', body: `Step ${i}: moved a filter, ran the dashboard tests, all passing.` });
   await claude.send({ project_path: project, thread: 'enlarge', body: `The header is built.\n\n${SHOWS}` });
   tilesThread = (await claude.send({ project_path: project, subject: 'quill-docs: the empty state', thread: 'enlarge-tiles', body: TILES })).thread_id as string;
+  tiles3Thread = (await claude.send({ project_path: project, subject: 'fern-api: the empty state', thread: 'enlarge-tiles-3', body: TILES3 })).thread_id as string;
   closedThread = (await claude.send({ project_path: project, subject: 'Harbor header: one more look', thread: 'enlarge-closed', body: SHOWS })).thread_id as string;
   moreThread = (await claude.send({ project_path: project, subject: 'Header trials', thread: 'enlarge-more', body: ONE })).thread_id as string;
   await claude.send({ project_path: project, thread: 'enlarge-more', body: MULTI });
@@ -288,8 +293,29 @@ test('a phone: a sheet over the whole screen, the picture on top of the choices'
     // Close is in the sheet's head, over no part of the picture.
     expect(await box.evaluate((d) => d.querySelector('[data-question-enlarged-close]')!.getBoundingClientRect().bottom <= d.querySelector('.ib-qx-stage')!.getBoundingClientRect().top)).toBe(true);
     if (shots) await page.screenshot({ path: join(shots, 'p8-phone-sheet.png') });
+    // At the end of the scroll the last choice and "Other…" are whole, over the foot; the foot is short.
+    const end = async () => {
+      await box.locator('.ib-qx-side').evaluate((side) => side.scrollTo(0, side.scrollHeight));
+      await page.waitForTimeout(150);
+      return box.evaluate((d) => {
+        const foot = d.querySelector('fieldset > div.border-t')!.getBoundingClientRect();
+        const rows = [...d.querySelectorAll('[data-question-option], [data-question-other-row], [role="radiogroup"] > *')].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0);
+        return { clear: rows.length > 0 && rows.every((r) => r.bottom <= foot.top + 1), last: Math.round(foot.top - Math.max(...rows.map((r) => r.bottom))), foot: Math.round(foot.height), bottom: Math.round(d.getBoundingClientRect().bottom - foot.bottom) };
+      });
+    };
+    const at390 = await end();
+    console.log('MEASURE phone end 390', JSON.stringify(at390));
+    expect(at390.clear).toBe(true);
+    expect(at390.bottom).toBe(0);
+    expect(at390.foot).toBeLessThanOrEqual(84);
+    if (shots) await page.screenshot({ path: join(shots, 'p8b-phone-sheet-end.png') });
     await page.setViewportSize({ width: 320, height: 640 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    const at320 = await end();
+    console.log('MEASURE phone end 320', JSON.stringify(at320));
+    expect(at320.clear).toBe(true);
+    if (shots) await page.screenshot({ path: join(shots, 'x-phone-320-end.png') });
+    await box.locator('.ib-qx-side').evaluate((side) => side.scrollTo(0, 0));
     if (shots) await page.screenshot({ path: join(shots, 'x-phone-320.png') });
   } finally {
     await page.context().close();
@@ -307,9 +333,33 @@ test('a card whose choices are pictures enlarges too: the pictures larger, a pic
     await page.waitForTimeout(500);
     expect((await tile.boundingBox())!.width).toBeGreaterThan(small.width * 1.2);
     await dialog(page).locator('[data-question-tile]', { hasText: 'Plain' }).locator('input').check();
+    // The tiles fill the dialog: no empty band over the foot, each picture whole in its tile.
+    const fill = (from: Page) => dialog(from).evaluate((d) => {
+      const foot = d.querySelector('fieldset > div.border-t')!.getBoundingClientRect();
+      const tiles = [...d.querySelectorAll('[data-question-tile]')].map((el) => el.getBoundingClientRect());
+      const side = d.querySelector('.ib-qx-side')!;
+      return { band: Math.round(foot.top - Math.max(...tiles.map((r) => r.bottom))), rows: new Set(tiles.map((r) => Math.round(r.top))).size, scrolls: side.scrollHeight > side.clientHeight + 1, whole: [...d.querySelectorAll<HTMLImageElement>('[data-question-tile-picture] img')].every((img) => { const r = img.getBoundingClientRect(); const b = img.parentElement!.getBoundingClientRect(); return getComputedStyle(img).objectFit === 'contain' && r.width > 0 && r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }) };
+    });
+    const two = await fill(page);
+    console.log('MEASURE tiles 2', JSON.stringify(two));
+    expect(two.band).toBeLessThan(90);
+    expect(two).toMatchObject({ rows: 1, scrolls: false, whole: true });
     await shot(page, 'p9-picture-choices-dialog');
     await page.keyboard.press('Escape');
     await expect(card(page).locator('[data-question-tile]', { hasText: 'Plain' }).locator('input')).toBeChecked();
+    const three = await open(browser, 1900, 1100, tiles3Thread);
+    try {
+      await enlarge(three).click();
+      await expect(dialog(three).locator('[data-question-tile-picture] img').first()).toBeVisible();
+      await three.waitForTimeout(500);
+      const m = await fill(three);
+      console.log('MEASURE tiles 3', JSON.stringify(m));
+      expect(m.band).toBeLessThan(90);
+      expect(m).toMatchObject({ rows: 1, scrolls: false, whole: true });
+      await shot(three, 'p9b-three-choices');
+    } finally {
+      await three.context().close();
+    }
   } finally {
     await page.context().close();
   }
@@ -352,6 +402,10 @@ test('one picture, twelve pictures and twelve choices, a tall and a wide picture
     await openAt(2);
     const names = dialog(page).locator('[data-question-seen-list]');
     expect(await names.evaluate((l) => l.scrollWidth > l.clientWidth && l.getBoundingClientRect().height < 80)).toBe(true);
+    // A fade only on a side with more to scroll to: none at the start's left, none at the end's right.
+    const fades = () => names.evaluate((l) => [getComputedStyle(l).getPropertyValue('--qx-more-l').trim(), getComputedStyle(l).getPropertyValue('--qx-more-r').trim(), Math.round(l.querySelector('li')!.getBoundingClientRect().left - l.getBoundingClientRect().left)]);
+    expect(await fades()).toEqual(['0px', '32px', 0]);
+    await shot(page, 'x-twelve-start');
     for (let i = 0; i < 11; i++) await page.keyboard.press('ArrowRight');
     await expect.poll(() => stageAlt(page)).toEqual(['Trial 12 · fern-api']);
     await page.waitForTimeout(400);
@@ -367,6 +421,7 @@ test('one picture, twelve pictures and twelve choices, a tall and a wide picture
     expect(await column()).toEqual({ scrolls: true, foot: 0, head: 0 });
     await shot(page, 'x-twelve-short-window');
     await page.setViewportSize({ width: 1900, height: 1100 });
+    expect((await fades()).slice(0, 2)).toEqual(['32px', '0px']);
     await shot(page, 'x-twelve');
   } finally {
     await page.context().close();

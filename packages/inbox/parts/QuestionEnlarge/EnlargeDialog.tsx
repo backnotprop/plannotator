@@ -182,6 +182,39 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     if (dragCloses(d.dy, event.timeStamp - d.t, el.offsetHeight || 400)) close();
   };
 
+  // The names' row (enlarge.css): a side fades only while it has more to scroll to, and the current name stays in view.
+  useEffect(() => {
+    if (!list) return;
+    const row = () => list.querySelector<HTMLElement>('[data-question-seen-list]');
+    const sync = () => {
+      const el = row();
+      const from = el ? Math.abs(el.scrollLeft) : 0;
+      const start = from > 1 ? '32px' : '0px';
+      const end = el && from + el.clientWidth < el.scrollWidth - 1 ? '32px' : '0px';
+      const rtl = !!el && getComputedStyle(el).direction === 'rtl';
+      list.style.setProperty('--qx-more-l', rtl ? end : start);
+      list.style.setProperty('--qx-more-r', rtl ? start : end);
+    };
+    let drawn = false;
+    const changed = new MutationObserver((records) => {
+      const el = row();
+      // Only a step moves the row (and its first draw): a row the person scrolled is left where they put it.
+      if (el && (!drawn || records.some((record) => record.type === 'attributes'))) el.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      drawn = !!el;
+      sync();
+    });
+    changed.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
+    sized?.observe(list);
+    list.addEventListener('scroll', sync, { capture: true, passive: true });
+    sync();
+    return () => {
+      changed.disconnect();
+      sized?.disconnect();
+      list.removeEventListener('scroll', sync, true);
+    };
+  }, [list]);
+
   const seen = useMemo(() => (stage && list ? { el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
   return createPortal(
     <div ref={root} className="ib-qx" data-question-enlarged="" data-instant={keyboard ? '' : undefined}>
