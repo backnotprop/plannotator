@@ -4,7 +4,7 @@
 .ib-cwpop .ib-wst li { margin: 0; padding: 0; list-style: none; }
 .pn-inbox .ib-cwpop .ib-wst-row { box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 30px; width: 100%; color: var(--cw-quiet); }
 .pn-inbox .ib-cwpop button.ib-wst-row { width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: 8px; background: none; font: inherit; text-align: start; cursor: pointer; }
-.ib-cwpop :is([data-ss-row='group'], [data-open]) > .ib-wst-row, .ib-cw-now .ib-wst-row { color: var(--foreground); }
+.pn-inbox .ib-cwpop :is([data-ss-row='group'], [data-open]) > .ib-wst-row, .pn-inbox .ib-cwpop .ib-cw-now .ib-wst-row { color: var(--foreground); }
 .ib-wst-mark { flex: none; display: inline-flex; width: 16px; height: 16px; color: var(--cw-quiet); }
 .ib-wst-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cwpop .ib-wst-words strong { display: inline; font-weight: 550; }
