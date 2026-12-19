@@ -240,9 +240,17 @@ describe("the Artifacts wall read", () => {
     expect(keys(await page(store, "?cursor=99"))).toEqual([]);
   });
 
+  test("threads: only those threads' artifacts (a coordinator's strip), archived ones too when asked", async () => {
+    const { store, f, web, old } = world();
+    expect(keys(await page(store, `?threads=${web.thread_id}`))).toEqual([f.shotA.id, f.shotB.id, f.page.id]);
+    expect(keys(await page(store, `?threads=${old.thread_id},${web.thread_id}&archived=include&limit=2`))).toEqual([f.shotA.id, f.shotB.id]);
+    expect(keys(await page(store, `?threads=${inboxId("msg")}`))).toEqual([]);
+  });
+
   test("bad filters are refused", async () => {
     const { store } = world();
-    for (const query of ["?type=movies", "?archived=only", "?pinned=yes", "?limit=0", "?limit=201", "?cursor=-1", "?cursor=1.5"]) {
+    const tooMany = Array.from({ length: 301 }, () => inboxId("msg")).join(",");
+    for (const query of ["?type=movies", "?archived=only", "?pinned=yes", "?limit=0", "?limit=201", "?cursor=-1", "?cursor=1.5", "?threads=web", `?threads=${tooMany}`]) {
       expect(await refused(() => page(store, query))).toBe("validation_error");
     }
   });

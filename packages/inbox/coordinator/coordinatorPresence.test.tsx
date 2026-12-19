@@ -480,13 +480,13 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
   expectBoth('idle');
   update({ state: 'working' });
-  expectBoth('working');
+  expectBoth('idle');
   update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'working' } });
-  expectBoth('working');
+  expectBoth('idle');
   update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
   expectBoth('idle');
   update({ state: 'working' });

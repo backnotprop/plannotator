@@ -320,6 +320,17 @@ export interface InboxCoordinatorOpened {
   at: string;
 }
 
+export interface InboxCoordinatorFile {
+  /** `att_<ulid>`, and the folder under `coordinator-files/<coordinator>/` that holds it. */
+  id: string;
+  name: string;
+  /** Its real path on the computer the coordinator lives on. */
+  path: string;
+  size: number;
+  media_type?: string;
+  at: string;
+}
+
 export interface InboxCoordinator {
   /** `coo_<ulid>`. */
   id: string;
@@ -346,6 +357,8 @@ export interface InboxCoordinator {
   instructions?: { text: string; at: string } | null;
   /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
   settings?: InboxCoordinatorSettings;
+  /** Files the person gave it in its Context tab, oldest first: kept in the Inbox's data on the computer it lives on, read whatever its project. */
+  files?: InboxCoordinatorFile[];
   /** Once per coordinator, across windows, sessions and machines. Absent on older coordinators. */
   welcome?: "pending" | "done";
   /** Newest last. */

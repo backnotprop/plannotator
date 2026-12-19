@@ -28,7 +28,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
 import { createInboxScheduled, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, mintsRoutineGrant, ROUTINE_GRANT_MS, sendRecipients } from "./inbox-routine-grants";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

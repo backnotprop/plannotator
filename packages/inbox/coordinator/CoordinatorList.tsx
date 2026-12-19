@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -54,6 +54,9 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
+/** Full screen, the list beside the open thread: a press opens the thread itself, and its row shows it is the open one. */
+const Direct = createContext<string | undefined>(undefined);
+
 const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, onHide, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; onHide?: (thread: string) => void; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = statusLineOf(line.entry)?.text ?? null;
@@ -66,6 +69,7 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
   const waiting = useWaitingLine(line.row);
   const reason = reasonOf(line);
   const detail = reason ?? waiting;
+  const direct = useContext(Direct);
   return (
     <li
       ref={place.ref}
@@ -87,10 +91,13 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
         data-co-row={line.id}
         data-co-group={line.place.group}
         title={parts ? [title, lineTip(line)].join(' · ') : lineTip(line)}
-        aria-expanded={peekOpen}
+        aria-expanded={direct === undefined ? peekOpen : undefined}
         aria-controls={peekOpen ? peekId : undefined}
+        aria-current={direct === line.id ? 'true' : undefined}
+        data-selected={direct === line.id ? '' : undefined}
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });
+          if (direct !== undefined) return onOpen(line.id);
           onPeek(peekOpen ? null : line.id);
         }}
         {...marks}
@@ -212,11 +219,15 @@ interface ListProps {
   /** A worker’s question or file lives in the conversation, outside the goal tabs. */
   onJumpToMessage?: (message: string) => void;
   history?: PeekProps['history'];
+  /** Above the threads: the artifacts strip. */
+  strip?: ReactNode;
+  /** Full screen: rows open their thread, and this one is open ('' for none). */
+  direct?: string;
 }
 
 const NO_ANSWERS: ReadonlyMap<string, GoalAnswer> = new Map();
 
-export function CoordinatorList({ review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, onShowMessage, onJumpToMessage, history }: ListProps) {
+export function CoordinatorList({ strip, direct, review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, onShowMessage, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -231,6 +242,8 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
     openSubagent?.(id);
   }, [openSubagent]);
   const kindOf = useCallback((line: Worker) => (line.id === peek ? 'open' : 'one'), [peek]);
+  const directOn = direct !== undefined;
+  useEffect(() => { if (directOn) setPeek(null); }, [directOn]);
   const hide = useHide(coordinator.id);
   const canHide = !!coordinator.hidden;
   const hidden = useMemo(() => hiddenRows(coordinator.hidden), [coordinator.hidden]);
@@ -279,7 +292,8 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
         <h2>Threads</h2>
         <span className="ib-co-n">{shown.length + (subs?.length ?? 0)}</span>
       </div>
-      <div className="ib-co-scroll"><div className="ib-co-rows">
+      <div className="ib-co-scroll"><Direct.Provider value={direct}><div className="ib-co-rows">
+        {strip}
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && !subs?.length && (
           <p className="ib-co-empty" data-co-empty="">
@@ -307,7 +321,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
         ))}
         {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} onHide={canHide ? hideAsk : undefined} />}
         <CoordinatorHidden items={hiddenItems} onOpen={onOpen} onJump={onJumpToAsk} onUnhide={(kind, id) => hide(kind, id, false)} />
-      </div></div>
+      </div></Direct.Provider></div>
     </aside>
   );
 }

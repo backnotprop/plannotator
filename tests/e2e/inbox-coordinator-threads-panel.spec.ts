@@ -572,7 +572,7 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
       await row(page, busy).tap();
       await peek(page, busy).locator('.ib-co-open-thread').tap();
       const tabs = page.locator('.ib-co-tabs');
-      await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+      await expect(tabs.locator('[role="tab"]')).toHaveCount(3);
       await shot(page, 'phone-worker-tab');
       await page.setViewportSize({ width: 360, height: 800 });
       // Even a long worker title leaves Threads and the full close target in view.

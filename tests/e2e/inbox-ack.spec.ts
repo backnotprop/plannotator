@@ -155,6 +155,8 @@ test('the foot is Reply alone, with no 👍 or New message button; Tab from the 
   await expect(face(page)).toBeFocused();
   await expect(face(page)).toHaveAccessibleName('React');
   await expect(face(page)).toHaveAttribute('aria-expanded', 'false');
+  // The face fades in over 120 ms once focused; read it when that fade has ended.
+  await face(page).evaluate((el) => Promise.all(el.getAnimations().map((motion) => motion.finished)));
   expect(await face(page).evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).opacity])).toEqual(['solid', '1']);
   await face(page).blur();
   await page.mouse.move(0, 0);

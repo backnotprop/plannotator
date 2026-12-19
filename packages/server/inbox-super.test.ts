@@ -23,7 +23,8 @@ import {
 import { createDayFileSuperLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import { createInboxSuperThreads } from "./inbox-super";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
