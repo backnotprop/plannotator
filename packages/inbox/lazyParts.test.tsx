@@ -85,12 +85,15 @@ test.skipIf(!hasDom)('a part opened before its fetch is done keeps its state whe
     );
   }
   const part = lazyPart(() => new Promise<{ default: typeof Menu }>((resolve) => (land = resolve)));
-  const draw = (title: string) => (
+  // In a boundary already on screen (the lightbox's header), so React keeps the waiting part mounted, hidden, as it waits.
+  const draw = (title: string | null) => (
     <Suspense fallback={<p data-fallback="" />}>
-      <part.Part title={title} />
+      <p data-before="" />
+      {title !== null && <part.Part title={title} />}
     </Suspense>
   );
-  const el = renderNow(draw('Side by side'));
+  const el = renderNow(draw(null));
+  act(() => root!.render(draw('Side by side')));
   await act(async () => land({ default: Menu }));
   for (let i = 0; i < 20 && !el.querySelector('[data-menu]'); i++) await act(async () => new Promise((r) => setTimeout(r, 50)));
   const menu = el.querySelector<HTMLButtonElement>('[data-menu]')!;
