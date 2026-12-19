@@ -8,7 +8,7 @@ import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxLaunchNotReady, InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
-import type { CoordinatorTot } from "./coordinator-tot";
+import type { CoordinatorFacePick } from "./coordinator-tot";
 
 /** The agent the person picked for a coordinator that has not taken its chat yet (server inbox-coordinator-switch.ts). */
 export interface InboxCoordinatorSwitching {
@@ -338,8 +338,8 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
-  /** The Tot the person picked for its face (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
-  tot?: CoordinatorTot;
+  /** The Tot the person picked for its face, or `agent`: its agent's own icon (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
+  tot?: CoordinatorFacePick;
   managed: InboxCoordinatorThread[];
   /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */
   says_now?: true;

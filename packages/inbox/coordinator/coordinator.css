@@ -917,6 +917,13 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+/* The agents' icons (FaceFan.tsx `FanFace`), a little smaller than the Tots, whose drawings carry their own margin. */
+.pn-inbox .ib-totpick-one > .am-fan-f, .pn-inbox .ib-totpick-one > .am-fan-f > :is(img, .am-sets-art), .pn-inbox .ib-totpick-one > .am-fan-f > .ib-mk, .pn-inbox .ib-totpick-one > .am-fan-f > .ib-mk > :is(svg, img) { width: 26px; height: 26px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f, .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > :is(img, .am-sets-art), .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > .ib-mk, .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > .ib-mk > :is(svg, img) { width: 30px; height: 30px; }
+.pn-inbox .ib-totpick-one .am-own-add { width: 22px; height: 22px; border-radius: 7px; }
+.pn-inbox .ib-totpick-one .am-sets-add { grid-template-columns: 9px 9px; }
+.pn-inbox .ib-totpick-one .am-sets-add > i { width: 9px; height: 9px; }
+.ib-totpick-grid + .ib-totpick-grid { margin-top: 4px; }
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
