@@ -174,9 +174,18 @@ async function openDecide(page: Page, m: Machine, thread: string): Promise<Locat
   await expect(q).toBeVisible();
   return q;
 }
-/** The card's picture choice zoomed: the viewer, on that choice, with Pick while the question waits. */
+/** A computer's click on a picture: the lightbox, then its Open in viewer. A phone opens the viewer at once. */
+async function throughLightbox(page: Page, name?: RegExp): Promise<void> {
+  if (page.viewportSize()!.width < 500) return;
+  const box = page.locator('[data-image-lightbox]');
+  if (name) await expect(box).toHaveAttribute('aria-label', name);
+  await box.locator('[data-lightbox-open-viewer]').click();
+  await expect(box).toHaveCount(0);
+}
+/** The card's picture choice zoomed: on a computer the lightbox over its choices, then the viewer, on that choice, with Pick while the question waits. */
 async function zoomTo(page: Page, q: Locator, nth: number, name: string): Promise<void> {
   await q.locator('[data-question-zoom]').nth(nth).click();
+  await throughLightbox(page, new RegExp(`${name}.*, image ${nth + 1} of 2$`));
   await expect(viewer(page)).toBeVisible();
   await expect(caption(page)).toContainText(name);
   await expect(caption(page).locator('[data-option-pick]')).toBeVisible();
@@ -186,7 +195,7 @@ async function zoomTo(page: Page, q: Locator, nth: number, name: string): Promis
 const waiting = async (thread: string) => (await read<{ annotations: { text?: string; annotation?: { text?: string } }[] }>(laptop, `/api/inbox/threads/${encodeURIComponent(thread)}/attachments`)).annotations.length;
 
 for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio (linked)', 'studio']] as const) {
-  test(`${where}: a picture choice opens the viewer with its name and Pick; ×, Escape and Back return to the card; its comment is the thread's`, async ({ browser }) => {
+  test(`${where}: a picture choice opens the lightbox, then the viewer with its name and Pick; ×, Escape and Back return to the card; its comment is the thread's`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
     // Each its own thread: a pick left in one is a draft the next sitting would open on.
     const decided = side === 'laptop' ? plain : far;
@@ -253,7 +262,7 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
 }
 
 for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up card on Studio (linked)', 'studio']] as const) {
-  test(`${where}: a picture choice opens the worker's viewer with its name and Pick; Escape and Back return to the card; its comment is the worker's`, async ({ browser }) => {
+  test(`${where}: a picture choice opens the lightbox, then the worker's viewer with its name and Pick; Escape and Back return to the card; its comment is the worker's`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
     const { page, close } = await open(browser);
     try {
@@ -335,6 +344,7 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     await goto(page, studio, plain.thread);
     const pane = paneOf(page, plain.thread);
     await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await throughLightbox(page);
     await expect(viewer(page)).toBeVisible();
     const tool = page.locator('[data-image-box]').first();
     await tool.click();
@@ -357,6 +367,7 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     await expect(viewer(page)).toHaveCount(0);
     // Opened again: the box is on the picture.
     await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await throughLightbox(page);
     await expect(viewer(page)).toBeVisible();
     await expect(page.locator('[data-region-box]')).toHaveCount(1);
     for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
@@ -390,6 +401,7 @@ test('a box starts only on the picture and stays inside it, with a mouse and a f
       await goto(page, studio, thread);
       const press = (what: Locator) => (phone ? what.tap() : what.click());
       await press(paneOf(page, thread).locator(`[data-message-id="${message}"] img[alt="Result"]`).first());
+      await throughLightbox(page);
       await expect(viewer(page)).toBeVisible();
       const tool = page.locator('[data-image-box]').first();
       await press(tool);

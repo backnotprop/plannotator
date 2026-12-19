@@ -476,6 +476,8 @@ export interface ViewerProps {
    *  `QuestionBlock` `onZoomChoice`). Absent: the zoom opens the picture
    *  through `onImageClick`, as before. */
   onQuestionPictureZoom?: (key: string, index: number, url: string, alt: string) => void;
+  /** A picture tile's second opener, on its hover (see `QuestionBlock` `onViewChoice`). Absent: none. */
+  onQuestionPictureView?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (see `QuestionBlock`
    *  `pictureSize`). Absent: unknown, and nothing changes. */
@@ -1104,6 +1106,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionPictureChoices = true,
   questionPictureBadge,
   onQuestionPictureZoom,
+  onQuestionPictureView,
   questionPictureSize,
   questionAcceptBehavior,
   questionLayout,
@@ -2542,6 +2545,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   questionPictureChoices={questionPictureChoices}
                   questionPictureBadge={questionPictureBadge}
                   onQuestionPictureZoom={onQuestionPictureZoom}
+                  onQuestionPictureView={onQuestionPictureView}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
                   questionLayout={questionLayout}

@@ -27,7 +27,7 @@
  */
 
 import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, isInboxAnnotatableKind, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
@@ -112,10 +112,10 @@ export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'crea
 const origins = new WeakMap<object, { day: string; origin: ArtifactOrigin }>();
 
 function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at'>): ArtifactOrigin {
-  const fromPerson = message.author.kind === 'person';
+  const fromPerson = isPersonAuthor(message.author);
   return {
     messageId: message.id,
-    sender: fromPerson ? 'You' : agentName(message.author),
+    sender: fromPerson ? 'You' : message.author.kind === 'agent' ? agentName(message.author) : inboxAuthorShownName(message.author),
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,

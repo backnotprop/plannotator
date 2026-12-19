@@ -42,6 +42,7 @@
  * stays at the URL relay.json names.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -945,7 +946,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     const messages = store.thread(threadId)?.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i]!;
-      if (message.author.kind !== "agent" || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
+      if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
       void pushFor(message.id);
       return;
     }
@@ -1070,7 +1071,7 @@ export function createInboxRelay(context: InboxRelayContext) {
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
         // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
         // A held alert (do-it.ts) pushes by the line that lets it go.
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || !store.alertsOn(line)) return;
+        if (line.kind !== "message" || !isAgentAuthor(line.record.author) || !store.alertsOn(line)) return;
         const id = line.record.id;
         queueMicrotask(() => void pushFor(id));
       });

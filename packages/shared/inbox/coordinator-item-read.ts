@@ -9,7 +9,7 @@
  * Left out: a permission prompt, the coordinator's own words and its own stop. Its own answers are items (`by: "you"`,
  * with its why), so what was decided in its threads is in one place, whoever decided it.
  */
-import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "./coordinator-items";
@@ -30,7 +30,7 @@ const cut = (text: string, max: number) => {
 };
 const permissionPrompt = (m: InboxMessageWire) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session);
 const agentWords = (m: InboxMessageWire) => m.author.kind === "agent" && !isInboxNote(m) && !m.launch_note && !permissionPrompt(m);
-const personWords = (m: InboxMessageWire) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of;
+const personWords = (m: InboxMessageWire) => isPersonAuthor(m.author) && !isInboxNote(m) && !m.coordinator_note && !m.ack_of;
 
 /**
  * The point of a report: its first sentence, as plain words. Agents start one with what matters ("Ready to merge at
