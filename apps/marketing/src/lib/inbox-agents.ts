@@ -601,7 +601,7 @@ export const AGENTS: Agent[] = [
       'Answer a question with picture choices in the Inbox.',
     ],
     shot: {
-      name: 'question-pictures-2026-12-v3',
+      name: 'question-pictures-2026-12-v4',
       alt: 'A question from OpenCode with three berth schedule layouts as picture choices and the second one picked',
     },
     docs: 'https://docs.plannotator.ai/open-source/agents/opencode',
