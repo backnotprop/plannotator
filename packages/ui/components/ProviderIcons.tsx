@@ -1,6 +1,6 @@
 /// <reference path="../globals.d.ts" />
 import type React from 'react';
-import codexPng from '../assets/icon-codex.png';
+import { CodexIcon as CodexMark } from './icons/AgentIcons';
 
 /** Claude icon — extracted from apps/marketing/public/assets/icon-claude.svg */
 export const ClaudeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -9,10 +9,8 @@ export const ClaudeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 
   </svg>
 );
 
-/** Codex icon — PNG from apps/marketing/public/assets/icon-codex.png */
-export const CodexIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <img src={codexPng} alt="" className={`${className} rounded-sm`} />
-);
+/** Codex icon: the Inbox's (OpenAI's knot, in the text colour). */
+export const CodexIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => <CodexMark className={className} />;
 
 /**
  * Pi icon: the pi.dev logo (https://pi.dev/logo.svg), the same file as

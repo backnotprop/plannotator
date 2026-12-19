@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test";
 import { createOutsideSteps, type OutsideState } from "./inbox-outside-steps";
 import type { RunSteps } from "./inbox-run-steps";
+import { createRunStepFeeds } from "./inbox-run-steps-feed";
 
 function world() {
   const said: string[] = [];
@@ -14,11 +15,14 @@ function world() {
     turnEnd: (thread: string) => said.push(`end ${thread}`),
     waiting: () => {},
     forget: () => {},
+    begin: (thread: string, step: { label: string }) => said.push(`step ${thread} ${step.label}`),
+    finish: () => {},
+    words: () => {},
   } as unknown as RunSteps;
   const w = { said, clock: 5_000, quiet: false, state: { busy: true, busySince: 1_000, idleSince: null } as OutsideState, belongs: true };
   const outside = createOutsideSteps({
     steps,
-    feeds: { claude: () => {} },
+    feeds: createRunStepFeeds(steps),
     watched: () => ["msg_a"],
     agentOf: () => "ses-1",
     state: () => w.state,
@@ -26,7 +30,7 @@ function world() {
     quiet: () => w.quiet,
     now: () => w.clock,
   });
-  return { w, sync: () => outside.sync() };
+  return { w, sync: () => outside.sync(), outside };
 }
 
 test("the line comes back with its own start once the session works only in this thread again, still busy", () => {
@@ -57,4 +61,21 @@ test("a busy run that ended while it was quiet does not come back; the next one 
   w.state = { busy: true, busySince: 8_000, idleSince: null };
   sync();
   expect(w.said).toEqual(["start msg_a 1000", "end msg_a", "start msg_a 8000"]);
+});
+
+test("a Pi session's own events: a retry continues its turn, the run's settling ends it", () => {
+  const { w, sync, outside } = world();
+  sync();
+  w.clock = 6_000;
+  outside.take("ses-1", [{ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: { path: "/w/sync.ts" } }, { type: "agent_end", willRetry: true }, { type: "agent_start" }], "pi");
+  expect(w.said).toEqual(["start msg_a 1000", "step msg_a Read sync.ts"]);
+  outside.take("ses-1", [{ type: "agent_settled" }], "pi");
+  expect(w.said.at(-1)).toBe("end msg_a");
+});
+
+test("an OpenCode session's own events: its tool step, then its execution's end", () => {
+  const { w, sync, outside } = world();
+  sync();
+  outside.take("ses-1", [{ type: "session.tool.called", data: { id: "c1", name: "bash", input: { command: "bun test" } } }, { type: "session.execution.succeeded" }], "opencode");
+  expect(w.said).toEqual(["start msg_a 1000", "step msg_a Ran bun test", "end msg_a"]);
 });

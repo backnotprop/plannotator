@@ -171,6 +171,32 @@ describe("Cline: the Inbox connection (fake Cline plugin host)", () => {
     expect(cline.prompts()).toHaveLength(1);
   });
 
+  test("a run the Inbox began that completes without a send: its output becomes the agent's message there; an aborted one says nothing", async () => {
+    const w = await world();
+    const cline = new FakeCline("ses-words", w.project);
+    const session = (await start(w, cline))!;
+    expect(await until(async () => (await liveSessions(w.server)).some((group) => group.sessions.some((s) => s.session === cline.sessionId)))).toBe(true);
+    const begin = async (body: string, key: string) => {
+      const response = await post(w.server, "/api/inbox/messages", { to: { host: CLINE_INBOX_HOST, session: cline.sessionId }, body, idempotency_key: key });
+      const sent = (await response.json()) as { thread_id: string; message: { id: string } };
+      const before = cline.prompts().length;
+      expect(await until(() => cline.prompts().length > before)).toBe(true);
+      session.beforeRun({ snapshot: { agentId: "agent-1" } });
+      expect(await deliveryOf(w.server, sent.thread_id, sent.message.id)).not.toBeNull();
+      return sent.thread_id;
+    };
+
+    const stopped = await begin("Rename the flag.", "w1");
+    session.afterRun({ snapshot: { agentId: "agent-1" }, result: { status: "aborted", outputText: "Half a thought" } });
+    await Bun.sleep(TICK * 8);
+    expect((await thread(w.server, stopped)).messages).toHaveLength(1);
+
+    const done = await begin("Retry the webhook on a 409.", "w2");
+    session.afterRun({ snapshot: { agentId: "agent-1" }, result: { status: "completed", outputText: "Added the retry on 409." } });
+    expect(await until(async () => (await thread(w.server, done)).messages.length === 2)).toBe(true);
+    expect((await thread(w.server, done)).messages[1]).toMatchObject({ author: { kind: "agent", host: "cline", session: "ses-words" }, body: "Added the retry on 409." });
+  });
+
   test("the agent's message goes through the plugin's tool, signed as the session; the reply waits while a run goes, then goes in once", async () => {
     const w = await world();
     const cline = new FakeCline("ses-a", w.project);
