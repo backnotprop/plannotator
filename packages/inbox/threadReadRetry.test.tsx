@@ -415,8 +415,9 @@ test('opening another thread, or closing, stops the retries', async () => {
   const before = firstReads();
   await wait(THREAD_READ_RETRY_MS[1] + THREAD_READ_RETRY_MS[2] + 300);
   expect(firstReads()).toBe(before);
-  // A failing thread, then closed: no read after the close.
+  // A failing thread (the Inbox gone: its health fails too), then closed: no read after the close.
   failures = Array.from({ length: 50 }, () => 'reset' as const);
+  healthDown = true;
   act(() => {
     window.location.hash = `#thread=${world.waiting}`;
     window.dispatchEvent(new HashChangeEvent('hashchange'));
