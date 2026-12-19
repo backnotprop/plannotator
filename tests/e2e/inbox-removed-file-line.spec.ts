@@ -77,7 +77,7 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-test("Trash: a hovered or focused tile's Restore never covers its words; size and days stay whole", async ({ page }) => {
+test("Trash: Restore takes no room at rest; hovered or focused, only the name makes room and nothing moves", async ({ page }) => {
   await page.route(/\/api\/inbox\/artifacts\?.*view=trash/, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { artifacts: { mark?: { days_left?: number } }[] };
@@ -91,6 +91,13 @@ test("Trash: a hovered or focused tile's Restore never covers its words; size an
     await expect(tiles).toHaveCount(3, { timeout: 15_000 });
     for (const [i, tile] of (await tiles.all()).entries()) {
       const restore = tile.locator('[data-artifact-restore]');
+      await page.mouse.move(2, 2);
+      const rest = await tile.evaluate((cell) => {
+        const nm = cell.querySelector<HTMLElement>('.ib-wall-cap-nm')!;
+        const whole = nm.scrollWidth <= nm.clientWidth || Math.abs(nm.clientWidth - nm.parentElement!.clientWidth) < 1;
+        return { whole, sub: cell.querySelector('.ib-wall-cap-sub')!.getBoundingClientRect().top, h: cell.getBoundingClientRect().height };
+      });
+      expect(rest.whole, `${width} px, tile ${i}: the name uses the whole line at rest`).toBe(true);
       if (i === 0) {
         await page.mouse.move(2, 2);
         await restore.focus();
@@ -106,6 +113,8 @@ test("Trash: a hovered or focused tile's Restore never covers its words; size an
         });
       });
       expect(clash, `${width} px, tile ${i}`).toEqual([]);
+      const shown = await tile.evaluate((cell) => ({ sub: cell.querySelector('.ib-wall-cap-sub')!.getBoundingClientRect().top, h: cell.getBoundingClientRect().height }));
+      expect(shown, `${width} px, tile ${i}: nothing moves`).toEqual({ sub: rest.sub, h: rest.h });
     }
   }
 });
