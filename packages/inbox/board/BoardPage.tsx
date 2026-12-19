@@ -39,6 +39,7 @@ import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCard
 import { Lanes } from './BoardLanes';
 import { BoardColumnsContext, useBoardColumns } from './boardColumns';
 import { isFirstOfState } from './boardColumnsModel';
+import { isFirstOfState } from './boardColumnsModel';
 import { EditColumnsDialog, type ColumnsUndo } from './EditColumnsDialog';
 import {
   boardCounts,
@@ -387,7 +388,7 @@ export function BoardPage(props: BoardPageProps) {
   /** One try at making the dialog's card, with its own key and these words; replayable as it is. */
   const makeTry = (input: NewCardInput): { key: string; run: () => Promise<InboxCardWire> } => {
     const key = newUuid();
-    const column = 'backlog' as const;
+    const column = input.mode === 'send' ? ('backlog' as const) : input.column.counts_as;
     if (input.mode === 'send' && input.to && !input.to.project.id) {
       // A folder the Inbox has not seen has no project yet: the thread makes it, and the card is
       // made and sent in one step with it (checked by the server before anything is written).
@@ -455,8 +456,9 @@ export function BoardPage(props: BoardPageProps) {
     }
     for (const ref of input.refs) if (!was || !was.refs.includes(ref)) card = (await inboxApi.editCard(card.id, { op: 'link', ref })).card;
     if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
-    // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
-    if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
+    // A card the dialog made but has not sent yet stays in the chosen column (a send moves it to Todo).
+    const targetColumn = input.mode === 'send' ? 'backlog' : input.column.counts_as;
+    if (!card.sent && card.column !== targetColumn) card = (await inboxApi.moveCard(card.id, { op: 'move', column: targetColumn })).card;
     dialogCard.current = card;
     madeFrom.current = { input, target };
     return card;
@@ -480,8 +482,11 @@ export function BoardPage(props: BoardPageProps) {
         props.onChanged(sent);
         setSaid(`Sent “${input.title}” to ${hostLabel(input.to.host, input.to.runtime)}${elsewhere}.`);
       } else {
+        if (!isFirstOfState(columns.layout.columns, input.column.id)) {
+          await columns.place([card.id], input.column.id);
+        }
         props.onChanged(card);
-        setSaid(`Added “${input.title}” to Backlog${elsewhere}.`);
+        setSaid(`Added “${input.title}” to ${input.column.name}${elsewhere}.`);
       }
       setCreating(null);
       resetDialog();

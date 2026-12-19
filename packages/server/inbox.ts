@@ -11624,8 +11624,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
-        if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
-        const column = asked === "icebox" ? "backlog" : asked;
+        const normalized = asked === "icebox" ? "backlog" : asked;
+        const NEW_CARD_COLUMNS = ["backlog", "todo", "in_progress", "in_review", "done"] as const;
+        const column = NEW_CARD_COLUMNS.find((c) => c === normalized);
+        if (!column) throw new InboxError("validation_error", "column: backlog, todo, in_progress, in_review, or done (a New card).", { field: "column" });
         let projectId: unknown = body.project;
         if (body.thread_id !== undefined && body.thread_id !== null) {
           const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;

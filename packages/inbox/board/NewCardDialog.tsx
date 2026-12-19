@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
-import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_TITLE_MAX, type InboxBoardColumn, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { useBoardLayout } from './boardColumns';
 import type { ComposeSessionsModel, ProjectFolder } from '../api';
 import { tildePath } from '../format';
 import { Icon } from '../icons';
@@ -24,6 +25,8 @@ export interface NewCardInput {
   /** Links, as typed (each `owner/repo#123` or a URL). */
   refs: string[];
   mode: NewCardMode;
+  /** The Board column the card goes in when not sent to an agent. */
+  column: InboxBoardColumn;
   project: string | null;
   to: ComposeTarget | null;
   /** The initiative the card starts in (the Board's filter, approval "board-initiatives"), or null. */
@@ -85,7 +88,11 @@ export function NewCardDialog({
   const [title, setTitle] = useState(fixed?.title ?? '');
   const [notes, setNotes] = useState(fixed?.notes ?? '');
   const [links, setLinks] = useState('');
+  const { columns } = useBoardLayout();
+  const defaultColumn = columns.find((c) => c.counts_as === 'backlog') ?? columns[0]!;
   const [mode, setMode] = useState<NewCardMode>(initialMode);
+  const [columnId, setColumnId] = useState<string>(defaultColumn.id);
+  const selectedColumn = columns.find((c) => c.id === columnId) ?? defaultColumn;
   const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
   const [initiative, setInitiative] = useState<string | null>(defaultInitiative && initiatives.some((i) => i.id === defaultInitiative) ? defaultInitiative : null);
   const initiativeName = initiative ? (initiatives.find((i) => i.id === initiative)?.name ?? null) : null;
@@ -114,7 +121,7 @@ export function NewCardDialog({
   const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
 
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
+  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : `Add to ${selectedColumn.name}`;
   const submit = async () => {
     const text = title.replace(/\s+/g, ' ').trim();
     if (!text) {
@@ -133,7 +140,7 @@ export function NewCardDialog({
     }
     setBusy(true);
     setError(null);
-    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' ? target : null, initiative: fixed ? null : initiative });
+    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, column: selectedColumn, project, to: mode === 'send' ? target : null, initiative: fixed ? null : initiative });
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -290,6 +297,7 @@ export function NewCardDialog({
             <>
               <span className="ib-ncd-l">In</span>
               <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
+              <ColumnPicker columns={columns} column={selectedColumn} onPick={setColumnId} />
             </>
           )}
           {fixed === null && initiativeName && (
@@ -383,6 +391,36 @@ function ProjectPicker({ projects, project, home, onPick }: { projects: readonly
               <Menu.Item key={p.id} className="ib-pmi" label={p.name} onClick={() => onPick(p.id)}>
                 <Icon name={p.id === project.id ? 'check' : 'folder'} size={15} />
                 <span dir="auto">{p.name}</span>
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** The Board column a New card goes in (any built-in or custom column). */
+function ColumnPicker({ columns, column, onPick }: { columns: readonly InboxBoardColumn[]; column: InboxBoardColumn; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (columns.length < 2) return null;
+  return (
+    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <Menu.Trigger className="ib-cp-tobtn" aria-label={`Column: ${column.name}. Change`} data-new-card-column={column.id}>
+        <StatusMark column={column.counts_as} tone={column.colour} size={15} />
+        <b dir="auto" className="ib-ncd-pname">
+          {column.name}
+        </b>
+        <Icon name="chevD" size={14} />
+      </Menu.Trigger>
+      <Menu.Portal container={typeof document !== 'undefined' ? (document.querySelector('dialog[data-dialog="new-card"]') as HTMLElement | null) ?? undefined : undefined}>
+        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
+          <Menu.Popup className="ib-pm" aria-label="Column">
+            {columns.map((c) => (
+              <Menu.Item key={c.id} className="ib-pmi" label={c.name} onClick={() => onPick(c.id)}>
+                <StatusMark column={c.counts_as} tone={c.colour} size={15} />
+                <span dir="auto">{c.name}</span>
+                {c.id === column.id && <Icon name="check" size={15} />}
               </Menu.Item>
             ))}
           </Menu.Popup>
