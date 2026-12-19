@@ -39,7 +39,8 @@ export function latestRunStep(steps: InboxRunStep[]) {
   return steps.filter(step => step.end === undefined).pop() ?? steps[steps.length - 1];
 }
 
-export const INBOX_RUN_STEPS_KEPT = 40;
+/** A long turn keeps its start: the oldest steps go only past this. A frame carries only what changed. */
+export const INBOX_RUN_STEPS_KEPT = 500;
 export const INBOX_RUN_PLAN_KEPT = 50;
 const PLAN_ENTRY_MAX = 300;
 /** A step's detail (`output`, `diff`, `text`) is cut to these; output and thoughts keep their end, a patch its start. */

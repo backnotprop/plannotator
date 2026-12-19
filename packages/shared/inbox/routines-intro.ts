@@ -12,7 +12,7 @@
  * routine's run dividers are not sends. No new telemetry and never the anonymous ping: only what the store holds.
  * Someone who was already here when it shipped qualifies from their history.
  */
-import { isInboxNote } from "@plannotator/core/inbox-types";
+import { isInboxNote, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_REVEALS, revealDay, type RevealState } from "./reveals";
 
 /** Different local days with enough sends. */
@@ -33,7 +33,7 @@ export interface RoutinesIntroMessage {
 
 /** The message is one of the person's own sends: their words, not an Inbox note or a routine's run divider. */
 export function routinesIntroSend(message: RoutinesIntroMessage): boolean {
-  if (message.author.kind !== "person" || message.scheduled_run) return false;
+  if (!isPersonAuthor(message.author) || message.scheduled_run) return false;
   return !isInboxNote(message as Parameters<typeof isInboxNote>[0]);
 }
 

@@ -13,6 +13,7 @@
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
+import { isPersonAuthor } from './inbox-author';
 import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
 import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
@@ -31,7 +32,7 @@ export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'bod
   // "Sent from the page" (artifact-action.ts): what was pressed, never the agent's lead line.
   if (message.page_actions) return firstWords(artifactActionsPreview(message.page_actions.actions), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
   // Twice the cut of kept text is plenty: the rest of a long body is never read.
-  return firstWords(message.author.kind === 'person' ? replyWords(message.body) : message.body, INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
+  return firstWords(isPersonAuthor(message.author) ? replyWords(message.body) : message.body, INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
 }
 
 /** What the line reads of a question: the wire's `InboxQuestion`, or the store's record with its state worked out. */
@@ -82,7 +83,7 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const wordsOf = () => (read ??= inboxRowPreviewWords(message));
   const cut = (text: string) => (text ? cutAtWord(text, INBOX_ROW_PREVIEW_MAX) : null);
   const files = (message.attachments ?? []).map((file) => file.name).filter(Boolean);
-  if (message.author.kind === 'person') {
+  if (isPersonAuthor(message.author)) {
     // A Re-ask note: what the person did (the thread's folded line says it the same way).
     const reasked = message.reask?.length ?? 0;
     if (reasked > 0) return `You: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;

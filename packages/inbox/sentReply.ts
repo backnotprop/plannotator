@@ -12,7 +12,7 @@
  * the words. The folded line (`replyWords`) and search read the words with
  * their own, looser rule; for a body the store wrote they give the same text.
  */
-import { isInboxActionReport, isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { isInboxActionReport, isInboxNote, type InboxMessageWire, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxQuestionPlace, inboxQuestionsInPlaceOrder, splitInboxReplyBody, type InboxReplyBodyParts } from '@plannotator/core/inbox-questions';
 import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { withoutInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
@@ -69,10 +69,10 @@ export function fileGroupName(fileName: string, messageName: string): string {
  * out (they have their own checklist card).
  */
 export function sentAnswersOf(reply: InboxMessageWire, messages: readonly InboxMessageWire[], nameOf: (message: InboxMessageWire) => string): SentAnswerGroup[] {
-  if (reply.author.kind !== 'person') return [];
+  if (!isPersonAuthor(reply.author)) return [];
   const groups: SentAnswerGroup[] = [];
   for (const message of messages) {
-    if (message.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(message.author)) continue;
     // The body's questions, then each attached file's (issue #2828), each file a group of its own: it numbers its own cards.
     const sent = inboxQuestionsInPlaceOrder((message.questions ?? []).filter((q) => q.sent_reply_id === reply.id && q.answer !== null));
     let place: string | null | undefined;
@@ -112,7 +112,7 @@ export function sentAnswersOf(reply: InboxMessageWire, messages: readonly InboxM
  * the screen.
  */
 export function sentReplyParts(message: InboxMessageWire, body: string, answers: readonly SentAnswerGroup[]): InboxReplyBodyParts | null {
-  if (message.author.kind !== 'person' || isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return null;
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return null;
   const parts = splitInboxReplyBody(body);
   if (!parts.changed) return null;
   if (parts.answers && answers.length === 0) return null;
@@ -132,7 +132,7 @@ export function sentReplyParts(message: InboxMessageWire, body: string, answers:
  * section off when the reply's action items are drawn as rows).
  */
 export function ownWordsShown(message: InboxMessageWire, sent: string, replyParts: InboxReplyBodyParts | null): string | null {
-  if (message.author.kind !== 'person' || typeof message.own_words !== 'string' || message.skill_reaction || message.nudge) return null;
+  if (!isPersonAuthor(message.author) || typeof message.own_words !== 'string' || message.skill_reaction || message.nudge) return null;
   if (isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return null;
   if (withoutInboxActionsSection(sent) !== sent.trim()) return null;
   if (replyParts === null && splitInboxReplyBody(sent).changed) return null;

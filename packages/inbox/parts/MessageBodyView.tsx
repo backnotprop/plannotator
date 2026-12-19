@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxAttachment, InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -88,7 +89,7 @@ export function drawMessageBody(d: MessageBodyData) {
   // "Sent from the page" (experimental `views`): the person reads what they pressed, as text, never the agent's lead line.
   if (far.page_actions) return <PageActionsBody messageId={far.id} actions={far.page_actions.actions} />;
   // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && isPersonAuthor(far.author) ? inboxPlanShownWords(far) : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);

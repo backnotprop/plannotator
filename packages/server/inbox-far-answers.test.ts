@@ -84,6 +84,12 @@ describe("an agent's answer in another computer's thread", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("a question taken back there goes with its reason, for the thread's computer to keep", async () => {
+    const { deps, sent } = laptop(writes);
+    await farAgentReply(deps, { body: "Not needed now.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "back-1", supersedes: [`${THREAD}/q1`], reason: "Picked from the bill." }, next, undefined);
+    expect(sent.map((entry) => entry.body.args)).toMatchObject([{ supersedes: [`${THREAD}/q1`], reason: "Picked from the bill." }]);
+  });
+
   test("an older Plannotator there is refused as before, nothing held; one whose list this Inbox has not read yet is held", async () => {
     const older = laptop(writes, { takes: () => false });
     await expect(farAgentReply(older.deps, { body: "x", reply_to: THREAD, agent_session: "ses_one" }, next, undefined)).rejects.toMatchObject({ code: "thread_on_other_machine" });

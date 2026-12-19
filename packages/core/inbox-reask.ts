@@ -6,6 +6,7 @@
  * sessions by the same rule. Moved here unchanged from the window.
  */
 
+import { isAgentAuthor, isPersonAuthor } from './inbox-author';
 import type { InboxMessageWire, InboxQuestion } from './inbox-types';
 import { isInboxPermissionSession } from './inbox-permission';
 import { agentName } from './inbox-format';
@@ -40,7 +41,7 @@ export interface ReaskTarget {
   replies: { message: InboxMessageWire; questions: { message_id?: string; key: string; revision: number }[] }[];
 }
 
-export const isReaskNote = (m: InboxMessageWire): boolean => m.author.kind === 'person' && (m.reask?.length ?? 0) > 0;
+export const isReaskNote = (m: InboxMessageWire): boolean => isPersonAuthor(m.author) && (m.reask?.length ?? 0) > 0;
 
 /**
  * What a Re-ask can ask about in a message: its questions and its action
@@ -71,7 +72,7 @@ export function reaskTargets(messages: readonly InboxMessageWire[], live: (messa
   const groups = new Map<string, InboxMessageWire[]>();
   for (const m of messages) {
     // A launched session's permission prompt is never asked again (the store refuses it): it is answered, or answered in Terminal.
-    if (m.author.kind !== 'agent' || !live(m) || isInboxPermissionSession(m.author.session)) continue;
+    if (!isAgentAuthor(m.author) || !live(m) || isInboxPermissionSession(m.author.session)) continue;
     // An agent that named no session: each message is its own.
     const key = reaskSessionKey(m);
     const list = groups.get(key) ?? [];
