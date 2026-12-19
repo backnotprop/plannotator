@@ -12,8 +12,7 @@
  *  5. Skip closes a question everywhere and wakes no one; its Undo, from another device or right behind it, opens it again.
  *  6. Laptop asleep: what Studio answers waits, says so, and lands once Laptop is back.
  *  7. The coordinator asks an agent's question in its own words (`For:`): one card, one count; the answer goes straight
- *     to the agent, its choice named as the agent's own; answered in the agent's thread, the card says so; dropped
- *     there unanswered, the card stays open as the coordinator's own and its answer goes to the coordinator.
+ *     to the agent, its choice named as the agent's own; answered or dropped in the agent's thread, the card says so.
  *
  * The bug it guards (the person, 2026-12-14: "The state of questions is completely broken"): picks that lived only on
  * their cards, a Send that left them behind, and a count that read 3 of 10 after a reload.
@@ -600,23 +599,13 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await press(`/api/inbox/messages/${fee.worker.message}/reply`, { idempotency_key: 'own-words-there', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['HALF_UP'] } }] });
   const tax = await ask('tax');
   await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
-  await expect.poll(async () => (await questionOf(tax.worker)).state, { timeout: 10_000 }).toBe('superseded');
-  for (const page of pages) await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
-  // Its agent stopped asking, unanswered: the coordinator's card stays open, counted, and is answered as its own.
-  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
-  for (const page of pages) await expect(mineCard(page, tax.mine)).not.toContainText('The agent no longer asks this');
+  for (const page of pages) {
+    await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
+    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+  }
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   await shot(w.here, '7-answered-there');
   await shot(w.phone, '7-answered-there-phone');
-  await mineCard(w.far, tax.mine).locator('label[data-question-option]', { hasText: 'Always up' }).click();
-  await expect.poll(async () => (await questionOf(tax.mine)).state, { timeout: 10_000 }).toBe('picked');
-  await pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: /^Send/ }).first().click();
-  await expect.poll(async () => (await questionOf(tax.mine)).state, { timeout: 15_000 }).toBe('sent');
-  const sentTax = (await questionOf(tax.mine)) as Q & { sent_reply_id: string };
-  const { thread: chatNow } = await read<{ thread: { messages: { id: string; passed_on?: true }[] } }>(laptop, `/api/inbox/threads/${r.chat}`);
-  expect(chatNow.messages.find((m) => m.id === sentTax.sent_reply_id)).toMatchObject({ id: sentTax.sent_reply_id });
-  expect(chatNow.messages.find((m) => m.id === sentTax.sent_reply_id)!.passed_on).toBeUndefined();
-  expect((await questionOf(tax.worker)).state).toBe('superseded');
-  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   expect(errors).toEqual([]);
   await w.close();
 });
