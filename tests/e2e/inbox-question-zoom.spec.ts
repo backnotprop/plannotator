@@ -95,9 +95,8 @@ for (const one of [
         await pane(page).hover();
         await pane(page).getByRole('button', { name: 'Comment', exact: true }).click();
         await expect(pane(page)).toHaveAttribute('data-lightbox', 'reached');
-        // Out of the empty field, the arrows step again.
-        await page.keyboard.press('Escape');
-        await expect(pane(page)).toBeVisible();
+        // Off the field, the arrows step again.
+        await pane(page).locator('[data-image-zoom-stage]').first().focus();
       }
       await expect(pane(page).locator('[data-fcomp]').first()).toBeVisible();
       await expect(pane(page).locator('[data-fcomp-mode]').first()).toBeVisible();

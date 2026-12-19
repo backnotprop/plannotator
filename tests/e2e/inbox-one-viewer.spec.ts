@@ -339,6 +339,8 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     const pane = paneOf(page, plain.thread);
     await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
     await expect(viewer(page)).toBeVisible();
+    // A lightbox: Box sits in the comment box, which waits for Comment.
+    await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
     const tool = page.locator('[data-image-box]').first();
     await tool.click();
     await expect(tool).toHaveAttribute('aria-pressed', 'true');
