@@ -2,6 +2,8 @@
  * A removed file is one struck line in its tile's place: no frame, no Open, no ⋯. When files in the trash become
  * removed while the thread is open, the block above gets shorter and the message being read does not move.
  *
+ * In Trash, Restore never covers a tile's words at any window width.
+ *
  * Build the binary first (see inbox.spec.ts).
  */
 
@@ -73,6 +75,39 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   for (const a of agents) await a.close().catch(() => {});
   await removeInboxScratch();
+});
+
+test("Trash: a hovered or focused tile's Restore never covers its words; size and days stay whole", async ({ page }) => {
+  await page.route(/\/api\/inbox\/artifacts\?.*view=trash/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { artifacts: { mark?: { days_left?: number } }[] };
+    body.artifacts.forEach((row, i) => row.mark && (row.mark.days_left = [30, 1, 0][i % 3]));
+    await route.fulfill({ response: res, json: body });
+  });
+  for (const width of [1900, 1000, 800]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${url}#artifacts=trash`);
+    const tiles = page.locator('[data-artifacts-shelf="trash"] .ib-wall-cell');
+    await expect(tiles).toHaveCount(3, { timeout: 15_000 });
+    for (const [i, tile] of (await tiles.all()).entries()) {
+      const restore = tile.locator('[data-artifact-restore]');
+      if (i === 0) {
+        await page.mouse.move(2, 2);
+        await restore.focus();
+      } else await tile.hover();
+      await expect(restore).toHaveCSS('opacity', '1');
+      const clash = await tile.evaluate((cell) => {
+        const button = cell.querySelector('[data-artifact-restore]')!.getBoundingClientRect();
+        return [...cell.querySelectorAll<HTMLElement>('.ib-wall-cap-nm, .ib-wall-cap-sub')].flatMap((words) => {
+          const box = words.getBoundingClientRect();
+          const over = Math.min(box.right, button.right) - Math.max(box.left, button.left) > 0.5 && Math.min(box.bottom, button.bottom) - Math.max(box.top, button.top) > 0.5;
+          const cut = words.classList.contains('ib-wall-cap-sub') && words.scrollWidth > words.clientWidth;
+          return over || cut ? [`${words.textContent}${over ? ' under Restore' : ''}${cut ? ' cut' : ''}`] : [];
+        });
+      });
+      expect(clash, `${width} px, tile ${i}`).toEqual([]);
+    }
+  }
 });
 
 const lineOf = (page: Page, name: string) => page.locator(`[data-removed-line][data-attachment-name="${name}"]`);
