@@ -19,6 +19,8 @@ import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { CAPABILITIES, commandOf, t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { T3_LAUNCH_INTERRUPTED, t3AdoptableOf, t3LaunchWriterOf, t3StartUncertain, type T3StartAttempt } from "./inbox-launch-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
