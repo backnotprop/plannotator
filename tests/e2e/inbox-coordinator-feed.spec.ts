@@ -544,12 +544,13 @@ test('the coordinator stays in the header through streamed steps and completion'
   await expect(d).toHaveCount(0);
 
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
-  const foot = pane.locator('[data-work-strip]');
+  // The turn under way stands in the chat where its answer will come (WorkLog.tsx).
+  const foot = pane.locator('[data-work-log="live"]');
   // The fourth tool follows the initial thinking step. Wait for the gate, not an intermediate frame.
-  await expect(foot.locator('.ib-work-current')).toHaveText('Reading index.html', { timeout: 30_000 });
+  await expect(foot).toContainText('Reading index.html', { timeout: 30_000 });
   const streaming = await geometry(pane);
   expect(streaming.face.visible).toBe(true);
-  await expect(foot.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
+  await expect(foot.locator('.ib-wl-head')).toHaveText(/^Working for \d+ (s|min)/);
   await expectStopInBox(pane);
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
@@ -558,10 +559,10 @@ test('the coordinator stays in the header through streamed steps and completion'
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
   await phone.goto(`${url}#thread=${await pane.getAttribute('data-thread-id')}`);
-  const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-work-strip]').first();
-  await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
+  const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-work-log="live"]').first();
+  await expect(phoneFoot).toBeVisible({ timeout: 30_000 });
   await expect(phone.locator('[data-co-head] .ib-co-face')).toBeVisible();
-  await expect(phoneFoot.locator('.ib-work-current')).toHaveText('Reading index.html');
+  await expect(phoneFoot).toContainText('Reading index.html');
   await expectStopInBox(phone.locator('section.ib-pane[data-co-chat]').first(), true);
   if (shots) {
     await phone.waitForTimeout(400);
@@ -569,8 +570,8 @@ test('the coordinator stays in the header through streamed steps and completion'
   }
 
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'The changelog and download page are ready.' });
-  await expect(foot.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 30_000 });
-  await expect(foot.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
+  await expect(foot).toContainText('Thinking', { timeout: 30_000 });
+  await expect(foot.locator('.ib-wl-head')).toHaveText(/^Working for \d+ (s|min)/);
   expect(await geometry(pane)).toEqual(streaming);
   await page.waitForTimeout(shots ? 4000 : 0);
   fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'The changelog and download page are ready.' });
@@ -591,7 +592,6 @@ test('the coordinator stays in the header through streamed steps and completion'
   fake.configure({ hold: true, steps: [think('Checking signing.')], answer: 'Signing still waits on Apple.' });
   await replyIn(pane, 'How is the signing fix going?');
   await expect(foot).toBeInViewport({ ratio: 1, timeout: 30_000 });
-  await expect(foot.locator('[data-run-steps-reel]')).toBeVisible();
   expect(await geometry(pane)).toEqual(beforeSend);
   fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
   await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });

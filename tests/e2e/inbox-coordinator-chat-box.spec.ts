@@ -108,7 +108,8 @@ async function open(browser: Browser, phone = false, record = false): Promise<Pa
 }
 
 const paneOf = (page: Page) => page.locator('section.ib-pane[data-co-chat]').first();
-const lineOf = (pane: Locator) => pane.locator('.ib-pfoot [data-work-strip]');
+/** The turn under way, in the chat where its answer will come (WorkLog.tsx): it stands for the line above the box. */
+const lineOf = (pane: Locator) => pane.locator('[data-work-log="live"]');
 const fieldOf = (pane: Locator) => pane.locator('.ib-pfoot .ib-rbox textarea').first();
 /** One line never scrolls: the box's scroll area is as tall as its words. */
 const expectNoScrollbar = async (pane: Locator) =>
@@ -175,7 +176,7 @@ const watchFrames = (page: Page) => page.evaluate(() => {
   const read = [...pane.querySelectorAll('article.ib-message')].find((a) => a.getBoundingClientRect().bottom > body.top + 80)!;
   const tick = () => {
     const top = (el: Element | null) => Math.round((el?.getBoundingClientRect().top ?? -1) * 10) / 10;
-    w.frames.push({ line: !!pane.querySelector('.ib-pfoot [data-work-strip]'), typed: !!(pane.querySelector('.ib-pfoot .ib-rbox textarea') as HTMLTextAreaElement | null)?.value, foot: top(pane.querySelector('.ib-pfoot')), box: top(pane.querySelector('.ib-pfoot .ib-rbox')), read: top(read) });
+    w.frames.push({ line: !!pane.querySelector('[data-work-log="live"]'), typed: !!(pane.querySelector('.ib-pfoot .ib-rbox textarea') as HTMLTextAreaElement | null)?.value, foot: top(pane.querySelector('.ib-pfoot')), box: top(pane.querySelector('.ib-pfoot .ib-rbox')), read: top(read) });
     if (w.watching) requestAnimationFrame(tick);
   };
   tick();
@@ -200,21 +201,20 @@ const paste = (pane: Locator, files: { name: string; type: string; b64: string }
   el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
 }, files);
 
-/** The press on the line, and what must and must not stand in what opens. */
+/** A press opens the turn whole, in the chat: the command under way shows as it ran, its full words. */
 async function expectPress(page: Page, pane: Locator): Promise<Locator> {
-  await lineOf(pane).locator('button').first().click();
-  const panel = page.locator('.ib-cwpop');
-  await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
-  await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
-  await expect(panel.locator('[data-cw-before]')).toContainText('Read how the cards fold');
-  await expect(panel).not.toContainText('sed -n');
-  await expect(panel).not.toContainText('bun run');
-  await expect(panel.locator('[data-step-status]')).toHaveText([/flips/, /Goals/, /Pick/, /Permission/, /Release/]);
-  await expect(panel).toBeInViewport({ ratio: 1 });
-  await expectReadable(panel);
+  await lineOf(pane).locator('button.ib-wl-live').click();
+  const log = pane.locator('[data-work-log="live"][data-open]');
+  await expect(log).toBeVisible();
+  await expect(log.locator('[data-wl-row="group"]').first()).toBeVisible();
+  const command = log.locator('[data-wl-row]').filter({ hasText: 'the chat tests' }).last();
+  await command.locator('> button.ib-wl-row').click();
+  await expect(command.locator('.ib-wl-cmd')).toContainText(RAW);
+  await expectReadable(log);
   await expectReadable(pane.locator('.ib-pfoot .ib-rbox'));
-  return panel;
+  return log;
 }
+const closeLog = (pane: Locator) => pane.locator('[data-work-log="live"][data-open] > .ib-wl-head').click();
 
 /** A phone with the keyboard up: the box keeps its own corners and face, and nothing of its edge is cut. */
 async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
@@ -297,7 +297,7 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   await page.keyboard.press('Enter');
   await expect(lineOf(pane)).toBeVisible({ timeout: 30_000 });
   studio.fake.configure({ open: ['go'] });
-  await expect(lineOf(pane).locator('.ib-work-current')).toHaveText('Run the chat tests', { timeout: 30_000 });
+  await expect(lineOf(pane)).toContainText('the chat tests', { timeout: 30_000 });
   let frames = await framesSeen(page);
   expect(places(frames, 'line')).toEqual([false, true]);
   // The box opens while words are in it and closes on Send; from then on the line comes and nothing moves.
@@ -307,14 +307,11 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   await shoot(page, '2-working');
   await expectNoScrollbar(pane);
 
-  const panel = await expectPress(page, pane);
-  await shoot(page, '3-pressed');
-  await panel.locator('[data-cw-now] [data-cw-step] button').click();
-  await expect(panel.locator('[data-cw-raw]')).toHaveText(RAW);
+  const log = await expectPress(page, pane);
   await page.waitForTimeout(400);
-  await shoot(page, '4-pressed-step-open');
-  await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
+  await shoot(page, '3-pressed');
+  await closeLog(pane);
+  await expect(log).toHaveCount(0);
 
   // The person reads further up while the agent finishes: the answer lands below, the line goes, their place stays.
   await pane.locator('.ib-pbody').evaluate((el) => { el.scrollTop = 40; el.dispatchEvent(new Event('scroll')); });
@@ -370,13 +367,13 @@ test('each linked computer’s window shows the same line and the same press for
     await fieldOf(desk.pane).fill(`Go on, ${there.name}.`);
     await desk.page.keyboard.press('Enter');
     for (const { page, pane } of [desk, phone]) {
-      await expect(lineOf(pane).locator('.ib-work-current')).toHaveText('Run the chat tests', { timeout: 45_000 });
+      await expect(lineOf(pane)).toContainText('the chat tests', { timeout: 45_000 });
       await expect(pane.locator('.ib-pfoot [data-run-stop]')).toBeVisible();
       if (page === phone.page) { await expectWholeEdge(page, pane); await shoot(page, `7-phone-working-${name}`); }
       await expectPress(page, pane);
       await page.waitForTimeout(400);
       await shoot(page, `8-${page === phone.page ? 'phone' : 'desk'}-pressed-${name}`);
-      await page.keyboard.press('Escape');
+      await closeLog(pane);
     }
     there.fake.configure({ open: ['go', 'end'], hold: false });
     for (const { pane } of [desk, phone]) await expect(lineOf(pane)).toHaveCount(0, { timeout: 45_000 });
