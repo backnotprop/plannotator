@@ -22,6 +22,8 @@ const Name = ({ text }: { text: string }) => (
 );
 
 const NEW_LABEL = 'New';
+/** The tooltip sits in the room between the row and the first thread's words, never over them. */
+const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
@@ -63,7 +65,7 @@ function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof u
         <span className="ib-vsw-div" aria-hidden="true" />
         {views.map((v) => (
           <span key={v.key} className="ib-vsw-i">
-            <Tip content={viewTip(v.key, v.count)} side="bottom" align="start">
+            <Tip content={viewTip(v.key, v.count)} side="bottom" align="start" sideOffset={TIP_GAP}>
               <button
                 type="button"
                 className="ib-vsw-b"
