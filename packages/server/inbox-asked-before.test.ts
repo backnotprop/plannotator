@@ -51,6 +51,10 @@ describe("the send-time check", () => {
     expect((await askedBefore({ store }, first.thread_id, again, dir))!.text).toContain("was answered");
     expect((await askedBefore({ store }, first.thread_id, again, dir))!.text).toContain("4 GB");
     expect(await askedBefore({ store }, first.thread_id, ask("Which region?", "us", "eu"), dir)).toBeNull();
+    // Asked again on purpose: a Replaces: line (Re-ask, a replaced answer), or the same choices with pictures now.
+    const key = store.questionsOf(first.id)[0]!.key;
+    expect(await askedBefore({ store }, first.thread_id, again.replace(":::question\n", `:::question\nReplaces: ${first.id}/${key}\n`), dir)).toBeNull();
+    expect(await askedBefore({ store }, first.thread_id, ask("Which cache size?", "1 GB — ![1 GB](https://example.com/1.png)", "4 GB — ![4 GB](https://example.com/4.png)"), dir)).toBeNull();
     // A message with more to say than its question is posted.
     expect(await askedBefore({ store }, first.thread_id, `${"The run finished; here is what changed. ".repeat(12)}\n\n${again}`, dir)).toBeNull();
   });
