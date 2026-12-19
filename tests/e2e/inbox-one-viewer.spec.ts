@@ -277,6 +277,7 @@ for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up
         await expect(checked(q, 'Tuesday'), `the pick is kept after ${leave}`).toBeChecked();
       }
       await zoomTo(page, q, 1, 'Thursday');
+      await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
       await page.getByRole('textbox', { name: /^Comment on / }).first().fill('Thursday gives Bob Tully the second test run.');
       await page.locator('[data-image-comment-save]').first().click();
       await page.keyboard.press('Escape');
