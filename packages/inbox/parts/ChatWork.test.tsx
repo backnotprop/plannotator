@@ -45,7 +45,7 @@ test.skipIf(!dom)('a press says in plain words what happens now; what came befor
   try {
     const part = (name: string) => panel.querySelector(`[data-cw-${name}]`)!.textContent!;
     expect(part('now')).toContain(said);
-    expect(part('now')).toContain('Run the chat tests');
+    expect(part('now')).toContain('Running the chat tests');
     expect(part('before')).toContain('Read the newest reports');
     expect(part('before')).not.toContain('Thinking');
     expect(panel.textContent).not.toContain('sed -n');
