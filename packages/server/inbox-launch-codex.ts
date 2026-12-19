@@ -1394,6 +1394,7 @@ export function createCodexLaunchHost(
           else if (id === p.endedTurn) done(steered ? false : p.begun?.has(id) === true);
         });
       };
+      const notIn = (steered: boolean): LaunchHostDelivery => (p.ending === "handoff" ? "handoff" : { failed: steered ? "Codex ended before its turn took the words" : "Codex ended before it started the turn" });
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
       // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the
@@ -1417,7 +1418,7 @@ export function createCodexLaunchHost(
         // answer was read: in once Codex shows the words. Queued behind it (a new id, not started): in once it starts.
         // On boat its app-server, and what it holds, outlive this Inbox.
         if (hold && !hold.seen && typeof id === "string") {
-          if ((steered || started.turn?.startedAt === null) && !(await inThread(id, steered))) return p.ending === "handoff" ? "handoff" : { failed: steered ? "Codex ended before its turn took the words" : "Codex ended before it started the turn" };
+          if ((steered || started.turn?.startedAt === null) && !(await inThread(id, steered))) return notIn(steered);
         }
         return "delivered";
       } catch (error) {
@@ -1430,7 +1431,7 @@ export function createCodexLaunchHost(
             const steered = p.turn.id;
             await request(p, "turn/steer", { threadId: thread, expectedTurnId: steered, input });
             if (p.turn?.id === steered) forTurn(steered);
-            if (hold && !hold.seen && !(await inThread(steered, true))) return p.ending === "handoff" ? "handoff" : { failed: "Codex ended before its turn took the words" };
+            if (hold && !hold.seen && !(await inThread(steered, true))) return notIn(true);
             return "delivered";
           } catch (steer) {
             if (steer instanceof RpcError && steer.timedOut) return { uncertain: steer.message };
