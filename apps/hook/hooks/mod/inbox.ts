@@ -80,6 +80,7 @@ import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   parseInboxStepsWanted,
   parseInboxMessagesWanted,
@@ -2376,6 +2377,12 @@ export class InboxLink {
       if (!taken) this.stepQueue = [...events, ...this.stepQueue]
     }
     if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
+  }
+
+  /** The turn's last words: the Inbox posts them in the thread whose item began the turn, if nothing was said there. */
+  turnWords(text: string): void {
+    if (!this.leader || this.disposed || !text.trim()) return
+    void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_WORDS_EVENT, text }).catch(() => undefined)
   }
 
   /** The session is a coordinator's chat, as the last poll answer said. */
