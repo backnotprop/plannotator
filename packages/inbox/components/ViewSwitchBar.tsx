@@ -22,7 +22,7 @@ const Name = ({ text }: { text: string }) => (
 
 const NEW_LABEL = 'New';
 const TIPS: Record<ListViewKey, string> = {
-  recent: `Threads you opened or acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
+  recent: `Threads you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'Threads with news you haven’t opened',
   needsYou: 'Threads waiting on you',
   sent: 'Threads you sent in, by your last message',

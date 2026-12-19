@@ -76,7 +76,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   return next;
 }
 
-/** Not seen's and Needs you's counts, as the filter menu's rows count them (within the other picks): the chips'. */
+/** Not seen's and Needs you's counts within the other picks (the views aside): the chips' and the menu's. */
 export function useViewCounts(source: ListFilterSource): { notSeen: number; needsYou: number } {
   const host = useThreadTags();
   const routines = useRoutineThreads();
@@ -85,7 +85,12 @@ export function useViewCounts(source: ListFilterSource): { notSeen: number; need
   const isRoutine = routines.state === 'ready' ? routines.test : undefined;
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const now = Date.now();
-  return { notSeen: countWhere(source.rows, filter, now, 'notSeen', rowNotSeen, tagsOf, isRoutine), needsYou: countWhere(source.rows, filter, now, 'needsYou', rowNeedsYou, tagsOf, isRoutine) };
+  // One view at a time: each count is what picking it would show, so the other view's pick is left out.
+  const { needsYou: _, ...withoutNeedsYou } = filter;
+  return {
+    notSeen: countWhere(source.rows, withoutNeedsYou, now, 'notSeen', rowNotSeen, tagsOf, isRoutine),
+    needsYou: countWhere(source.rows, { ...filter, notSeen: false }, now, 'needsYou', rowNeedsYou, tagsOf, isRoutine),
+  };
 }
 
 export const useNotSeenCount = (source: ListFilterSource): number => useViewCounts(source).notSeen;

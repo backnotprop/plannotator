@@ -188,14 +188,15 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const count = picked - (filter.notSeen ? 1 : 0) - (filter.needsYou ? 1 : 0);
   const views = useViewsOn(source);
   const chipsShown = useViewChipsShown();
-  const needsYou = useViewCounts(source).needsYou;
+  const viewCounts = useViewCounts(source);
+  const needsYou = viewCounts.needsYou;
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
   // Not seen's count, drawn by the menu's row and by the hover list: the menu's one pass while the menu is open; while
   // only the hover list is open (the menu closed, so no pass), counted for it alone.
   const peekUnseen = useMemo(() => (peek.open && !fresh ? countWhere(counted, filter, Date.now(), 'notSeen', rowNotSeen, tagsOf, routineTest) : null), [peek.open, fresh, counted, filter, tagsOf, routineTest]);
-  const unseen = fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0;
+  const unseen = views.needsYou ? viewCounts.notSeen : (fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0);
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {

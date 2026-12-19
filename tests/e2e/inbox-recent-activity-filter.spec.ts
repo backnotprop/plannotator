@@ -568,7 +568,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 4).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
   // The tooltips: on hover, and on keyboard focus.
   await chip('recent').hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Threads you opened or acted in, last 8 hours');
+  await expect(page.getByRole('tooltip')).toHaveText('Threads you acted in, last 8 hours');
   await page.mouse.move(700, 600);
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   await chip('notSeen').focus();
