@@ -235,7 +235,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
     const noop = () => {};
     const host = await render(
       <SidebarProvider>
-        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
+        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[{ id: 'prj_harbor', name: 'harbor', root: '/x/harbor' }] as never} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
       </SidebarProvider>,
     );
     await until(host, '[data-coordinator-nav]');
