@@ -112,7 +112,7 @@ export function createInboxPages(options: {
     /** `<path>/:id`, the id its one group. */
     pattern: RegExp;
     /** The served document's headers (its own Content-Security-Policy). */
-    headers: (framers: readonly string[]) => Record<string, string>;
+    headers: (framers: readonly string[], page?: string) => Record<string, string>;
     /** The most one document may weigh. */
     maxPageBytes: number;
   };
@@ -176,7 +176,7 @@ export function createInboxPages(options: {
         headers: { ...pageHeaders(framers), "Content-Security-Policy": withFrameAncestors(GONE_CSP, framers) },
       });
     }
-    return new Response(req.method === "HEAD" ? null : page, { headers: pageHeaders(framers) });
+    return new Response(req.method === "HEAD" ? null : page, { headers: pageHeaders(framers, page) });
   };
 
   return { route, size: () => pages.size, bytes: () => bytes };

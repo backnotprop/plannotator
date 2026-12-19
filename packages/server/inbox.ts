@@ -8781,7 +8781,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   // Live HTML embeds (approval "inbox-inline-html"): the documents the window frames for a message's ```html fences (inbox-embeds.ts).
-  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json, actionsOn: viewsOn });
+  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json, viewsOn });
   const artifactActions = createInboxArtifactActions({
     on: viewsOn,
     store,
@@ -8794,7 +8794,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   // The same block while the person comments on it: the window's own build of its page, under the same policy.
-  const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json });
+  const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json, viewsOn });
   // Attached HTML pages ("Pages only"): the documents the window frames for an attached page, under their own policy (inbox-pages.ts).
   const attachedPages = createInboxPages({ readBody: (req) => readBody(req), json });
   // The sidebar's Feedback dialog: forwards what the person typed to the feedback Worker (inbox-feedback.ts),

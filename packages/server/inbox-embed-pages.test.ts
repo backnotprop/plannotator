@@ -34,6 +34,23 @@ function routes(make: typeof createInboxEmbedPages, path: string) {
 
 const DOCUMENT = '<!doctype html><html><head><script>/* bootstrap */</script><script>/* bridge */</script></head><svg><rect id="pro-3"/></svg>';
 
+describe("an annotated view keeps its policy", () => {
+  const VIEW = '<meta name="plannotator-view" content="https://cdn.jsdelivr.net"><p>chart</p>';
+
+  test.each<{ name: string; viewsOn: boolean; connect: string[]; script: string[] }>([
+    { name: "switch on: the view's policy", viewsOn: true, connect: ["'none'"], script: ["'unsafe-inline'", "'unsafe-eval'", "data:", "blob:", "https://cdn.jsdelivr.net"] },
+    { name: "switch off: the embed's policy", viewsOn: false, connect: ["https:"], script: ["'unsafe-inline'", "'unsafe-eval'", "data:", "blob:", "https:"] },
+  ])("$name", async ({ viewsOn, connect, script }) => {
+    const { post, get } = routes((options) => createInboxEmbedPages({ ...options, viewsOn: () => viewsOn }), INBOX_EMBED_PAGES_PATH);
+    const kept = (await post(VIEW))!;
+    const res = (await get(kept.answer.url))!;
+    const policy = directives(res.headers.get("Content-Security-Policy")!);
+    expect(policy.get("connect-src")).toEqual(connect);
+    expect(policy.get("script-src")).toEqual(script);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+});
+
 describe("the annotatable document's policy is the block's own", () => {
   test("its headers are the embed's, save that it is never cached (a restart forgets it)", () => {
     const { "Cache-Control": cache, ...page } = inboxEmbedPageHeaders();
