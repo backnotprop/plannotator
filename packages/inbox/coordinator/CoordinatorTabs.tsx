@@ -174,6 +174,10 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     return fixedDrawn.current || fixedTabsGuess(fixed);
   };
   const [tight, setTight] = useState(phone);
+  // Below this the open thread's own tab needs the room Full screen would take; a file keeps it (as before the panel bar).
+  const [narrow, setNarrow] = useState(false);
+  const fileActive = useRef(false);
+  const remeasure = useRef<() => void>(undefined);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>(() => tabsByCoordinator.get(coordinator.id)?.tabs ?? []);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(() => tabsByCoordinator.get(coordinator.id)?.workerFiles ?? new Map());
@@ -193,10 +197,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (!parent || typeof ResizeObserver === 'undefined') return;
     const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
     const measure = () => {
-      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list)));
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list), fileActive.current));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
-      if (dock.current?.clientWidth) setTight(phone && dock.current.clientWidth < 370);
+      if (dock.current?.clientWidth) {
+        setTight(phone && dock.current.clientWidth < 370);
+        setNarrow(!phone && dock.current.clientWidth < 400);
+      }
     };
+    remeasure.current = measure;
     measure();
     const observer = new ResizeObserver(measure);
     // From the next frame: this can mount while the browser tells sizes inside the chat, and a wider part watched then
@@ -331,7 +339,10 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   };
   // Full screen holds a thread, a file or Context; closing the last of them brings the chat back.
   useLayoutEffect(() => { if (wide && !onFile && !id && !context) onWide?.(); }, [wide, onFile, id, context]); // eslint-disable-line react-hooks/exhaustive-deps
-  const canWide = onFile || !!id || context || lines.lines.length > 0;
+  const canWide = onFile || (!narrow && (!!id || context || lines.lines.length > 0));
+  const fileOn = active.startsWith(FILE);
+  fileActive.current = fileOn;
+  useLayoutEffect(() => remeasure.current?.(), [fileOn]);
   const openArtifact: StripOpen = (at) => {
     if (at.thread_id === thread.thread_id) return openChatArtifact?.(at);
     if (!lines.byId.has(at.thread_id)) return openOutside(at.thread_id);
