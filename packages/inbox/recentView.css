@@ -39,13 +39,13 @@
   .ib-vsw-set { height: 46px; padding: 0 2px; }
   .ib-vsw-l { display: none; }
   .ib-vsw-s { display: inline-flex; }
-  .ib-vsw-i { --x: 30px; height: 34px; border-radius: 9px; }
+  .ib-vsw-i { --x: 44px; height: 34px; border-radius: 9px; }
   .ib-vsw-i::before { right: calc(var(--x) - 7px); }
   .ib-vsw-b { height: 34px; padding: 0 4px 0 11px; font-size: var(--ib-fs-15, 15px); }
   .ib-vsw-b::before { content: ""; position: absolute; inset: -5px 0; }
   .ib-vsw-b > svg.ib-ic { width: 17px; height: 17px; }
   .ib-vsw-n { font-size: var(--ib-fs-13, 13px); }
-  .ib-vsw-x { width: 26px; height: 26px; margin-right: 4px; }
+  .ib-vsw-x { width: 26px; height: 26px; margin: 0 9px; }
   .ib-vsw-x::before { content: ""; position: absolute; inset: -9px; }
   .ib-vsw-x > svg.ib-ic { width: 14px; height: 14px; }
 }
