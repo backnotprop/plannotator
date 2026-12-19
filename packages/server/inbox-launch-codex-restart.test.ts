@@ -534,8 +534,10 @@ describe("a reply Codex steers into the running turn (as Codex does today: in on
     const words = "Then the tests.";
     const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
     await t.sweepUntil(t.first, "delivered once", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    await until("that turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
     const slow = t.store.sendReply(one.root.id, { words: "Now the SLOW part.", idempotency_key: "slow" }).reply!.id;
-    await t.sweepUntil(t.first, "the slow turn runs", () => !!t.store.message(slow)!.delivery && t.ran("Now the SLOW part.") === 1);
+    await t.sweepUntil(t.first, "the slow turn runs", () => !!t.store.message(slow)!.delivery && t.fake.began().some((line) => !line.steer && line.text.includes("Now the SLOW part.")));
+    await until("working", async () => (await t.first.launch.runOf(one.root.id))?.state === "working");
     t.store.sendAgain(id, one.ref);
     await t.sweepUntil(t.first, "sent again, steered into the slow turn", () => t.sent(words) === 2);
     await Bun.sleep(300);
