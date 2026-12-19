@@ -657,18 +657,22 @@ test("a question's picture opens over that question's options: the full screen v
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
       await overChoices(page, inMessage(page, agent.message_id));
     }
-    // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
+    // A picture in the text opens like a lightbox over its message's pictures only (never the thread's other files), and Escape is back in the chat.
     for (const page of [w.here, w.far]) {
       await page.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
       const file = page.locator('[data-attachment-pane]');
-      await expect(file).toHaveAccessibleName('first.png, file 1 of 4');
+      await expect(file).toHaveAccessibleName('first.png, picture 1 of 2');
       await expect(file).toHaveClass(/ib-full/);
+      await expect(file).toHaveAttribute('data-lightbox', '');
+      await expect(file.locator('[data-picture-count]')).toHaveAttribute('data-picture-count', '1/2');
+      await expect(file.locator('[data-full-view-position]')).toHaveCount(0);
       const size = page.viewportSize()!;
       await expect.poll(() => file.boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
       await page.keyboard.press('ArrowRight');
-      await expect(file).toHaveAccessibleName('second.png, file 2 of 4');
+      await expect(file).toHaveAccessibleName('second.png, picture 2 of 2');
       await page.keyboard.press('ArrowRight');
-      await expect(file).toHaveAccessibleName(/, file 3 of 4$/);
+      await page.waitForTimeout(300);
+      await expect(file).toHaveAccessibleName('second.png, picture 2 of 2');
       await page.keyboard.press('Escape');
       await expect(file).toHaveCount(0);
       await expect(pane(page, r.chat)).toBeVisible();

@@ -87,7 +87,15 @@ for (const one of [
       await expect(caption(page)).toHaveAttribute('data-option-caption', 'B');
       await expect(caption(page)).toContainText('Quiet hover menu');
       await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
-      // The comment box and its pen, on the picture.
+      // The comment box and its pen, on the picture: on a computer it waits for Comment (a lightbox), on a phone it stands.
+      if (!one.phone) {
+        await expect(pane(page)).toHaveAttribute('data-lightbox', '');
+        await expect(pane(page).locator('[data-fcomp]').first()).toBeHidden();
+        await expect(pane(page).locator('[data-full-view-position]')).toHaveCount(0);
+        await pane(page).hover();
+        await pane(page).getByRole('button', { name: 'Comment', exact: true }).click();
+        await expect(pane(page)).toHaveAttribute('data-lightbox', 'reached');
+      }
       await expect(pane(page).locator('[data-fcomp]').first()).toBeVisible();
       await expect(pane(page).locator('[data-fcomp-mode]').first()).toBeVisible();
       expect(page.url()).toContain('set=');

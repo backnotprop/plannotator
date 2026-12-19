@@ -215,6 +215,8 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
       await zoomTo(page, q, 0, 'Tuesday');
       await caption(page).locator('[data-option-step="next"]').click();
       await expect(caption(page)).toContainText('Thursday');
+      // A lightbox: the comment box waits for Comment.
+      await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
       await page.getByRole('textbox', { name: /^Comment on / }).first().fill('Thursday gives Bob Tully the second test run.');
       await page.locator('[data-image-comment-save]').first().click();
       await caption(page).locator('[data-option-pick]').click();

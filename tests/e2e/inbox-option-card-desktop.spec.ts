@@ -159,6 +159,14 @@ async function open(page: Page, url: string, thread: string, letter: string) {
   await atRest(page);
 }
 
+/** A set opens as a lightbox: its comment box (and its ⌄) waits for Comment. */
+async function reach(page: Page) {
+  await pane(page).hover();
+  await pane(page).getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(pane(page)).toHaveAttribute('data-lightbox', 'reached');
+  await atRest(page);
+}
+
 async function step(page: Page, key: ']' | '[', letter: string) {
   await page.keyboard.press(key);
   await expect(caption(page)).toHaveAttribute('data-option-caption', letter);
@@ -389,6 +397,7 @@ for (const { width, height } of [
       // The comment box's ⌄ gathers the tools into the corner control (approval "inbox-fullscreen-gather"): the card
       // goes with them and the picture refits to the room it gets; one press on the corner control brings both back.
       await step(page, ']', 'D');
+      await reach(page);
       const before = await layout(page);
       await page.locator('[data-fcomp-minimize]').click();
       await expect(page.locator('[data-tools="tucked"]')).toHaveCount(1);
@@ -397,7 +406,7 @@ for (const { width, height } of [
       await atRest(page);
       const gathered = await layout(page);
       expect(gathered.card).toBeNull();
-      expect(gathered.image.bottom).toBeGreaterThan(last.card!.top);
+      expect(gathered.image.bottom).toBeGreaterThan(before.card!.top);
       await shot(page, `${width}x${height}-D-gathered`);
       await page.locator('[data-full-view-handle]').click();
       await expect(page.locator('[data-tools="pinned"]')).toHaveCount(1);
@@ -405,7 +414,7 @@ for (const { width, height } of [
       await atRest(page);
       const restored = await layout(page);
       same(restored.image, before.image);
-      same(restored.card!, last.card!);
+      same(restored.card!, before.card!);
     } finally {
       await browser.close().catch(() => {});
       await agent.close().catch(() => {});
@@ -489,6 +498,7 @@ test('a panned picture holds its place when the room around it changes: Hide, th
       const again = await browser.newContext({ viewport: { width, height } });
       const second = await again.newPage();
       await open(second, url, thread, 'A');
+      await reach(second);
       const stage2 = (await layout(second)).stage;
       await second.mouse.move((stage2.left + stage2.right) / 2, 300);
       await second.mouse.wheel(0, 400);
@@ -616,6 +626,7 @@ test('the comment box\'s ⌄ takes the card with the tools and restoring waits f
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     await open(page, url, thread, 'B');
+    await reach(page);
     const opacity = () => page.locator('.ib-optcap').evaluate((el) => (getComputedStyle(el).visibility === 'hidden' ? 0 : Number(getComputedStyle(el).opacity)));
     await page.locator('[data-fcomp-minimize]').click();
     await expect(page.locator('[data-tools="tucked"]')).toHaveCount(1);

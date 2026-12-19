@@ -257,6 +257,8 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await expect(caption).toContainText('Thursday');
     await expect(caption).toContainText('Recommended');
     await page.waitForTimeout(700);
+    // A lightbox: the comment box waits for Comment.
+    await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
     await page.getByRole('textbox', { name: /^Comment on / }).first().fill('Thursday gives Bob Tully the second test run.');
     await page.waitForTimeout(500);
     await shot(page, '03-comment-being-written');
