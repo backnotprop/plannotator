@@ -144,10 +144,21 @@ export function permissionScopes(command: string): PermissionScope[] | null {
   return out.length > 0 ? out : null;
 }
 
+const listed = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const shown = (scope: PermissionScope) => (scope.target === null ? `\`${scope.command}\`` : `\`${scope.command}\` on \`${scope.target}\``);
+
+export const PERMISSION_ALWAYS_PREFIX = "Always allow ";
+export const isPermissionAlwaysLabel = (label: string): boolean => label.startsWith(PERMISSION_ALWAYS_PREFIX);
+
+/** The card's choice that keeps these scopes in the person's rules for the repo; null when too long to read whole. */
+export function permissionAlwaysLabel(repo: string, scopes: readonly PermissionScope[], max = 200): string | null {
+  const label = `${PERMISSION_ALWAYS_PREFIX}${listed(scopes.map(shown))} in ${repo}`;
+  return label.length <= max ? label : null;
+}
+
 /** The person's rule line for a scope in a repo. */
 export function permissionScopeLine(repo: string, scope: PermissionScope): string {
-  const what = scope.target === null ? `\`${scope.command}\`` : `\`${scope.command}\` on \`${scope.target}\``;
-  return `In ${repo}, agents may run ${what} without asking.`;
+  return `In ${repo}, agents may run ${shown(scope)} without asking.`;
 }
 
 const LINE = /^In (.+), agents may run `([^`]+)`(?: on `([^`]+)`)? without asking\.$/;

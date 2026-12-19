@@ -32,6 +32,7 @@ import {
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { permissionAlwaysLabel, permissionCovered, permissionScopeLine, permissionScopes } from "@plannotator/core/inbox-permission-scope";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 /** How long the Inbox looks at a file's path before it asks (an unreachable network path never freezes it). */
@@ -138,8 +139,31 @@ export function createLaunchQuestions(options: {
   onChange: () => void;
   log: (line: string) => void;
   forget?: (messageId: string) => void;
+  /** The person's rule lines, and how a command they always allow is added to them (inbox-permission-scope.ts). */
+  remembered?: { lines: () => readonly string[]; remember: (line: string) => void };
 }) {
   const { store, log } = options;
+
+  // "Always allow … in <repo>": a command's scope kept as the person's rule line, for the repo it was allowed in only.
+  const repoOf = (root: InboxMessage) => store.project(root.project_id)?.name ?? null;
+  const commandOf = (event: InboxPermissionEvent) => (event.tool_name === "Bash" && typeof event.tool_input.command === "string" ? event.tool_input.command : null);
+  const scopesOf = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
+    const repo = repoOf(root);
+    const command = commandOf(event);
+    if (!options.remembered || !repo || !command || terms.allowHere === false) return null;
+    const scopes = permissionScopes(command);
+    return scopes ? { repo, command, scopes } : null;
+  };
+  const alwaysFor = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
+    const found = scopesOf(root, event, terms);
+    return found ? (permissionAlwaysLabel(found.repo, found.scopes) ?? undefined) : undefined;
+  };
+  /** Questions whose "Always allow" was kept already: the sweep reads a decided question many times. */
+  const kept = new Set<string>();
+  const rootOfQuestion = (messageId: string) => {
+    const message = store.message(messageId);
+    return message ? store.message(message.thread_id) : null;
+  };
 
   /** Withdraw one question: a follow-up from the same identity supersedes it. Nothing when it is no longer open. */
   const withdraw = (messageId: string, text: string): void => {
@@ -188,6 +212,14 @@ export function createLaunchQuestions(options: {
   return {
     withdraw,
 
+    /** A command whose every part the person always allows in this repo: allowed with no card. */
+    allowedBefore(root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions): boolean {
+      const found = scopesOf(root, event, terms);
+      if (!found || !permissionCovered(found.command, found.repo, options.remembered!.lines())) return false;
+      log(`Inbox launch: ${options.name} allowed from the person's rules in ${found.repo}, no card`);
+      return true;
+    },
+
     /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */
     withdrawAll(root: InboxMessage): void {
       for (const { message } of openPermissionQuestions(store, root)) withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
@@ -195,7 +227,7 @@ export function createLaunchQuestions(options: {
 
     /** The question this prompt asks in a launch's thread, with the host's terms and what is at its file (`options`). */
     questionFor(root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions): InboxPermissionQuestion {
-      return inboxPermissionQuestion(event, { agent: options.name, folder: options.displayFolder(event.cwd ?? root.launch!.folder), ...terms });
+      return inboxPermissionQuestion(event, { agent: options.name, folder: options.displayFolder(event.cwd ?? root.launch!.folder), ...terms, always: alwaysFor(root, event, terms) });
     },
 
     /** A file tool's path now (the card says "overwrite" or "create", and where a link points); nothing when it cannot tell. */
@@ -256,7 +288,14 @@ export function createLaunchQuestions(options: {
         return { status: "withdrawn", message_id: messageId };
       }
       if (question.state !== "sent") return null;
-      const { choice, reason } = inboxPermissionAnswer(question.answer, event, answerOptions);
+      const root = rootOfQuestion(messageId);
+      const always = root ? alwaysFor(root, event, answerOptions) : undefined;
+      const { choice, reason } = inboxPermissionAnswer(question.answer, event, { ...answerOptions, always });
+      if (always && question.answer?.selected[0] === always && !kept.has(messageId)) {
+        kept.add(messageId);
+        const found = scopesOf(root!, event, answerOptions)!;
+        for (const scope of found.scopes) options.remembered!.remember(permissionScopeLine(found.repo, scope));
+      }
       const message = store.message(messageId);
       if (question.sent_reply_id && message?.author.kind === "agent" && message.author.host && message.author.session) {
         try {

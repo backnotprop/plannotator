@@ -32,6 +32,7 @@ import {
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
+import { isPermissionAlwaysLabel } from '@plannotator/core/inbox-permission-scope';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
@@ -48,7 +49,7 @@ import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/comme
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
 export const ARM_MS = 600;
 
-type Outcome = 'once' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
+type Outcome = 'once' | 'always' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
 /** Where the session runs. `opens`: the Inbox there can bring its window to the front; otherwise Copy is the way in. */
 export type PermissionTerminal = { launch: string; rex: boolean; opens: boolean; copyAttach: (() => void) | null };
 type Kind = 'bash' | 'file' | 'fetch' | 'search' | 'other';
@@ -83,7 +84,9 @@ const rel = (path: string, folder: string | null) => (folder && path.startsWith(
 
 /** The session choice: the one label that is none of the fixed ones. */
 const sessionLabelOf = (labels: string[]) =>
-  labels.find((l) => l !== INBOX_PERMISSION_ALLOW_ONCE && l !== INBOX_PERMISSION_DENY && l !== INBOX_PERMISSION_AUTO && l !== INBOX_PERMISSION_FULL && l !== INBOX_PERMISSION_TERMINAL) ?? null;
+  labels.find((l) => l !== INBOX_PERMISSION_ALLOW_ONCE && l !== INBOX_PERMISSION_DENY && l !== INBOX_PERMISSION_AUTO && l !== INBOX_PERMISSION_FULL && l !== INBOX_PERMISSION_TERMINAL && !isPermissionAlwaysLabel(l)) ?? null;
+/** "Always allow … in <repo>": kept in the person's rules (inbox-permission-scope.ts). */
+const alwaysLabelOf = (labels: string[]) => labels.find(isPermissionAlwaysLabel) ?? null;
 
 function outcomeOf(q: InboxQuestion, labels: string[]): Outcome | null {
   if (q.state === 'superseded') return 'withdrawn';
@@ -91,6 +94,7 @@ function outcomeOf(q: InboxQuestion, labels: string[]): Outcome | null {
   if (q.state !== 'sent') return null;
   const picked = q.answer && !q.answer.skipped && q.answer.selected.length === 1 ? q.answer.selected[0] : undefined;
   if (picked === INBOX_PERMISSION_ALLOW_ONCE) return 'once';
+  if (picked && picked === alwaysLabelOf(labels)) return 'always';
   if (picked === INBOX_PERMISSION_AUTO) return 'auto';
   if (picked === INBOX_PERMISSION_FULL) return 'full';
   if (picked === INBOX_PERMISSION_TERMINAL) return 'terminal';
@@ -341,6 +345,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
   const verb =
     outcome === 'once' ? `${who} approved`
     : outcome === 'session' ? `${who} approved for this session`
+    : outcome === 'always' ? `${who} approved from now on`
     : outcome === 'auto' ? `${who} approved and switched to Auto mode`
     : outcome === 'full' ? `${who} approved and switched to Full permissions`
     : outcome === 'deny' ? `${who} denied`
@@ -375,6 +380,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
           <p className="pc-title">{agentNameOf(message.author)} asked</p>
           {reason && <p className="pc-title">You said: “{reason}”</p>}
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
+          {outcome === 'always' && <p className="pc-title"><Ticks text={alwaysLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
           {command?.purpose && <p className="pc-agent-words">Agent says “<bdi>{command.purpose}</bdi>”</p>}
           <p className="pc-title">{command?.effectLine ?? title}</p>
@@ -426,6 +432,7 @@ export function PermissionCard({
   const kind = kindOf(prompt);
   const labels = q?.choices.map((c) => c.label) ?? [];
   const session = sessionLabelOf(labels);
+  const always = alwaysLabelOf(labels);
   const fullOn = labels.includes(INBOX_PERMISSION_FULL);
   // The wire label stays as saved on the prompt, including older prompts.
   const toTerminal = labels.includes(INBOX_PERMISSION_TERMINAL);
@@ -660,6 +667,13 @@ export function PermissionCard({
                 Deny with a reason
               </button>
             </div>
+            {always && (
+              <p className="pc-modes">
+                <button type="button" className="pc-link" disabled={busy} onClick={act(() => void answer(always))} data-perm="always">
+                  <Ticks text={always} />
+                </button>
+              </p>
+            )}
             {labels.includes(INBOX_PERMISSION_AUTO) && (
               <p className="pc-modes">
                 <span>{phone ? 'Or allow and switch to' : 'Or allow this and switch the session to'}</span>

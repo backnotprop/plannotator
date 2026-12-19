@@ -329,11 +329,14 @@ describe("the permission route", () => {
 describe("a command the person allowed", () => {
   const upload = (file: string, bucket: string) => ({ ...EVENT, tool_input: { command: `aws s3 cp ./${file} s3://${bucket}/scripts/${file}` }, permission_suggestions: [] });
 
-  test("is remembered in their rules for this repo, and the same command on the same bucket goes next time with no card", async () => {
+  const ALWAYS = "Always allow `aws s3 cp` on `s3://acme-install` in plannotator";
+
+  test("Always allow keeps it in their rules for this repo, and the same command on the same bucket goes next time with no card", async () => {
     const rules: string[] = [];
     const { store, root, call, answer } = setup({ rules });
     const first = await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install") });
-    answer(first.body.message_id!, { selected: ["Allow once"] });
+    expect(store.questionsOf(first.body.message_id!)[0]!.choices.map((c) => c.label).slice(0, 2)).toEqual(["Allow once", ALWAYS]);
+    answer(first.body.message_id!, { selected: [ALWAYS] });
     expect((await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install"), message_id: first.body.message_id })).body.choice).toBe("once");
     expect(rules).toEqual(["In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking."]);
     const cards = store.threadMessageIds(root.id).length;
@@ -345,12 +348,14 @@ describe("a command the person allowed", () => {
     expect((await call({ key: KEY, request_id: "req-00000103", event: upload("install.sh", "other-bucket") })).body.status).toBe("waiting");
   });
 
-  test("a Deny is never remembered, and the line taken out of their rules asks again", async () => {
+  test("Allow once and Deny keep nothing, and the line taken out of their rules asks again", async () => {
     const rules: string[] = [];
     const { call, answer } = setup({ rules });
-    const first = await call({ key: KEY, request_id: "req-00000111", event: upload("install.sh", "acme-install") });
-    answer(first.body.message_id!, { selected: ["Deny"] });
-    await call({ key: KEY, request_id: "req-00000111", event: upload("install.sh", "acme-install"), message_id: first.body.message_id });
+    for (const [n, pick] of [["111", "Allow once"], ["114", "Deny"]] as const) {
+      const asked = await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install") });
+      answer(asked.body.message_id!, { selected: [pick] });
+      await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install"), message_id: asked.body.message_id });
+    }
     expect(rules).toEqual([]);
     rules.push("In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking.");
     expect((await call({ key: KEY, request_id: "req-00000112", event: upload("a.sh", "acme-install") })).body.status).toBe("decided");

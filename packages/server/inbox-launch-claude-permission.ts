@@ -56,7 +56,6 @@ import {
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
 import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
-import { permissionCovered, permissionScopeLine, permissionScopes } from "@plannotator/core/inbox-permission-scope";
 import type { LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, lastPermissionAnswerAt, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
 import { powerShellCommandLine } from "./inbox-launch-windows";
@@ -162,21 +161,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const leases = new Map<string, Lease>();
   /** The latest answer handed to a hook, per launch. */
   const answeredAt = new Map<string, number>();
-  const questions = createLaunchQuestions({ store, name: CLAUDE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, forget: (messageId) => leases.delete(messageId) });
-  // A command the person allowed, remembered by what it does and where, in its repo only (inbox-permission-scope.ts).
-  const repoOf = (root: InboxMessage) => store.project(root.project_id)?.name ?? null;
-  const commandOf = (event: InboxPermissionEvent) => (event.tool_name === "Bash" && typeof event.tool_input.command === "string" ? event.tool_input.command : null);
-  const allowedBefore = (root: InboxMessage, event: InboxPermissionEvent, answerOptions: InboxPermissionOptions) => {
-    const repo = repoOf(root);
-    const command = commandOf(event);
-    return !!(options.remembered && repo && command && answerOptions.allowHere !== false && permissionCovered(command, repo, options.remembered.lines()));
-  };
-  const rememberAllowed = (root: InboxMessage, event: InboxPermissionEvent) => {
-    const repo = repoOf(root);
-    const command = commandOf(event);
-    const scopes = repo && command ? permissionScopes(command) : null;
-    for (const scope of scopes ?? []) options.remembered?.remember(permissionScopeLine(repo!, scope));
-  };
+  const questions = createLaunchQuestions({ store, name: CLAUDE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, forget: (messageId) => leases.delete(messageId), remembered: options.remembered });
   /** When a launch's last answer settles: counted from the person's answer, and again from the hook's taking it. Null with no answer. */
   const settledAt = (root: InboxMessage): number | null => {
     const at = Math.max(lastPermissionAnswerAt(store, root.thread_id) ?? 0, answeredAt.get(root.launch!.id) ?? 0);
@@ -250,9 +235,8 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         messageId = message.id;
       } else {
         if (!requestId) return json({ error: "request_id: 8 to 80 letters, digits, - or _.", code: "validation_error" }, 400);
-        if (allowedBefore(root, event, answerOptions)) {
+        if (questions.allowedBefore(root, event, answerOptions)) {
           answeredAt.set(launchId, now());
-          log(`launch ${launchId}: allowed from the person's rules, no card`);
           return json({ status: "decided", message_id: null, choice: "once", reason: null } satisfies PermissionAnswer);
         }
         const asked = questions.ask(root, event, requestId, questionFor(root, event, await questions.targetNow(root, event)));
@@ -264,7 +248,6 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       /** A decision: a host read before it settles still shows this prompt. */
       const answered = (answer: PermissionAnswer) => {
         if (answer.status === "decided") answeredAt.set(launchId, now());
-        if (answer.status === "decided" && (answer.choice === "once" || answer.choice === "session")) rememberAllowed(root, event);
         return json(answer);
       };
       const done = settled(messageId, event, question, answerOptions);
