@@ -1,7 +1,7 @@
 /**
  * The Agent Client Protocol host shared by every agent the Inbox starts over ACP (JSON-RPC 2.0, one message per line,
  * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`), Google Antigravity (inbox-launch-antigravity.ts,
- * `agy acp`) and Meta's Muse Code (inbox-launch-muse.ts, `muse acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
+ * `agy acp`), Meta's Muse Code (inbox-launch-muse.ts, `muse acp`) and xAI's Grok Build (inbox-launch-grok.ts, `grok agent stdio`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
  * `AcpAgentSpec`; the rest is here, once.
  *
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
@@ -126,6 +126,8 @@ export interface AcpProcess extends AcpTarget {
   ending: AcpEnding | null;
   /** The session is loaded on this process (made or loaded): turns may go in. */
   ready: boolean;
+  /** Stop sends `session/close` on this process (`closeSession`, read at `initialize`). */
+  closes?: boolean;
   /**
    * The turn running now (or held for the caller `takeTurn` just woke: no prompt yet), since when (ms); its prompts not
    * answered yet, and the newest one, whose answer is the turn's.
@@ -196,12 +198,24 @@ export interface AcpAgentSpec {
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
   initialized?(result: AcpRpc): string | null;
+  /**
+   * For an agent whose docs call `authenticate` after `initialize` (Grok Build): its params, by `initialize`'s
+   * `authMethods` and the process env; words for the run line when none fits (signed out); null to skip it.
+   */
+  authenticate?(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | string | null;
+  /**
+   * For an agent whose `session/load` its docs do not state (Grok Build): the run line's words when `initialize` does
+   * not advertise `loadSession`, so a reply after a stop fails there instead of calling `session/load`.
+   */
+  cannotLoad?: string;
   /** A start step's error: the run line's words for it, or null for the agent's own words. */
   startFailure(code: number | null, message: string): string | null;
+  /** For an agent that reports signing out only at its first turn (Devin CLI): the run line's words for a turn's error, or null. */
+  promptFailure?(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
   steers?: boolean;
-  /** Whether Stop sends `session/close` (once the session is ready). */
-  closeSession: boolean;
+  /** Whether Stop sends `session/close` (once the session is ready); a function: by `initialize`'s answer. */
+  closeSession: boolean | ((initialized: AcpRpc) => boolean);
   /** A turn's stop reason the person should hear about, or null. */
   stopNote(stopReason: unknown): string | null;
   /** A notification for the session that is not a tool call (a title it gave itself). */
@@ -399,8 +413,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (turn.latest !== turnKey) return;
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
-        note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
-        failed(text, item);
+        const said = spec.promptFailure?.(error instanceof AcpRpcError ? error.code : null, text) ?? null;
+        note(p, said ?? launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(said ?? text, item);
       })
       .finally(() => {
         turn.prompts.delete(turnKey);
@@ -576,8 +591,13 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     try {
       const hello = await request(p, "initialize", ACP_INITIALIZE, readyMs);
       answered = true;
+      p.closes = typeof spec.closeSession === "function" ? spec.closeSession(hello) : spec.closeSession;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
+      const auth = spec.authenticate?.(hello, env) ?? null;
+      if (typeof auth === "string") return await fail(auth);
+      if (auth) await request(p, "authenticate", auth, readyMs);
+      if (ref && spec.cannotLoad && hello.agentCapabilities?.loadSession !== true) return await fail(spec.cannotLoad);
       // A coordinator's other ticked projects, for an agent that says it takes them; sent with every load, as ACP asks (agy 1.5.30 keeps one it had when a later load leaves it out).
       const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
       const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
@@ -638,7 +658,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       await Promise.race([turnOver, Bun.sleep(interruptMs)]);
     }
     // The agent's lock on the session goes with it, so a Terminal can open the session at once.
-    if (spec.closeSession && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
+    if (p.closes && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;

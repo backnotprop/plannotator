@@ -5,6 +5,7 @@
  *
  * - Vibe names an MCP tool `{server}_{tool}` in `_meta.tool_name`: `plannotator-inbox_<action>`, also
  *   `plannotator_inbox_<action>` (a normalised server name), or the single tool `plannotator_inbox`.
+ * - Grok Build titles an MCP call `plannotator-inbox__<action>` with kind `other`: matched on both, exactly.
  * - Antigravity sends an MCP call in one of two shapes, both seen on real runs:
  *   - the server passed in `session/new` only (agy 1.5.25, the usual case): `name: "mcp_<server>_<tool>"`,
  *     `kind: "other"`, `title: "Run <name>"`, no `_meta`, `rawInput` the tool's own arguments plus agy's `toolSummary`.
@@ -24,13 +25,15 @@ import type { AcpCall } from "./inbox-launch-acp-call";
 import { INBOX_HELP_TOOL } from "./inbox-mcp-help";
 
 /** How an agent names the Inbox's tools in a permission request. */
-export type AcpInboxToolNames = "vibe" | "antigravity";
+export type AcpInboxToolNames = "vibe" | "antigravity" | "grok";
 
 /** The Inbox MCP server's own tools: its actions, and its read-only help (the instructions send agents to it). */
 const ACTIONS: ReadonlySet<string> = new Set([...INBOX_TOOL_ACTIONS, INBOX_HELP_TOOL]);
 const SERVER = INBOX_MCP_SERVER_NAME;
 const SERVER_UNDERSCORED = SERVER.replace(/-/g, "_");
 const VIBE_PREFIXES = [`${SERVER}_`, `${SERVER_UNDERSCORED}_`];
+/** Grok Build titles an MCP call `<server>__<tool>`, kind `other` (seen live with grok 1.0.x by the removed runner, #2174). */
+const GROK_PREFIX = `${SERVER}__`;
 
 /** The action a prefixed name names, or null: `<prefix><action>` for an action in the fixed list. */
 function prefixed(name: string, prefixes: readonly string[]): string | null {
@@ -72,6 +75,10 @@ export function acpInboxToolAction(agent: AcpInboxToolNames, call: AcpCall | und
     const metaName = text(call._meta?.tool_name);
     if (!metaName) return null;
     return metaName === INBOX_TOOL_NAME ? INBOX_TOOL_NAME : prefixed(metaName, VIBE_PREFIXES);
+  }
+  if (agent === "grok") {
+    const title = text(call.title);
+    return call.kind === "other" && title.startsWith(GROK_PREFIX) && ACTIONS.has(title.slice(GROK_PREFIX.length)) ? title.slice(GROK_PREFIX.length) : null;
   }
   // A call agy names `mcp_…` is decided by that name alone: another server's tool never reaches the input check below.
   if (typeof call.name === "string" && call.name.startsWith("mcp_")) return AGY_TOOL_NAMES.get(call.name) ?? null;
