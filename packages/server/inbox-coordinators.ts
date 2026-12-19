@@ -23,6 +23,7 @@ import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
+  InboxCoordinatorFile,
   CoordinatorEvent,
   CoordinatorWakeStreak,
   CoordinatorWoke,
@@ -94,6 +95,8 @@ export interface InboxCoordinatorStore {
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>, change?: { instructions?: string | null; welcome?: "done" }): InboxCoordinator;
   /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
   setTot(id: string, tot: CoordinatorTot | null): InboxCoordinator;
+  /** The person's Context files: `add` appended, `remove` (ids) taken out. Answers the files taken out, for their folders to go. */
+  setFiles(id: string, change: { add?: readonly InboxCoordinatorFile[]; remove?: readonly string[] }): { coordinator: InboxCoordinator; removed: InboxCoordinatorFile[] };
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
   /** The person hides a thread or goal in its panel, or shows it again. Their view only. */
@@ -332,11 +335,16 @@ function hiddenOf(value: unknown): InboxCoordinatorHidden[] {
   return all.filter((h, i): h is InboxCoordinatorHidden => (h?.kind === "thread" || h?.kind === "ask") && isText(h.id) && all.findIndex((o) => o?.kind === h.kind && o?.id === h.id) === i);
 }
 
+function filesOf(value: unknown): InboxCoordinatorFile[] {
+  const all = Array.isArray(value) ? (value as Partial<InboxCoordinatorFile>[]) : [];
+  return all.filter((f): f is InboxCoordinatorFile => isText(f?.id) && isText(f.name) && isText(f.path) && typeof f.size === "number" && isText(f.at));
+}
+
 function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, hidden: rawHidden, ...rest } = c;
+  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, hidden: rawHidden, files: rawFiles, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(isText(rawWatched.slips_to) ? { slips_to: rawWatched.slips_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -349,6 +357,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
   const hidden = hiddenOf(rawHidden);
+  const files = filesOf(rawFiles);
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
   const opened = openedOf(rawOpened);
   // Older files can contain Done → re-adopt → release. An old Done entry must never undo that release.
@@ -372,6 +381,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(instructions ? { instructions } : {}),
     ...(welcome === "pending" || welcome === "done" ? { welcome } : {}),
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
+    ...(files.length ? { files } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
     ...(opened ? { opened } : {}),
@@ -651,6 +661,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       applySetup(c, patch, change, new Date());
       save();
       return copy(c);
+    },
+    setFiles(id, { add = [], remove = [] }) {
+      const c = live(id);
+      const gone = new Set(remove);
+      const removed = (c.files ?? []).filter((f) => gone.has(f.id));
+      const files = [...(c.files ?? []).filter((f) => !gone.has(f.id)), ...add];
+      if (files.length) c.files = files;
+      else delete c.files;
+      save();
+      return { coordinator: copy(c), removed };
     },
     setTot(id, tot) {
       const c = live(id);

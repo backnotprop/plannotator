@@ -378,6 +378,38 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
+  test("Context files: a window on either computer adds one to the other's coordinator, kept in that Inbox's own data and named to its agent; removed, it is gone", async () => {
+    for (const [here, there] of pairs()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const far = `/api/inbox/m/${there.id}`;
+      const sent = await fetch(`${base(here)}${far}/uploads?name=brief.md&serverSession=${serverSession}&idempotency_key=${crypto.randomUUID()}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: base(here), "Sec-Fetch-Site": "same-origin" }, body: `# Brief from ${here.name}\n`,
+      });
+      expect(sent.status, await sent.clone().text()).toBe(200);
+      const upload = ((await sent.json()) as Json).upload.upload_id as string;
+      const added = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload] }, true);
+      expect(added.status, await added.clone().text()).toBe(200);
+      const [file] = ((await added.json()) as Json).coordinator.files as Json[];
+      expect(file).toMatchObject({ name: "brief.md", path: expect.stringContaining(join(realpathSync(there.w.dataDir), "inbox", "coordinator-files", there.coordinator)) });
+      // A second add of the same upload is refused: it became the file.
+      expect((await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload] }, true)).status).toBe(404);
+      expect(readFileSync(file!.path, "utf8")).toBe(`# Brief from ${here.name}\n`);
+      const bytes = await fetch(`${base(here)}${far}/coordinators/${there.coordinator}/files/${file!.id}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+      expect([bytes.status, bytes.headers.get("content-security-policy"), await bytes.text()]).toEqual([200, "sandbox", `# Brief from ${here.name}\n`]);
+      // Another site's page gets nothing; an agent's call cannot add or remove.
+      expect((await fetch(`${base(there)}/api/inbox/coordinators/${there.coordinator}/files/${file!.id}`, { headers: { "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+      expect((await post(there, `/api/inbox/coordinators/${there.coordinator}/files`, { remove: [file!.id] })).status).toBe(403);
+      // Its agent reads it by path, whatever its project.
+      const told = await command(there, { verb: "instructions" });
+      expect(told.json.files).toEqual([{ name: "brief.md", path: file!.path, size: file!.size }]);
+      expect(told.text).toContain(`- brief.md: ${file!.path}`);
+      const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id] }, true);
+      expect(((await removed.json()) as Json).coordinator.files).toBeUndefined();
+      expect(existsSync(file!.path)).toBe(false);
+      expect((await command(there, { verb: "instructions" })).json.files).toEqual([]);
+    }
+  }, 60_000);
+
   test("welcome choices allow a worker only on its selected computer and block boat from both windows", async () => {
     for (const [here, there] of pairs()) {
       const save = async (settings: Json) => {

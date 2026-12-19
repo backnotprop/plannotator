@@ -6,7 +6,7 @@
  * the coordinator only. Pure: no runtime APIs.
  */
 
-import type { InboxCoordinatorSettings } from "./coordinator-types";
+import type { InboxCoordinatorFile, InboxCoordinatorSettings } from "./coordinator-types";
 import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 /** Characters of the instructions a wake carries: past it the rest is one command away (`instructions`). */
@@ -66,6 +66,15 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
   ].join("\n");
 }
 
+/** The files the person gave it in its Context tab, each by its path on the computer it runs on; "" when there are none. */
+export function coordinatorFilesLines(files: readonly Pick<InboxCoordinatorFile, "name" | "path">[] | undefined): string {
+  if (!files?.length) return "";
+  return [
+    "[Files the person gave you in your Context tab. They hold in every thread and project; read one whenever it bears on the work.]",
+    ...files.map((file) => `- ${named(file.name)}: ${file.path}`),
+  ].join("\n");
+}
+
 /** The rules only for coordinators, one entry a rule, without the words that mark them: the heading says it once. */
 export function coordinatorRuleUnits(rules: string | null): string[] {
   const units: string[] = [];
@@ -105,6 +114,7 @@ interface CoordinatorSetup {
   workers?: "all" | readonly { agent: string; computer: string }[];
   /** Only the providers that are still linked. Omitted with cloud agents off. */
   cloud?: InboxCoordinatorSettings["cloud"];
+  files?: readonly Pick<InboxCoordinatorFile, "name" | "path">[];
 }
 
 /** Don't shorten the list: a worker omitted here would be indistinguishable from one the person unticked. */
@@ -138,6 +148,7 @@ export function coordinatorSetupLines(setup: CoordinatorSetup): string {
     coordinatorScopeLine(setup.projects, setup.opens, setup.given, setup.linked, canStart),
     workerLines(setup),
     coordinatorInstructionsLines(setup.instructions),
+    coordinatorFilesLines(setup.files),
   ].filter(Boolean).join("\n\n");
 }
 
