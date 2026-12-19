@@ -439,6 +439,8 @@ export interface InboxPermissionOptions {
   linksTo?: string;
   /** False when the host cannot say where the call runs (Oh My Pi's bash takes its own `cwd`): no "in" line, never a wrong folder. */
   folderLine?: boolean;
+  /** "Always allow … in <repo>": the person's own rule for this command's scope (inbox-permission-scope.ts); offered after Allow once, answered as once. */
+  always?: string;
 }
 
 /** The line under a file's path when the path is a symbolic link. */
@@ -515,6 +517,7 @@ export function inboxPermissionChoices(event: InboxPermissionEvent, options: Inb
   const session = inboxPermissionSessionChoice(event, options.shownPath);
   return [
     INBOX_PERMISSION_ALLOW_ONCE,
+    ...(options.always ? [options.always] : []),
     ...(session ? [session.label] : []),
     INBOX_PERMISSION_DENY,
     ...(options.full || options.modes === false ? [] : [INBOX_PERMISSION_AUTO, ...(options.fullPermissions ? [INBOX_PERMISSION_FULL] : [])]),
@@ -774,7 +777,7 @@ export function inboxPermissionAnswer(answer: QuestionAnswer | null, event: Inbo
     return picked !== undefined && allows.includes(picked) ? { choice: "terminal", reason: null } : { choice: "deny", reason };
   }
   if (picked === INBOX_PERMISSION_TERMINAL && options.terminal) return { choice: "terminal", reason: null };
-  if (picked === INBOX_PERMISSION_ALLOW_ONCE) return { choice: "once", reason: null };
+  if (picked === INBOX_PERMISSION_ALLOW_ONCE || (options.always !== undefined && picked === options.always)) return { choice: "once", reason: null };
   if (picked === INBOX_PERMISSION_AUTO) return { choice: options.full || options.modes === false ? "once" : "auto", reason: null };
   if (picked === INBOX_PERMISSION_FULL) return { choice: options.fullPermissions && options.modes !== false ? "full" : "once", reason: null };
   const session = inboxPermissionSessionChoice(event, options.shownPath);

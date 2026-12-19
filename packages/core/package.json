@@ -122,6 +122,8 @@
     "./inbox-git-url": "./inbox-git-url.ts",
     "./inbox-branch-reports": "./inbox-branch-reports.ts",
     "./inbox-permission": "./inbox-permission.ts",
+    "./inbox-permission-scope": "./inbox-permission-scope.ts",
+    "./inbox-asked-before": "./inbox-asked-before.ts",
     "./inbox-open-questions": "./inbox-open-questions.ts",
     "./inbox-format": "./inbox-format.ts",
     "./inbox-opencode-budget": "./inbox-opencode-budget.ts",

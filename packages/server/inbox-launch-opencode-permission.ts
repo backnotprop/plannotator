@@ -81,7 +81,7 @@ export function createOpenCodePermissions(
   const { store } = options;
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending>();
-  const questions = createLaunchQuestions({ store, name: OPENCODE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
+  const questions = createLaunchQuestions({ store, name: OPENCODE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, remembered: options.remembered });
   const terms: InboxPermissionOptions = { ...OPENCODE_PERMISSION_TERMS, shownPath: options.displayFolder };
   const rootOf = (session: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === session && root.launch!.agent === OPENCODE) ?? null;
   const drop = (p: Pending) => {
@@ -108,6 +108,10 @@ export function createOpenCodePermissions(
         return;
       }
       const event = openCodePermissionEvent(asked, target.folder);
+      if (questions.allowedBefore(root, event, terms)) {
+        void options.respond(target, asked.id, openCodeDecision("once"));
+        return;
+      }
       const question = questions.questionFor(root, event, terms);
       const messageId = questions.ask(root, event, key, question);
       if (!messageId) return;
