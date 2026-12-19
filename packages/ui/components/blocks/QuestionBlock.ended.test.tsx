@@ -16,7 +16,7 @@ import { parseMarkdownToBlocks } from '../../utils/parser';
 import { BlockRenderer } from '../BlockRenderer';
 
 const hasDom = typeof document !== 'undefined';
-const WHY = 'The agent no longer asks this · 2:06 PM';
+const WHY = 'Closed by Claude Code · 2:06 PM';
 const PICK = `:::question
 Which harbor berth?
 
@@ -107,11 +107,12 @@ test.skipIf(!hasDom)('a pick saved before the card closed stays marked, and the 
 test.skipIf(!hasDom)('words typed before a text question closed stay on the card; an empty one draws no field', async () => {
   const words = 'Docks reopen Monday, half-typed';
   const el = await mount(<Card doc={TEXT} closed answer={{ v: 1, key: 'q1', kind: 'text', selected: [], text: words } as QuestionAnswer} />);
-  const field = el.querySelector<HTMLTextAreaElement>('textarea')!;
-  expect(field.value).toBe(words);
-  expect(field.disabled).toBe(true);
-  expect(field.classList.contains('hidden')).toBe(false);
+  // Text to select and copy, not a disabled field (a disabled field's words cannot be selected in every browser).
+  expect(el.querySelector('textarea')).toBeNull();
+  const kept = el.querySelector<HTMLElement>('[data-question-kept-words]')!;
+  expect(kept.textContent).toBe(words);
+  expect(kept.className).toContain('select-text');
 
   await act(async () => root!.render(<Card doc={TEXT} closed />));
-  expect(el.querySelector<HTMLTextAreaElement>('textarea')!.classList.contains('hidden')).toBe(true);
+  expect(el.querySelector('textarea, [data-question-kept-words]')).toBeNull();
 });

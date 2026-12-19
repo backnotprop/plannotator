@@ -1294,6 +1294,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         <>
           {suggestedLine}
           <div className="relative mt-2.5">
+          {/* Ended: the words kept are text to select and copy, not a field. */}
+          {ended ? !!answer?.text && (
+            <p className="annotation-exclude m-0 select-text whitespace-pre-wrap break-words text-[13.5px] leading-normal text-foreground" dir="auto" data-question-kept-words="">{answer.text}</p>
+          ) : (
           <textarea
             ref={textRef}
             className={cx(
@@ -1309,6 +1313,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          )}
           {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
           </div>
         </>
@@ -1616,7 +1621,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {(!readOnly || hasHostFooter || footStart !== null) && (
         <div
           className="annotation-exclude select-none mt-2 flex flex-wrap items-center gap-1 pointer-coarse:gap-y-5 border-t border-border/55 pt-1.5"
-          data-pinpoint-ignore=""
+          data-pinpoint-ignore="" data-question-foot=""
         >
           {!readOnly && (
             <button
