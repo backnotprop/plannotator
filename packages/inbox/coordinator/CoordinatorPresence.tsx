@@ -43,7 +43,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
       {(checking || working) && (
         <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}

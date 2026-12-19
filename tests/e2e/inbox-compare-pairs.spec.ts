@@ -99,6 +99,11 @@ for (const one of [
       const press = (what: ReturnType<Page['locator']>) => (one.phone ? what.tap() : what.click());
       const view = async (name: string) => {
         await press(menu(page));
+        // The phone's sheet slides up: its item is pressed where it comes to rest, as a finger would.
+        await page.locator('[data-image-view-popup]').evaluate(async (sheet) => {
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          await Promise.all(sheet.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
+        });
         await press(page.getByRole('menuitemradio', { name }));
         await expect(page.locator('[data-image-view-popup]')).toHaveCount(0);
       };
