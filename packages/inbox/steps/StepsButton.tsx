@@ -25,6 +25,7 @@ import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
 import { ChatSteps } from '../parts/ChatWork';
+import { KeepHeight } from '../parts/RunSteps';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
@@ -33,6 +34,8 @@ export interface StepsButtonProps {
     description: string;
     /** A coordinator's chat: now and before, with the checklist between them. */
     panel?: (list: React.ReactNode) => React.ReactNode;
+    /** The panel opened or closed. */
+    onOpen?: (open: boolean) => void;
   };
   /** A coordinator's chat: it opens the plain-words panel (parts/ChatWork.tsx), over the line on a phone too. */
   chat?: boolean;
@@ -95,6 +98,10 @@ function watchShimmer(name: HTMLSpanElement | null) {
 
 export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages, also = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
+  const show = (next: boolean) => {
+    setOpen(next);
+    work?.onOpen?.(next);
+  };
   const panel = useRef<HTMLDivElement>(null);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -156,7 +163,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
     return go
       ? () => {
           jumped.current = true;
-          setOpen(false);
+          show(false);
           go();
         }
       : null;
@@ -168,7 +175,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
       onOpenChangeComplete={(shown) => trigger.current?.toggleAttribute('data-steps-settled', shown)}
       onOpenChange={(next) => {
         if (next) jumped.current = false;
-        setOpen(next);
+        show(next);
       }}
     >
       <span className={work ? "ib-work-edge" : "ib-st-edge"} data-steps-line="">
@@ -235,6 +242,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
         {chat ? (
           <Popover.Positioner className="ib-cw-pos" side="top" align={work ? 'start' : 'end'} alignOffset={work ? -10 : 0} sideOffset={8} collisionPadding={12}>
             <Popover.Popup className="ib-cwpop" aria-label={stepsName(agentName(first.agent), first)} data-steps-panel="" ref={panel} initialFocus={panel} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+              <KeepHeight />
               {(work?.panel ?? ((list) => list))(<ChatSteps lists={lists} onWaiting={waitingFor} answeredSince={answeredSince} />)}
             </Popover.Popup>
           </Popover.Positioner>
@@ -263,7 +271,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                           onClick={() => {
                             // The Board takes the page: focus goes to the opened card, not back to this button.
                             jumped.current = true;
-                            setOpen(false);
+                            show(false);
                             boardCard.onOpen();
                           }}
                         >
@@ -281,7 +289,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                           onClick={() => {
                             // Focus goes into the pane, not back to this button.
                             jumped.current = true;
-                            setOpen(false);
+                            show(false);
                             onPane();
                           }}
                         >
