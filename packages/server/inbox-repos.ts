@@ -4,7 +4,9 @@
  *
  * The remote is the one `gh repo set-default` picked (`remote.<name>.gh-resolved
  * = base`), else `origin`, parsed by the same `parseRemoteUrl` /
- * `parseRemoteHost` plan and code review use for `repoInfo`. It is resolved off
+ * `parseRemoteHost` plan and code review use for `repoInfo`. A remote written
+ * as a bare SSH nickname is resolved through the person's ssh config first, so
+ * `git@forgejo-alias:alice/private-repo.git` names its real forge (#4700). It is resolved off
  * the request path: once per project just after the Inbox starts listening and
  * when a project is first seen, then again in the background when a read finds
  * it older than `INBOX_REPO_TTL_MS`, with at most `INBOX_REPO_MAX_CONCURRENT`
@@ -18,8 +20,11 @@
  * and keeps its repository beside the answer (`origin`), for inbox-pull-upstream.ts to tell a fork by.
  */
 
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { INBOX_REPO_TTL_MS, type InboxProjectRepo } from "@plannotator/core/inbox-types";
-import { parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo";
+import { isSshNickname, parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo";
 import { runtime } from "./git";
 
 /** How long a resolved remote counts as fresh before a read refreshes it in the background (kept in core: the window reads it too). */
@@ -32,8 +37,23 @@ export const INBOX_REPO_MAX_CONCURRENT = 4;
 /** A read's answer: the repository, and `origin`'s when gh's pick named another remote that parsed. */
 export type InboxProjectRepoRead = InboxProjectRepo & { origin?: InboxProjectRepo };
 
+export interface InboxProjectRepoReadOptions {
+  /** The ssh config text a bare remote nickname is resolved through; read from `~/.ssh/config` when absent. */
+  sshConfig?: string | null;
+}
+
 /** The repository a project root's gh default remote (else `origin`) names, or null. Never throws. */
-export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_GIT_TIMEOUT_MS): Promise<InboxProjectRepoRead | null> {
+export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_GIT_TIMEOUT_MS, options: InboxProjectRepoReadOptions = {}): Promise<InboxProjectRepoRead | null> {
+  let sshConfig = options.sshConfig;
+  const sshConfigText = (): string | null => {
+    if (sshConfig !== undefined) return sshConfig;
+    try {
+      sshConfig = readFileSync(join(homedir(), ".ssh", "config"), "utf8");
+    } catch {
+      sshConfig = null;
+    }
+    return sshConfig;
+  };
   try {
     // `prepareGitCommand` (inside runGit) keeps color and pagers out; "forbid"
     // also rules out a credential prompt, though get-url never asks for one.
@@ -50,7 +70,9 @@ export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_
       if (result.exitCode !== 0) return null;
       const url = result.stdout.trim();
       const display = parseRemoteUrl(url);
-      return display ? { display, host: parseRemoteHost(url) } : null;
+      if (!display) return null;
+      const host = parseRemoteHost(url);
+      return { display, host: isSshNickname(host) ? parseRemoteHost(url, sshConfigText()) : host };
     };
     if (picked && picked !== "origin") {
       const repo = await remoteRepo(picked);
