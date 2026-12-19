@@ -24,6 +24,7 @@ import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 import { DontAskCards } from '../components/DontAsk';
 import { ChatQuestionSource } from '../coordinator/QuestionSource';
+import { leavingActs, QuestionEnlarge } from './QuestionEnlarge/QuestionEnlarge';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
@@ -103,6 +104,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   return (
     <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
+      <QuestionEnlarge draw={(key, leave) => wordsOf({ ...d, only: key, comments: null, openComment: null, revealedComment: null, acts: leavingActs(acts, leave) }, message)}>
       <MessageBody
         message={message}
         sentAnswers={d.sentAnswers}
@@ -173,6 +175,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
+      </QuestionEnlarge>
       {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
       {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
     </DontAskCards>
