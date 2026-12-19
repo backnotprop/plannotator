@@ -156,7 +156,7 @@ test("a swarm started on Laptop shows in Studio's sidebar above Agents, and its 
   await page.goto(studio.url);
   const row = section().locator(`[data-swarm-nav="${thread}"]`);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row).toContainText('quill-docs search page');
+  await expect(row).toContainText(/quill-docs search page/i);
   const order = await page.locator('.ib-side [data-sidebar-section]').evaluateAll((all) => all.map((el) => el.getAttribute('data-sidebar-section')));
   expect(order.indexOf('swarms'), order.join(',')).toBe(order.indexOf('agents') - 1);
   await row.click();

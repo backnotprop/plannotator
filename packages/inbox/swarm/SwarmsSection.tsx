@@ -34,7 +34,7 @@ export function SwarmsSection({ rows, current, closed, header, labelId, bodyId, 
             const on = row.thread_id === current;
             return (
               <button key={row.thread_id} type="button" className={`ib-nav ib-sw-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} data-swarm-nav={row.thread_id} onClick={() => onOpen(row)}>
-                <SwarmGlyph size={16} />
+                <SwarmGlyph size={18} />
                 <span className="ib-sw-navname" dir="auto">
                   {pinnedLabel(row)}
                 </span>
