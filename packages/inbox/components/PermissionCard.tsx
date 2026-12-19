@@ -363,7 +363,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{kept ? <Ticks text={kept} /> : command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
+        <span className="pc-rec-what" data-kept={kept ? '' : undefined}>{kept ? <Ticks text={kept} /> : command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
         {!kept && command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
         <span className="pc-sp" />
         <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
