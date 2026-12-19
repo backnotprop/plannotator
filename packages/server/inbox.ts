@@ -365,7 +365,7 @@ import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect }
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
-import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
@@ -405,6 +405,8 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
+import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
+import { antigravityPidAlive } from "@plannotator/shared/inbox/antigravity-links";
 import { createCodexRollouts, createCodexTurnWords, type CodexRollouts } from "./inbox-codex-rollout";
 import { postTurnWords } from "./inbox-turn-words";
 import { createSharedSessions } from "./inbox-shared-session";
@@ -700,7 +702,7 @@ const BRIDGE_WAKING_HOSTS: ReadonlySet<string> = new Set(INBOX_WAKING_HOSTS.filt
  * Orca's, for a chat whose plugin polls as it. Only a session that polls now is woken (`live.pollsNow`).
  */
 /** Whose connection sends a session's steps when asked, and in which host's words: Claude Code's plugin (also as the T3 Code thread it runs in), Pi's extension, OpenCode's plugin. */
-const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"], [INBOX_CODEX_HOST, "codex"]]);
+const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"], [INBOX_CODEX_HOST, "codex"], [INBOX_ANTIGRAVITY_HOST, "claude"]]);
 const stepsFeedOf = (host: string | null): OutsideFeed | null => (host !== null && OUTSIDE_STEP_HOSTS.get(host)) || null;
 const pollingWakeHost = (host: string): boolean => BRIDGE_WAKING_HOSTS.has(host) || host === INBOX_T3_HOST || host === "orca";
 
@@ -1753,12 +1755,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
+  /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
+  const antigravityAgents = new Set<string>();
   const outsideWatched = () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_")));
   /** A thread's agent now that this Inbox did not start, that lives here and whose steps reach it, and its host's feed. */
   const outsideAgentOf = (thread: string): { feed: OutsideFeed; session: string } | null => {
     const agent = threadAgents.now(thread);
     const feed = stepsFeedOf(agent?.host ?? null);
     if (!agent || !feed || threadAgents.machineOf(thread, agent.session)) return null;
+    // One New message started has its steps from its own `agy acp`.
+    if (agent.host === INBOX_ANTIGRAVITY_HOST) {
+      if (launchedAntigravity().has(agent.session)) return null;
+      antigravityAgents.add(agent.session);
+      return { feed, session: agent.session };
+    }
     const session = live.continuedBy(agent.session) ?? agent.session;
     // One the Inbox started has its steps from its launch.
     if (feed !== "claude") return launch.launchedSessions().has(session) ? null : { feed, session };
@@ -1773,6 +1783,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     state: (session) => {
       const rollout = codexRollouts.state(session);
       if (rollout) return rollout;
+      if (isAntigravityAgent(session)) return antigravitySteps.state(session);
       const state = live.runStateOf(session);
       if (!state) return null;
       // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
@@ -1809,6 +1820,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     post: (session, item, since, text) =>
       void postTurnWords({ store, onChange: () => {} }, { item, since, author: { host: INBOX_CODEX_HOST, session, name: inboxHostName(INBOX_CODEX_HOST) }, text }, (line) => process.stderr.write(`${line}\n`)),
   });
+  const isAntigravityAgent = (session: string): boolean => antigravityAgents.has(session);
+  /** What an Antigravity conversation's hooks say, while a window wants it (inbox-antigravity-steps.ts). */
+  const antigravitySteps = createAntigravitySteps({
+    dir: join(inboxDir(dataDir), ...INBOX_ANTIGRAVITY_STEPS_FOLDER),
+    now: () => live.clock(),
+    live: (conversation) => live.isSessionLive(conversation),
+    running: (pid) => antigravityPidAlive(pid),
+    moved: () => outsideSteps.sync(),
+    take: (conversation, events) => outsideSteps.take(conversation, events),
+  });
+  /** Before the outside lines look again: the Antigravity conversations asked for their steps are the ones wanted now. */
+  const wantAntigravitySteps = (): void => antigravitySteps.want([...outsideSteps.wantedSessions()].filter(isAntigravityAgent));
+  const outsideWatchChanged = (): void => {
+    wantAntigravitySteps();
+    outsideSteps.watchChanged();
+  };
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -6925,6 +6952,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     if (deliveryListeners.size === 0) return;
     syncSection("timer:delivery:outside-steps", () => {
+      wantAntigravitySteps();
       outsideSteps.sync();
       codexRollouts.sync();
     });
@@ -9594,6 +9622,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         void antigravityHandovers.notice(body.conversation);
         return json({ ok: true });
       }
+      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation a window wants now.
+      if (path === "/api/inbox/control/antigravity-steps") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const fact = readAntigravityHookFact(await req.json().catch(() => null));
+        if (!fact) return json({ error: "Not a hook's step." }, 400);
+        antigravitySteps.take(fact);
+        return json({ ok: true });
+      }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
       if (path.startsWith("/api/inbox/control/machines")) {
         try {
@@ -11460,7 +11496,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const at = Number(url.searchParams.get("at"));
         if (!(at > 0)) return json({ error: "at: when that Inbox said it, in ms.", code: "validation_error", field: "at" }, 422);
         stepWatches.set(caller.device_id, launches, at);
-        outsideSteps.watchChanged();
+        outsideWatchChanged();
         return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, screenVia(req, via), door);
@@ -12938,7 +12974,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     phones = devices;
     usageTick = () => usage.tick();
     machines = createInboxMachines({
-      ownStepsWatched: () => outsideSteps.watchChanged(),
+      ownStepsWatched: () => outsideWatchChanged(),
       dataDir,
       serverSession,
       follows,
