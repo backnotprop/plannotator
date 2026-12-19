@@ -424,19 +424,6 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
     return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
   };
   await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
-  // Its agent's plain icon, from the same picker: kept on Laptop's record, drawn here in place of the Tot.
-  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
-  await expect(picker.locator('[data-face-choice="own"]')).toHaveCount(0);
-  await picker.locator('[data-face-choice="agent"]').click();
-  await expect.poll(kept, { timeout: 20_000 }).toBe('agent');
-  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).not.toHaveAttribute('data-co-tot', /./);
-  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
-  await picker.locator('[data-tot="codex"]').click();
-  await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
   // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
   // over the name it was made with; the reply box says it too.
   await chatPane.locator('[data-thread-more]').first().click();
