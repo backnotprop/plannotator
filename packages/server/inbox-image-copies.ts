@@ -6,7 +6,8 @@
  * Made when a picture is stored (an agent's send, an upload, a picture a message's text shows), off the request: a short while after, one picture at a
  * time, through the same two-at-once scaler the image routes use. Not made for a picture too small to gain from it,
  * an SVG, a GIF, an animated PNG, or one past the scaler's byte or pixel cap. Made on first request otherwise (the
- * route then keeps it here too). Removed with the blob (removeOrphanInboxBlobCopies).
+ * route then keeps it here too). Removed with the blob (removeOrphanInboxBlobCopies), or as the least recently used
+ * once the folder is past its limit (trimInboxImageCopies).
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readdir, readFile, stat, unlink, utimes } from "node:fs/promises";

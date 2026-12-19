@@ -12,13 +12,13 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import { inboxBlobPath, recordInboxAttachments, removeUnusedInboxBlobs } from "@plannotator/shared/inbox/attachments";
-import { inboxBlobCopiesDir, inboxBlobCopyPath, onInboxImageBlobStored, removeOrphanInboxBlobCopies, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
+import { inboxBlobCopiesDir, inboxBlobCopyPath, inboxImageBlobStored, onInboxImageBlobStored, removeOrphanInboxBlobCopies, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
 import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { imageQuarterTurned, jpegOrientation } from "@plannotator/shared/review-image";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
 import { inboxMessageImageRoute } from "./inbox-message-images";
-import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths, trimInboxImageCopies } from "./inbox-image-copies";
+import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths, trimInboxImageCopies, COPIES_QUEUE_MAX } from "./inbox-image-copies";
 
 const hasImage = typeof (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image === "function";
 
@@ -384,5 +384,33 @@ describe("the copies folder's limit", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await trimInboxImageCopies(dir, 3_000)).toBe(2_000);
     expect(names.map((path) => existsSync(path))).toEqual([true, false, false, true]);
+  });
+});
+
+describe("an import of hundreds of pictures", () => {
+  test.skipIf(!hasImage)("at most 128 wait for their copies; the rest are made on their first request", async () => {
+    const dir = realpathSync(mkdtempSync(join(root, "copies-import-")));
+    mkdirSync(join(dir, "blobs"), { recursive: true });
+    const blobs: StoredImageBlob[] = [];
+    for (let i = 0; i < 300; i++) {
+      const bytes = png(200 + i, 100);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      writeFileSync(inboxBlobPath(dir, sha256), bytes);
+      blobs.push({ sha256, size: bytes.length, width: 200 + i, height: 100, media_type: "image/png" });
+    }
+    const stop = makeInboxImageCopiesOnStore();
+    try {
+      for (const blob of blobs) inboxImageBlobStored(dir, blob);
+      let made = -1;
+      for (let same = 0; same < 8; ) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const now = blobs.filter((blob) => existsSync(inboxBlobCopyPath(dir, blob.sha256, 128))).length;
+        same = now === made ? same + 1 : 0;
+        made = now;
+      }
+      expect(made).toBe(COPIES_QUEUE_MAX);
+    } finally {
+      stop();
+    }
   });
 });
