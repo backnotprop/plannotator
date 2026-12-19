@@ -197,6 +197,7 @@ packages/inbox/decisions/decisionKeys.test.tsx
 packages/inbox/decisionCardContract.test.tsx
 packages/inbox/questionGoalCard.test.tsx
 packages/inbox/questionLooks.test.tsx
+packages/inbox/questionEnlarge.test.tsx
 packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx

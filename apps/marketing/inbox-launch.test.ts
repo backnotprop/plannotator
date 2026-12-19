@@ -82,12 +82,14 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(68);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
-    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
-    expect(home).toHaveLength(3);
-    expect([home[0], home[2]]).toEqual(['Inbox', 'Inbox']);
+    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), the
+    // Inbox section (src/components/landing/InboxSection.astro), Footer.
+    expect(home).toHaveLength(4);
+    expect([home[0], home[3]]).toEqual(['Inbox', 'Inbox']);
     expect(home[1]).toContain('See the Inbox');
+    expect(home[2]).toContain('See the Inbox');
     const inbox = await read(dist.on, 'inbox/index.html');
     expect(inboxLinks(inbox)[0]).toContain('text-foreground font-medium');
     expect(inbox).toContain('<title>Plannotator Inbox: a decision inbox for your coding agents</title>');

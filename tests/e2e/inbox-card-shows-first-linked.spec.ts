@@ -150,3 +150,43 @@ test("Tower's thread in Desk's window: a quiet frame while the pictures travel, 
     release();
   }
 });
+
+/** Enlarge (parts/QuestionEnlarge) on a linked machine's thread: its pictures come through the forward, and a pick in the dialog goes to the machine that owns the thread. */
+async function enlargedFar(browser: Browser, viewer: Machine, owner: Machine, id: string) {
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  contexts.push(context);
+  const page = await context.newPage();
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  await page.goto(`${viewer.url}#thread=${id}`);
+  await card(page).locator('[data-question-enlarge]').click({ timeout: 30_000 });
+  const box = page.locator('[data-question-enlarged] [role="dialog"]');
+  await expect.poll(() => box.locator('.ib-qx-stage img').evaluateAll((imgs) => imgs.filter((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0).length), { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(asked.some((p) => p.startsWith(`/api/inbox/m/${owner.id}/`) && p.endsWith('/image'))).toBe(true);
+  await box.locator('label[data-question-option]', { hasText: 'Change it first' }).click();
+  await box.locator('[data-question-enlarged-close]').click();
+  await expect(card(page).locator('label[data-question-option]', { hasText: 'Change it first' }).locator('input')).toBeChecked();
+  // The owner's own window shows the pick: it was sent there.
+  const own = await context.newPage();
+  await own.goto(`${owner.url}#thread=${id}`);
+  await expect(card(own).locator('label[data-question-option]', { hasText: 'Change it first' }).locator('input')).toBeChecked({ timeout: 30_000 });
+}
+
+test("Enlarge on a linked machine's thread, both ways: the pictures large, the pick sent to the owner", async ({ browser }: { browser: Browser }) => {
+  await enlargedFar(browser, desk, tower, thread);
+  const project = scratchProject(join(desk.root, 'code'), 'fern-api');
+  mkdirSync(join(project, 'shots'), { recursive: true });
+  writeFileSync(join(project, 'shots', 'playing.png'), png(1600, 1000, [37, 99, 235]));
+  writeFileSync(join(project, 'shots', 'comment.png'), png(2400, 600, [22, 163, 74]));
+  const local = await SimAgent.connect({ binary, env: desk.env, name: 'Claude Code', host: 'claude-code', cwd: desk.root });
+  try {
+    const mine = (await local.send({ project_path: project, subject: 'Recordings on fern-api', body: `Built.\n\n${CARD}` })).thread_id as string;
+    await expect.poll(async () => {
+      const list = await read<{ sections?: { threads?: { thread_id: string }[] }[] }>(tower, '/api/inbox/threads?machines=1');
+      return (list.sections ?? []).some((s) => (s.threads ?? []).some((t) => t.thread_id === mine));
+    }, { timeout: 30_000 }).toBe(true);
+    await enlargedFar(browser, tower, desk, mine);
+  } finally {
+    await local.close().catch(() => {});
+  }
+});
