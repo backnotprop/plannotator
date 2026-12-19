@@ -423,6 +423,8 @@
 /* Share spare width evenly. A long neighbour must never push another name
    or its close target past the edge of the strip. */
 .ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* The fixed tabs (Threads, Context) keep their names whole; only opened tabs shrink. */
+.ib-co-tabs[data-co-fixed="2"] .pn-space-tabs .pn-space-tab:nth-child(2) { flex-shrink: 0; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
