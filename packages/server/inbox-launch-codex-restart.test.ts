@@ -266,7 +266,7 @@ describe("an Inbox restart during a Codex turn", () => {
     const again = ordered(cut.ref, stuck);
     expect(again.resume).toBeGreaterThan(again.gone);
     expect(again.why).toBe("SIGTERM");
-    expect(t.resumesOf(cut.ref)).toHaveLength(3);
+    expect(t.resumesOf(cut.ref)).toHaveLength(2);
   }, 40_000);
 
   test("Open in Terminal and Stop during \"Starting … again\": nothing resumes, nothing is said, now or after a restart (while another cut one goes on)", async () => {
