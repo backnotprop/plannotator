@@ -35,14 +35,14 @@ export function lookApproved(answer: { selected: readonly string[]; skipped?: bo
 export const asksToShip = (prompt: string): boolean => /\b(merge|ship|release|go live|land|deploy)\b/i.test(prompt);
 
 /**
- * Whether a changed file can change what a screen shows. Conservative and the same for every repo: only tests, docs
+ * Whether a changed file can change what a screen shows. Conservative and the same for every repo: only tests, Markdown
  * and CI configuration cannot; anything else can (code, styles, pictures, fonts, lockfiles, configuration).
  */
 export function touchesScreen(path: string): boolean {
   const p = path.replace(/\\/g, "/").replace(/^\.\//, "");
   if (/(^|\/)(tests?|__tests__|e2e)\//.test(p)) return false;
   if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(p)) return false;
-  if (/^docs\//.test(p) || /\.md$/i.test(p)) return false;
+  if (/\.md$/i.test(p)) return false;
   if (/^\.github\//.test(p) || /^\.circleci\//.test(p) || p === ".gitlab-ci.yml") return false;
   return true;
 }

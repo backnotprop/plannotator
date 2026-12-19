@@ -17,7 +17,7 @@ import { isAbsolute, resolve } from "node:path";
 import { asksToShip, lookApproved, sameQuestion, touchesScreen } from "@plannotator/core/inbox-asked-before";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import type { InboxQuestion } from "@plannotator/core/inbox-types";
-import type { InboxThreadPull } from "@plannotator/core/inbox-thread-pulls";
+import type { InboxThreadPull } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { RefRunner } from "./ref-cards";
 

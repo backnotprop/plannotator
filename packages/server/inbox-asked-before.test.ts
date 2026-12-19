@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseInboxThreadPullRef, type InboxThreadPullRef } from "@plannotator/core/inbox-thread-pulls";
+import { parseInboxThreadPullRef, type InboxThreadPullRef } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { askedBefore } from "./inbox-asked-before";
 
