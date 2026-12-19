@@ -401,17 +401,24 @@ function LiveLog({ thread, launchId, machine, lists }: { thread: string; launchI
     turn ? `${turn.turn_at}:${turn.count}:${turn.steps.filter((s) => s.end !== undefined).length}` : '');
   const state = useLogState(false);
   const sweep = useSweep(!open);
-  const shows = !!turn?.steps.length;
+  const shows = !!turn && turn.ended_at === undefined;
   useEffect(() => {
     if (!shows) return;
     addShowing(thread, 1);
     return () => addShowing(thread, -1);
   }, [thread, shows]);
-  if (!turn || !turn.steps.length) return null;
+  if (!turn || !shows) return null;
   const steps = detail.size ? turn.steps.map((step) => ({ ...step, ...detail.get(step.n) })) : turn.steps;
   const items = planItems(turn, lists);
   const head = `Working for ${stepTime(Math.max(now - turn.turn_at, 1000))}`;
 
+  if (!open && !steps.length) {
+    return (
+      <section className="ib-wl" data-work-log="live" aria-label="Work">
+        <div className="ib-wl-live"><span className="ib-wl-head"><span className="ib-wl-words">{head}</span></span></div>
+      </section>
+    );
+  }
   if (!open) {
     const thought = steps.findLast((s) => s.label === 'Thinking');
     const last = steps.at(-1)!;

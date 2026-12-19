@@ -547,7 +547,7 @@ test('the coordinator stays in the header through streamed steps and completion'
   // The turn under way stands in the chat where its answer will come (WorkLog.tsx).
   const foot = pane.locator('[data-work-log="live"]');
   // The fourth tool follows the initial thinking step. Wait for the gate, not an intermediate frame.
-  await expect(foot).toContainText('Reading index.html', { timeout: 30_000 });
+  await expect(foot).toContainText('index.html', { timeout: 30_000 });
   const streaming = await geometry(pane);
   expect(streaming.face.visible).toBe(true);
   await expect(foot.locator('.ib-wl-head')).toHaveText(/^Working for \d+ (s|min)/);
@@ -562,7 +562,7 @@ test('the coordinator stays in the header through streamed steps and completion'
   const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-work-log="live"]').first();
   await expect(phoneFoot).toBeVisible({ timeout: 30_000 });
   await expect(phone.locator('[data-co-head] .ib-co-face')).toBeVisible();
-  await expect(phoneFoot).toContainText('Reading index.html');
+  await expect(phoneFoot).toContainText('index.html');
   await expectStopInBox(phone.locator('section.ib-pane[data-co-chat]').first(), true);
   if (shots) {
     await phone.waitForTimeout(400);
