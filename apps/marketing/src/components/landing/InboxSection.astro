@@ -26,8 +26,8 @@ const does = [
 <section class="py-16 px-8 border-t border-border/30 landing-reveal" id="inbox">
   <div class="max-w-xl mx-auto text-center">
     <p class="text-xs font-medium uppercase tracking-wider text-primary mb-3">Plannotator Inbox</p>
-    <h2 class="font-display text-2xl font-semibold tracking-tight mb-3">A decision inbox for your coding agents</h2>
-    <p class="text-sm text-muted-foreground leading-relaxed">
+    <h2 class="font-display text-2xl font-semibold tracking-tight text-balance mb-3">A decision inbox for your coding agents</h2>
+    <p class="text-sm text-muted-foreground leading-relaxed text-pretty">
       Agents now work for hours. Their questions and blockers and the plans and prototypes and diffs you need to review
       arrive in the Inbox while they keep working. You read it like mail and answer when you get to it. The agent picks
       up your answer and goes on.
@@ -67,14 +67,14 @@ const does = [
     </div>
     <div class="hi-phone">
       <img
-        src={`${base}/phone-doc-light.webp`}
-        srcset={`${base}/phone-doc-light.webp 780w, ${base}/phone-doc-light@2x.webp 1170w`}
+        src={`${base}/phone-list-light.webp`}
+        srcset={`${base}/phone-list-light.webp 780w, ${base}/phone-list-light@2x.webp 1170w`}
         sizes="(min-width: 896px) 160px, 28vw"
         width="780"
         height="1688"
         loading="lazy"
         decoding="async"
-        alt="A design doc with its diagram and comments in the Inbox on a phone"
+        alt="The Inbox list on a phone"
       />
     </div>
   </div>
@@ -123,8 +123,8 @@ const does = [
     height: auto;
   }
 
-  :global(.light) .hi-dark,
-  :global(html:not(.light)) .hi-light {
+  :global(.light) .hi-stage .hi-dark,
+  :global(html:not(.light)) .hi-stage .hi-light {
     display: none;
   }
 
@@ -182,8 +182,6 @@ const does = [
     display: grid;
     grid-template-columns: 1fr;
     gap: 1.5rem 3rem;
-    max-width: 44rem;
-    margin: 0 auto;
   }
 
   .hi-does-title {
