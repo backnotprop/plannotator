@@ -14,7 +14,7 @@ import { readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
-import { inboxBlobCopiesDir, inboxBlobCopyPath, onInboxImageBlobStored, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
+import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxBlobCopyPath, onInboxImageBlobStored, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
 import { MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 import { imageQuarterTurned, readImageDimensions, sniffImageContentType } from "@plannotator/shared/review-image";
 import { inboxImageScales, scaleInboxImage, type ScaledImage } from "./inbox-image-scale";
@@ -173,7 +173,7 @@ async function copiesOnDisk(inboxDirPath: string): Promise<{ files: { name: stri
   const files: { name: string; size: number; used: number }[] = [];
   let bytes = 0;
   for (let i = 0; i < names.length; i += 64) {
-    const batch = await Promise.all(names.slice(i, i + 64).filter((name) => name.endsWith(".webp")).map((name) => stat(join(dir, name)).then((st) => ({ name, size: st.size, used: st.mtimeMs }), () => null)));
+    const batch = await Promise.all(names.slice(i, i + 64).filter((name) => INBOX_BLOB_COPY_RE.test(name)).map((name) => stat(join(dir, name)).then((st) => ({ name, size: st.size, used: st.mtimeMs }), () => null)));
     for (const file of batch) if (file) (files.push(file), (bytes += file.size));
   }
   return { files: files.sort((a, b) => a.used - b.used), bytes };
