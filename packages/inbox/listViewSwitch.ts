@@ -4,10 +4,12 @@
  * before) and Last sent (listSentView.ts; both still end at a reload). Turning one on turns the other two off; picking
  * the one that is on goes back to the whole list.
  *
- * Switched from two places, both through `switchListView`: the chips above the list (components/ViewSwitchBar.tsx)
- * and the filter menu's rows (ListFilter.tsx).
+ * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
+ * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
+ * (ListFilter.tsx). The menu's "Filter row" hides or shows the chips, remembered per browser as the list's view is.
  */
 import { useSyncExternalStore } from 'react';
+import { storage } from '@plannotator/ui/utils/storage';
 import type { ListFilterSource } from './components/ListFilter';
 import { appliedFilter, countWhere, rowNotSeen } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
@@ -20,7 +22,7 @@ import { useSuperOn } from './super/superOn';
 export type ListViewKey = 'recent' | 'notSeen' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
-/** The views' names and marks, in the order the bar reads them; `short`: beside a thread, a phone. */
+/** The views' names and marks, in the order the hover list and the chips read them; `short`: beside a thread, a phone. */
 export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'send' }[] = [
   { key: 'recent', label: 'Recent activity', short: 'Recent', icon: 'clickHere' },
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
@@ -77,4 +79,43 @@ export function useNotSeenCount(source: ListFilterSource): number {
   const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off', superOn, routineIdsOf(routines)), host?.tags ?? null);
   const isRoutine = routines.state === 'ready' ? routines.test : undefined;
   return countWhere(source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, isRoutine);
+}
+
+export const VIEW_CHIPS_COOKIE = 'plannotator-inbox-view-chips';
+export const VIEW_CHIPS_LABEL = 'Filter row';
+const chipsListeners = new Set<() => void>();
+let chipsShown: boolean | null = null;
+const readChips = (): boolean => {
+  if (chipsShown !== null) return chipsShown;
+  try {
+    chipsShown = storage.getItem(VIEW_CHIPS_COOKIE) !== 'hidden';
+  } catch {
+    chipsShown = true;
+  }
+  return chipsShown;
+};
+const subscribeChips = (listener: () => void) => {
+  chipsListeners.add(listener);
+  return () => void chipsListeners.delete(listener);
+};
+const shownOnServer = () => true;
+
+/** The chips above the list are shown (the default) or hidden by the menu's "Filter row". */
+export const useViewChipsShown = (): boolean => useSyncExternalStore(subscribeChips, readChips, shownOnServer);
+
+export function setViewChipsShown(shown: boolean): void {
+  try {
+    storage.setItem(VIEW_CHIPS_COOKIE, shown ? 'shown' : 'hidden');
+  } catch {
+    // A page with no cookies: the choice holds until it reloads.
+  }
+  if (chipsShown === shown) return;
+  chipsShown = shown;
+  for (const listener of [...chipsListeners]) listener();
+}
+
+/** Tests only: a fresh page that has read nothing. */
+export function resetViewChipsForTests(): void {
+  chipsShown = null;
+  for (const listener of [...chipsListeners]) listener();
 }

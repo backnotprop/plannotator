@@ -223,7 +223,7 @@ describe.skipIf(!hasDom)('short sections', () => {
     expect(menu()!.hasAttribute('data-list-filter-fields')).toBe(false);
     expect(menu()!.getAttribute('role')).toBe('menu');
     expect(groups()).toEqual(['Updated', 'Project']);
-    expect(rowWords()).toEqual([...PLAIN, ...LONG.slice(0, 8)]);
+    expect(rowWords()).toEqual([...PLAIN, ...LONG.slice(0, 8), 'Filter row']);
   });
 
   test('Escape closes it and puts focus back on the funnel; aria-expanded follows the menu', async () => {

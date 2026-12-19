@@ -6,7 +6,7 @@
  * - The header holds the filter icon (three lines narrowing) alone, at every width. With picks it takes the accent
  *   colour and a small count in its corner (`CountBadge`, the PRs button's size): one per ticked pick (one of the list's
  *   views on, Not seen included: the colour alone). No tokens, no line over the list: what is picked is read in the menu.
- * - A click opens the menu; the views are also the chips above the list (ViewSwitchBar.tsx).
+ * - Resting the mouse on it opens a short list of the list's views (ViewPeekMenu.tsx); a click opens the menu.
  * - The menu (Base UI's: arrows, Home/End, type-ahead, Escape and Tab close, focus back to the funnel): first, alone,
  *   the row that opens Filter by typing (`TITLE_FILTER_LABEL`, the search mark, no count; it closes the menu and the
  *   field under the header takes focus: TitleFilter.tsx), then the list's three views, one choice (listViewSwitch.ts):
@@ -51,7 +51,9 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
+import { ViewPeekMenu } from './ViewPeekMenu';
+import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
 export { ListViewSaid } from './ListViewSaid';
 export { ViewSwitchBar } from './ViewSwitchBar';
@@ -60,11 +62,13 @@ import {
   PULL_OPTIONS,
   ROUTINE_OPTIONS,
   UPDATED_OPTIONS,
+  rowNotSeen,
   rowPullStates,
   type PullPick,
   type RoutinePick,
   agentHost,
   appliedFilter,
+  countWhere,
   localDay,
   pickCount,
   rowAgentNames,
@@ -183,9 +187,14 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const picked = pickCount(filter);
   const count = picked - (filter.notSeen ? 1 : 0);
   const views = useViewsOn(source);
+  const chipsShown = useViewChipsShown();
+  // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
+  const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
-  // Not seen's count, drawn by the menu's row.
-  const unseen = fresh?.notSeen ?? counts?.notSeen ?? 0;
+  // Not seen's count, drawn by the menu's row and by the hover list: the menu's one pass while the menu is open; while
+  // only the hover list is open (the menu closed, so no pass), counted for it alone.
+  const peekUnseen = useMemo(() => (peek.open && !fresh ? countWhere(counted, filter, Date.now(), 'notSeen', rowNotSeen, tagsOf, routineTest) : null), [peek.open, fresh, counted, filter, tagsOf, routineTest]);
+  const unseen = fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0;
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -360,6 +369,12 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
           }))
         : [],
     },
+    {
+      // The chips above the list (ViewSwitchBar.tsx): ticked while shown.
+      id: 'chips',
+      title: null,
+      rows: [{ key: 'chips', label: VIEW_CHIPS_LABEL, on: chipsShown, count: null, onToggle: () => setViewChipsShown(!chipsShown), mark: <Icon name="eye" />, data: { 'data-list-filter-chips': '' } }],
+    },
   ];
 
   // The sections drawn long (their own field and scroll); fixed while the menu is open, so a list that changes under
@@ -374,14 +389,17 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
 
   return (
     <>
-      <Tip content={['Filter', ...said].join(' · ')}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="">
+      {/* On a desktop a resting mouse opens the hover list, which names what a click opens ("More filters…"), so the
+          tooltip is the keyboard's only: the two never show together. */}
+      <Tip content={['Filter', ...said].join(' · ')} when={phone ? undefined : focusVisible}>
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}
           </span>
         </Menu.Trigger>
       </Tip>
+      {!phone && <ViewPeekMenu source={source} anchor={trigger} portal={portal} peek={peek} unseen={unseen} onMore={() => setOpen(true)} />}
       <FilterMenu handle={handle} open={open} onOpenChange={setOpen} phone={phone} portal={portal} longIds={longIds} sections={sections} onClear={clear} finalFocus={finalFocus} />
       <RangePanel key={rangeOpen ? 'open' : 'shut'} open={rangeOpen} onOpenChange={setRangeOpen} anchor={trigger} portal={portal} phone={phone} start={custom} onApply={(range) => set({ updated: range })} />
     </>

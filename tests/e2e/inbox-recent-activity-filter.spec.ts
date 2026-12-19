@@ -508,7 +508,48 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   expect(world.errors).toEqual([]);
 });
 
-test('the chips: in the first paint with the rows; a pick, its x and a count of two digits move no chip, full width and beside a thread', async () => {
+test("the funnel's hover list leaves a reply being typed alone: a click on its row switches the view, the box keeps focus, words and caret, never blurred", async () => {
+  const { page, threads } = world;
+  const pane = page.locator('section.ib-pane');
+  await rowButton(page, threads.untouched).click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toBeVisible();
+  await pane.locator('[data-reply-button]').click();
+  const reply = pane.locator('.ib-rbox textarea');
+  await reply.click();
+  await page.keyboard.type('Ship the copy today');
+  // The caret after "Ship the copy", before " today".
+  for (let i = 0; i < ' today'.length; i += 1) await page.keyboard.press('ArrowLeft');
+  // Its blurs, counted (a blur saves the draft and fires the box's own handlers).
+  await reply.evaluate((el) => {
+    const counted = window as unknown as { replyBlurs: number };
+    counted.replyBlurs = 0;
+    el.addEventListener('blur', () => void (counted.replyBlurs += 1));
+  });
+  const box = () => reply.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd, (window as unknown as { replyBlurs: number }).replyBlurs]);
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // The mouse rests on the funnel: the short list opens; a click on Recent activity switches the view and closes it.
+  await listFilter(page).hover();
+  const peekList = page.locator('[data-view-peek]');
+  await expect(peekList).toBeVisible();
+  await peekList.locator('[data-view-peek-to="recent"]').click();
+  await expect(peekList).toHaveCount(0);
+  await expect(recentBar(page)).toBeVisible();
+  // The same box still has focus, its words and caret as they were, and it was never blurred.
+  await expect(reply).toBeFocused();
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // Typing goes on at the caret.
+  await page.keyboard.type(' now');
+  await expect(reply).toHaveValue('Ship the copy now today');
+  // Left as found: the view off, the box empty, the thread closed.
+  await onButton(page).click();
+  await expect(recentBar(page)).toHaveCount(0);
+  await reply.fill('');
+  await pane.locator('[aria-label="Close the thread"]').click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toHaveCount(0);
+  expect(world.errors).toEqual([]);
+});
+
+test('the chips: in the first paint with the rows; a pick, its x, Last sent joining from the menu and a count of two digits move no chip; "Filter row" hides them', async () => {
   const { page, threads } = world;
   await page.addInitScript(() => {
     const seen = window as unknown as { chipsWithRows?: boolean };
@@ -522,14 +563,15 @@ test('the chips: in the first paint with the rows; a pick, its x and a count of 
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { chipsWithRows?: boolean }).chipsWithRows)).toBe(true);
   const chip = (key: string) => page.locator(`.ib-listcol [data-view-switch-to="${key}"]`);
-  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 2).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
   for (const beside of [false, true]) {
     if (beside) {
       await rowButton(page, threads.untouched).click();
       await expect(page.locator('.ib-listcol.ib-narrow')).toHaveCount(1);
     }
+    await expect(chip('sent')).toHaveCount(0);
     const rest = await xs();
-    for (const key of ['recent', 'notSeen', 'sent']) {
+    for (const key of ['recent', 'notSeen']) {
       await chip(key).click();
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
       expect(await xs(), `${key} on`).toEqual(rest);
@@ -542,6 +584,14 @@ test('the chips: in the first paint with the rows; a pick, its x and a count of 
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
       expect(await xs(), `${key} pressed again`).toEqual(rest);
     }
+    await listFilter(page).click();
+    await page.locator('[data-list-filter-menu] [data-list-filter-sent]').click();
+    await expect(chip('sent')).toHaveAttribute('aria-pressed', 'true');
+    expect(await xs(), 'Last sent on').toEqual(rest);
+    await page.locator('.ib-listcol [data-view-switch-clear]').click();
+    await expect(chip('sent')).toHaveCount(0);
+    await expect(chip('notSeen')).toBeFocused();
+    expect(await xs(), 'Last sent cleared').toEqual(rest);
     const counted = await page.evaluate(() => {
       const n = document.querySelector<HTMLElement>('.ib-listcol [data-view-switch-to="notSeen"] .ib-vsw-n');
       if (!n) return null;
@@ -557,6 +607,23 @@ test('the chips: in the first paint with the rows; a pick, its x and a count of 
     if (counted) expect(counted[1], 'two digits in the room of one').toBe(counted[0]);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
+  // "Filter row" hides the chips, the list rising into their room, and shows them again.
+  const top = () => page.locator('.ib-listcol .ib-lbody').evaluate((el) => el.getBoundingClientRect().top);
+  const shownTop = await top();
+  await listFilter(page).click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  expect(await top()).toBeLessThan(shownTop);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  await listFilter(page).click();
+  await expect(page.locator('[data-list-filter-menu] [data-list-filter-chips]')).toHaveAttribute('aria-checked', 'false');
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  expect(await top()).toBe(shownTop);
   expect(world.errors).toEqual([]);
 });
 
@@ -589,7 +656,7 @@ test('the narrowest phone, Not seen at "99+": the chips scrolled to their end, e
         beforeDone: box.right <= done.left,
       }));
   });
-  expect(ends.map((end) => end.key)).toContain('sent');
+  expect(ends.map((end) => end.key)).toContain('notSeen');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
   await onButton(page).click();
   await page.setViewportSize({ width: 1440, height: 900 });
