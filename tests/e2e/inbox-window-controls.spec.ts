@@ -131,11 +131,18 @@ async function headerBlankDrags(on: Page, selector: string): Promise<boolean> {
   });
 }
 
-/** Whether the band above a layer drags, right of the window's buttons. */
-async function bandDrags(on: Page): Promise<boolean> {
+/** Whether the band above a layer drags, right of the window's buttons (or of what else holds the band's left). */
+async function bandDrags(on: Page, from = W): Promise<boolean> {
   await installDragAt(on);
-  return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [W + 40, H / 2]);
+  return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [from + 40, H / 2]);
 }
+
+/** The window strip's right edge while it shows; null while a layer covers it. */
+const stripRight = (on: Page) =>
+  on.locator('[data-window-strip]').evaluate((el) => {
+    const style = getComputedStyle(el);
+    return style.display === 'none' || style.visibility !== 'visible' ? null : el.getBoundingClientRect().right;
+  });
 
 /** Nothing in the page asks to drag, and the band does not exist. */
 async function nothingDrags(on: Page): Promise<void> {
@@ -349,13 +356,14 @@ test('the other pages: the header at the left edge clears the width, its control
 });
 
 test('full-window layers clear the height, their controls click and their band drags', async () => {
-  const layers: { name: string; open: () => Promise<void>; first: string }[] = [
-    { name: 'full-screen-file', open: () => openFullScreenFile(page, world, world.picture), first: '.ib-view.ib-full .ib-vbody' },
-    { name: 'settings', open: () => openRoute(page, world, '#settings', 'collapsed'), first: '.ib-sback' },
-    { name: 'settings-sidebar-open', open: () => openRoute(page, world, '#settings', 'open'), first: '.ib-sback' },
-    { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead' },
-    { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead' },
-    { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead' },
+  // A full-screen file covers the strip; the other layers keep it (its sidebar button and Back), and the band starts past it.
+  const layers: { name: string; open: () => Promise<void>; first: string; strip: boolean }[] = [
+    { name: 'full-screen-file', open: () => openFullScreenFile(page, world, world.picture), first: '.ib-view.ib-full .ib-vbody', strip: false },
+    { name: 'settings', open: () => openRoute(page, world, '#settings', 'collapsed'), first: '.ib-sback', strip: true },
+    { name: 'settings-sidebar-open', open: () => openRoute(page, world, '#settings', 'open'), first: '.ib-sback', strip: true },
+    { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead', strip: true },
+    { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead', strip: true },
+    { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead', strip: true },
   ];
   for (const layer of layers) {
     await test.step(layer.name, async () => {
@@ -363,11 +371,21 @@ test('full-window layers clear the height, their controls click and their band d
       await page.locator(layer.first).first().waitFor();
       await setControls(page);
       expect(await top(page, layer.first), layer.name).toBeGreaterThanOrEqual(H);
-      expect(await bandDrags(page), layer.name).toBe(true);
+      const right = await stripRight(page);
+      expect(right !== null, layer.name).toBe(layer.strip);
+      expect(await bandDrags(page, Math.max(W, right ?? 0)), layer.name).toBe(true);
       const { reached, dragging } = await controlsThatDrag(page);
       expect(reached, layer.name).toBeGreaterThan(0);
       expect(dragging, layer.name).toEqual([]);
       await shot(page, layer.name);
+      if (!layer.strip) return;
+      const sidebar = page.locator('.ib-sb');
+      const before = await sidebar.getAttribute('data-state');
+      await page.locator('[data-window-strip] .ib-sb-trigger').click({ timeout: 10_000 });
+      await expect(sidebar, layer.name).not.toHaveAttribute('data-state', before!);
+      await expect(page.locator(layer.first).first(), layer.name).toBeVisible();
+      await page.locator('[data-window-strip] [aria-label="Back"]').click({ timeout: 10_000 });
+      await expect(page.locator(layer.first), layer.name).toHaveCount(0);
     });
   }
   // The header of a layer drags on its own blank space too.
