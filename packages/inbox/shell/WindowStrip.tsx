@@ -70,9 +70,17 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
   );
 }
 
-/** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). */
+/** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). Focus on the strip comes back to it when the layer closes. */
 export function useCoversStrip(on: boolean): void {
-  useLayoutEffect(() => (on ? holdPageMark(document.documentElement, 'data-ib-strip-covered') : undefined), [on]);
+  useLayoutEffect(() => {
+    if (!on) return undefined;
+    const held = document.activeElement?.closest<HTMLElement>('[data-window-strip] button') ?? null;
+    const release = holdPageMark(document.documentElement, 'data-ib-strip-covered');
+    return () => {
+      release();
+      if (held) requestAnimationFrame(() => { if (held.isConnected && document.activeElement === document.body) held.focus(); });
+    };
+  }, [on]);
 }
 
 /** Below this much room between a header's padding, its Search and New message move into its ⋯ menu. */
