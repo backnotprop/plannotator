@@ -319,11 +319,11 @@ test("an Inbox reply's Codex turn, no window open: its last words become Codex's
   const client = new Client({ name: "codex-mcp-client", version: "0.160.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
   undo.push(() => client.close().catch(() => {}));
-  const codexSends = async (body: string) =>
+  const codexSends = async (body: string, reply_to?: string) =>
     (
       (await client.callTool({
         name: "send_message",
-        arguments: { body, project_path: project, agent_session: session, agent_host: "codex", agent_name: "Codex" },
+        arguments: { body, project_path: project, agent_session: session, agent_host: "codex", agent_name: "Codex", ...(reply_to ? { reply_to } : {}) },
         _meta: { threadId: session, sessionId: session, "x-codex-turn-metadata": { thread_id: session, turn_started_at_unix_ms: Date.now(), turn_trigger: "user", codex_version: "0.177.4" } },
       })) as { structuredContent: Json }
     ).structuredContent as { message_id: string; thread_id: string };
@@ -351,7 +351,7 @@ test("an Inbox reply's Codex turn, no window open: its last words become Codex's
   await replies(asked.message_id, "Thanks. Also check the docs search.");
   appendFileSync(file, turn("w2"));
   await Bun.sleep(20);
-  await codexSends("Docs search is fine; nothing to change.");
+  await codexSends("Docs search is fine; nothing to change.", asked.message_id);
   appendFileSync(file, line("event_msg", { type: "task_complete", turn_id: "w2", last_agent_message: "Checked the docs search." }));
   // A stopped turn: nothing.
   await replies(asked.message_id, "One more: the release notes.");
