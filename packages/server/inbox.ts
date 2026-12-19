@@ -493,6 +493,7 @@ import {
 } from "@plannotator/shared/inbox/reveals";
 import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } from "@plannotator/shared/inbox/launch-tip";
 import { seenTipWritten, type SeenTipStep } from "@plannotator/shared/inbox/seen-tip";
+import { refreshTipClaim, refreshTipDue, refreshTipSeen, refreshTipUsed, type RefreshTipState } from "@plannotator/shared/inbox/refresh-tip";
 import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { swarmTipClaim } from "@plannotator/shared/inbox/swarm-tip";
 import { heldTipClaim, heldTipDue, type HeldTipState } from "@plannotator/shared/inbox/held-tip";
@@ -4812,7 +4813,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
       // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip, the message rail pointer), the launch
       // dialog and the "Update Claude Code" alert: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.rail_tip?.shownAt, reveals?.held_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.rail_tip?.shownAt, reveals?.refresh_tip?.shownAt, reveals?.held_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };
@@ -4966,8 +4967,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null,
       tenure: snoozeIntroRelease,
       saved: config.inboxReveals?.sidebar_tip,
-      // The rail pointer's card held unseen in some window: its gap has not started yet, so this one waits (seen-tip.ts).
-      other: config.inboxReveals?.rail_tip,
+      // The rail pointer's or Refresh tip's card held unseen in some window: its gap has not started yet, so this one waits (seen-tip.ts).
+      other: [config.inboxReveals?.rail_tip, config.inboxReveals?.refresh_tip],
     };
   };
   // At start too: an Inbox upgraded after a day of agents drops the pill
@@ -5052,7 +5053,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const ticksTipState = (): TicksTipState => ({
     shown: threadTicksOn(),
     saved: loadConfig().inboxReveals?.rail_tip,
-    other: loadConfig().inboxReveals?.sidebar_tip,
+    other: [loadConfig().inboxReveals?.sidebar_tip, loadConfig().inboxReveals?.refresh_tip],
   });
   /** `step`: held for that page until it says the card was seen (seen-tip.ts); none: an older page, stamped now. */
   const claimTicksTip = (key: string | null, step: SeenTipStep | null): boolean => {
@@ -5072,6 +5073,34 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!seen.save) return seen.seen;
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, rail_tip: seen.save } });
     return loadConfig().inboxReveals?.rail_tip?.shownAt === at;
+  };
+  /**
+   * The Refresh tip (packages/shared/inbox/refresh-tip.ts): at the Inbox control, a day or more after first use, until
+   * it was seen once or the person refreshed by clicking Inbox themselves. Outside the line, as the Sidebar tip.
+   */
+  const refreshTipState = (): RefreshTipState => {
+    const reveals = loadConfig().inboxReveals;
+    return { firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null, tenure: snoozeIntroRelease, saved: reveals?.refresh_tip, other: [reveals?.sidebar_tip, reveals?.rail_tip] };
+  };
+  const claimRefreshTip = (key: string | null, step: SeenTipStep | null): boolean => {
+    const at = new Date().toISOString();
+    const claim = refreshTipClaim(refreshTipState(), key, at, step);
+    if (!claim.save) return claim.show;
+    if (!tipFree()) return false;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: claim.save } });
+    return seenTipWritten(loadConfig().inboxReveals?.refresh_tip, at);
+  };
+  const seenRefreshTip = (key: string): boolean => {
+    const at = new Date().toISOString();
+    const seen = refreshTipSeen(refreshTipState(), key, at);
+    if (!seen.save) return seen.seen;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: seen.save } });
+    return loadConfig().inboxReveals?.refresh_tip?.shownAt === at;
+  };
+  /** The person clicked Inbox to refresh: the tip is not needed (never shown, and no gap started). */
+  const usedRefreshTip = (): void => {
+    const kept = refreshTipUsed(loadConfig().inboxReveals?.refresh_tip, new Date().toISOString());
+    if (kept) saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, refresh_tip: kept } });
   };
   /**
    * What a settings read reports of the line (`reveal`), from one read of its state (one walk of the threads for heavy
@@ -5113,6 +5142,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       search_tip: searchTipDue(searchTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The message rail pointer (outside the line): the page may claim it at the ⋯ of a thread of more than five messages.
       rail_tip: ticksTipDue(ticksTipState()) && revealLineFree("setup", state, now),
+      // The Refresh tip (outside the line): the page may claim it at a calm moment on the Inbox list.
+      refresh_tip: refreshTipDue(refreshTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The "straight into the list" tip (outside the line): the page may claim it when the "N new · Show" line appears.
       held_tip: heldTipDue(heldTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The launch dialog (launch-switch.ts): due on this computer, so the page claims it now (`/api/inbox/launch-switch`).
@@ -11245,8 +11276,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "search_tip" || id === "rail_tip" || id === "held_tip" || id === "old_claude_code" || (id === "swarm_tip" && swarmOn()) || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, search_tip, rail_tip, held_tip, old_claude_code${swarmOn() ? ", swarm_tip" : ""} or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "search_tip" || id === "rail_tip" || id === "refresh_tip" || id === "held_tip" || id === "old_claude_code" || (id === "swarm_tip" && swarmOn()) || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, search_tip, rail_tip, refresh_tip, held_tip, old_claude_code${swarmOn() ? ", swarm_tip" : ""} or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -11254,9 +11285,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The page's own key for this claim (a retry after a lost answer sends it again): optional, as an older page sends none.
         const key = body.key;
         if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(key))) throw new InboxError("validation_error", "key: 8 to 64 letters, digits, - or _.", { field: "key" });
-        // `step`: the message rail pointer and the Sidebar tip only, with a key (seen-tip.ts): "hold" claims it for that
-        // page, "keep" renews that hold, "seen" makes it shown for good.
-        if (body.step !== undefined && ((body.step !== "hold" && body.step !== "keep" && body.step !== "seen") || (id !== "rail_tip" && id !== "sidebar_tip") || typeof key !== "string")) throw new InboxError("validation_error", "step: hold, keep or seen, with id rail_tip or sidebar_tip and a key only.", { field: "step" });
+        // `step`: the message rail pointer, the Sidebar and Refresh tips only, with a key (seen-tip.ts): "hold" claims it
+        // for that page, "keep" renews that hold, "seen" makes it shown for good; "used" (the Refresh tip only): the
+        // person clicked Inbox to refresh, so it is not needed.
+        const stepOk = body.step === "hold" || body.step === "keep" || body.step === "seen" ? id === "rail_tip" || id === "sidebar_tip" || id === "refresh_tip" : body.step === "used" && id === "refresh_tip";
+        if (body.step !== undefined && (!stepOk || typeof key !== "string")) throw new InboxError("validation_error", "step: hold, keep or seen, with id rail_tip, sidebar_tip or refresh_tip, or used with refresh_tip, and a key only.", { field: "step" });
         const load = revealLoadId(req.headers.get("x-plannotator-load"));
         // Not now on an offer already shown: the line waits three days. Nothing is claimed.
         if (body.answer === "not_now") {
@@ -11304,6 +11337,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The message rail pointer: outside the line, its own stamp only (packages/shared/inbox/ticks-tip.ts).
         if (id === "rail_tip") {
           const show = body.step === "seen" ? seenTicksTip(key as string) : claimTicksTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
+          return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+        }
+        // The Refresh tip: outside the line too (packages/shared/inbox/refresh-tip.ts).
+        if (id === "refresh_tip") {
+          if (body.step === "used") usedRefreshTip();
+          const show = body.step === "used" ? false : body.step === "seen" ? seenRefreshTip(key as string) : claimRefreshTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
           return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The star ask: its claim waits on the already-starred check (gh, up to 3 s) and says how the button works.
