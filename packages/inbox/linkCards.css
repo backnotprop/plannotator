@@ -4,7 +4,7 @@
 .pn-inbox .ib-body .ib-lcard a.ib-lcard-go, .pn-inbox .ib-lcard a.ib-lcard-go { display: flex; align-items: center; gap: 16px; height: 100%; padding: 0 44px 0 12px; color: var(--foreground); text-decoration: none; -webkit-tap-highlight-color: transparent; }
 .pn-inbox .ib-lcard a.ib-lcard-go:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 14px; }
 .pn-inbox .ib-lcard-pic { flex: none; align-self: flex-end; position: relative; width: 128px; height: 64px; border-radius: 8px 8px 0 0; overflow: hidden; background: color-mix(in oklch, var(--foreground) 6%, transparent); display: grid; place-items: center; }
-.pn-inbox .ib-lcard-pic > img:not(.ib-lcard-icon) { width: 100%; height: 100%; margin: 0; object-fit: cover; object-position: top center; opacity: 0; transition: opacity 180ms ease; }
+.pn-inbox .ib-lcard .ib-lcard-pic > img.ib-lcard-img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; object-fit: cover; object-position: top center; opacity: 0; transition: opacity 180ms ease; }
 .pn-inbox .ib-lcard-pic[data-shown] > img { opacity: 1; }
 .pn-inbox .ib-lcard-pic img.ib-lcard-icon { width: 24px; height: 24px; margin: 0; border-radius: 5px; object-fit: contain; }
 .pn-inbox .ib-lcard-letter { font-size: 18px; font-weight: 600; color: var(--muted-foreground); }

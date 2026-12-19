@@ -103,7 +103,7 @@ function Tile({ url, entry, host }: { url: string; entry: Entry | undefined; hos
   if (preview?.image && !imageBroken) {
     return (
       <span className="ib-lcard-pic" data-shown={shown || undefined}>
-        <img src={picture(url, 'image')} alt="" decoding="async" draggable={false} onLoad={() => setShown(true)} onError={() => setImageBroken(true)} />
+        <img className="ib-lcard-img" src={picture(url, 'image')} alt="" decoding="async" draggable={false} onLoad={() => setShown(true)} onError={() => setImageBroken(true)} />
       </span>
     );
   }
