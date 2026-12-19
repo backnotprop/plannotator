@@ -446,6 +446,8 @@ test('always allow: one upload to a bucket, kept in the person\'s rules for this
   await launch(page, 'Upload it to the other bucket too.');
   await expect(card(page)).toBeVisible({ timeout: 30_000 });
   await answer(page, { choice: 'Deny' });
+  // Landed before the next test counts the prompts.
+  expect((await waitFor('the other bucket denied', () => fake.permissions()[before + 2])).outcome).toBe('denied');
 });
 
 test('deny with a reason: deny, the reason carried, and the agent goes on without the tool', async () => {
