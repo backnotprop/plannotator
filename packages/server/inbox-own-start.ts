@@ -65,6 +65,10 @@ const OWN_START_AGENTS: Readonly<Record<InboxLaunchAgent, true>> = {
   antigravity: true,
   muse: true,
   grok: true,
+  kiro: true,
+  copilot: true,
+  devin: true,
+  droid: true,
   conductor: true,
 };
 

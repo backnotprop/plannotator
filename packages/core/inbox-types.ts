@@ -14,6 +14,7 @@
  * Browser-safe and dependency-free apart from core's own question model.
  */
 
+import type { InboxAcpTableAgent } from "./inbox-acp-agents";
 import type { InboxApprovalLinks } from "./inbox-approvals";
 import type { InboxLooked, InboxLookSeen, InboxLookMark } from "./inbox-looks";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
@@ -54,6 +55,7 @@ export * from "./inbox-codex";
 export * from "./inbox-qwen";
 export * from "./inbox-muse";
 export * from "./inbox-grok";
+export * from "./inbox-acp-agents";
 export * from "./inbox-vibe";
 export * from "./inbox-t3";
 export * from "./inbox-conductor";
@@ -587,6 +589,10 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-openclaw": "OpenClaw server",
   "cloud-dot": "ChatGPT dot",
   "cloud-devin": "Devin",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
+  devin: "Devin",
+  droid: "Droid",
 };
 
 /**
@@ -1649,8 +1655,9 @@ export interface InboxAddressee {
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
  * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
- * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
- * Antigravity, Muse Code and Grok Build can also start in
+ * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin and Droid
+ * (inbox-acp-agents.ts, each owned by the Inbox over ACP; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
+ * Antigravity, Muse Code, Grok Build and the ACP table's can also start in
  * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
@@ -1663,6 +1670,7 @@ export type InboxLaunchAgent =
   | "antigravity"
   | "muse"
   | "grok"
+  | InboxAcpTableAgent
   | "conductor";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */

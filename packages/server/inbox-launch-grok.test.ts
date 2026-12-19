@@ -119,7 +119,7 @@ describe("Grok Build through the launch engine, against the fake grok", () => {
     const t = setup();
     expect((await t.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("grok");
     expect(t.launch.offers("grok")).toBe(true);
-    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"muse" | "grok", project_id }');
+    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"muse" | "grok" | "kiro" | "copilot" | "devin" | "droid", project_id }');
     expect(t.fake.execs()).toHaveLength(0);
   });
 

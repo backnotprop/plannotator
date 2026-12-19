@@ -69,6 +69,7 @@ import {
   INBOX_GROK_HOST,
   INBOX_GROK_NAME,
   INBOX_GROK_LAUNCH_SESSION_ENV,
+  INBOX_ACP_TABLE_AGENTS,
   INBOX_QWEN_HOST,
   INBOX_QWEN_NAME,
   INBOX_QWEN_SESSION_ENV,
@@ -142,7 +143,7 @@ export interface InboxHostSession {
  * `PLANNOTATOR_MUSE_SESSION`, which the Inbox puts in the env of a Muse Code
  * session it launched (inbox-launch-muse.ts), before Muse's own
  * `MUSE_SESSION_ID`; `PLANNOTATOR_GROK_SESSION`, the same for a Grok Build session it launched
- * (inbox-launch-grok.ts); `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * (inbox-launch-grok.ts), and each `sessionEnv` of INBOX_ACP_TABLE_AGENTS for Kiro, Copilot CLI, Devin and Droid; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
  * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
@@ -189,6 +190,8 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   // A Grok Build session the Inbox started (inbox-launch-grok.ts). One the person started sets nothing read here.
   const grok = env[INBOX_GROK_LAUNCH_SESSION_ENV];
   if (isInboxSessionId(grok)) return { host: INBOX_GROK_HOST, session: grok, name: INBOX_GROK_NAME };
+  // Kiro, Copilot CLI, Devin or Droid sessions the Inbox started (inbox-launch-acp-agents.ts), the same way.
+  for (const agent of INBOX_ACP_TABLE_AGENTS) if (isInboxSessionId(env[agent.sessionEnv])) return { host: agent.host, session: env[agent.sessionEnv]!, name: agent.name };
   const vibe = env[INBOX_VIBE_SESSION_ENV];
   if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
   const agy = env[INBOX_ANTIGRAVITY_SESSION_ENV];
