@@ -722,7 +722,7 @@ test("the coordinator's header: no number on a desktop, and one row of 44 px ico
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
               // No number drawn on any (the owner, 2026-12-19): the count is in the name and the tooltip.
-              return { label: b.getAttribute('aria-label') ?? '', words: (b.textContent ?? '').trim(), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right };
+              return { label: b.getAttribute('aria-label') ?? '', words: b.innerText.trim(), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right };
             }),
           };
         });
