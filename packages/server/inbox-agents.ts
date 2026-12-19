@@ -1160,6 +1160,17 @@ export function openclawPluginInstalled(e: AgentEnvironment): boolean {
   return listDir(extensions).some((id) => namesOpenClawPlugin(join(extensions, id, "package.json")));
 }
 
+/** What Plannotator's Amp plugin file carries once it holds the Inbox connection (apps/amp-plugin/plannotator.ts); an older copy has no tool. */
+export const AMP_PLUGIN_INBOX_MARK = '"inbox", "connection", "--host", "amp"';
+
+/** Plannotator's Amp plugin with the Inbox connection, in Amp's system plugins folder or the project's (`.amp/plugins`). Read only. */
+export function ampPluginInstalled(e: AgentEnvironment, cwd: string = process.cwd()): boolean {
+  return [join(xdgConfigHome(e), "amp", "plugins", "plannotator.ts"), resolve(cwd, ".amp", "plugins", "plannotator.ts")].some((file) => {
+    const read = readAgentFile(file, 4 * 1024 * 1024);
+    return read.kind === "file" && read.text.includes(AMP_PLUGIN_INBOX_MARK);
+  });
+}
+
 const CLAUDE_PLUGIN_ID = /^plannotator@/;
 
 /** One Claude Code settings file, parsed (null: missing or unreadable). */
@@ -1562,8 +1573,11 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
   },
   {
     id: "amp",
-    detect: (e) => !!e.which("amp"),
-    way: (e, probe) => cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
+    detect: (e) => ampPluginInstalled(e) || !!e.which("amp"),
+    way: (e, probe) =>
+      ampPluginInstalled(e)
+        ? Promise.resolve({ kind: "tool", host: "amp" } as ConnectWay)
+        : cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
     file: (e) => join(xdgConfigHome(e), "amp", "settings.json"),
     raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "amp", "settings.json"), ["amp.mcpServers"], true, read),
     remove: { bin: "amp", args: ["mcp", "remove", NAME] },

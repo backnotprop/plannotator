@@ -35,6 +35,21 @@ For project-local installation, copy the plugin to:
 .amp/plugins/plannotator.ts
 ```
 
+## Inbox
+
+The plugin gives Amp the `plannotator_inbox` tool, and your reply in the
+[Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/) comes back into
+the Amp thread that asked. The tool starts off. Run `plannotator inbox` once: it
+finds the plugin and turns the tool on. You can also use the switch for Amp in the
+Inbox's **Settings → Agents**. It applies from the next message in each thread.
+
+- Your reply waits until the thread is idle, then starts a turn. It never goes
+  into a running turn.
+- After Amp reloads its plugins, a thread is woken again from its next turn.
+- The plugin runs one `plannotator inbox connection` process next to Amp, which
+  talks only to the Inbox on `127.0.0.1`.
+- Built from Amp's plugin API documentation; not yet tried in a real Amp.
+
 ## CLI compatibility and feedback recovery
 
 The review commands require a CLI that supports `plannotator review --json` and
