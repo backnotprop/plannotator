@@ -212,7 +212,9 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number; 
     // Its end never came (the agent was stopped or lost): kept as far as it went.
     if (old && old.turn.ended_at === undefined && old.turn.count > 0) saveTurn(old);
     turns.delete(launchId);
-    const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set(), planChanged: false };
+    // A turn's start names it (its kept file, `?turn=`): never the same as the last one's, even within a millisecond.
+    const at = Math.max(now(), (old?.turn.turn_at ?? 0) + 1);
+    const t: Turn = { turn: { launch_id: launchId, turn_at: at, heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set(), planChanged: false };
     turns.set(launchId, t);
     return t;
   };
