@@ -1,0 +1,238 @@
+---
+// The home page's Inbox section. Its picture is three Inbox screens from
+// inbox-assets/ stacked in one stage; the stage keeps its ratio, so a single
+// composed picture can replace the three without moving anything else.
+const base = '/assets/inbox';
+const modes = ['dark', 'light'] as const;
+const does = [
+  {
+    title: 'Questions that say what they hold up',
+    body: 'The list puts first what has stopped an agent and then what holds up other work.',
+  },
+  {
+    title: 'Pictures as choices',
+    body: 'A question can offer pictures as its choices. You pick the variant you want by looking at it.',
+  },
+  {
+    title: 'A guided review at the end of a run',
+    body: 'The change is split into sections in reading order. Each section has its diff and a short summary.',
+  },
+  {
+    title: 'Answers from your phone',
+    body: 'Question cards and documents and prototypes and your comments all fit the small screen.',
+  },
+];
+---
+<section class="py-16 px-8 border-t border-border/30 landing-reveal" id="inbox">
+  <div class="max-w-xl mx-auto text-center">
+    <p class="text-xs font-medium uppercase tracking-wider text-primary mb-3">Plannotator Inbox</p>
+    <h2 class="font-display text-2xl font-semibold tracking-tight mb-3">A decision inbox for your coding agents</h2>
+    <p class="text-sm text-muted-foreground leading-relaxed">
+      Agents now work for hours. Their questions and blockers and the plans and prototypes and diffs you need to review
+      arrive in the Inbox while they keep working. You read it like mail and answer when you get to it. The agent picks
+      up your answer and goes on.
+    </p>
+  </div>
+
+  <div class="hi-stage">
+    <div class="hi-frame hi-list">
+      {modes.map((mode) => (
+        <img
+          class={`hi-${mode}`}
+          src={`${base}/plannotator-inbox-list-${mode}.webp`}
+          srcset={`${base}/plannotator-inbox-list-${mode}.webp 1440w, ${base}/plannotator-inbox-list-${mode}@2x.webp 2880w`}
+          sizes="(min-width: 896px) 720px, 86vw"
+          width="1440"
+          height="900"
+          loading="lazy"
+          decoding="async"
+          alt="The Plannotator Inbox list with threads grouped by what each one needs"
+        />
+      ))}
+    </div>
+    <div class="hi-frame hi-card">
+      {modes.map((mode) => (
+        <img
+          class={`hi-${mode}`}
+          src={`${base}/question-pictures-${mode}.webp`}
+          srcset={`${base}/question-pictures-${mode}.webp 1440w, ${base}/question-pictures-${mode}@2x.webp 2880w`}
+          sizes="(min-width: 896px) 760px, 125vw"
+          width="1440"
+          height="900"
+          loading="lazy"
+          decoding="async"
+          alt="A question with three invoice layouts as picture choices and the second one picked"
+        />
+      ))}
+    </div>
+    <div class="hi-phone">
+      <img
+        src={`${base}/phone-doc-light.webp`}
+        srcset={`${base}/phone-doc-light.webp 780w, ${base}/phone-doc-light@2x.webp 1170w`}
+        sizes="(min-width: 896px) 160px, 28vw"
+        width="780"
+        height="1688"
+        loading="lazy"
+        decoding="async"
+        alt="A design doc with its diagram and comments in the Inbox on a phone"
+      />
+    </div>
+  </div>
+
+  <div class="hi-does">
+    {does.map((item) => (
+      <div>
+        <h3 class="hi-does-title">{item.title}</h3>
+        <p class="hi-does-body">{item.body}</p>
+      </div>
+    ))}
+  </div>
+
+  <p class="hi-foot">
+    <span class="text-xs text-muted-foreground">Local. Works with any MCP agent. Open source.</span>
+    <a
+      href="/inbox/"
+      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-border text-sm text-foreground font-medium hover:bg-muted/50 transition-colors"
+    >
+      See the Inbox <span aria-hidden="true">&rarr;</span>
+    </a>
+  </p>
+</section>
+
+<style>
+  /* Percentages of the stage, so the three screens keep their overlap at every
+     width and the stage's ratio reserves the space before any image loads. */
+  .hi-stage {
+    position: relative;
+    aspect-ratio: 832 / 540;
+    margin: 2.75rem 0 3rem;
+  }
+
+  .hi-frame,
+  .hi-phone {
+    position: absolute;
+    overflow: hidden;
+    background: var(--card);
+    border: 1px solid oklch(from var(--border) l c h / 0.7);
+  }
+
+  .hi-frame img,
+  .hi-phone img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  :global(.light) .hi-dark,
+  :global(html:not(.light)) .hi-light {
+    display: none;
+  }
+
+  .hi-list {
+    top: 0;
+    left: 5%;
+    width: 86%;
+    aspect-ratio: 1440 / 900;
+    border-radius: 10px;
+    box-shadow: 0 30px 70px -28px color-mix(in oklab, #000 55%, transparent);
+  }
+
+  /* The question card alone, cut out of the 1440 x 900 screen: x 681 to 1412,
+     y 194 to 808. */
+  .hi-card {
+    left: 0;
+    bottom: 0;
+    width: 44%;
+    aspect-ratio: 731 / 614;
+    border-radius: 10px;
+    box-shadow: 0 24px 50px -18px color-mix(in oklab, #000 60%, transparent);
+  }
+
+  .hi-card img {
+    position: absolute;
+    max-width: none;
+    width: calc(100% * 1440 / 731);
+    left: calc(-100% * 681 / 731);
+    top: calc(-100% * 194 / 614);
+  }
+
+  .hi-phone {
+    right: 0;
+    bottom: 0;
+    width: 20%;
+    aspect-ratio: 780 / 1688;
+    box-sizing: content-box;
+    border: 5px solid #f4f4f2;
+    border-radius: 22px;
+    outline: 1px solid color-mix(in oklab, var(--foreground) 14%, transparent);
+    box-shadow: 0 24px 50px -18px color-mix(in oklab, #000 60%, transparent);
+  }
+
+  :global(.light) .hi-list,
+  :global(.light) .hi-card,
+  :global(.light) .hi-phone {
+    box-shadow: 0 24px 50px -24px color-mix(in oklab, var(--foreground) 28%, transparent);
+  }
+
+  :global(.light) .hi-phone {
+    border-color: #fff;
+  }
+
+  .hi-does {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.5rem 3rem;
+    max-width: 44rem;
+    margin: 0 auto;
+  }
+
+  .hi-does-title {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--foreground);
+    margin-bottom: 0.25rem;
+  }
+
+  .hi-does-body {
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--muted-foreground);
+  }
+
+  .hi-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 2.75rem;
+  }
+
+  @media (min-width: 640px) {
+    .hi-does {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  /* Phones: the list takes the full width and the two front screens grow, so
+     each still reads at 390 px. */
+  @media (max-width: 639px) {
+    .hi-stage {
+      aspect-ratio: 100 / 108;
+      margin: 2rem -0.75rem 2.5rem;
+    }
+    .hi-list {
+      left: 0;
+      width: 100%;
+      border-radius: 8px;
+    }
+    .hi-card {
+      width: 62%;
+      border-radius: 8px;
+    }
+    .hi-phone {
+      width: 28%;
+      border-width: 4px;
+      border-radius: 16px;
+    }
+  }
+</style>
