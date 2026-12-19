@@ -11,7 +11,7 @@ import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines, selfMach
  */
 
 const LISTS_KEPT = 24;
-const TURNS_KEPT = 48;
+const TURNS_KEPT = 16;
 
 const far = (machine: string | null): string | null => (machine && machine !== selfMachineId() ? machine : null);
 const keyOf = (launchId: string, machine: string | null) => `${far(machine) ?? ''}/${launchId}`;

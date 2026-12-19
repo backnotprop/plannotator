@@ -1,4 +1,4 @@
-/* Proposal: a turn's work in the chat (WorkLog.tsx). No frame, rule or tint: quiet rows, weight for groups, arrows at the right end. */
+/* A turn's work in the chat (WorkLog.tsx). No frame, rule or tint: quiet rows, weight for groups, arrows at the right end. */
 .pn-inbox .ib-wl {
   --wl-quiet: color-mix(in oklab, var(--foreground) 56%, var(--card));
   --wl-mid: color-mix(in oklab, var(--foreground) 80%, var(--card));
@@ -40,6 +40,8 @@
 .pn-inbox .ib-wl-body { padding: 2px 0 2px; }
 .pn-inbox .ib-wl-scroll { max-height: min(18rem, 50dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .pn-inbox .ib-wl-sub { padding: 0 0 4px 16px; }
+/* A long turn draws only the rows on screen. */
+.pn-inbox .ib-wl-sub > li { content-visibility: auto; contain-intrinsic-size: auto 24px; }
 .pn-inbox .ib-wl-open { padding: 2px 0 8px 24px; }
 .pn-inbox .ib-wl-sub .ib-wl-open { padding-top: 0; }
 .ib-wl-earlier { min-height: 24px; display: flex; align-items: center; color: var(--wl-quiet); }

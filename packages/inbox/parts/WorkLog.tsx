@@ -24,7 +24,9 @@ const opened = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
 const setOpen = (key: string, open: boolean) => {
+  opened.delete(key);
   opened.set(key, open);
+  if (opened.size > 200) opened.delete(opened.keys().next().value!);
   for (const l of listeners) l();
 };
 const useOpen = (key: string) => useSyncExternalStore(subscribe, () => opened.get(key) ?? false);
