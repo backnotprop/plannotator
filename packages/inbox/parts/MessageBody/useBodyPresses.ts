@@ -1,5 +1,5 @@
 /** What a press on a message's body does: a tag opens its page, a highlight its comment (MessageBody.tsx). */
-import { useCallback, useRef, type MouseEvent as ReactMouseEvent, type MutableRefObject } from 'react';
+import { useCallback, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { routeOf } from '../../app/route';
 import { writeRoute } from '../../app/writeRoute';
 import type { useBodyComments } from './useBodyComments';
