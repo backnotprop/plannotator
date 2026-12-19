@@ -1375,11 +1375,14 @@ export function createCodexLaunchHost(
         return "delivered";
       }
       // Codex may hold it in memory first (`CodexHeld`), watched from before the send: it can show the words before its answer.
-      const hold: CodexHeld | null = how?.queued && head && !p.proc.detach ? { head, seen: false } : null;
+      const hold: CodexHeld | null = how?.queued && head ? { head, seen: false } : null;
       if (hold) (p.held ??= new Set()).add(hold);
-      /** Until Codex shows it is in the thread, on record (`how.queued`): an Inbox that ends first gives it back. */
+      /**
+       * Until Codex shows it is in the thread, on record (`how.queued`): an Inbox that ends first gives it back. Not on
+       * boat: its app-server, and what it holds, outlive this Inbox, so giving it back would send it twice.
+       */
       const inThread = (id: string, steered: boolean): Promise<boolean> => {
-        how!.queued!(id);
+        if (!p.proc.detach) how!.queued!(id);
         return new Promise<boolean>((settle) => {
           const done = (value: boolean) => {
             hold!.settle = undefined;
@@ -1416,7 +1419,6 @@ export function createCodexLaunchHost(
         threads?.onChange();
         // Steered into the running turn (its id: Codex's answer while a turn runs), or a turn that started before its
         // answer was read: in once Codex shows the words. Queued behind it (a new id, not started): in once it starts.
-        // On boat its app-server, and what it holds, outlive this Inbox.
         if (hold && !hold.seen && typeof id === "string") {
           if ((steered || started.turn?.startedAt === null) && !(await inThread(id, steered))) return notIn(steered);
         }
