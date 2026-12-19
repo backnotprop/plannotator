@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 're
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
-import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { stepsButtonList, stepsCount } from '../steps/model';
 import { stepsEdgeLine, type EdgeLine } from '../steps/edgeLine';
@@ -13,6 +13,7 @@ import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
 import { chatAction, runAction } from './runAction';
 import { ChatTurn } from './ChatWork';
+import { planSteps } from './StepStretches';
 import { TERMINAL_MARK_WORDS } from '../agents/rexMark';
 import './workLine.css';
 
@@ -98,9 +99,18 @@ function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
     const list = ref.current?.querySelector('ol');
     if (list) list.scrollTop = list.scrollHeight;
   }, []);
+  // The agent's own checklist (Antigravity's update_steps, an ACP plan), in its order.
+  const plan = planSteps(turn);
   return (
     <div className="ib-work-history" ref={ref}>
       {current && <NowStep step={current} />}
+      {plan.length > 0 && (
+        <ul className="ib-work-plan" data-work-plan="">
+          {plan.map((item, i) => (
+            <li key={`${i}:${item.step}`} data-step-status={item.status}><StepGlyph status={item.status} size={12} /><span dir="auto">{item.step}</span></li>
+          ))}
+        </ul>
+      )}
       {before.count > 0 && <><strong>Recent actions</strong><StepList steps={before} now={now} id={id} /></>}
     </div>
   );
