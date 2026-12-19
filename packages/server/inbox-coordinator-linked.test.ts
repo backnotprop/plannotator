@@ -4,7 +4,7 @@
  * Every proof runs both ways. The coordinator's commands are posted to its own Inbox as its agent's shell posts them.
  */
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "bun:test";
-import { mkdirSync, rmSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
@@ -375,6 +375,45 @@ describe("a coordinator's agents on a linked computer", () => {
       }
       const remote = (await getJson(there, path + "?machine=" + here.id)).computers as Json[];
       expect(remote.map((c) => [c.machine, c.self === true, c.workers])).toEqual([[here.id, false, computers[0]!.workers], [there.id, true, computers[1]!.workers]]);
+    }
+  }, 60_000);
+
+  test("Context files: a window on either computer adds one to the other's coordinator, kept in that Inbox's own data and named to its agent; removed, it is gone", async () => {
+    for (const [here, there] of pairs()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const far = `/api/inbox/m/${there.id}`;
+      const sent = await fetch(`${base(here)}${far}/uploads?name=brief.html&serverSession=${serverSession}&idempotency_key=${crypto.randomUUID()}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: base(here), "Sec-Fetch-Site": "same-origin" }, body: `<h1>Brief from ${here.name}</h1>`,
+      });
+      expect(sent.status, await sent.clone().text()).toBe(200);
+      const upload = ((await sent.json()) as Json).upload.upload_id as string;
+      const added = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true);
+      expect(added.status, await added.clone().text()).toBe(200);
+      const shown = (((await added.json()) as Json).coordinator?.files as Json[] | undefined)?.[0];
+      console.log("CX window answer file:", JSON.stringify(shown));
+      expect(shown?.name).toBe("brief.html");
+      // Kept on that computer, outside uploads/, where its own agent reads it.
+      const own = ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === there.coordinator)!;
+      const file = (own.files as Json[])[0]!;
+      expect([file.id, file.name]).toEqual([shown!.id, "brief.html"]);
+      expect(file.path).toStartWith(join(realpathSync(there.w.dataDir), "inbox", "coordinator-files", there.coordinator) + "/");
+      // A second add of the same upload is refused: it became the file.
+      expect((await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true)).status).toBe(404);
+      expect(readFileSync(file!.path, "utf8")).toBe(`<h1>Brief from ${here.name}</h1>`);
+      const bytes = await fetch(`${base(here)}${far}/coordinators/${there.coordinator}/files/${file!.id}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+      // A page never runs as the Inbox's own.
+      expect([bytes.status, bytes.headers.get("content-security-policy"), await bytes.text()]).toEqual([200, "sandbox", `<h1>Brief from ${here.name}</h1>`]);
+      // Another site's page gets nothing; an agent's call cannot add or remove.
+      expect((await fetch(`${base(there)}/api/inbox/coordinators/${there.coordinator}/files/${file!.id}`, { headers: { "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+      expect((await post(there, `/api/inbox/coordinators/${there.coordinator}/files`, { remove: [file!.id] })).status).toBe(403);
+      // Its agent reads it by path, whatever its project.
+      const told = await command(there, { verb: "instructions" });
+      expect(told.json.files).toEqual([{ name: "brief.html", path: file!.path, size: file!.size }]);
+      expect(told.text).toContain(`- brief.html: ${file!.path}`);
+      const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id], idempotency_key: crypto.randomUUID() }, true);
+      expect(((await removed.json()) as Json).coordinator.files).toBeUndefined();
+      expect(existsSync(file!.path)).toBe(false);
+      expect((await command(there, { verb: "instructions" })).json.files).toEqual([]);
     }
   }, 60_000);
 

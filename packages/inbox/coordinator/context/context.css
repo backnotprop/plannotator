@@ -1,0 +1,24 @@
+/* The Context tab: the first card's parts on the panel's own ground, no card around them. */
+.ib-co-scroll.ib-cx { position: relative; padding: 18px 20px 28px; }
+.ib-cx-in { margin: 0; max-width: 560px; gap: 22px; }
+.ib-cx-field { field-sizing: content; min-height: 4.5lh; max-height: 22lh; resize: none; }
+.ib-cx-bar { display: flex; align-items: center; gap: 6px; }
+.ib-cx-file { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.pn-inbox .ib-cx-open { display: inline-flex; align-items: center; gap: 9px; min-width: 0; min-height: 36px; padding: 0 4px; border-radius: 6px; color: var(--foreground); text-decoration: none; }
+.ib-cx-open > svg { flex: none; }
+.ib-cx-size { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-cx-x { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
+.ib-cx-file:is(:hover, :focus-within) .ib-cx-x, .ib-cx-file[data-cx-sending] .ib-cx-x { opacity: 1; }
+.pn-inbox .ib-cx-x:hover { color: var(--foreground); background: var(--muted); }
+.pn-inbox .ib-cx-x:focus-visible, .pn-inbox .ib-cx-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-cx-add { display: flex; }
+.ib-cx-add .ib-wc-link { padding-inline: 4px; }
+.ib-cx[data-cx-over]::after { content: ''; position: absolute; inset: 8px; border-radius: 12px; pointer-events: none; background: color-mix(in oklch, var(--primary) 7%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--primary) 45%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-cx-open:hover { background: var(--muted); }
+}
+@media (hover: none), (pointer: coarse) {
+  .pn-inbox .ib-cx-x { opacity: 1; width: 44px; height: 44px; }
+  .pn-inbox .ib-cx-open { min-height: 44px; }
+  .ib-co-scroll.ib-cx { padding-inline: 14px; }
+}

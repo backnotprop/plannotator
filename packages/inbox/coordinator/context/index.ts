@@ -1,13 +1,6 @@
 import type { ComponentType } from 'react';
-import type { InboxThread } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator } from '../../../shared/inbox/coordinator-types';
+import { CoordinatorContext as Context, type CoordinatorContextProps } from './CoordinatorContext';
 
-export interface CoordinatorContextProps {
-  coordinator: InboxCoordinator;
-  thread: InboxThread;
-  visible: boolean;
-  phone: boolean;
-}
-
-/** The Context tab's panel. Until it is set, the bar has no Context tab. */
-export const CoordinatorContext: ComponentType<CoordinatorContextProps> | null = null;
+export type { CoordinatorContextProps };
+/** The Context tab's panel; the bar shows the tab while it is set. Typed as it may be absent, as the bar reads it. */
+export const CoordinatorContext: ComponentType<CoordinatorContextProps> | null = Context;

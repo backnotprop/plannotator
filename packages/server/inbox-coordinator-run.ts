@@ -23,6 +23,7 @@
  */
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { coordinatorFilesLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
@@ -412,7 +413,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const instructions = (c: InboxCoordinator) => {
     const text = c.instructions?.text ?? null;
-    return { text: text ?? "The person wrote no instructions for you.", json: { instructions: text, at: c.instructions?.at ?? null } };
+    const files = (c.files ?? []).map(({ name, path, size }) => ({ name, path, size }));
+    return { text: [text ?? "The person wrote no instructions for you.", coordinatorFilesLines(files)].filter(Boolean).join("\n\n"), json: { instructions: text, at: c.instructions?.at ?? null, files } };
   };
 
   const who = (c: InboxCoordinator) => ({ id: c.id, name: c.name ?? null, host: deps.threadOwner(c.thread_id)?.host ?? null });
