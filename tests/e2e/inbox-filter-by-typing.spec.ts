@@ -142,8 +142,8 @@ test('the row closes the menu; the field eases in under the header, focused; the
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveAttribute('placeholder', TITLE_FILTER_PLACEHOLDER);
   await expect(field(page)).toHaveAttribute('aria-label', TITLE_FILTER_PLACEHOLDER);
-  // Under the header, not in it; the funnel alone in the header, no badge.
-  expect(await page.locator('[data-title-filter]').evaluate((el) => el.previousElementSibling?.classList.contains('ib-lhead') ?? false)).toBe(true);
+  // Under the header and the views' bar, not in the header; the funnel alone in the header, no badge.
+  expect(await page.locator('[data-title-filter]').evaluate((el) => (el.previousElementSibling?.matches('[data-view-bar]') && el.previousElementSibling.previousElementSibling?.classList.contains('ib-lhead')) ?? false)).toBe(true);
   await expect(page.locator('.ib-lhead [data-title-filter]')).toHaveCount(0);
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
   // The field sits above the first band, which moved down by the field's height only.

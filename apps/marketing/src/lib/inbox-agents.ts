@@ -525,7 +525,7 @@ export const AGENTS: Agent[] = [
       'Start Pi with `--plan` and review its plan in Plannotator.',
       'Pick New Pi session in the Inbox to start one from there.',
     ],
-    shot: { name: '4.1', alt: 'A guided review arriving in a thread from Pi' },
+    shot: { name: 'plannotator-inbox-guided-review-arrives', alt: 'A guided review arriving in a thread from Pi' },
     docs: 'https://docs.plannotator.ai/open-source/agents/pi',
   },
   {

@@ -187,6 +187,11 @@ export interface AcpAgentSpec {
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
    */
   spawnEnv(login: Readonly<LaunchEnv>, model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv;
+  /**
+   * For an agent that takes the pick on the session (Antigravity): once `session/new` or `session/load` answered, set
+   * the launch's model and effort through `set` (`session/set_config_option`). Its answer is the start log's line.
+   */
+  choose?(answer: AcpRpc, launch: Pick<InboxLaunchRecord, "model" | "effort">, set: (configId: string, value: string) => Promise<AcpRpc>): Promise<string | null>;
   /** The Inbox MCP server a session runs, named for `session`. */
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
@@ -591,21 +596,23 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
       const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
       let id: string;
+      let answer: AcpRpc;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
-        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        answer = await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         // The replayed history's tool calls are over: none of their input may be merged into a new call.
         p.toolCalls.clear();
         id = ref;
       } else {
-        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
-        if (typeof made.sessionId !== "string" || !made.sessionId) return await fail(`${name} answered session/new without a session`);
-        id = made.sessionId;
+        answer = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        if (typeof answer.sessionId !== "string" || !answer.sessionId) return await fail(`${name} answered session/new without a session`);
+        id = answer.sessionId;
         p.ref = id;
         procs.set(id, p);
       }
+      const chose = spec.choose ? await spec.choose(answer ?? {}, launch, (configId, value) => request(p, "session/set_config_option", { sessionId: id, configId, value }, readyMs)) : null;
       p.ready = true;
-      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}`);
+      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}${chose ? `\n${chose}` : ""}`);
       return { ok: true, ref: id };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
