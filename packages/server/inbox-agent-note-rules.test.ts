@@ -41,7 +41,8 @@ import { noteWithoutMarkers } from "../inbox/agents";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { inboxRulesModel } from "./inbox-rules";
 import { INBOX_MCP_RULES_ROOMS, inboxMcpInstructions, inboxMcpTierOf, resolveInboxMcpReminder, type InboxMcpClient } from "./inbox-mcp-instructions";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let dataDir: string;

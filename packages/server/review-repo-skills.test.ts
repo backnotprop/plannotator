@@ -17,7 +17,8 @@ import { setPRCommandRuntimeForTests as setBunPRRuntime } from "./pr";
 import { startReviewServer as startPiReviewServer } from "../../apps/pi-extension/server/serverReview";
 import { setPRCommandRuntimeForTests as setPiPRRuntime } from "../../apps/pi-extension/server/pr";
 import { getVcsContext } from "./vcs";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const ENV_KEYS = [
   "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR",
