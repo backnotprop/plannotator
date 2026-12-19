@@ -183,7 +183,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
     );
   });
   await settle();
-  await until(() => !!host!.querySelector(over.coordinatorChat ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
+  await until(() => !!host!.querySelector(over.coordinatorChat || attachments.length === 0 ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
 }
 
 async function until(check: () => boolean, what: string, ms = 3000) {
@@ -524,7 +524,7 @@ test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeade
     />
   );
   act(() => root!.render(pane(false)));
-  layOutPhoneBar(390);
+  layOutPhoneBar(340);
   // Fitted at its width: nothing gives way.
   act(() => root!.render(pane(false)));
   expect(head().getAttribute('data-fit')).toBeNull();
