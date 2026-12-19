@@ -23,7 +23,7 @@ import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
-import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
+import { dockTabs, fixedTabsGuess, tabCapacity, type TabCapacity } from './dockTabs';
 import { afterPaint } from '../fileStage';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
@@ -164,6 +164,15 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const dock = useRef<HTMLDivElement>(null);
   const fixed = CoordinatorContext ? 2 : 1;
   const [capacity, setCapacity] = useState<TabCapacity>(1);
+  // The fixed tabs' drawn width with the gap after each; kept while they are hidden so hiding them never frees their room.
+  const fixedDrawn = useRef(0);
+  const fixedWidth = (list: HTMLElement) => {
+    const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
+    const tabs = [...list.children].slice(0, fixed) as HTMLElement[];
+    const drawn = tabs.reduce((sum, tab) => sum + (tab.offsetWidth ? tab.offsetWidth + gap : 0), 0);
+    if (tabs.length === fixed && tabs.every((tab) => tab.offsetWidth)) fixedDrawn.current = drawn;
+    return fixedDrawn.current || fixedTabsGuess(fixed);
+  };
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>(() => tabsByCoordinator.get(coordinator.id)?.tabs ?? []);
@@ -184,7 +193,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (!parent || typeof ResizeObserver === 'undefined') return;
     const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
     const measure = () => {
-      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixed));
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list)));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
       if (dock.current?.clientWidth) setTight(phone && dock.current.clientWidth < 370);
     };

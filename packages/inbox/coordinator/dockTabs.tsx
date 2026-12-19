@@ -22,15 +22,18 @@ function tabName(tab: SpaceTab, className: string, hidden: boolean, detail?: str
 
 // Keep the result stable through a drag until the number of visible tabs changes.
 export type TabCapacity = number | 'pair';
-export function tabCapacity(width: number, phone: boolean, fixed = 1): TabCapacity {
-  // The measured list already excludes the actions, picker and expand button.
-  // Reserve the fixed tabs (Threads, Context) and a whole slot per tab, including its icon and close.
-  const reserved = 96 + (fixed - 1) * 88;
-  if (width < reserved + 136) return 0;
-  if (phone) return 1;
-  if (width < reserved + 304) return 'pair';
-  return Math.floor((width - reserved) / 152);
+export function tabCapacity(width: number, phone: boolean, reserved: number): TabCapacity {
+  // `width` already excludes the actions, picker and expand button; `reserved` is what the fixed tabs (Threads, Context) take.
+  // One tab may shrink to its icon, a few letters and its close; two or more each keep a whole slot.
+  const room = width - reserved;
+  if (room < 96) return 0;
+  if (phone || room < 136) return 1;
+  if (room < 304) return 'pair';
+  return Math.floor(room / 152);
 }
+
+/** The fixed tabs' width before they have been drawn once. */
+export const fixedTabsGuess = (fixed: number) => 96 + (fixed - 1) * 88;
 
 /** Keep every tab in SpaceTabs' keyboard order, even when only the selection fits. The first `fixed` tabs always lead. */
 export function dockTabs(strip: SpaceTab[], active: string, capacity: TabCapacity, details?: ReadonlyMap<string, string>, fixed = 1): SpaceTab[] {
