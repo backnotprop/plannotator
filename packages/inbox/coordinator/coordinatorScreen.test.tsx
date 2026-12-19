@@ -802,6 +802,15 @@ test.skipIf(!hasDom)('first message: untouched it gives Send nothing to save; ch
   expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
 });
 
+test.skipIf(!hasDom)('first message: its face is the one the header shows: a picked Tot, else the chat agent\'s', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
+  const shown = () => document.querySelector('.ib-wc-hello img')?.getAttribute('data-co-tot');
+  await render(<WelcomeMessage coordinator={coordinator({ welcome: 'pending', tot: 'detective' })} host="pi" name="Harbor" goal="sent" />);
+  expect(shown()).toBe('detective');
+  await rerender(<WelcomeMessage coordinator={coordinator({ welcome: 'pending', chat_agent: { session: 's1', host: 'codex' } as never })} host="pi" name="Harbor" goal="sent" />);
+  expect(shown()).toBe('codex');
+});
+
 test.skipIf(!hasDom)('first message: answered, it is one line whose Change opens it again', async () => {
   const { WelcomeMessage } = await import('./WelcomeMessage');
   const { pendingWelcome } = await import('./welcomeValue');

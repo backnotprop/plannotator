@@ -1,8 +1,8 @@
 /**
  * A cold load draws the sidebar before its settings read and its first list read land. Nothing the person sees in
  * it may move when they do: the Board row a switch adds, the Agents section and the Projects rows arrive under what
- * was already drawn, never above it. What regresses if this fails: the sidebar jumps on every load, the empty
- * Projects line ("Projects appear here…") flashes for a person who has projects, and Projects is pushed down by Agents.
+ * was already drawn, never above it. What regresses if this fails: the sidebar jumps on every load, and
+ * Projects is pushed down by Agents.
  *
  * The whole window (InboxApp) over a stubbed fetch and EventSource whose settings and list reads the test lets land
  * one at a time; no Inbox. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -181,5 +181,5 @@ test.skipIf(!hasDom)('a first list read that fails still shows the sidebar', asy
   await open();
   await land('settings');
   await land('list');
-  await until(() => seen().includes('section:projects'), 'Projects after the failed read');
+  await until(() => host!.querySelector('aside.ib-side .ib-sidescroll:not([data-held])') !== null, 'the sections after the failed read');
 }, 30_000);
