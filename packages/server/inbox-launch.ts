@@ -406,6 +406,8 @@ export function createInboxLaunch(options: {
   /** Folders agents install themselves in (Claude Code's), searched after the Inbox's PATH (none in a sandboxed test). */
   installDirs: readonly string[];
   displayFolder: (path: string) => string;
+  /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
+  rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   /** The windows should read the list and open thread again (a start settled, a stop). */
@@ -956,6 +958,7 @@ export function createInboxLaunch(options: {
         onChange: options.onChange,
         now,
         log,
+        remembered: options.rememberedPermissions,
       }),
     });
   }

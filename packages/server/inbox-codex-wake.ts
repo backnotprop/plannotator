@@ -414,6 +414,8 @@ export function createInboxCodexWake(options: {
   hold?: (session: string) => boolean;
   /** A thread T3 Code runs: how its items go into the T3 thread (inbox-t3-local.ts). Without it they wait in the Inbox. */
   t3?: T3Local;
+  /** An item `codex queue` took for a thread (at `at`, ms), and each one still waiting from before a restart: its turn's last words are looked for (inbox-codex-rollout.ts). */
+  queued?: (session: string, item: string, at: number) => void;
   /** Where to look for a Codex CLI besides PATH. Default: the ChatGPT and Codex apps' own (macOS), never under the test sandbox. */
   extraClis?: readonly string[];
   now?: () => number;
@@ -573,8 +575,10 @@ export function createInboxCodexWake(options: {
           rmSync(join(dir, name), { recursive: true, force: true });
           continue;
         }
-        if (typeof record.at === "number" && record.timed_out !== true && record.uncertain !== true) (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, record.at);
-        else uncertain.add(name);
+        if (typeof record.at === "number" && record.timed_out !== true && record.uncertain !== true) {
+          (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, record.at);
+          options.queued?.(session, itemId, record.at);
+        } else uncertain.add(name);
         if (typeof record.queued_id === "string" && !uncertain.has(name)) queuedIds.set(name, record.queued_id);
         const read = record.whole_read;
         if (read && typeof read.call === "string" && typeof read.at === "number" && typeof read.from === "number" && queuedIds.has(name)) wholeReads.set(name, { call: read.call, at: read.at, from: read.from, until: typeof read.until === "number" ? read.until : read.at + INBOX_CODEX_WHOLE_READ_WAIT_MS });
@@ -724,6 +728,7 @@ export function createInboxCodexWake(options: {
       retryAt.delete(key);
       unproven.delete(session);
       if (!claimed.has(key)) return;
+      options.queued?.(session, id, at);
       if (flight.taken) {
         delivered(id, session);
         return;
