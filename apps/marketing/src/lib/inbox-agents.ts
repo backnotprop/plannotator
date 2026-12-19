@@ -1982,7 +1982,7 @@ export const AGENTS: Agent[] = [
     name: 'ChatGPT dot',
     tier: 'cloud',
     lede: 'Your dot pairs with your Inbox from Settings as your assistant. When it writes in a thread one of your agents owns, the Inbox passes its words on to that agent and wakes it, as your own reply would.',
-    diff: 'Passes your words on to a thread’s agent and wakes it',
+    diff: 'Passes its words on to a thread’s agent and wakes that agent · your reply wakes the dot through a webhook',
     inbox: {
       tool: cloudTool('Your dot'),
       reply: {
