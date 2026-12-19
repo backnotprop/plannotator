@@ -812,7 +812,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * One process for `session` in the launch's folder; resolves once it answered (or could not). Nothing is spawned
    * once `cancelled()`. `session` null (an agent that picks its own id): a new session, whose id its `get_state` says.
    */
-  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true, first: string | null = null): Promise<SpawnResult> => {
+  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true, first: () => string | null = () => null): Promise<SpawnResult> => {
     const env = piSpawnEnv(login.PATH ? login : (await ctx.environment()).env as LaunchEnv, dataDirArg());
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
@@ -855,10 +855,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     });
     procs.set(p.session, p);
     handedBack.delete(p.session);
-    // Before the extension's first poll can hand it a waiting reply: that one then follows it.
-    if (first && !cancelled()) {
+    // Asked as it is sent: Open in Terminal meanwhile takes the go-on back, even when the Terminal then fails.
+    const words = cancelled() ? null : first();
+    if (words) {
       p.pickup = true;
-      send(p, { type: "prompt", message: first, streamingBehavior: "followUp", id: `inbox-${++rpcIds}` });
+      send(p, { type: "prompt", message: words, streamingBehavior: "followUp", id: `inbox-${++rpcIds}` });
     }
     void (async () => {
       const decoder = new TextDecoder();
@@ -1227,8 +1228,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
           ctx.startLog(launch.id, `${BIN} ${session}: no session file at ${record.file}; nothing started`);
           return { exitCode: 1, text: `no session file at ${record.file}`, failure: { code: "failed", text: `${text} Start a new ${NAME} session.` } };
         }
-        // Its turn was cut short by the Inbox's exit: it goes on, as the process's first turn.
-        const result = await spawnPi(launch, session, nameOf(launch), login, () => mark.cancel !== null, true, goOn.has(session) ? RESTART_WORDS : null);
+        // Its turn was cut short by the Inbox's exit: it goes on once (a waiting reply the extension hands may run first).
+        const result = await spawnPi(launch, session, nameOf(launch), login, () => mark.cancel !== null, true, () => (goOn.has(session) ? RESTART_WORDS : null));
         if (result.ok) goOn.delete(session);
         // (Oh My Pi's `--resume` reopens its file; Pi's `--session-id` makes the session when it has none.)
         if (mark.cancel) {

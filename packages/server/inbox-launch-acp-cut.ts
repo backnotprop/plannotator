@@ -39,14 +39,20 @@ export function clearAcpTurn(launchDir: string): void {
 
 /** The turn an earlier Inbox closed during, for session `ref`, read once: the record goes as it is read. */
 export function takeAcpTurn(launchDir: string, ref: string): AcpTurnRecord | null {
-  let record: AcpTurnRecord | null = null;
+  let text: string;
   try {
-    record = JSON.parse(readFileSync(join(launchDir, FILE), "utf8")) as AcpTurnRecord;
+    text = readFileSync(join(launchDir, FILE), "utf8");
   } catch {
     return null;
   }
+  // Read once, then gone: a half-written one too.
   clearAcpTurn(launchDir);
-  return record?.ref === ref ? record : null;
+  try {
+    const record = JSON.parse(text) as AcpTurnRecord | null;
+    return record?.ref === ref ? record : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

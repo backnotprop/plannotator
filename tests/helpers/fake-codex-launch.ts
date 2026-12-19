@@ -71,6 +71,8 @@ export interface FakeCodexLaunchState {
   speak?: boolean;
   /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
   backgroundDone?: boolean;
+  /** A turn that waited behind another is in the thread's history as it starts, and says `turn/started` this long after. */
+  startedNoticeMs?: number;
 }
 
 export type FakeCodexLaunchCall =
@@ -91,6 +93,8 @@ export interface FakeCodexLaunch {
   starts(): Extract<FakeCodexLaunchCall, { event: "start" }>[];
   /** The text of every turn the app-servers took, steered ones included. */
   turnTexts(): string[];
+  /** Every turn that started, as the thread's history keeps it (`thread/resume` answers with these as `turns`). */
+  began(): { thread: string; id: string; text: string; pid: number }[];
   alive(pid: number): boolean;
   /** Every Codex it started that still runs is killed (a test's end). */
   endAll(): void;
@@ -159,7 +163,11 @@ const callTool = (name, args) => {
   return mcp.then((rpc) => rpc("tools/call", { name, arguments: args, _meta: { threadId: thread, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: active ? active.startedAt : Date.now() } } }));
 };
 const textOf = (input) => (input || []).map((i) => i.text || "").join("");
+const historyFile = path.join(dir, "began.jsonl");
+const history = (id) => { try { return fs.readFileSync(historyFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.thread === id); } catch { return []; } };
+const begin = (turn) => { if (!turn.begun) { turn.begun = true; fs.appendFileSync(historyFile, JSON.stringify({ thread, id: turn.id, text: turn.text, pid: process.pid }) + "\n"); } };
 function runTurn(turn) {
+  begin(turn);
   active = turn;
   send({ method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } });
   send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "userMessage", id: "user-" + turn.id } } });
@@ -221,7 +229,11 @@ function finish(turn, status) {
   send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn.id, tokenUsage: { last: { totalTokens: 68000 }, total: { totalTokens: 900000 }, modelContextWindow: 272000 } } });
   send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
-  if (next) runTurn(next);
+  if (!next) return;
+  const late = state().startedNoticeMs;
+  if (!late) return runTurn(next);
+  begin(next);
+  setTimeout(() => runTurn(next), late);
 }
 let buffer = "";
 process.stdin.on("data", (chunk) => {
@@ -278,7 +290,8 @@ function handle(msg) {
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid)); return reply({ thread: { id: thread } });
+      if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));
+      return reply({ thread: { id: thread, turns: history(thread).map((one) => ({ id: one.id, items: [{ type: "userMessage", id: "user-" + one.id, content: [{ type: "text", text: one.text, text_elements: [] }] }], status: "completed" })) } });
     case "thread/name/set": return reply({});
     case "turn/start": {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input), startedAt: Date.now() };
@@ -336,6 +349,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeCodexLaunchCall, { event: "start" }> => call.event === "start"),
     turnTexts: () => [...rpc("turn/start"), ...rpc("turn/steer")].map((call) => (call.params.input ?? []).map((i: { text?: string }) => i.text ?? "").join("")),
+    began: () => (existsSync(file("began.jsonl")) ? readFileSync(file("began.jsonl"), "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)) : []),
     endAll() {
       for (const { pid } of this.starts()) {
         try {

@@ -8,7 +8,7 @@
  * the real ones; the real launch engine; a small bridge stands in for the Inbox's. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -147,7 +147,7 @@ function setup(agent: Agent, options: { full?: boolean } = {}) {
     void old.exited.then(() => (gone.at = Date.now()));
     return { old, gone };
   };
-  return { store, fake, first, inbox, send, cut, turnsOf, goOns, sent, resumesOf, pidOf, linger, clock, set: (config: FakePiConfig) => fake.configure({ ...base, ...config }) };
+  return { bin, store, fake, first, inbox, send, cut, turnsOf, goOns, sent, resumesOf, pidOf, linger, clock, set: (config: FakePiConfig) => fake.configure({ ...base, ...config }) };
 }
 
 describe("an Inbox restart during a Pi turn", () => {
@@ -316,5 +316,51 @@ describe("an Inbox restart during a Pi turn", () => {
     t.inbox();
     await Bun.sleep(1_500);
     expect([t.fake.starts().length, t.goOns(one.ref)]).toEqual([starts, 0]);
+  }, 60_000);
+});
+
+describe("a Pi pickup, with Pi's own start order", () => {
+  for (const agent of AGENTS) {
+    test(`${agent}: the extension's first poll wins: the waiting reply and the go-on each go in once`, async () => {
+      const t = setup(agent);
+      const one = await t.send("Cut job.");
+      await t.cut(one, "Cut SLOW work.");
+      await t.first.exit();
+      t.set({ pollFirst: true });
+      const waiting = t.store.sendReply(one.root.id, { words: "Also check the docs.", idempotency_key: "docs" }).reply!.id;
+      const second = t.inbox();
+      await until("the reply and the go-on went in", () => t.fake.delivered().includes(waiting) && t.goOns(one.ref) === 1, 20_000);
+      const order = t.turnsOf(one.ref);
+      expect(order.indexOf("Also check the docs.")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("Also check the docs.")).toBeLessThan(order.indexOf(RESTART_WORDS));
+      await Bun.sleep(800);
+      expect([t.goOns(one.ref), t.sent("Also check the docs."), t.resumesOf(one.ref)]).toEqual([1, 1, 1]);
+      t.set({});
+      await second.exit();
+      t.inbox();
+      await Bun.sleep(1_000);
+      expect([t.goOns(one.ref), t.resumesOf(one.ref)]).toEqual([1, 1]);
+    }, 60_000);
+  }
+
+  test("Oh My Pi: Open in Terminal while the pickup's process starts, and the Terminal then fails: the session reopens, with no go-on", async () => {
+    const t = setup("oh-my-pi", { full: true });
+    writeFileSync(join(t.bin, "osascript"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(t.bin, "osascript"), 0o755);
+    const one = await t.send("Cut job.");
+    await t.cut(one, "Cut SLOW work.");
+    await t.first.exit();
+    // Its first start (with its full-permissions flag) ends 1.5 s in, unanswered: started again without the flag.
+    t.set({ refuseArgs: ["--approval-mode"], refuseMs: 1_500 });
+    const before = t.fake.starts().length;
+    const second = t.inbox();
+    await until("the pickup's first start", () => t.fake.starts().length > before);
+    expect(await second.press(one.launchId, "open")).not.toBe(200);
+    t.set({});
+    await until("it reopened without the flag", () => t.fake.starts().slice(before).some((start) => !start.argv.includes("--approval-mode")), 15_000);
+    await Bun.sleep(1_000);
+    expect(t.goOns(one.ref)).toBe(0);
+    await second.reply(one.root.id, "Carry on.");
+    expect([t.goOns(one.ref), t.sent("Carry on.")]).toEqual([0, 1]);
   }, 60_000);
 });

@@ -124,6 +124,8 @@ if (OMP && args[0] === "models" && args.includes("--json")) {
 const refused = (config().refuseArgs || []).find((name) => args.includes(name));
 if (refused) {
   process.stderr.write(`error: unknown option '${refused}'\n`);
+  // Config `refuseMs`: it exits that long after it started.
+  if (config().refuseMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().refuseMs);
   process.exit(1);
 }
 
@@ -316,7 +318,12 @@ if (terminal) {
  * `session_start` handlers are done (rpc-mode.ts `heldFrames`): a start dialog answered, Plannotator's extension's
  * bridge poll under way, and config `startMs` for other extensions' handlers. `get_state` waits with the rest.
  */
-let held = OMP && !terminal ? [] : null;
+/**
+ * Config `pollFirst`: Pi's own order (rpc-mode.ts attaches its stdin reader after `session_start`), with the extension's
+ * first poll winning: frames wait until that poll's run began, and a `prompt` during a run is its follow-up (one run).
+ */
+const pollFirst = !terminal && !!config().pollFirst;
+let held = (OMP || pollFirst) && !terminal ? [] : null;
 /** Bumped by `new_session`: a turn under way when it changes is cancelled (agent-session.ts newSession aborts the run). */
 let turnGeneration = 0;
 if (!terminal) process.stdin.on("data", (chunk) => {
@@ -345,6 +352,7 @@ function handle(command) {
     // A prompt over RPC: a turn of its own here (its dialog, if configured), with no Inbox answer.
     out({ id: command.id, type: "response", command: "prompt", success: true });
     append("turns.jsonl", { sessionId, pid: process.pid, text: command.message, at: Date.now() });
+    if (pollFirst && busy) return;
     void localTurn();
     return;
   }
@@ -470,6 +478,8 @@ const on = (value) => ["1", "true", "on"].includes(String(value || "").toLowerCa
 /** The extension's `session_start` is done (its bridge poll under way, or it does not connect). */
 let extensionStarted;
 const extensionStart = new Promise((resolve) => (extensionStarted = resolve));
+let firstRunBegan;
+const firstRun = new Promise((resolve) => (firstRunBegan = resolve));
 /**
  * As Plannotator's Pi extension does on Oh My Pi (ompContinuesLine): the ids the session's header leads back to,
  * `continuationOf` else `parentSession`, each earlier header found by its id beside the file. The poll's `continues`.
@@ -564,6 +574,7 @@ async function extension() {
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });
+    firstRunBegan();
     await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     writeLine({ type: "message", role: "user", text: command.body.split("\n")[0] });
     const generation = turnGeneration;
@@ -637,6 +648,7 @@ async function extension() {
       taken.add(command.id);
       queue = queue.then(() => work(command));
     }
+    if (commands.length === 0) firstRunBegan();
   }
 }
 void extension();
@@ -645,7 +657,7 @@ const startDialog = !terminal && config().dialogOnStart ? askDialog() : Promise.
 // Every `session_start` handler done (the dialog answered, the extension's poll under way, config `startMs` for other
 // extensions'): the frames held meanwhile are handled, in the order they came.
 if (held) {
-  void Promise.all([startDialog, extensionStart, sleep(config().startMs ?? 0)]).then(() => {
+  void Promise.all([startDialog, pollFirst ? firstRun : extensionStart, sleep(config().startMs ?? 0)]).then(() => {
     const frames = held;
     held = null;
     for (const command of frames) handle(command);

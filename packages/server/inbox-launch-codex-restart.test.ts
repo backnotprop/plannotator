@@ -89,7 +89,7 @@ function setup(options: { full?: boolean } = {}) {
       store,
       environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
       commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-      deliver: (session, text, item) => launch.deliver("codex", session, text, item),
+      deliver: (session, text, item, how) => launch.deliver("codex", session, text, item, how),
       launched: (session) => launch.launched("codex", session),
       extraClis: [],
       log: () => {},
@@ -139,7 +139,17 @@ function setup(options: { full?: boolean } = {}) {
   const turnsOf = (ref: string) => fake.rpc("turn/start").filter((call) => call.params.threadId === ref).map(textOf);
   const goOns = (ref: string) => turnsOf(ref).filter((text) => text.includes(RESTART_WORDS)).length;
   const pidOf = (words: string) => fake.rpc("turn/start").find((call) => textOf(call).includes(words))!.pid;
-  return { store, fake, first, inbox, send, sent, resumesOf, turnsOf, goOns, pidOf, clock, set: (state: FakeCodexLaunchState) => fake.set({ turnMs: 100, ...state }) };
+  /** How many turns with these words Codex started (handed over and queued is not started). */
+  const ran = (words: string) => fake.began().filter((turn) => turn.text.includes(words)).length;
+  /** The Inbox's sweeps, until `check` holds. */
+  const sweepUntil = (run: ReturnType<typeof inbox>, what: string, check: () => boolean) =>
+    until(what, () => {
+      clock.ahead += 31_000;
+      run.launch.sweep(true);
+      void run.wake.sweep();
+      return check();
+    }, 20_000);
+  return { store, fake, first, inbox, send, sent, ran, sweepUntil, resumesOf, turnsOf, goOns, pidOf, clock, set: (state: FakeCodexLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
 
 describe("an Inbox restart during a Codex turn", () => {
@@ -339,5 +349,110 @@ describe("an Inbox restart during a Codex turn", () => {
     t.inbox();
     await Bun.sleep(1_500);
     expect([t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
+  }, 40_000);
+});
+
+describe("a reply Codex holds behind a running turn (it is delivered when that turn starts)", () => {
+  test("held behind the go-on, then a second restart: not marked delivered before it ran, then run once by the next start", async () => {
+    const t = setup();
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ turnMs: 600_000 });
+    const words = "Also check the docs.";
+    const id = t.store.sendReply(cut.root.id, { words, idempotency_key: "docs" }).reply!.id;
+    const second = t.inbox();
+    await until("go-on and reply handed to Codex", () => t.goOns(cut.ref) === 1 && t.sent(words) === 1, 20_000);
+    await Bun.sleep(500);
+    expect(t.store.message(id)!.delivery ?? null).toBeNull();
+    await second.exit();
+    t.set({});
+    const third = t.inbox();
+    await t.sweepUntil(third, "the reply ran and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    expect(t.sent(words)).toBeGreaterThan(1);
+    await Bun.sleep(500);
+    expect([t.ran(words), t.sent(words), t.goOns(cut.ref)]).toEqual([1, 2, 1]);
+  }, 60_000);
+
+  test("held behind a running turn when the Inbox exits, with no pickup: delivered once by the next start", async () => {
+    const t = setup();
+    const one = await t.send("First SLOW job.");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "handed to Codex", () => t.sent(words) === 1);
+    await Bun.sleep(300);
+    expect([t.ran(words), t.store.message(id)!.delivery ?? null]).toEqual([0, null]);
+    await t.first.exit();
+    // As before the pickup existed: no record of the cut turn.
+    rmSync(one.record, { force: true });
+    const second = t.inbox();
+    await t.sweepUntil(second, "the reply ran and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    await Bun.sleep(500);
+    expect([t.ran(words), t.sent(words), t.goOns(one.ref)]).toEqual([1, 2, 0]);
+  }, 60_000);
+
+  test("held, then started as the Inbox exits before it read that start: the next start sees it in the thread and sends nothing", async () => {
+    const t = setup();
+    t.set({ turnMs: 3_000, startedNoticeMs: 60_000 });
+    const one = await t.send("First job.");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "handed to Codex", () => t.sent(words) === 1);
+    await until("Codex started it", () => t.ran(words) === 1);
+    expect(t.store.message(id)!.delivery ?? null).toBeNull();
+    await t.first.exit();
+    t.set({});
+    const second = t.inbox();
+    await t.sweepUntil(second, "delivered", () => !!t.store.message(id)!.delivery);
+    await Bun.sleep(500);
+    expect([t.ran(words), t.sent(words)]).toEqual([1, 1]);
+    expect(t.resumesOf(one.ref)).toHaveLength(1);
+  }, 60_000);
+
+  test("one whose turn started while the Inbox runs is delivered then, and no later start sends it again", async () => {
+    const t = setup();
+    t.set({ turnMs: 1_500 });
+    const one = await t.send("First job.");
+    const words = "Then the tests.";
+    const id = t.store.sendReply(one.root.id, { words, idempotency_key: "tests" }).reply!.id;
+    await t.sweepUntil(t.first, "handed to Codex", () => t.sent(words) === 1);
+    expect(t.ran(words)).toBe(0);
+    await until("delivered as it started", () => !!t.store.message(id)!.delivery && t.ran(words) === 1);
+    await until("its turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
+    await t.first.exit();
+    const second = t.inbox();
+    for (let i = 0; i < 10; i++) {
+      t.clock.ahead += 31_000;
+      second.launch.sweep(true);
+      void second.wake.sweep();
+      await Bun.sleep(100);
+    }
+    expect([t.ran(words), t.sent(words), t.resumesOf(one.ref).length]).toEqual([1, 1, 0]);
+  }, 60_000);
+});
+
+describe("the cut turn's record, read at the next start", () => {
+  test("half-written: removed, and nothing goes on", async () => {
+    const t = setup();
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    writeFileSync(cut.record, '{"ref": "');
+    t.inbox();
+    await until("the record is gone", () => !existsSync(cut.record));
+    await Bun.sleep(1_000);
+    expect([t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
+  }, 40_000);
+
+  test("its pid now belongs to an unrelated process: nothing is signalled, and the turn goes on", async () => {
+    const t = setup();
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    const stranger = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => stranger.kill("SIGKILL")); // inbox-guard: own child (a sleep)
+    // The app-server it names started ten minutes ago; this one just now.
+    writeFileSync(cut.record, JSON.stringify({ ...JSON.parse(readFileSync(cut.record, "utf8")), pid: stranger.pid, startedAt: Date.now() - 600_000 }));
+    t.inbox();
+    await until("it went on", () => t.goOns(cut.ref) === 1);
+    await Bun.sleep(300);
+    expect([stranger.exitCode, stranger.signalCode, t.fake.alive(stranger.pid)]).toEqual([null, null, true]);
   }, 40_000);
 });
