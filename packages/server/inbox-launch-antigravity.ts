@@ -20,12 +20,18 @@
  * macOS and Linux only for now: To never offers it on Windows.
  *
  * What is not known without a real install is kept in one small function each, below: (a) the conversation id a
- * session's id names, (b) a refused `mcpServers`, (e) the signed-out error, (f) the oldest agy, and the title update.
+ * session's id names, (b) a refused `mcpServers`, (e) the signed-out error, (f) the oldest agy, (g) the model and
+ * thinking lists and how a pick is set, and the title update.
  * (c), a prompt during a turn, goes into that turn (agy 1.5.30, seen: inbox-launch-acp.ts, Send now). (d) is in
  * inbox-launch-antigravity-permission.ts.
  */
 
+import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
+import { readEffortSelect, readModelSelect } from "@plannotator/acp-client/client";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import { probeAcpReviewChoices, type AcpReviewChoices } from "./acp-review";
 import { findCli } from "@plannotator/shared/cli-lookup";
 import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
 import { envPathOf, pathFoldersOf } from "./env-path";
@@ -35,6 +41,7 @@ import { runFolder } from "./inbox-claude-usage";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
 import { ANTIGRAVITY_PERMISSION_AGENT } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
@@ -101,6 +108,61 @@ export function antigravityTitleOf(update: AcpRpc): string | null {
   if (update.sessionUpdate !== "session_info_update") return null;
   const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
   return title ? title.slice(0, 200) : null;
+}
+
+/**
+ * UNKNOWN (g): agy's model and thinking lists. ASSUMPTION: ACP's session config options, the shape the code review's
+ * read was checked against on a real agy (2026-12-07) and T3 Code reads (its AntigravityProvider): a `model` select and
+ * a thinking select (`thought_level`), read from a session that is made and never prompted. The thinking levels are
+ * the session's current model's.
+ */
+export function antigravityChoicesOf(read: AcpReviewChoices | null): LaunchChoiceLists | null {
+  const ids = (list: { id: string }[]) => [...new Set(list.map((o) => o.id).filter(inboxLaunchTokenOk))];
+  const models = ids(read?.models ?? []);
+  const efforts = ids(read?.efforts ?? []);
+  return models.length > 0 || efforts.length > 0 ? { models, efforts, effort_word: "Thinking" } : null;
+}
+
+/**
+ * UNKNOWN (g), the pick: set on the session with `session/set_config_option`, the model first (its answer's options
+ * then hold that model's levels), then the effort. Asked on every `session/new` and `session/load` whose answer lists
+ * the select, and only when its current value differs, so a resume keeps the launch's pick. A value the session does
+ * not offer, or a refused set, leaves agy's own: the start goes on and the start log says so.
+ */
+export async function antigravityChoose(answer: AcpRpc, choice: { model?: string; effort?: string }, set: (configId: string, value: string) => Promise<AcpRpc>): Promise<string | null> {
+  let options = Array.isArray(answer.configOptions) ? (answer.configOptions as SessionConfigOption[]) : [];
+  const said: string[] = [];
+  for (const [what, value, read] of [["model", choice.model, readModelSelect], ["thinking", choice.effort, readEffortSelect]] as const) {
+    if (!value) continue;
+    const select = read(options);
+    if (!select?.options.some((o) => o.value === value)) {
+      said.push(`${what} ${value} not offered: agy's own`);
+      continue;
+    }
+    if (select.current === value) continue;
+    try {
+      const next = (await set(select.configId, value))?.configOptions;
+      if (Array.isArray(next)) options = next as SessionConfigOption[];
+      said.push(`${what} ${value} set`);
+    } catch (error) {
+      said.push(`${what} ${value} refused (${error instanceof Error ? error.message : String(error)}): agy's own`);
+    }
+  }
+  return said.length > 0 ? said.join("; ") : null;
+}
+
+/** How long the throwaway `agy acp` that reads the lists may run (it starts the person's MCP servers too). */
+const CHOICES_RUN_MS = 15_000;
+
+/** The list cache's key: agy's real file and its size and modification time, so an update reads them again (nothing is run for it). */
+function agyKey(path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    const stat = statSync(real);
+    return `${real}@${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -200,6 +262,7 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     argv: antigravityArgv,
     fullFlagRefused: antigravityRefusedFullFlag,
     spawnEnv: antigravitySpawnEnv,
+    choose: antigravityChoose,
     mcpServer: antigravityInboxMcpServer,
     initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),
     startFailure: (code, message) => (antigravitySignedOut(code, message) ? ANTIGRAVITY_SIGNED_OUT : antigravityRefusedStart(code, message) ? ANTIGRAVITY_TOO_OLD : null),
@@ -221,6 +284,15 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     permissions: (context) => createVibePermissions(context, ANTIGRAVITY_PERMISSION_AGENT),
   };
   const host = createAcpLaunchHost(ctx, spec, options);
+  let choiceKey: string | null = null;
+  const choiceLists = launchChoiceCache(async () => {
+    const e = await ctx.environment();
+    const path = findAgy(e.platform, e.env);
+    if (!path) return null;
+    const env = launchSpawnEnv(e.env as LaunchEnv);
+    for (const name of OUTRANKING_MARKERS) delete env[name];
+    return antigravityChoicesOf(await probeAcpReviewChoices(antigravityArgv(path, false), ctx.homeDir, env, CHOICES_RUN_MS));
+  });
   return {
     ...host,
     /** Named by a new start unless the off switch is set (`antigravityLaunchOn`, the server's own env). */
@@ -234,8 +306,11 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
       const e = await ctx.environment();
       const path = findAgy(e.platform, e.env);
       if (!path) return { ok: false, missing: true, reason: "agy is not on the Inbox's PATH", code: "missing" };
+      choiceKey = agyKey(path);
       return { ok: true, version: "" };
     },
+    /** agy's own model and thinking lists (`antigravityChoicesOf`), read once per agy file. */
+    choices: () => choiceLists(choiceKey),
     /**
      * Its usage read, `agy usage` (inbox-antigravity-usage.ts), in the home folder; never killed before `hardLimitMs`,
      * since `agy` may be renewing its sign-in. Its version is asked first: an older `agy` has no such command.
