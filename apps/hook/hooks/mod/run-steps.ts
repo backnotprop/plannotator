@@ -109,8 +109,9 @@ export function stepThrough<N extends (e: any) => Promise<unknown>>(sink: StepSi
   if (!sink || !id) return { next, settled: () => {} }
   // Described here, not at the stream's end: a tool can run and end while its request still streams.
   if (typeof e?.tool === 'string') sink.step({ kind: 'tool', id, name: e.tool, input: stepInput(e as Record<string, unknown>) })
+  // TodoWrite's list is the turn's checklist once the call went through: a refused or failed one changes nothing.
   const todos = (e as { todos?: unknown }).todos
-  if (e?.tool === 'TodoWrite' && Array.isArray(todos)) sink.step({ kind: 'plan', entries: todos.slice(0, 50) })
+  const plan: InboxBridgeStep | null = e?.tool === 'TodoWrite' && Array.isArray(todos) ? { kind: 'plan', entries: todos.slice(0, 50) } : null
   let ended = false
   const end = (event: InboxBridgeStep) => {
     if (ended) return
@@ -120,7 +121,9 @@ export function stepThrough<N extends (e: any) => Promise<unknown>>(sink: StepSi
   const watched = (async (input: unknown) => {
     try {
       const result = await next(input)
-      end(toolEnd(id, e?.tool, result))
+      const done = toolEnd(id, e?.tool, result)
+      if (plan && !ended && done.kind === 'tool_end' && !done.failed) sink.step(plan)
+      end(done)
       return result
     } catch (error) {
       end({ kind: 'tool_end', id, failed: true })

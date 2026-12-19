@@ -4,7 +4,8 @@
  */
 import { expect, test } from "bun:test";
 import { createRunSteps } from "./inbox-run-steps";
-import { codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
+import type { InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { codexChangePatch, codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
 import { createWaitingJobs } from "./inbox-waiting-jobs";
 
 const L = "lch_feed";
@@ -328,4 +329,32 @@ test("each agent's detail: command output, the change as a patch, a thought's te
   full = steps.read(L, true)!;
   expect(full.plan).toEqual([{ content: "Fix", status: "pending" }]);
   expect(full.steps[0]!.output).toBe("c.ts");
+});
+
+test("a change's patch is a real patch: Codex's added and deleted files whole, a rename's hunks without its note; Pi's own unified patch over its display diff", () => {
+  expect(codexChangePatch({ path: "/w/new.ts", kind: { type: "add" }, diff: "one\ntwo\n" })).toBe("--- /dev/null\n+++ b/w/new.ts\n@@ -0,0 +1,2 @@\n+one\n+two");
+  expect(codexChangePatch({ path: "/w/old.ts", kind: { type: "delete" }, diff: "gone\n" })).toBe("--- a/w/old.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-gone");
+  expect(codexChangePatch({ path: "/w/a.ts", kind: { type: "update", movePath: "/w/b.ts" }, diff: "@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: /w/b.ts" })).toBe("--- a/w/a.ts\n+++ b/w/b.ts\n@@ -1 +1 @@\n-a\n+b\n");
+  const { steps, feeds } = setup();
+  feeds.codex(L, "turn/started", {});
+  feeds.codex(L, "item/started", { item: { type: "fileChange", id: "f1", changes: [{ path: "/w/new.ts", kind: { type: "add" }, diff: "one\ntwo\n" }] } });
+  expect(steps.read(L)!.steps[0]!.detail).toBe("+2 −0");
+  feeds.codex(L, "turn/completed", {});
+  feeds.pi(L, { type: "agent_start" });
+  feeds.pi(L, { type: "tool_execution_start", toolCallId: "p1", toolName: "edit", args: { path: "a.ts" } });
+  feeds.pi(L, { type: "tool_execution_end", toolCallId: "p1", result: { details: { diff: "-1 a\n+1 b", patch: "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-a\n+b" } } });
+  expect(steps.read(L, true)!.steps[0]!.diff).toBe("--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-a\n+b");
+});
+
+test("a frame carries the checklist only when it changed", () => {
+  const steps = createRunSteps({ frameMs: 0 });
+  const frames: InboxRunSteps[] = [];
+  steps.subscribe((frame) => frames.push(frame));
+  steps.turnStart(L);
+  steps.plan(L, [{ content: "Cap it", status: "pending" }]);
+  steps.begin(L, { key: "k", label: "Ran ls" });
+  steps.plan(L, [{ content: "Cap it", status: "pending" }]);
+  steps.plan(L, [{ content: "Cap it", status: "completed" }]);
+  expect(frames.map((frame) => frame.plan?.[0]?.status ?? null)).toEqual([null, "pending", null, "completed"]);
+  expect(steps.read(L)!.plan).toEqual([{ content: "Cap it", status: "completed" }]);
 });

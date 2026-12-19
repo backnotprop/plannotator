@@ -41,7 +41,7 @@ function changedLines(oldText: string, newText: string) {
 export function textPatch(path: string, oldText: string, newText: string): string | undefined {
   const { head, a, b } = changedLines(oldText, newText);
   if (!a.length && !b.length) return undefined;
-  path = path.replace(/^\/+/, "");
+  path = bare(path);
   const lines = [`--- ${oldText ? `a/${path}` : "/dev/null"}`, `+++ ${newText ? `b/${path}` : "/dev/null"}`, `@@ -${a.length ? head + 1 : head},${a.length} +${b.length ? head + 1 : head},${b.length} @@`];
   for (const line of a) lines.push(`-${line}`);
   for (const line of b) lines.push(`+${line}`);
@@ -59,6 +59,31 @@ export function contentText(blocks: unknown): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+const bare = (path: string) => path.replace(/^\/+/, "");
+
+/** A whole file added or deleted, as a patch. */
+function wholeFilePatch(path: string, content: string, added: boolean): string {
+  const lines = content.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const sign = added ? "+" : "-";
+  const range = `${lines.length ? 1 : 0},${lines.length}`;
+  return [added ? "--- /dev/null" : `--- a/${bare(path)}`, added ? `+++ b/${bare(path)}` : "+++ /dev/null", added ? `@@ -0,0 +${range} @@` : `@@ -${range} +0,0 @@`, ...lines.map((line) => sign + line)].join("\n");
+}
+
+/**
+ * One Codex `fileChange` change as a patch. Its `diff` is the whole file on add and delete, and on update the hunks
+ * alone, followed by "\n\nMoved to: <path>" on a rename (codex-rs app-server-protocol item_builders.rs).
+ */
+export function codexChangePatch(change: Raw): string {
+  const path = text(change.path);
+  const kind = obj(change.kind);
+  const diff = text(change.diff);
+  if (kind.type === "add" || kind.type === "delete") return wholeFilePatch(path, diff, kind.type === "add");
+  const moved = text(kind.movePath ?? kind.move_path);
+  const hunks = moved && diff.endsWith(`\n\nMoved to: ${moved}`) ? diff.slice(0, -`\n\nMoved to: ${moved}`.length) : diff;
+  return hunks.startsWith("--- ") ? hunks : `--- a/${bare(path)}\n+++ b/${bare(moved || path)}\n${hunks}`;
 }
 
 /** A checklist a tool call carries: a todo tool's `todos`, Antigravity's `update_steps` `steps`. */
@@ -162,8 +187,9 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
           if (type === "webSearch") return steps.begin(launchId, { key: key ?? undefined, ...inboxToolStepWords({ name: "web_search", input: { query: item.query } }) });
           const changes = Array.isArray(item.changes) ? item.changes.map(obj) : [];
           const words = inboxToolStepWords({ name: type, input: type === "fileChange" ? { changes } : { command: codexCommand(item.command) } });
-          const detail = type === "fileChange" ? diffDetail(changes.map((change) => text(change.diff))) : undefined;
-          const diff = type === "fileChange" ? changes.map((change) => `--- a/${text(change.path).replace(/^\/+/, "")}\n+++ b/${text(change.path).replace(/^\/+/, "")}\n${text(change.diff)}`).join("\n") : undefined;
+          const patches = type === "fileChange" ? changes.map(codexChangePatch) : [];
+          const detail = type === "fileChange" ? diffDetail(patches) : undefined;
+          const diff = patches.join("\n") || undefined;
           return steps.begin(launchId, { key: key ?? undefined, ...words, detail: detail ?? words.detail, diff });
         }
         case "item/completed": {
@@ -207,8 +233,10 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
           if (!key) return;
           const result = obj(event.result);
           const details = obj(result.details);
-          const diff = typeof details.diff === "string" ? details.diff : undefined;
-          return steps.finish(launchId, key, { detail: diff ? diffDetail([diff]) : undefined, failed: event.isError === true, output: contentText(result.content), diff });
+          const shown = typeof details.diff === "string" ? details.diff : undefined;
+          // `patch` is Pi's unified patch; an older Pi has only `diff`, its numbered lines for display.
+          const patch = typeof details.patch === "string" ? details.patch : shown;
+          return steps.finish(launchId, key, { detail: shown ? diffDetail([shown]) : undefined, failed: event.isError === true, output: contentText(result.content), diff: patch });
         }
         case "message_update": {
           const part = obj(event.assistantMessageEvent);

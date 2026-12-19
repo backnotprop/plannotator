@@ -202,10 +202,12 @@ describe('the plugin’s watch on a turn', () => {
       { kind: 'tool_end', id: 'toolu_3', failed: true },
       { kind: 'tool_end', id: 'toolu_4' },
     ])
-    // TodoWrite's list is the turn's checklist, sent whole as it is written.
+    // TodoWrite's list is the turn's checklist once the call went through; a refused one changes nothing.
     const todos = [{ content: 'Fix the cap', status: 'in_progress', activeForm: 'Fixing the cap' }]
-    stepThrough(sink, { tool_use_id: 'toolu_6', tool: 'TodoWrite', todos } as never, async () => ({}))
-    expect(heard.at(-1)).toEqual({ kind: 'plan', entries: todos })
+    await stepThrough(sink, { tool_use_id: 'toolu_6', tool: 'TodoWrite', todos } as never, async () => ({ deny: 'no' })).next({})
+    expect(heard.some((event) => event.kind === 'plan')).toBe(false)
+    await stepThrough(sink, { tool_use_id: 'toolu_7', tool: 'TodoWrite', todos } as never, async () => ({ result: {} })).next({})
+    expect(heard.slice(-2)).toEqual([{ kind: 'plan', entries: todos }, { kind: 'tool_end', id: 'toolu_7', failed: false }])
     const next = async () => ({})
     expect(stepThrough(null, { tool_use_id: 'toolu_5' }, next).next).toBe(next)
   })

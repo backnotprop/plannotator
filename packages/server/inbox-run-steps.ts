@@ -40,6 +40,8 @@ interface Turn {
   movedAt: number;
   /** Steps changed since the last frame: a frame carries all of them, however many. */
   changed: Set<InboxRunStep>;
+  /** The plan changed since the last frame: only then does a frame carry it (the window keeps the last). */
+  planChanged: boolean;
 }
 
 export interface RunSteps {
@@ -176,10 +178,13 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     const recipients = [...listeners].filter(([, wants]) => !wants || wants(t.turn.launch_id));
     if (!recipients.length) {
       t.changed.clear();
+      t.planChanged = false;
       return;
     }
     const frame = snapshot(t, [...t.changed].sort((a, b) => a.n - b.n));
+    if (!t.planChanged) delete frame.plan;
     t.changed.clear();
+    t.planChanged = false;
     for (const [listener] of recipients) listener(frame);
   };
   // Every change is heard later than the last, even within a millisecond: of two snapshots, the one heard later is newer.
@@ -191,6 +196,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (t.timer) clearTimeout(t.timer);
       t.timer = null;
       t.changed.clear();
+      t.planChanged = false;
       return;
     }
     if (atOnce) return send(t);
@@ -203,7 +209,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     const old = turns.get(launchId);
     if (old?.timer) clearTimeout(old.timer);
     turns.delete(launchId);
-    const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set() };
+    const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set(), planChanged: false };
     turns.set(launchId, t);
     return t;
   };
@@ -318,6 +324,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (!t || !plan) return;
       if (JSON.stringify(plan) === JSON.stringify(t.turn.plan ?? null)) return;
       t.turn.plan = plan;
+      t.planChanged = true;
       changed(t);
     },
     turnEnd(launchId) {
