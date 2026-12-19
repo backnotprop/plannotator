@@ -14,6 +14,7 @@ import { useThreadSubagents } from '../data/subagents';
 import { chatAction, runAction } from './runAction';
 import { ChatTurn } from './ChatWork';
 import { TERMINAL_MARK_WORDS } from '../agents/rexMark';
+import { useWorkLogShowing } from './WorkLog';
 import './workLine.css';
 
 export type WorkLineProps = StepsButtonProps & {
@@ -24,6 +25,8 @@ export type WorkLineProps = StepsButtonProps & {
   pending?: string | null;
   /** A coordinator's chat: its panel opened or closed. While open it outlasts the turn (ThreadWork.tsx keeps the line). */
   onPanelOpen?: (open: boolean) => void;
+  /** A coordinator's chat: once its turn has steps, the work log in the chat stands for this line (WorkLog.tsx, proposal). */
+  thread?: string;
 };
 
 function useRunVisible(active: boolean) {
@@ -122,7 +125,8 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, pending, workers, fallback = 'Working', onPanelOpen, ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, pending, workers, fallback = 'Working', onPanelOpen, thread, ...props }: WorkLineProps) {
+  const logShows = useWorkLogShowing(thread);
   const [open, setOpen] = useState(false);
   const opened = useRef({ open, onPanelOpen });
   opened.current = { open, onPanelOpen };
@@ -189,6 +193,7 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
   const panel = chat && (turn || actor)
     ? (list: React.ReactNode) => <ChatTurn turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine}>{list}</ChatTurn> : undefined;
   const history = turn && <History turn={turn} now={now} />;
+  if (logShows && !pending) return null;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
       {first ? <StepsButton {...props} work={{ content, description, panel, onOpen }} /> : turn || panel ? (

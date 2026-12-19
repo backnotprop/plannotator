@@ -73,7 +73,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} thread={coordinator ? threadId : undefined} />}
         {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>

@@ -1,0 +1,424 @@
+/**
+ * Proposal (not shipped): a coordinator's turn, in the chat where it happened (T3 Code's work log, in our look).
+ * While it works: "Working for 9 s" and at most three lines (checklist, current thought, newest step); a press opens
+ * the whole log. The moment the turn ends it folds to "Worked for 30 s", which opens to the checklist and one sentence
+ * per stretch of steps, each opening to its steps. Every arrow stands at the right end of its line.
+ */
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { InboxStepStatus, InboxStepsWire } from '@plannotator/core/inbox-types';
+import { INBOX_RUN_OUTPUT_MAX, readInboxRunSteps, type InboxRunPlanEntry, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { Icon, type IconName } from '../icons';
+import { apiGet } from '../api';
+import { inboxUrl } from '../inboxUrl';
+import { inboxNow, useRunSteps } from '../data/runSteps';
+import { runAction } from './runAction';
+import { stepTime, useSecondClock } from './RunSteps';
+import { usePaced } from './ChatWork';
+import './workLog.css';
+
+/** Which logs are open, per turn: a turn that ends starts folded, whatever its live log was. */
+const opened = new Map<string, boolean>();
+const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
+const setOpen = (key: string, open: boolean) => {
+  opened.set(key, open);
+  for (const l of listeners) l();
+};
+const useOpen = (key: string) => useSyncExternalStore(subscribe, () => opened.get(key) ?? false);
+
+/** Threads whose live log shows in the chat: there it stands for the line above the box (WorkLine.tsx). */
+const showing = new Set<string>();
+const setShowing = (thread: string, on: boolean) => {
+  if (showing.has(thread) === on) return;
+  if (on) showing.add(thread); else showing.delete(thread);
+  for (const l of listeners) l();
+};
+export const useWorkLogShowing = (thread: string | undefined) => useSyncExternalStore(subscribe, () => !!thread && showing.has(thread));
+
+type Detail = Pick<InboxRunStep, 'output' | 'diff' | 'text'>;
+
+/** Each step's detail stays out of frames: read with `?detail=1` only while the log is open, again when there is more. */
+function useDetail(launchId: string, machine: string | null, on: boolean, version: string): Map<number, Detail> {
+  const [held, setHeld] = useState<{ version: string; byN: Map<number, Detail> }>({ version: '', byN: new Map() });
+  useEffect(() => {
+    if (!on || held.version === version) return;
+    let live = true;
+    void apiGet<{ steps: unknown }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`, 'detail=1', machine)).then((answer) => {
+      const turn = readInboxRunSteps(answer.steps);
+      if (!live || !turn) return;
+      setHeld({ version, byN: new Map(turn.steps.map((step) => [step.n, { output: step.output, diff: step.diff, text: step.text }])) });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [launchId, machine, on, version, held.version]);
+  return held.byN;
+}
+
+type Kind = 'thought' | 'read' | 'search' | 'edit' | 'command' | 'agents' | 'words' | 'other';
+const AGENT_VERB = /\bplannotator\s+inbox\s+coordinator\s+([a-z-]+)/;
+
+function kindOf(step: InboxRunStep): { kind: Kind; verb?: string } {
+  const { label } = step;
+  if (label === 'Thinking') return { kind: 'thought' };
+  if (label === 'Writing') return { kind: 'words' };
+  if (label.startsWith('Ran ')) {
+    const verb = AGENT_VERB.exec(step.body ?? label)?.[1];
+    return verb ? { kind: 'agents', verb } : { kind: 'command' };
+  }
+  if (/^(Read|Listed) /.test(label)) return { kind: 'read' };
+  if (label.startsWith('Searched ')) return { kind: 'search' };
+  if (/^(Edited|Wrote) /.test(label)) return { kind: 'edit' };
+  return { kind: 'other' };
+}
+
+const ICON: Record<Kind, IconName> = { thought: 'comment', read: 'eye', search: 'search', edit: 'pen', command: 'terminal', agents: 'user', words: 'reply', other: 'puzzle' };
+
+// The agent's own words for a step are an order ("Check the changelog"): said done, or under way.
+const IRREGULAR: Record<string, [string, string]> = {
+  run: ['Ran', 'Running'], see: ['Saw', 'Seeing'], tell: ['Told', 'Telling'], read: ['Read', 'Reading'], find: ['Found', 'Finding'],
+  get: ['Got', 'Getting'], write: ['Wrote', 'Writing'], make: ['Made', 'Making'], build: ['Built', 'Building'], set: ['Set', 'Setting'],
+  put: ['Put', 'Putting'], go: ['Went', 'Going'], take: ['Took', 'Taking'], give: ['Gave', 'Giving'], send: ['Sent', 'Sending'],
+  begin: ['Began', 'Beginning'], show: ['Showed', 'Showing'], stop: ['Stopped', 'Stopping'], ship: ['Shipped', 'Shipping'],
+  drop: ['Dropped', 'Dropping'], plan: ['Planned', 'Planning'], tag: ['Tagged', 'Tagging'], cut: ['Cut', 'Cutting'], keep: ['Kept', 'Keeping'],
+  leave: ['Left', 'Leaving'], ask: ['Asked', 'Asking'], list: ['Listed', 'Listing'], open: ['Opened', 'Opening'],
+};
+function tensed(words: string, running: boolean): string {
+  const m = /^([A-Za-z]+)(\b.*)$/s.exec(words);
+  if (!m) return words;
+  const [, verb, rest] = m;
+  const low = verb!.toLowerCase();
+  if (/(ed|ing)$/.test(low) && low.length > 4) return words;
+  const known = IRREGULAR[low];
+  let out: string;
+  if (known) out = known[running ? 1 : 0];
+  else if (running) out = low.endsWith('ie') ? `${low.slice(0, -2)}ying` : /[^e]e$/.test(low) ? `${low.slice(0, -1)}ing` : `${low}ing`;
+  else out = low.endsWith('e') ? `${low}d` : /[^aeiou]y$/.test(low) ? `${low.slice(0, -1)}ied` : `${low}ed`;
+  return out[0]!.toUpperCase() + out.slice(1) + rest;
+}
+
+const quoted = (body: string, flag: string) => new RegExp(`--${flag}\\s+(?:"([^"]+)"|'([^']+)'|(\\S+))`).exec(body)?.slice(1).find(Boolean);
+const fileOf = (label: string) => label.replace(/^(Read|Listed|Edited|Wrote) /, '');
+const firstLine = (text: string) => text.split('\n')[0]!.trim();
+
+/** A step in its own words: present while it runs, past once done. Null for a command with no words of its own (its command shows instead). */
+function stepWords(step: InboxRunStep, kind: Kind, verb: string | undefined, running: boolean): string | null {
+  switch (kind) {
+    case 'thought': return running ? 'Thinking' : step.title ?? 'Thought';
+    case 'read': return `${running ? 'Reading' : 'Read'} ${fileOf(step.label)}`;
+    case 'search': return running ? step.label.replace(/^Searched/, 'Searching') : step.label;
+    case 'edit': return `${running ? 'Editing' : 'Edited'} ${fileOf(step.label)}`;
+    case 'words': return running ? 'Writing the answer' : 'Wrote the answer';
+    case 'agents': {
+      if (step.description) return tensed(step.description, running);
+      const name = quoted(step.body ?? '', 'name');
+      if (verb === 'start') return `${running ? 'Starting' : 'Started'} ${name ?? 'an agent'}`;
+      if (verb === 'tell') return running ? 'Telling an agent' : 'Told an agent';
+      return running ? 'Checking on its agents' : 'Checked on its agents';
+    }
+    case 'command': return step.description ? tensed(step.description, running) : null;
+    default: return tensed(step.description || runAction(step).replace(/^Using /, 'Use '), running);
+  }
+}
+
+interface Group { key: number; steps: InboxRunStep[] }
+
+/** Stretches of steps: the agent's words end one, a new thought begins one (agy's checklist updates are not steps here). */
+function stretches(steps: InboxRunStep[]): Group[] {
+  const out: Group[] = [];
+  let open: Group | null = null;
+  for (const step of steps) {
+    const { kind } = kindOf(step);
+    if (kind === 'words') { open = null; continue; }
+    if (!open || (kind === 'thought' && open.steps.length)) out.push((open = { key: step.n, steps: [] }));
+    open.steps.push(step);
+  }
+  return out;
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace('#', String(n)));
+
+/** One sentence for a stretch: each kind of thing it did, in the order it first did it. Thoughts are not counted. */
+function sentence(steps: InboxRunStep[]): string {
+  const counts = new Map<string, { n: number; files: Set<string>; verb?: string }>();
+  for (const step of steps) {
+    const { kind, verb } = kindOf(step);
+    if (kind === 'thought' || kind === 'words') continue;
+    const key = kind === 'agents' ? `agents:${verb === 'start' || verb === 'tell' ? verb : 'other'}` : kind;
+    const held = counts.get(key) ?? { n: 0, files: new Set<string>(), verb };
+    held.n += 1;
+    if (kind === 'edit' || kind === 'read') held.files.add(fileOf(step.label));
+    counts.set(key, held);
+  }
+  const parts = [...counts].map(([key, { n, files }]) => {
+    switch (key) {
+      case 'read': return files.size === 1 ? `read ${[...files][0]}` : `read ${files.size} files`;
+      case 'search': return n === 2 ? 'searched twice' : plural(n, 'searched once', 'searched # times');
+      case 'edit': return files.size === 1 ? `edited ${[...files][0]}` : `edited ${files.size} files`;
+      case 'command': return plural(n, 'ran 1 command', 'ran # commands');
+      case 'agents:start': return plural(n, 'started an agent', 'started # agents');
+      case 'agents:tell': return plural(n, 'told an agent', 'told agents # times');
+      case 'agents:other': return 'checked on its agents';
+      default: return plural(n, 'used a tool', 'used # tools');
+    }
+  });
+  if (!parts.length) return plural(steps.length, 'Thought', 'Thought # times');
+  const text = parts.join(', ');
+  return text[0]!.toUpperCase() + text.slice(1);
+}
+
+function counts(steps: InboxRunStep[]): string | null {
+  let add = 0, del = 0;
+  for (const step of steps) {
+    const m = /\+(\d+)\s*[−-](\d+)/.exec(step.detail ?? '');
+    if (m) { add += Number(m[1]); del += Number(m[2]); }
+  }
+  return add || del ? `+${add} −${del}` : null;
+}
+
+function patchLines(patch: string): { sign: ' ' | '+' | '-' | '@'; text: string }[] {
+  const lines = patch.replace(/\n$/, '').split('\n').filter((line) => !/^(?:---|\+\+\+|diff |index )/.test(line));
+  if (lines[0]?.startsWith('@@')) lines.shift();
+  return lines.map((line) => {
+    const first = line[0];
+    if (first === '@') return { sign: '@' as const, text: line.replace(/^@@.*?@@\s?/, '') || '⋯' };
+    if (first === '+' || first === '-') return { sign: first, text: line.slice(1) };
+    return { sign: ' ' as const, text: line.startsWith(' ') ? line.slice(1) : line };
+  });
+}
+
+/** A command's output reads from its newest end, as a terminal does. */
+function Output({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [text]);
+  const cut = text.length >= INBOX_RUN_OUTPUT_MAX - 1;
+  return (
+    <>
+      {cut && <div className="ib-wl-cut">Earlier output not shown</div>}
+      <div className="ib-wl-out" ref={ref} data-wl-out="">{cut ? text.slice(text.indexOf('\n') + 1) : text}</div>
+    </>
+  );
+}
+
+function Detail({ step, kind }: { step: InboxRunStep; kind: Kind }): ReactNode {
+  if (kind === 'thought') {
+    const text = (step.text ?? '').replace(/^\s*\*\*.+?\*\*\s*/, '').trim() || step.detail;
+    return text ? <p className="ib-wl-thought" dir="auto">{text}</p> : null;
+  }
+  if (kind === 'edit' && step.diff) {
+    return (
+      <div className="ib-wl-code ib-wl-diff" data-wl-diff="">
+        {patchLines(step.diff).map((line, i) => (
+          <div key={i} data-sign={line.sign === ' ' ? undefined : line.sign}><span aria-hidden="true">{line.sign === '@' ? '' : line.sign}</span>{line.text || ' '}</div>
+        ))}
+      </div>
+    );
+  }
+  if (kind === 'command' || kind === 'agents' || kind === 'search' || kind === 'other') {
+    const command = (kind === 'command' || kind === 'agents') && step.description ? step.body : undefined;
+    if (!command && !step.output) return null;
+    return (
+      <div className="ib-wl-code">
+        {command && <div className="ib-wl-cmd">{command}</div>}
+        {step.output && <Output text={step.output} />}
+      </div>
+    );
+  }
+  return null;
+}
+
+function hasDetail(step: InboxRunStep, kind: Kind): boolean {
+  if (kind === 'thought') return !!(step.text || step.detail);
+  if (kind === 'edit') return !!step.diff;
+  if (kind === 'command' || kind === 'agents') return !!((step.description && step.body) || step.output);
+  return !!step.output;
+}
+
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** One line: a mark, its words, anything that belongs to the words, then at the right end its time and arrow (shown on hover). */
+function Row({ icon, words, after, at, title, open, onToggle, failed, live, level, children }: {
+  icon?: IconName | ReactNode; words: ReactNode; after?: ReactNode; at?: string; title?: string; open: boolean; onToggle: (() => void) | null;
+  failed?: boolean; live?: boolean; level: 'group' | 'step'; children?: ReactNode;
+}) {
+  const id = useId();
+  const inner = (
+    <>
+      {icon && <span className="ib-wl-mark" aria-hidden="true">{typeof icon === 'string' ? <Icon name={icon as IconName} size={16} /> : icon}</span>}
+      <span className="ib-wl-words" dir="auto" data-live={live ? '' : undefined}>{words}</span>
+      {after && <span className="ib-wl-after">{after}</span>}
+      <span className="ib-wl-end">
+        {at && <time title={title}>{at}</time>}
+        {onToggle && <Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wl-chev" />}
+      </span>
+    </>
+  );
+  return (
+    <li data-wl-row={level} data-open={open ? '' : undefined} data-failed={failed ? '' : undefined}>
+      {onToggle ? (
+        <button type="button" className="ib-wl-row" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>{inner}</button>
+      ) : <div className="ib-wl-row">{inner}</div>}
+      {open && children && <div id={id} className="ib-wl-open">{children}</div>}
+    </li>
+  );
+}
+
+function StepRow({ step, live, isOpen, toggle }: { step: InboxRunStep; live: boolean; isOpen: (k: string) => boolean; toggle: (k: string) => void }) {
+  const { kind, verb } = kindOf(step);
+  const running = live && step.end === undefined;
+  const words = stepWords(step, kind, verb, running);
+  const key = `s${step.n}`;
+  const detail = hasDetail(step, kind);
+  const shown = kind === 'thought' && !running
+    ? <><strong>{words}</strong>{(step.text || step.detail) && <span className="ib-wl-soft"> {firstLine((step.text ?? step.detail ?? '').replace(/^\s*\*\*.+?\*\*\s*/, ''))}</span>}</>
+    : words ?? <code className="ib-wl-inline">{firstLine(step.body ?? step.label.replace(/^Ran /, ''))}</code>;
+  const took = step.end !== undefined ? stepTime(step.end - step.at) : undefined;
+  return (
+    <Row level="step" icon={ICON[kind]} words={shown} after={kind === 'edit' ? counts([step]) : undefined} at={clock(step.at)} title={took}
+      open={isOpen(key)} onToggle={detail ? () => toggle(key) : null} failed={step.failed} live={running}>
+      <Detail step={step} kind={kind} />
+    </Row>
+  );
+}
+
+const PLAN_STATUS: Record<InboxRunPlanEntry['status'], InboxStepStatus> = { pending: 'todo', in_progress: 'doing', completed: 'done' };
+type Item = { step: string; status: InboxStepStatus };
+
+function checklistWords(items: Item[]): string {
+  const done = items.filter((s) => s.status === 'done').length;
+  const now = items.find((s) => s.status === 'doing') ?? items.find((s) => s.status === 'todo' || s.status === 'waiting');
+  return now ? `${done} of ${items.length} · ${now.step}` : `All ${items.length} done`;
+}
+
+function Checklist({ items, at, isOpen, toggle }: { items: Item[]; at?: string; isOpen: (k: string) => boolean; toggle: (k: string) => void }) {
+  return (
+    <Row level="group" icon="todo" words={checklistWords(items)} at={at} open={isOpen('checklist')} onToggle={() => toggle('checklist')}>
+      <ul className="ib-wl-list">
+        {items.map((s, i) => <li key={i} data-step-status={s.status}><StepGlyph status={s.status} /><span dir="auto">{s.step}</span></li>)}
+      </ul>
+    </Row>
+  );
+}
+
+/** The live log's room: it follows new rows only while the reader is at its end. */
+function Follow({ children, on }: { children: ReactNode; on: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && on && atEnd.current) el.scrollTop = el.scrollHeight;
+  });
+  return (
+    <div ref={ref} className={on ? 'ib-wl-scroll' : undefined} onScroll={(e) => {
+      const el = e.currentTarget;
+      atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    }}>{children}</div>
+  );
+}
+
+/** Soft sweep through the newest line's words, paused while it is off screen. */
+function useSweep(on: boolean) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!on || !el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([entry]) => el.toggleAttribute('data-wl-away', !entry?.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [on]);
+  return ref;
+}
+
+const PACE_MS = 1150;
+
+export function WorkLog({ thread, launchId, machine, live, reply = null, lists }: {
+  thread: string; launchId: string; machine: string | null; live: boolean; reply?: string | null; lists?: readonly InboxStepsWire[];
+}) {
+  const raw = useRunSteps(launchId, machine, live, reply);
+  const ticking = live && !!raw && raw.ended_at === undefined;
+  useSecondClock(ticking);
+  const second = ticking ? Math.floor(inboxNow(machine) / 1000) : 0;
+  const paced = useMemo(() => ({ turn: raw, now: second * 1000 }), [raw, second]);
+  const { turn, now } = usePaced<{ turn: InboxRunSteps | null; now: number }>(paced, PACE_MS);
+  const over = turn?.ended_at !== undefined;
+  const key = `${thread}:${turn?.turn_at ?? 0}:${over ? 'over' : 'live'}`;
+  const open = useOpen(key);
+  const detail = useDetail(launchId, machine, open && !!turn,
+    turn ? `${turn.turn_at}:${turn.count}:${turn.ended_at ?? ''}:${turn.steps.filter((s) => s.end !== undefined).length}` : '');
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const sweep = useSweep(!over && !open);
+  const liveShown = !!turn?.steps.length && !over;
+  useEffect(() => {
+    setShowing(thread, liveShown);
+    return () => setShowing(thread, false);
+  }, [thread, liveShown]);
+  if (!turn || !turn.steps.length) return null;
+  const steps = detail.size ? turn.steps.map((step) => ({ ...step, ...detail.get(step.n) })) : turn.steps;
+  const isOpen = (k: string) => shown.has(k) || (!over && k === `g${stretches(steps).at(-1)?.key}` && !shown.has(`-${k}`));
+  const toggle = (k: string) => setShown((was) => {
+    const next = new Set(was);
+    const wasOpen = isOpen(k);
+    next.delete(k); next.delete(`-${k}`);
+    if (!wasOpen) next.add(k); else if (!over) next.add(`-${k}`);
+    return next;
+  });
+  const items: Item[] | null = turn.plan?.length ? turn.plan.map((e) => ({ step: e.content, status: PLAN_STATUS[e.status] }))
+    : lists?.find((l) => l.steps.length)?.steps.map((s) => ({ step: s.step, status: s.status })) ?? null;
+  const ms = (turn.ended_at ?? now) - turn.turn_at;
+  const head = `${over ? 'Worked' : 'Working'} for ${stepTime(Math.max(ms, 1000))}`;
+  const earlier = turn.count - turn.steps.length;
+
+  // While it works and is folded: the checklist's step, the thought it is on, and what it does now.
+  if (!over && !open) {
+    const thought = steps.findLast((s) => s.label === 'Thinking');
+    const last = steps.at(-1)!;
+    const newest = last.label === 'Thinking' && last.end === undefined ? last : steps.findLast((s) => s.label !== 'Thinking') ?? last;
+    const nk = kindOf(newest);
+    const running = newest.end === undefined;
+    const newestWords = stepWords(newest, nk.kind, nk.verb, running) ?? `${running ? 'Running' : 'Ran'} ${firstLine(newest.body ?? '')}`;
+    return (
+      <section className="ib-wl" data-work-log="live" aria-label="Work">
+        <button type="button" className="ib-wl-live" aria-expanded={false} onClick={() => setOpen(key, true)}>
+          <span className="ib-wl-head"><span className="ib-wl-words">{head}</span><span className="ib-wl-end"><Icon name="chevR" size={14} className="ib-wl-chev" /></span></span>
+          {items && <span className="ib-wl-line"><span className="ib-wl-mark"><Icon name="todo" size={16} /></span><span className="ib-wl-words">{checklistWords(items)}</span></span>}
+          {thought?.title && <span className="ib-wl-line" data-quiet=""><span className="ib-wl-mark"><Icon name="comment" size={16} /></span><span className="ib-wl-words">{thought.title}</span></span>}
+          {!(newest === thought && !running) && (
+            <span className="ib-wl-line">
+              <span className="ib-wl-mark"><Icon name={ICON[nk.kind]} size={16} /></span>
+              <span className="ib-wl-words" key={newest.n}><span ref={sweep as React.RefObject<HTMLSpanElement>} className="ib-wl-sweep" data-wl-sweep={running ? '' : undefined}>{newestWords}</span></span>
+            </span>
+          )}
+        </button>
+      </section>
+    );
+  }
+
+  const groups = stretches(steps);
+  return (
+    <section className="ib-wl" data-work-log={over ? 'over' : 'live'} data-open={open ? '' : undefined} aria-label="Work">
+      <button type="button" className="ib-wl-head" aria-expanded={open} onClick={() => setOpen(key, !open)}>
+        <span className="ib-wl-words">{head}</span>
+        <span className="ib-wl-end"><Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wl-chev" /></span>
+      </button>
+      {open && (
+        <Follow on={!over}>
+          <ul className="ib-wl-body">
+            {items && <Checklist items={items} at={clock(turn.turn_at)} isOpen={isOpen} toggle={toggle} />}
+            {earlier > 0 && <li className="ib-wl-earlier">{plural(earlier, '1 earlier step', '# earlier steps')} not kept</li>}
+            {groups.map((g) => {
+              const k = `g${g.key}`;
+              const only = g.steps.length === 1 ? g.steps[0]! : null;
+              if (only) return <StepRow key={k} step={only} live={!over} isOpen={isOpen} toggle={toggle} />;
+              return (
+                <Row key={k} level="group" icon="layers" words={sentence(g.steps)} at={clock(g.steps[0]!.at)} open={isOpen(k)} onToggle={() => toggle(k)}>
+                  <ul className="ib-wl-sub">
+                    {g.steps.map((step) => <StepRow key={step.n} step={step} live={!over} isOpen={isOpen} toggle={toggle} />)}
+                  </ul>
+                </Row>
+              );
+            })}
+          </ul>
+        </Follow>
+      )}
+    </section>
+  );
+}

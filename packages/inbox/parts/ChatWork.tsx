@@ -72,7 +72,7 @@ function Step({ step, when, title, open, onToggle }: { step: InboxRunStep; when:
 }
 
 /** The latest `value`, at most once per `ms`: a burst shows as one change. */
-function usePaced<T>(value: T, ms: number): T {
+export function usePaced<T>(value: T, ms: number): T {
   const [shown, setShown] = useState(value);
   const at = useRef(performance.now());
   useLayoutEffect(() => {

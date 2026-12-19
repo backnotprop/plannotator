@@ -1,0 +1,77 @@
+/* Proposal: a turn's work in the chat (WorkLog.tsx). No frame, rule or tint: quiet rows, weight for groups, arrows at the right end. */
+.pn-inbox .ib-wl {
+  --wl-quiet: color-mix(in oklab, var(--foreground) 56%, var(--card));
+  --wl-mid: color-mix(in oklab, var(--foreground) 80%, var(--card));
+  box-sizing: border-box; width: 100%; max-width: 760px; margin: 2px auto 12px; padding: 0 2px;
+  font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--wl-mid);
+}
+.pn-inbox .ib-wl :is(ul, li) { margin: 0; padding: 0; list-style: none; }
+.pn-inbox .ib-wl button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; cursor: pointer; }
+.pn-inbox .ib-wl button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 6px; }
+
+.pn-inbox .ib-wl-head, .pn-inbox .ib-wl-row, .pn-inbox .ib-wl-line { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 24px; }
+.pn-inbox .ib-wl-head { min-height: 28px; color: var(--wl-quiet); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-wl-live { display: block; width: 100%; }
+.pn-inbox .ib-wl-live > .ib-wl-head { margin-bottom: 2px; }
+.ib-wl-mark { flex: none; display: inline-flex; width: 16px; height: 16px; color: var(--wl-quiet); }
+.ib-wl-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-wl-head > .ib-wl-words { flex: 1 1 auto; }
+.ib-wl-words strong { font-weight: 560; color: var(--wl-mid); }
+.ib-wl-soft { color: var(--wl-quiet); }
+.ib-wl-after { flex: none; color: var(--wl-quiet); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+.ib-wl-end { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; padding-inline-start: 12px; color: var(--wl-quiet); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+.ib-wl-chev { flex: none; }
+.ib-wl-inline { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-13, 13px); }
+
+/* Rows rest as mark and words; time and arrow come on hover, and stay while a row is open or on touch. */
+.pn-inbox .ib-wl-row .ib-wl-end, .pn-inbox .ib-wl-live .ib-wl-end { opacity: 0; transition: opacity 120ms ease-out; }
+.pn-inbox .ib-wl [data-open] > .ib-wl-row .ib-wl-end, .pn-inbox .ib-wl-row:focus-visible .ib-wl-end, .pn-inbox .ib-wl-live:focus-visible .ib-wl-end { opacity: 1; }
+.pn-inbox .ib-wl [data-open] > .ib-wl-row time { opacity: 0; }
+@media (hover: hover) {
+  .pn-inbox .ib-wl-row:hover .ib-wl-end, .pn-inbox .ib-wl-live:hover .ib-wl-end, .pn-inbox .ib-wl [data-open] > .ib-wl-row:hover time { opacity: 1; }
+  .pn-inbox .ib-wl-head:hover, .pn-inbox button.ib-wl-row:hover, .pn-inbox .ib-wl-live:hover .ib-wl-line { color: var(--foreground); }
+  .pn-inbox button.ib-wl-row:hover .ib-wl-mark { color: var(--wl-mid); }
+}
+@media (hover: none), (pointer: coarse) { .pn-inbox .ib-wl-row .ib-wl-end, .pn-inbox .ib-wl-live .ib-wl-end { opacity: 1; } }
+
+.pn-inbox .ib-wl [data-wl-row='group'] > .ib-wl-row { color: var(--wl-mid); }
+.pn-inbox .ib-wl [data-wl-row='step'] > .ib-wl-row, .pn-inbox .ib-wl-line[data-quiet] { color: var(--wl-quiet); }
+.pn-inbox .ib-wl [data-failed] > .ib-wl-row .ib-wl-words { color: var(--destructive); }
+.pn-inbox .ib-wl-body { padding: 2px 0 2px; }
+.pn-inbox .ib-wl-scroll { max-height: min(18rem, 50dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.pn-inbox .ib-wl-sub { padding: 0 0 4px 16px; }
+.pn-inbox .ib-wl-open { padding: 2px 0 8px 24px; }
+.pn-inbox .ib-wl-sub .ib-wl-open { padding-top: 0; }
+.ib-wl-earlier { min-height: 24px; display: flex; align-items: center; color: var(--wl-quiet); }
+
+.ib-wl-thought { margin: 0; max-height: 24rem; overflow-y: auto; color: var(--wl-mid); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ib-wl-code {
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-12-5, 12.5px); line-height: 19px; color: var(--wl-quiet);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; tab-size: 2;
+}
+.ib-wl-cmd { color: var(--wl-mid); }
+.ib-wl-cmd::before { content: '$ '; color: var(--wl-quiet); }
+.ib-wl-cmd + :is(.ib-wl-out, .ib-wl-cut) { margin-top: 6px; }
+.ib-wl-out { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ib-wl-cut { font-family: var(--font-sans, inherit); font-size: var(--ib-fs-12, 12px); padding-bottom: 4px; opacity: .8; }
+.ib-wl-diff { max-height: 320px; overflow: auto; overscroll-behavior: contain; white-space: pre; overflow-wrap: normal; color: var(--wl-mid); scrollbar-width: thin; }
+.ib-wl-diff > div { min-width: max-content; padding-inline-end: 8px; }
+.ib-wl-diff > div > span { display: inline-block; width: 1.4em; padding-inline-start: 4px; color: var(--wl-quiet); user-select: none; -webkit-user-select: none; }
+.ib-wl-diff > div[data-sign='+'] { background: color-mix(in oklab, var(--success, #3fb950) 11%, transparent); }
+.ib-wl-diff > div[data-sign='-'] { background: color-mix(in oklab, var(--destructive) 11%, transparent); }
+.ib-wl-diff > div[data-sign='@'] { color: var(--wl-quiet); }
+
+.ib-wl-list > li { display: flex; align-items: flex-start; gap: 8px; min-height: 24px; color: var(--wl-mid); }
+.ib-wl-list > li > svg { flex: none; margin-top: 4px; }
+.ib-wl-list > li[data-step-status='done'] { color: var(--wl-quiet); }
+
+/* The newest line alone moves: a soft band through its words, paused off screen, none under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .ib-wl-sweep[data-wl-sweep], .ib-wl-words[data-live] {
+    background: linear-gradient(90deg, var(--wl-quiet) 0 calc(50% - 2.25rem), var(--foreground) 50%, var(--wl-quiet) calc(50% + 2.25rem) 100%) 100% 0 / calc(200% + 4.5rem) 100% no-repeat;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: ib-wl-sweep 2.2s steps(30) infinite;
+  }
+  .ib-wl-sweep[data-wl-away] { animation-play-state: paused; }
+  @keyframes ib-wl-sweep { to { background-position: 0 0; } }
+}
