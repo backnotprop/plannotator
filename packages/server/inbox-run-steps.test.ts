@@ -249,27 +249,48 @@ test("a live line keeps the last complete sentence through punctuation runs, pat
 });
 
 test("eight streaming writers without sentence breaks stay within the server CPU budget", () => {
-  // Eight writers at 20 deltas/s have 312 µs each at 3 CPU seconds/minute, before other work.
-  // Sample one second in process CPU time so a busy host waiting for a turn doesn't cost the test.
-  const steps = createRunSteps();
+  // A delta must cost a few linear passes over the kept words, never a rescan of the unfinished sentence (hundreds of
+  // passes). Timed on this thread against such a pass, so other threads and a busy machine move both sides alike; the
+  // fastest of three runs each, as anything else on the machine only adds time.
+  const cpu = (run: () => void) => {
+    const start = process.threadCpuUsage();
+    run();
+    const { user, system } = process.threadCpuUsage(start);
+    return user + system;
+  };
   const launches = Array.from({ length: 8 }, (_, i) => String(i));
-  for (const id of launches) {
-    steps.turnStart(id);
-    steps.words(id, "Writing", "word ".repeat(800));
-  }
-  const start = process.cpuUsage();
-  for (let i = 0; i < 20; i++) {
+  const opening = "word ".repeat(800);
+  const stream = () => {
+    const steps = createRunSteps();
     for (const id of launches) {
-      steps.words(id, "Writing", "more ");
-      steps.read(id); // exercise the formatter even if every delta is read immediately
+      steps.turnStart(id);
+      steps.words(id, "Writing", opening);
     }
+    const used = cpu(() => {
+      for (let i = 0; i < 20; i++) {
+        for (const id of launches) {
+          steps.words(id, "Writing", "more ");
+          steps.read(id); // exercise the formatter even if every delta is read immediately
+        }
+      }
+    });
+    for (const id of launches) {
+      expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
+      steps.forget(id);
+    }
+    return used;
+  };
+  const onePass = () =>
+    cpu(() => {
+      for (let i = 0; i < 20; i++) for (const id of launches) (opening + "more ".repeat(i + 1) + id).replace(/\s+/g, " ");
+    });
+  const streamed: number[] = [];
+  const passes: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    passes.push(onePass());
+    streamed.push(stream());
   }
-  const { user, system } = process.cpuUsage(start);
-  for (const id of launches) {
-    expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
-    steps.forget(id);
-  }
-  expect(user + system).toBeLessThan(50_000);
+  expect(Math.min(...streamed)).toBeLessThan(30 * Math.min(...passes));
 });
 
 test("an unseen update stays readable before the next frame, across a blank update and after the turn ends", () => {

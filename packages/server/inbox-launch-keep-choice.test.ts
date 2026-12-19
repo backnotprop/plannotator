@@ -16,7 +16,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { readLastLaunchChoice, writeLastLaunchChoice } from "./inbox-launch-choice";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxLiveSessions } from "./inbox-sessions";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
