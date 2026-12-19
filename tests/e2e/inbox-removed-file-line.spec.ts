@@ -92,6 +92,7 @@ test("Trash: Restore takes no room at rest; hovered or focused, only the name ma
     for (const [i, tile] of (await tiles.all()).entries()) {
       const restore = tile.locator('[data-artifact-restore]');
       await page.mouse.move(2, 2);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const rest = await tile.evaluate((cell) => {
         const nm = cell.querySelector<HTMLElement>('.ib-wall-cap-nm')!;
         const whole = nm.scrollWidth <= nm.clientWidth || Math.abs(nm.clientWidth - nm.parentElement!.clientWidth) < 1;
