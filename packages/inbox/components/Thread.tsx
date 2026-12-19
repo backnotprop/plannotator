@@ -2957,7 +2957,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
       if (box.open && !coordinatorChat && !options.stayFull) pauseSingleKeysAfterSend();
-      if (box.open) threadSends.takeWords(sendThread);
+      threadSends.takeWords(sendThread); // a closed box's too: its draft's words are in this Send
       announce(`Sending your reply to ${replyToNames}.`);
       toEnd();
     }
