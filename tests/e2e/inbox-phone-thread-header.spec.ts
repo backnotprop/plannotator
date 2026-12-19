@@ -220,7 +220,11 @@ for (const width of [320, 390]) {
       const pane = page.locator(`section.ib-pane[data-thread-id="${world.thread}"]`);
       const head = pane.locator('.ib-phead');
       await expect(pane.locator('[data-phone-back]')).toBeVisible();
-      if (await head.locator('[data-thread-pane-button]').isVisible()) await head.locator('[data-thread-pane-button]').tap();
+      // The bar fits again as its buttons and the real font arrive (headFit.ts): the pane's button is in the bar or given
+      // to the ⋯ sheet only then. Read sooner, a visible button could leave for the sheet under the tap.
+      for (const which of ['[data-thread-pane-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) await expect(head.locator(which)).toHaveCount(1);
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      if (!((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane')) await head.locator('[data-thread-pane-button]').tap();
       else {
         await head.locator('[data-thread-more]').tap();
         await page.locator('[data-thread-menu] [data-thread-pane-menu-item]').tap();
