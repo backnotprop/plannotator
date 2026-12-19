@@ -22,14 +22,15 @@ function outsideRunOf(threadId: string, turnAt: number): InboxRun {
   };
 }
 
-const CLAUDE_HOSTS = new Set(['claude-code', 't3']);
+/** Claude Code (as itself, or as the T3 Code thread it runs in) and Antigravity, through its hooks. */
+const STEP_HOSTS = new Set(['claude-code', 't3', 'antigravity']);
 
-/** Whether a Claude Code agent (as itself, or as the T3 Code thread it runs in) has a part in the thread: only then is this computer or a linked one asked for its steps. */
-const hasClaudeAgent = (messages: readonly InboxMessageWire[]): boolean =>
-  messages.some((m) => (m.author.kind === 'agent' && CLAUDE_HOSTS.has(m.author.host ?? '')) || (m.to && CLAUDE_HOSTS.has(m.to.host)));
+/** Whether an agent that sends its steps has a part in the thread: only then is this computer or a linked one asked for them. */
+const hasStepsAgent = (messages: readonly InboxMessageWire[]): boolean =>
+  messages.some((m) => (m.author.kind === 'agent' && STEP_HOSTS.has(m.author.host ?? '')) || (m.to && STEP_HOSTS.has(m.to.host)));
 
 /** That run while its agent works; null: none, or `on` is off (a launch's own line speaks, or the thread is out of sight). */
 export function useOutsideRun(on: boolean, threadId: string, machine: string | null, feed: readonly InboxMessageWire[]): InboxRun | null {
-  const turnAt = useOutsideTurn(on && hasClaudeAgent(feed) ? threadId : null, machine);
+  const turnAt = useOutsideTurn(on && hasStepsAgent(feed) ? threadId : null, machine);
   return useMemo(() => (turnAt === null ? null : outsideRunOf(threadId, turnAt)), [threadId, turnAt]);
 }

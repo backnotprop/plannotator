@@ -467,6 +467,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAntigravityCommand(args.slice(2), { env: process.env, dataDir: getPlannotatorDataDir(), cwd: process.env.PLANNOTATOR_CWD || process.cwd() }));
   }
 }
+// `plannotator inbox antigravity-hook <event>`: Antigravity's hooks send its steps while a window shows its thread (inbox-antigravity-hook.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "antigravity-hook") {
+    const { antigravityHook } = await import("./inbox-antigravity-hook");
+    await antigravityHook(args[2] ?? "", { stdin: () => new Response(Bun.stdin.stream()).text(), env: process.env, dataDir: getPlannotatorDataDir(), print: (text) => process.stdout.write(text) });
+    process.exit(0);
+  }
+}
 // `plannotator routine <command> [options]`: sugar over `inbox call routine` (routine-command.ts). Its --help needs no Inbox.
 {
   const args = rawArgs;

@@ -1,6 +1,7 @@
 /**
  * The rolling lines of a Claude Code session the Inbox did not start (docs/agent-guides/inbox-launch.md, "The rolling
- * lines"): opened by hand in Rex or any terminal, in T3 Code, or given a coordinator's chat later.
+ * lines"): opened by hand in Rex or any terminal, in T3 Code, or given a coordinator's chat later. An Antigravity
+ * conversation's come the same way from its hooks (inbox-antigravity-steps.ts), which also say its turn.
  *
  * Its connection sends its steps only while the Inbox says so on a poll's answer (`steps_wanted`), and the Inbox says so
  * only while a window, here or on a linked machine, shows a thread that is its agent's now. So a session nobody looks at
@@ -132,6 +133,15 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       this.sync();
       const sessions = new Set([...deps.watched()].map((thread) => deps.agentOf(thread)));
       for (const session of sessions) if (session && !told.has(session) && wanted(session)) for (const listener of listeners) listener(session);
+    },
+    /** Every session some shown thread wants steps from now (an Antigravity conversation is told by a file: inbox-antigravity-steps.ts). */
+    wantedSessions(): Set<string> {
+      const sessions = new Set<string>();
+      for (const thread of deps.watched()) {
+        const session = deps.agentOf(thread);
+        if (session && !deps.quiet(session, thread)) sessions.add(session);
+      }
+      return sessions;
     },
     /** Hears each session that is to be told at once. */
     onWanted(listener: (session: string) => void): () => void {

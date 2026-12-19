@@ -361,7 +361,7 @@ import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect }
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
-import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
@@ -401,6 +401,7 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
+import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -1751,11 +1752,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     watched: () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_"))),
     agentOf: (thread) => {
       const agent = threadAgents.now(thread);
-      if (!agent || !sendsClaudeSteps(agent.host) || threadAgents.machineOf(thread, agent.session)) return null;
+      if (!agent || threadAgents.machineOf(thread, agent.session)) return null;
+      // One New message started has its steps from its own `agy acp`.
+      if (agent.host === INBOX_ANTIGRAVITY_HOST) return launchedAntigravity().has(agent.session) ? null : agent.session;
+      if (!sendsClaudeSteps(agent.host)) return null;
       const session = live.continuedBy(agent.session) ?? agent.session;
       return launch.claudeLaunchOf(session) === null ? session : null;
     },
     state: (session) => {
+      if (isAntigravityAgent(session)) return antigravitySteps.state(session);
       const state = live.runStateOf(session);
       if (!state) return null;
       // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
@@ -1770,6 +1775,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     quiet: quietIn,
     now: () => live.clock(),
   });
+  const isAntigravityAgent = (session: string): boolean => live.hostOf(session) === INBOX_ANTIGRAVITY_HOST;
+  /** What an Antigravity conversation's hooks say, while a window wants it (inbox-antigravity-steps.ts). */
+  const antigravitySteps = createAntigravitySteps({
+    dir: join(inboxDir(dataDir), ...INBOX_ANTIGRAVITY_STEPS_FOLDER),
+    now: () => live.clock(),
+    live: (conversation) => live.isSessionLive(conversation),
+    moved: () => outsideSteps.sync(),
+    take: (conversation, events) => outsideSteps.take(conversation, events),
+  });
+  /** Before the outside lines look again: the Antigravity conversations asked for their steps are the ones wanted now. */
+  const wantAntigravitySteps = (): void => antigravitySteps.want([...outsideSteps.wantedSessions()].filter(isAntigravityAgent));
+  const outsideWatchChanged = (): void => {
+    wantAntigravitySteps();
+    outsideSteps.watchChanged();
+  };
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -6874,7 +6894,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     if (deliveryListeners.size === 0) return;
-    syncSection("timer:delivery:outside-steps", () => outsideSteps.sync());
+    syncSection("timer:delivery:outside-steps", () => {
+      wantAntigravitySteps();
+      outsideSteps.sync();
+    });
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.
     syncSection("timer:delivery:rex", () => rexWatch());
@@ -9527,6 +9550,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         void antigravityHandovers.notice(body.conversation);
         return json({ ok: true });
       }
+      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation a window wants now.
+      if (path === "/api/inbox/control/antigravity-steps") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const fact = readAntigravityHookFact(await req.json().catch(() => null));
+        if (!fact) return json({ error: "Not a hook's step." }, 400);
+        antigravitySteps.take(fact);
+        return json({ ok: true });
+      }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
       if (path.startsWith("/api/inbox/control/machines")) {
         try {
@@ -11393,7 +11424,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const at = Number(url.searchParams.get("at"));
         if (!(at > 0)) return json({ error: "at: when that Inbox said it, in ms.", code: "validation_error", field: "at" }, 422);
         stepWatches.set(caller.device_id, launches, at);
-        outsideSteps.watchChanged();
+        outsideWatchChanged();
         return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, screenVia(req, via), door);
@@ -12871,7 +12902,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     phones = devices;
     usageTick = () => usage.tick();
     machines = createInboxMachines({
-      ownStepsWatched: () => outsideSteps.watchChanged(),
+      ownStepsWatched: () => outsideWatchChanged(),
       dataDir,
       serverSession,
       follows,
