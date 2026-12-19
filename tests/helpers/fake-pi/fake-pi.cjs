@@ -344,6 +344,7 @@ function handle(command) {
   if (command.type === "prompt") {
     // A prompt over RPC: a turn of its own here (its dialog, if configured), with no Inbox answer.
     out({ id: command.id, type: "response", command: "prompt", success: true });
+    append("turns.jsonl", { sessionId, pid: process.pid, text: command.message, at: Date.now() });
     void localTurn();
     return;
   }
@@ -431,6 +432,9 @@ async function localTurn() {
   busy = true;
   out({ type: "agent_start" });
   await askDialog();
+  // Config `promptMs`: an RPC prompt's run works this long (`hold` too: until it is let go or the process ends).
+  for (const until = Date.now() + (config().promptMs ?? 0); !stopped && (Date.now() < until || config().hold); ) await sleep(50);
+  if (stopped) return;
   if (await errorEnd()) return;
   busy = false;
   out({ type: "agent_end", willRetry: false });
@@ -556,6 +560,7 @@ async function extension() {
       return;
     }
     await delivered(command);
+    append("turns.jsonl", { sessionId, pid: process.pid, text: command.body.split("\n")[0], id: command.id, at: Date.now() });
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });

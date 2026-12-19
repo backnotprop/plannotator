@@ -66,6 +66,8 @@ export interface FakePiConfig {
   open?: string[];
   /** Keep the turn running until cleared. */
   hold?: boolean;
+  /** How long a run an RPC `prompt` started works (ms; default 0). */
+  promptMs?: number;
   /** The answer's first word. */
   answer?: string;
   /** Each turn ends in this provider error instead of answering (`stopReason: "error"`, `errorMessage`). */
@@ -126,6 +128,8 @@ export interface FakePi {
   /** The terminal Pis it ran (`pi --session-id` without `--mode rpc`). */
   terminals(): FakePiCall[];
   delivered(): string[];
+  /** Every run's start in order: an RPC `prompt`'s words, or a delivered command's first line and id. */
+  turns(): { sessionId: string; pid: number; text: string; id?: string; at: number }[];
   dialogs(): { sessionId: string; title: string; response: { cancelled?: boolean; value?: string; confirmed?: boolean; closedByAgent?: boolean } | null }[];
   exits(): { sessionId: string; pid: number; why: string; aborted?: boolean; terminal?: boolean; at: number }[];
   /** Oh My Pi only: the commands whose turn `new_session` cancelled (delivered, never answered). */
@@ -230,6 +234,7 @@ export function installFakePi(input: { bin: string; state: string; home: string;
     terminals: () => lines<FakePiCall>("calls.jsonl").filter((c) => c.argv.includes("--session-id") && !c.argv.includes("--mode")),
     delivered: () => (existsSync(join(state, "delivered.log")) ? readFileSync(join(state, "delivered.log"), "utf8").split("\n").filter(Boolean) : []),
     dialogs: () => lines("dialogs.jsonl"),
+    turns: () => lines("turns.jsonl"),
     exits: () => lines("exits.jsonl"),
     cancelled: () => lines("cancelled.jsonl"),
     osascript() {

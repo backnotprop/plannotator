@@ -134,6 +134,9 @@ let seq = 0;
 const uuid7 = () => { const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join(""); return "0199" + hex(4) + "-" + hex(4) + "-7" + hex(3) + "-8" + hex(3) + "-" + hex(12); };
 let thread = null;
 let active = null;
+// One writer per thread, as Codex has it: thread/resume is refused while another app-server that has the thread still runs.
+const writerOf = (id) => path.join(dir, "writer-" + id);
+const otherWriter = (id) => { try { const pid = Number(fs.readFileSync(writerOf(id), "utf8")); if (pid === process.pid) return false; process.kill(pid, 0); return true; } catch { return false; } };
 const waiting = [];
 const asked = new Map();
 let nextAsk = 1000;
@@ -273,9 +276,9 @@ function handle(msg) {
       return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      config = p.config || {}; thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; return reply({ thread: { id: thread } });
+      if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid)); return reply({ thread: { id: thread } });
     case "thread/name/set": return reply({});
     case "turn/start": {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input), startedAt: Date.now() };
