@@ -41,4 +41,5 @@ four designed takes.
 inbox-list-view-switch (2026-12-04): the bar shown only while a view is on, with Done.
 
 ## Pictures
-.ops/keep/list-filters-always/final/ (after-*.png, before-*.png, after-clip.webm, after-clip.gif).
+.ops/keep/list-filters-always/final/v3b/ (after-*.png, after-clip5.webm, after-clip.gif) and, for before,
+.ops/keep/list-filters-always/final/before-*.png.
