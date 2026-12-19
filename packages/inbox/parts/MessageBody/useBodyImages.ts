@@ -135,7 +135,7 @@ export function useBodyImages({
     },
     [imageOf, refOf, viewOf],
   );
-  /** Open one of the body's images: its captured file in the viewer, else the lightbox. False: not one of them. */
+  /** Open one of the body's images: a computer's lightbox; a phone's viewer for a captured file. False: not one of them. */
   const openImage = useCallback(
     (src: string | null, alt: string): boolean => {
       if (!src || refOf(src) === null) return false;
