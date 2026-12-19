@@ -1,5 +1,5 @@
 
-import { INBOX_CLOUD_WAKE_TIMEOUT_MS, inboxCloudWakeHeaders, type InboxCloudPreset } from "@plannotator/core/inbox-cloud";
+import { INBOX_CLOUD_WAKE_TIMEOUT_MS, inboxCloudRequest, inboxCloudWakeHeaders, type InboxCloudPreset } from "@plannotator/core/inbox-cloud";
 
 export type CloudPostResult =
   | { kind: "answered"; status: number; retryAfter: string | null; body: unknown }
@@ -17,10 +17,11 @@ export async function postCloudWebhook(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? INBOX_CLOUD_WAKE_TIMEOUT_MS);
   try {
-    const response = await send(agent.url, {
+    const request = inboxCloudRequest(agent.preset, agent.url, body);
+    const response = await send(request.url, {
       method: "POST",
       headers: inboxCloudWakeHeaders(agent.preset, agent.key),
-      body: JSON.stringify(body),
+      body: JSON.stringify(request.body),
       redirect: "manual",
       signal: controller.signal,
     });

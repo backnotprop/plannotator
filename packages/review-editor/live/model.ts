@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { newSideLines, oldSideLines } from '@plannotator/core/line-anchor';
 import { reviewAnchorNow, reviewConversations, REVIEW_ANCHOR_CODE_LINES_MAX, type InboxReviewAnchor, type ReviewConversation, type ReviewThreadNow } from '@plannotator/core/review-threads';
 import type { InboxMessage } from '@plannotator/core/inbox-types';
@@ -54,7 +55,7 @@ export function hostName(host: string | null | undefined): string {
 }
 
 export function authorName(message: LiveMessage): string {
-  if (message.author.kind === 'person') return 'You';
+  if (isPersonAuthor(message.author)) return 'You';
   const author = message.author as { host?: string | null; name?: string | null };
   return author.name || hostName(author.host);
 }
@@ -118,7 +119,7 @@ export function anchorOfComment(comment: CommentLike, files: readonly { path: st
 export type DeliveryWord = 'Queued' | 'Delivered' | 'Read';
 
 export function deliveryWord(message: LiveMessage, messages: readonly LiveMessage[]): DeliveryWord | null {
-  if (message.author.kind !== 'person') return null;
+  if (!isPersonAuthor(message.author)) return null;
   const lead = message.review_batch && !message.review_batch.lead
     ? messages.find((m) => m.review_batch?.id === message.review_batch!.id && m.review_batch.lead) ?? message
     : message;
@@ -176,7 +177,7 @@ export function commentOfMessage(message: LiveMessage): { filePath: string; line
  * for the agent (a reply to an agent's message with a question open, `splitInboxReplyBody`); an agent's as it is.
  */
 function liveWords(message: LiveMessage): string {
-  if (message.author.kind !== 'person') return message.body;
+  if (!isPersonAuthor(message.author)) return message.body;
   const parts = splitInboxReplyBody(message.body);
   return [parts.words, parts.rest].filter((part) => part !== '').join('\n\n');
 }
@@ -187,7 +188,7 @@ function liveWords(message: LiveMessage): string {
  * themselves; this page has no such list, so a reply that carried answers keeps its answers and only the sentence goes.
  */
 export function liveShownText(message: LiveMessage): string {
-  if (message.author.kind !== 'person') return message.body;
+  if (!isPersonAuthor(message.author)) return message.body;
   if (!splitInboxReplyBody(message.body).answers) return liveWords(message);
   return message.body.split('\n\n').filter((paragraph) => !INBOX_STILL_OPEN_LINE.test(paragraph)).join('\n\n');
 }

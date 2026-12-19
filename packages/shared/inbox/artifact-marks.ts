@@ -12,6 +12,7 @@
  * never touched.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { existsSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve as resolvePath } from "node:path";
 import { inboxRowMark, inboxTrashDue, type InboxArtifactMark, type InboxArtifactMarkRecord, type InboxArtifactRowMark, type InboxMarkBy } from "@plannotator/core/inbox-artifact-marks";
@@ -221,7 +222,7 @@ export class InboxArtifactMarkBook {
     if (!ref) throw new InboxError("artifact_not_found", `No artifact ${key} in thread ${threadId}.`);
     if (caller.kind === "agent") {
       if (change.trashed !== undefined) throw new InboxError("not_allowed", "Only the person moves an artifact to the trash or back.");
-      if (ref.message.author.kind !== "agent" || ref.message.author.session !== caller.session) throw new InboxError("artifact_not_yours", `${key} was not sent by your session.`);
+      if (!isAgentAuthor(ref.message.author) || ref.message.author.session !== caller.session) throw new InboxError("artifact_not_yours", `${key} was not sent by your session.`);
     }
     if (this.map().get(ref.key)?.removed) throw new InboxError("artifact_removed", `${key} was removed for good.`);
     if (change.trashed !== undefined && !ref.attachment) throw new InboxError("validation_error", "Only files go to the trash.");

@@ -10,6 +10,7 @@
  * The rules (whose move, the rows) are core's (`packages/core/inbox-reviews.ts`).
  */
 
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { readFileSync } from "node:fs";
 import { parseGuideSnapshotJson } from "@plannotator/core/guide-format";
 import {
@@ -79,7 +80,7 @@ export function inboxReviewThreadOf(
       answered = null;
       continue;
     }
-    if (!latestReview || message.author.kind !== "person") continue;
+    if (!latestReview || !isPersonAuthor(message.author)) continue;
     const mark = message.review_verdict;
     // A verdict on an earlier review card answers that card, not the newest one.
     if (mark && mark.of !== latestReview.id) continue;

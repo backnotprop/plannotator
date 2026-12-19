@@ -96,7 +96,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -884,7 +884,7 @@ export function createInboxLaunch(options: {
     const ofKind = (host: string | null | undefined) => host === note.launch!.agent || (note.launch!.agent === "claude-code" && host === t3.agent);
     const answered = all.find((m) => m.author.kind === "agent" && m.reply_to === note.id && ofKind(m.author.host) && !!m.author.session && !before.has(m.author.session) && !sessionElsewhere(m.author.session, note.launch!.id))?.author;
     const it = answered?.kind === "agent" ? answered.session : null;
-    return all.filter((m) => m.author.kind !== "agent" || !m.author.session || (it ? m.author.session === it : rivals.length === 0 && !before.has(m.author.session)));
+    return all.filter((m) => !isAgentAuthor(m.author) || !m.author.session || (it ? m.author.session === it : rivals.length === 0 && !before.has(m.author.session)));
   };
   /** The agent a T3 start of this root's launch put in its thread, once it wrote there (`t3LaunchWriterOf`); null otherwise. */
   const t3WriterOf = (root: InboxMessage): { host: string; session: string } | null => {
@@ -1457,7 +1457,7 @@ export function createInboxLaunch(options: {
   // The person's next words take precedence over a saved turn. A watch notice does not.
   const supersedesWait = (root: InboxMessage, message: InboxMessage | undefined) => {
     const wait = root.launch?.limit_pause;
-    if (wait?.phase !== "waiting" || !message || message.author.kind !== "person" || isInboxNote(message) ||
+    if (wait?.phase !== "waiting" || !message || !isPersonAuthor(message.author) || isInboxNote(message) ||
         message.thread_id !== root.thread_id || wait.items.some(i => i.id === message.id)) return false;
     limits.cancel(root);
     return true;
@@ -1529,7 +1529,7 @@ export function createInboxLaunch(options: {
    */
   const sendableAgain = (root: InboxMessage, session: string, item: string | null): string | null => {
     const message = item ? store.message(item) : null;
-    if (!message || message.thread_id !== root.thread_id || message.author.kind !== "person" || isInboxNote(message)) return null;
+    if (!message || message.thread_id !== root.thread_id || !isPersonAuthor(message.author) || isInboxNote(message)) return null;
     return message.delivery?.session === session ? message.id : null;
   };
 
@@ -2389,7 +2389,7 @@ ${result.text}`);
     }
     // An agent's words in a launched thread: a Codex chat in Orca may have answered its message (`orcaWrote`).
     if (message.author.kind === "agent") for (const root of launchesOf(message.thread_id)) queueMicrotask(() => orcaWrote(store.message(root.id) ?? root));
-    if (message.author.kind !== "person" || message.id === message.thread_id || message.delivery) return;
+    if (!isPersonAuthor(message.author) || message.id === message.thread_id || message.delivery) return;
     const run = store.scheduledRunOf(message.thread_id);
     for (const root of [...launchesOf(message.thread_id), ...(run ? [run] : [])]) if (root.id !== message.id) queueMicrotask(() => maybeRespawn(store.message(root.id) ?? root));
   });
@@ -3157,7 +3157,7 @@ ${result.text}`);
         .threadMessageIds(root.thread_id)
         .map((id) => store.message(id))
         // The person's own words: never the note that the session's questions moved.
-        .filter((m): m is InboxMessage => !!m && m.author.kind === "person" && !m.moved_note && !m.ship_note && m.delivery?.session === session)
+        .filter((m): m is InboxMessage => !!m && isPersonAuthor(m.author) && !m.moved_note && !m.ship_note && m.delivery?.session === session)
         .at(-1);
       if (!last) throw new InboxError("validation_error", "That launch did not fail.");
       sendTurnAgain(last.id, session);

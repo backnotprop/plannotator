@@ -169,7 +169,7 @@ const probe = (page: Page) => page.evaluate(() => {
     hash: location.hash,
     review: !!document.querySelector('.ib-review-window'),
     viewer: pane ? (pane.classList.contains('ib-full') ? 'full screen viewer' : 'side tab') : null,
-    lightbox: !!document.querySelector('[data-lightbox-stage], [data-lightbox-track]'),
+    lightbox: !!document.querySelector('[data-image-lightbox]'),
     caption: document.querySelector('[data-option-caption] .ib-optcap-main')?.textContent ?? null,
   };
 });
@@ -190,19 +190,22 @@ async function press(page: Page, tabs: () => number, where: string, what: string
   table.push({ project: test.info().project.name, where, what, before: before.hash, after: after.hash, review: after.review, viewer: after.viewer, lightbox: after.lightbox, caption: after.caption, newTab: tabs() > opened });
   expect.soft(after.review, `${where}: ${what} must not open Review`).toBe(false);
   expect.soft(tabs(), `${where}: ${what} must not open a tab`).toBe(opened);
-  if (expectPicture) expect.soft(after.viewer, `${where}: ${what} opens the full screen viewer`).toBe('full screen viewer');
+  if (expectPicture) expect.soft(after.lightbox, `${where}: ${what} opens the lightbox`).toBe(true);
+  if (expectPicture) expect.soft(after.viewer, `${where}: ${what} opens no viewer behind the lightbox`).toBe(null);
   if (after.review) await review(page).locator('.ib-review-icon').click();
-  if (after.viewer || after.lightbox) {
+  if (after.lightbox) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
+  } else if (after.viewer) {
     if (leave === 'Back') await page.goBack();
     else await page.keyboard.press('Escape');
     await expect(viewer(page)).toHaveCount(0);
-    await expect(page.locator('[data-lightbox-stage]')).toHaveCount(0);
   }
   expect.soft((await probe(page)).hash, `${where}: back where the person was after ${what}`).toBe(before.hash);
 }
 
 for (const [where, side] of [['coordinator chat on Laptop', 'laptop'], ['coordinator chat on Studio (linked)', 'studio'], ['ordinary thread', 'laptop']] as const) {
-  test(`${where}: choices only pick, pictures open the viewer, never Review or a tab; the pick and note survive`, async ({ browser }) => {
+  test(`${where}: choices only pick, pictures open the lightbox, never Review or a tab; the pick and note survive`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
     const thread = where === 'ordinary thread' ? plain.thread : chat;
     const id = where === 'ordinary thread' ? plain.message : ask.message;
@@ -248,6 +251,8 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await page.waitForTimeout(600);
     await shot(page, '01-chat-card');
     await pics.locator('[data-question-zoom]').first().click();
+    await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', /^.*Tuesday.*, image 1 of 2$/);
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(viewer(page)).toBeVisible();
     const caption = page.locator('[data-option-caption]');
     await expect(caption).toContainText('Tuesday');

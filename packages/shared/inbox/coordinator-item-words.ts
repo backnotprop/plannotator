@@ -32,7 +32,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   passing: ["checks passing", "checks passing"],
   opened: ["PR opened", "PRs opened"],
   answered: ["answered", "answered"],
-  unlinked: ["question unlinked", "questions unlinked"],
+  closed: ["question closed", "questions closed"],
   person: ["person wrote", "person wrote"],
   subagent: ["subagent ended", "subagents ended"],
 };

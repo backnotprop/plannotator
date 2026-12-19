@@ -110,6 +110,15 @@ async function press(target: Element) {
 const pop = () => document.querySelector<HTMLElement>('[data-run-steps-pop]');
 const escape = () => act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
 
+test.skipIf(!hasDom)("an agent that keeps its own checklist (Antigravity's update_steps) shows it in the popover, in its order", async () => {
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  frame(turn([step(1, 'Read a.ts')], { plan: [{ content: 'Read the notes', status: 'completed' }, { content: 'Fix the upload', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }] }));
+  await press(el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!);
+  const rows = [...pop()!.querySelectorAll('[data-work-plan] li')].map((li) => [li.textContent, li.getAttribute('data-step-status')]);
+  expect(rows).toEqual([['Read the notes', 'done'], ['Fix the upload', 'doing'], ['Run the tests', 'todo']]);
+  await escape();
+});
+
 test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on the line, never a panel under it; the lines close it again, and so does Escape', async () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   frame(turn([step(46, 'Read a.ts', { end: T0 + 47_000 }), step(47, 'Ran bun test', { end: T0 + 60_000, failed: true, detail: '3 failed' }), step(48, 'Edited a.ts')], { count: 48 }));

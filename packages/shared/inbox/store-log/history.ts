@@ -6,6 +6,7 @@
  *
  * Each function takes the record's previous line (what the store held before this one) and the new one.
  */
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxCardDonePrs,
   inboxHashtags,
@@ -68,7 +69,7 @@ export function agentRenamesHere(prev: InboxMessage | undefined, next: InboxMess
  */
 export function firstLineName(first: InboxMessage): { name: string; routes: boolean } | null {
   if (first.thread_id !== first.id) return null;
-  if (first.author.kind !== "agent") return first.started_by_person && first.thread_name ? { name: first.thread_name, routes: false } : null;
+  if (!isAgentAuthor(first.author)) return first.started_by_person && first.thread_name ? { name: first.thread_name, routes: false } : null;
   return first.thread_name != null ? { name: first.thread_name, routes: true } : null;
 }
 

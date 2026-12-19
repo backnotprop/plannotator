@@ -11,6 +11,8 @@ import { join } from "node:path";
 import type { InboxAuthor, InboxQuestion, InboxThread } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { createCoordinatorItems } from "./inbox-coordinator-items";
+import { standInClosedWords } from "@plannotator/shared/inbox/coordinator-stand-in";
 import { createCoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import type { OutboxEntry } from "./inbox-outbox";
@@ -39,9 +41,9 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
   const c = coordinators.make({ thread_id: chat.thread_id, name: "Release week" });
   coordinators.add(c.id, { thread_id: asked.thread_id, how: "adopted", from_message_id: null, ...(far ? { machine: far.machine } : {}) });
   const lines: string[] = [];
-  const told: { thread: string; key: string; detail: string }[] = [];
   let onCopy: (() => void) | null = null;
-  const standIn = createCoordinatorStandIn({
+  const items = createCoordinatorItems(dir);
+  const make = () => createCoordinatorStandIn({
     store,
     coordinators,
     on: () => true,
@@ -52,7 +54,10 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
     hold: far?.hold ?? (() => null),
     held: far?.held ?? (() => null),
     cancel: () => {},
-    tell: (_c, thread, key, detail) => void told.push({ thread, key, detail }),
+    // As inbox.ts does.
+    tell: (one, thread, key, detail, said) => {
+      if (!items.has(one.id, thread, "closed", key)) items.add(one.id, [{ kind: "closed", at: Date.now(), thread, key, name: "Ledger", project: null, agent: null, detail, ...(said ? { said } : {}) }]);
+    },
     now: () => {
       // An answer's record is dated just before its files are copied: run then, once the copy has begun.
       const run = onCopy;
@@ -62,6 +67,7 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
     },
     log: (line) => void lines.push(line),
   });
+  const standIn = make();
   ends.push(() => standIn.stop());
   const q = (messageId: string): InboxQuestion => store.windowThread(store.message(messageId)!.thread_id)!.messages.find((m) => m.id === messageId)!.questions![0]!;
   const id = (messageId: string) => `${messageId}/${q(messageId).key}`;
@@ -82,7 +88,14 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
     `In plain words.\n\n:::question\nWhen a refund ends in half a cent, which way?\n\nFor: ${id(asked.id)}\n\n- [ ] Always up\n  For: Half up\n- [ ] To the nearest even cent\n  For: Half even\n- [ ] Ask the bank first\n${extra}:::`;
   const repliesTo = (messageId: string) => store.threadMessageIds(store.message(messageId)!.thread_id).map((m) => store.message(m)!).filter((m) => m.author.kind === "person");
   const entry = () => coordinators.get(c.id)!.managed[0]!;
-  return { store, send, asked, chat, coordinators, c, standIn, q, id, ask, answer, plain, repliesTo, entry, lines, told, copying: (run: () => void) => void (onCopy = run) };
+  /** A restart: a new stand-in over the same store, record and items. */
+  const again = () => {
+    const next = make();
+    ends.push(() => next.stop());
+    return next;
+  };
+  const told = () => items.find(c.id).filter((item) => item.kind === "closed");
+  return { store, send, asked, chat, coordinators, c, standIn, again, told, q, id, ask, answer, plain, repliesTo, entry, lines, copying: (run: () => void) => void (onCopy = run) };
 }
 
 describe("the person's answer", () => {
@@ -151,6 +164,14 @@ describe("both sides in step", () => {
     expect(w.repliesTo(w.asked.id)).toHaveLength(1);
   });
 
+  test("the worker replaces its question: the coordinator's card is no longer asked", async () => {
+    const w = setup();
+    const mine = w.ask(w.plain());
+    w.send("A better one.\n\n:::question\nRound at all?\n\n- [ ] Yes\n- [ ] No\n:::", WORKER, w.asked.id, [w.asked.id]);
+    await settled();
+    expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: "replaced" } } });
+  });
+
   test("taken back in the coordinator's chat, both are open again and the agent is told nothing; sent again, it goes again", async () => {
     const w = setup();
     const mine = w.ask(w.plain());
@@ -204,106 +225,6 @@ describe("both sides in step", () => {
   });
 });
 
-/**
- * The worker's side ends with no answer (its agent takes it back or replaces it, its thread is archived or deleted): the
- * coordinator's card stays open as its own, with the person's pick, and the coordinator is told once. Here and with the
- * worker's thread on a linked computer, read the way the Inbox reads one.
- */
-describe("the pair lets go, never closes a card nobody answered", () => {
-  const sides = ["here", "linked"] as const;
-  const pair = async (where: (typeof sides)[number]) => {
-    const held = new Map<string, OutboxEntry>();
-    let reading: InboxThread | null = null;
-    const w: ReturnType<typeof setup> = setup(where === "here" ? undefined : {
-      machine: "ibx_mini",
-      linked: () => reading,
-      held: (key) => held.get(key) ?? null,
-      hold: async (_machine, route, body) => {
-        const key = body.idempotency_key as string;
-        const [, id] = route.split("/") as [string, string];
-        held.set(key, { key, state: "delivered", left: true, answer: w.store.sendReply(id, body as never) } as unknown as OutboxEntry);
-        return held.get(key)!;
-      },
-    });
-    const look = async () => {
-      if (where === "linked") reading = w.store.message(w.asked.thread_id) ? structuredClone(w.store.windowThread(w.asked.thread_id)!) : { ...reading!, messages: [] };
-      w.standIn.changed();
-      await settled();
-    };
-    await look();
-    const mine = w.ask(w.plain());
-    await look();
-    expect(w.entry().passed_up).toMatchObject([{ id: w.id(w.asked.id), as: w.id(mine.id) }]);
-    return { w, mine, look, worker: w.id(w.asked.id), as: w.id(mine.id) };
-  };
-  const ends = {
-    "takes back": (w: ReturnType<typeof setup>) => void w.send("Not needed after all.", WORKER, w.asked.id, [w.asked.id]),
-    replaces: (w: ReturnType<typeof setup>) => w.send("Better asked.\n\n:::question\nRound at all?\n\n- [ ] Yes\n- [ ] No\n:::", WORKER, w.asked.id, [w.asked.id]),
-    "is archived": (w: ReturnType<typeof setup>) => void w.store.resolveThread(w.asked.thread_id, true, "person"),
-    "is deleted": (w: ReturnType<typeof setup>) => void w.store.deleteThread(w.asked.thread_id),
-  };
-  for (const where of sides) {
-    for (const [how, end] of Object.entries(ends)) {
-      test(`${where}: the worker's question ${how}, with a pick on the coordinator's card`, async () => {
-        const { w, mine, look, worker, as } = await pair(where);
-        const x = w.q(mine.id);
-        w.store.savePicks(mine.id, [{ key: x.key, revision: x.revision, answer: { v: 1, key: x.key, kind: x.kind, prompt: x.prompt, selected: ["Always up"] } as never }]);
-        const made = end(w);
-        await look();
-        await look();
-        expect(w.q(mine.id)).toMatchObject({ state: "picked", answer: { selected: ["Always up"] } });
-        expect(w.q(mine.id).stand_in ?? null).toBeNull();
-        expect(w.entry().passed_up ?? []).toEqual([]);
-        const words = how === "replaces" ? `its agent replaced "Round half up or half even?" with ${w.id(made!.id)} unanswered`
-          : how === "takes back" ? `its agent took back "Round half up or half even?" unanswered`
-            : how === "is archived" ? `its thread was archived with "Round half up or half even?" unanswered`
-              : `"Round half up or half even?" is gone from its thread unanswered`;
-        expect(w.told).toEqual([{ thread: w.asked.thread_id, key: `${worker} let go by ${as}`, detail: `${words}; your question ${as} stays open, and its answer now comes to you, not to the agent` }]);
-        // Answered now, it is the coordinator's own: it wakes it, and nothing goes to the worker's agent.
-        const reply = await w.answer(mine.id, { selected: ["To the nearest even cent"] });
-        await look();
-        expect(w.store.message(reply.id)!.passed_on).toBeUndefined();
-        expect(w.store.pendingReplies("ses_coord").map((m) => m.id)).toEqual([reply.id]);
-        expect(w.store.pendingReplies("ses_w")).toEqual([]);
-        expect(w.told).toHaveLength(1);
-        expect(w.lines).toEqual([]);
-      });
-    }
-
-    test(`${where}: the coordinator takes its question back: the worker's stands open by itself, nobody is told`, async () => {
-      const { w, mine, look } = await pair(where);
-      w.send("Not needed.", COORD, w.chat.id, [mine.id]);
-      await look();
-      expect([w.q(mine.id).state, w.q(w.asked.id).state]).toEqual(["superseded", "open"]);
-      expect(w.entry().passed_up ?? []).toEqual([]);
-      expect(w.told).toEqual([]);
-      expect(w.store.pendingReplies("ses_w")).toEqual([]);
-    });
-
-    test(`${where}: answered on the coordinator's card, the worker's agent gets it once and the card stays answered`, async () => {
-      const { w, mine, look } = await pair(where);
-      await w.answer(mine.id, { selected: ["To the nearest even cent"] });
-      await look();
-      await look();
-      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half even"] } });
-      expect(w.q(mine.id).state).toBe("sent");
-      expect(w.store.pendingReplies("ses_w")).toHaveLength(1);
-      expect(w.store.pendingReplies("ses_coord")).toEqual([]);
-      expect(w.told).toEqual([]);
-    });
-
-    test(`${where}: answered on the worker's own card, the coordinator's reads answered and nobody is told`, async () => {
-      const { w, mine, look } = await pair(where);
-      await w.answer(w.asked.id, { selected: ["Half up"] });
-      await look();
-      expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
-      expect(w.repliesTo(w.asked.id)).toHaveLength(1);
-      expect(w.store.pendingReplies("ses_coord")).toEqual([]);
-      expect(w.told).toEqual([]);
-    });
-  }
-});
-
 test("taken back on a linked computer that answers too late: both are open once it has, and the next Send goes", async () => {
   // That computer's side: the same store, reached only through what is held for it.
   const held = new Map<string, OutboxEntry>();
@@ -351,6 +272,94 @@ test("asked again in better words, the new question stands for the worker's and 
   expect(w.entry().passed_up).toMatchObject([{ id: w.id(w.asked.id), as: w.id(second.id) }]);
   await w.answer(second.id, { selected: ["Always up"] });
   expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half up"] } });
+});
+
+describe("the worker's question closes unanswered: the coordinator's closes with it, says who and why, and the coordinator is told once", () => {
+  const LONG = `${"Picked from the bill. ".repeat(10)}`;
+  const cases = [
+    { name: "taken back with a reason", reason: "  Picked a region\n from the bill.  ", kept: "Picked a region from the bill.", replace: false, words: "took back its question" },
+    { name: "taken back without one", reason: null, kept: undefined, replace: false, words: "took back its question" },
+    { name: "replaced with a reason", reason: "Asked in better words.", kept: "Asked in better words.", replace: true, words: "replaced its question" },
+    { name: "taken back with a reason over the cap", reason: LONG, kept: `${LONG.slice(0, 159).trimEnd()}…`, replace: false, words: "took back its question" },
+    { name: "its thread archived", reason: null, kept: undefined, replace: null, words: "its thread was archived with" },
+  ] as const;
+  for (const linked of [false, true]) {
+    for (const one of cases) {
+      test(`${one.name}${linked ? ", its thread on a linked computer" : ""}`, async () => {
+        let reading: InboxThread | null = null;
+        const sent: string[] = [];
+        const w = setup(linked ? { machine: "ibx_mini", linked: () => reading, held: () => null, hold: (_m, route) => (sent.push(route), null) } : undefined);
+        const read = async () => {
+          reading = structuredClone(w.store.windowThread(w.asked.thread_id)!);
+          w.standIn.changed();
+          await settled();
+        };
+        if (linked) await read();
+        const mine = w.ask(w.plain());
+        const worker = w.id(w.asked.id);
+        if (one.replace === null) w.store.resolveThread(w.asked.id, true, "person");
+        else w.store.sendMessage({ project_id: w.store.message(w.asked.id)!.project_id, author: WORKER, reply_to: w.asked.id, body: one.replace ? "A better one.\n\n:::question\nRound at all?\n\n- [ ] Yes\n- [ ] No\n:::" : "Not needed now.", supersedes: [worker], ...(one.reason ? { reason: one.reason } : {}) });
+        await settled();
+        if (linked) await read();
+        const by = one.replace === null ? undefined : "Codex";
+        expect(w.q(w.asked.id).superseded_by?.reason).toBe(one.kept);
+        expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: one.replace === null ? "closed" : "replaced" } } });
+        expect(w.q(mine.id).stand_in!.settled!.reason).toBe(one.kept);
+        expect(w.q(mine.id).stand_in!.settled!.closed_by).toBe(by);
+        const told = w.told();
+        expect(told).toHaveLength(1);
+        expect(told[0]!.detail).toStartWith(one.words);
+        expect(told[0]!.detail).toEndWith(`your question ${w.id(mine.id)} closed with it`);
+        expect(told[0]!.said).toBe(one.kept);
+        // Looked at again, and after a restart: told once, nothing sent, nobody woken.
+        w.standIn.changed();
+        if (linked) await read();
+        w.again();
+        await settled();
+        expect(w.told()).toHaveLength(1);
+        expect(sent).toEqual([]);
+        expect(w.repliesTo(w.asked.id)).toEqual([]);
+        expect(w.store.pendingReplies("ses_coord")).toEqual([]);
+      });
+    }
+  }
+
+  test("the exact words of each notice", () => {
+    expect(standInClosedWords("taken back", "Round half up?", "msg_C/q-1")).toBe('took back its question "Round half up?" unanswered; your question msg_C/q-1 closed with it');
+    expect(standInClosedWords("replaced", "Round half up?", "msg_C/q-1")).toBe('replaced its question "Round half up?" with a new one; your question msg_C/q-1 closed with it');
+    expect(standInClosedWords("archived", "Round half up?", "msg_C/q-1")).toBe('its thread was archived with "Round half up?" unanswered; your question msg_C/q-1 closed with it');
+    expect(standInClosedWords("gone", "Round half up?", "msg_C/q-1")).toBe('"Round half up?" is gone from its thread; your question msg_C/q-1 closed with it');
+  });
+
+  test("a linked computer too old to know the reason: the card still closes, by whom, without why", async () => {
+    let reading: InboxThread | null = null;
+    const w = setup({ machine: "ibx_mini", linked: () => reading, held: () => null, hold: () => null });
+    const read = async () => {
+      const thread = structuredClone(w.store.windowThread(w.asked.thread_id)!);
+      for (const m of thread.messages) for (const q of m.questions ?? []) if (q.superseded_by) delete q.superseded_by.reason;
+      reading = thread;
+      w.standIn.changed();
+      await settled();
+    };
+    await read();
+    const mine = w.ask(w.plain());
+    w.store.sendMessage({ project_id: w.store.message(w.asked.id)!.project_id, author: WORKER, reply_to: w.asked.id, body: "Not needed now.", supersedes: [w.id(w.asked.id)], reason: "Picked from the bill." });
+    await read();
+    expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: "replaced", closed_by: "Codex" } } });
+    expect(w.q(mine.id).stand_in!.settled!.reason).toBeUndefined();
+    expect(w.told().map((item) => item.said)).toEqual([undefined]);
+  });
+
+  test("the person's Mark read there closes it as before, and tells the coordinator nothing", async () => {
+    const w = setup();
+    const mine = w.ask(w.plain());
+    w.store.markRead(w.asked.thread_id, true);
+    await settled();
+    expect(w.q(w.asked.id).set_aside_at).toBeTruthy();
+    expect(w.q(mine.id).state).toBe("closed");
+    expect(w.told()).toEqual([]);
+    expect(w.q(mine.id).stand_in?.settled?.closed_by).toBeUndefined();
+  });
 });
 
 describe("a link that cannot hold refuses the send", () => {
