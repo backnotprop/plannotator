@@ -238,6 +238,12 @@ export const SLICE_RULES: SliceRule[] = [
     paths: ['packages/server/inbox-launch*', 'packages/inbox/components/Launch*'],
     specs: ['inbox-launch-*.spec.ts', 'inbox-remote-launch-picker.spec.ts'],
   },
+  {
+    name: 'Inbox: the rolling lines',
+    stopgap: true,
+    paths: ['packages/server/inbox-run-steps*', 'packages/server/inbox-outside-steps*', 'packages/server/inbox-machine-run-steps*', 'packages/core/inbox-run-step*', 'packages/inbox/data/runSteps*', 'apps/hook/hooks/mod/run-steps*'],
+    specs: ['inbox-rolling-lines.spec.ts', 'inbox-outside-line.spec.ts', 'inbox-linked-live-steps.spec.ts'],
+  },
   { name: 'Inbox: board', stopgap: true, paths: ['packages/inbox/board/**'], specs: ['inbox-board*.spec.ts'] },
   {
     name: 'Inbox: machines, phones and accounts',
