@@ -457,11 +457,15 @@ const PROJECTS = [{ id: 'prj_a', key: 'alpha-abc123', name: 'alpha', root: '/tmp
 const WITH_BOTH: Partial<SidebarProps> = { pins: STARRED, projects: PROJECTS as never };
 
 test.skipIf(!hasDom)('the panel lists Starred and Projects between Top and Bottom, both on by default, nothing starred included', async () => {
-  draw({ projects: PROJECTS as never });
-  expect(projectsHeading()).not.toBeNull();
+  // Before the first project there is no Projects section, but the panel still lists it.
+  draw();
+  expect(projectsHeading()).toBeNull();
+  expect(projectsBody()).toBeNull();
   await act(async () => openSidebarCustomizer(null));
   const rows = [...panel()!.querySelectorAll('[data-sbc-fixed]')].map((row) => row.getAttribute('data-sbc-fixed'));
   expect(rows).toEqual(['logo', 'starred', 'projects', 'help', 'theme']);
+  draw({ projects: PROJECTS as never });
+  expect(projectsHeading()).not.toBeNull();
   for (const id of ['starred', 'projects']) {
     const row = panel()!.querySelector(`[data-sbc-fixed="${id}"]`)!;
     expect(row.textContent).toBe(id === 'starred' ? 'Starred' : 'Projects');
@@ -480,6 +484,8 @@ function headingNamed(name: string): HTMLButtonElement {
 
 test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
   setCoordinatorsForTest(true, []);
+  draw();
+  expect(projectsHeading()).toBeNull();
   draw({ projects: PROJECTS as never });
   const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
   const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;

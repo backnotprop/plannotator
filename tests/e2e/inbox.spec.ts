@@ -181,7 +181,7 @@ test('first run, nothing found: the first step offers Claude Code, Pi or OpenCod
   await expect(page.locator('dialog[data-dialog="agent-note"]')).toHaveCount(0);
   await expect(empty.getByRole('heading', { name: 'Try it', exact: true })).toBeVisible();
   await expect(empty.getByText('Send me a test message in my Plannotator Inbox.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Projects appear here when an agent writes from one.')).toBeVisible();
+  await expect(page.locator('[data-sidebar-section="projects"]')).toHaveCount(0);
 
   // The Tater mark is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
   const tater = page.locator('[data-sprite="tater-sidebar"]');

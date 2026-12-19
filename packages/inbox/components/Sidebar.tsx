@@ -892,7 +892,7 @@ export function Sidebar(props: SidebarProps) {
             announce={props.announce}
           />,
         )}
-        {projectsShown && sheetSection('projects',
+        {projectsShown && !firstRun && sheetSection('projects',
         <>
         {/* Two controls side by side, never one inside the other: the header opens and closes, the icon changes the order. */}
         <div className="ib-secrow">
@@ -911,9 +911,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}
-          {firstRun ? (
-            !projectsClosed && <div className="ib-side-empty">{foldersLabel} appear here when an agent writes from one.</div>
-          ) : shown.length === 0 ? (
+          {shown.length === 0 ? (
             !projectsClosed && (
               <div className="ib-side-empty" data-projects-hidden="">
                 {/* Projects whose threads were deleted rather than archived are not in Settings → Archived. */}

@@ -452,7 +452,7 @@ test.skipIf(!hasDom)('with no machine linked the agents are one flat list; an In
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(surface()!.querySelectorAll('[data-sidebar-agent]')).toHaveLength(2);
   act(() => setInboxAgents([group([])]));
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 test.skipIf(!hasDom)('Add machine and Add agent are the heading\'s buttons, each with its own route; an agent row filters the list, or messages a live agent with no thread', () => {
@@ -636,7 +636,7 @@ test.skipIf(!hasDom)("a machine's name shows only while agents show from more th
   draw([group([], SELF), group([], MAC), group([], MINI)]);
   expect(captions()).toEqual([]);
   expect(surface()!.querySelectorAll('.ib-agents-empty')).toHaveLength(1);
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 const HERE: InboxComposeLaunch = {

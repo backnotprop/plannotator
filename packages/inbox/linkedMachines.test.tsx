@@ -188,7 +188,7 @@ test.skipIf(!hasDom)('never linked: no machine label, no away line, no greyed ro
   act(() => root?.unmount());
   host?.remove();
   host = null;
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [PROJECTS[0]] as never, machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
   expect(document.querySelector('[data-sidebar-section="agents"]')).toBeNull();
   expect(document.querySelector('[data-machine]')).toBeNull();
   expect(document.querySelector('[data-sidebar-section="projects"]')).not.toBeNull();
