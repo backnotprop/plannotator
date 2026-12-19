@@ -1,16 +1,16 @@
 /**
  * A fake `grok` for launch (packages/server/inbox-launch-grok.ts): a scratch `bin/grok` whose `agent stdio` speaks the
- * subset of the Agent Client Protocol a launch uses: `initialize` (agentInfo "Grok Build", `authMethods`,
- * `agentCapabilities.loadSession`), `authenticate`, `session/new`, `session/load`, `session/prompt` (answered when the
- * turn ends), `session/cancel`. A turn whose text holds `APPROVE` sends a shell command as a `tool_call` and then
+ * subset of the Agent Client Protocol a launch uses: `initialize`, `authenticate`, `session/new`, `session/load`,
+ * `session/prompt` (answered when the turn ends), `session/cancel`, `session/close`. A turn whose text holds `APPROVE` sends a shell command as a `tool_call` and then
  * `session/request_permission`; one holding `INBOXTOOL` does the same for the Inbox's own `send_message`, titled as
  * Grok titles an MCP call; one holding `SLOW` runs until cancelled. Every start, call, answer and stop goes to
  * `calls.jsonl`. The real `grok` is never run.
  *
- * xAI's docs were read; no real `grok agent stdio` was. The shapes for what the docs leave open are INVENTED and are
- * switches in its state: the signed-out error, a `grok` with no `agent stdio`, whether `initialize` advertises
- * `loadSession`, and which `authMethods` it offers. MCP servers passed in `session/new` and `session/load` are logged
- * as an `mcp` event with only the entry's own env (whether the real Grok passes it is unverified).
+ * Signed out, its shapes are a real `grok agent stdio` 2.0.25's: `initialize` (capabilities, `_meta`, `authMethods`
+ * `grok.com` only), `session/new`'s -32000, and words it does not know taken as a prompt ("Error: Not signed in.",
+ * exit 1). INVENTED, as switches in its state, what a signed-in run would show: its `authMethods` and
+ * `defaultAuthMethodId`, and a signed-in prompt from stray words. MCP servers passed in `session/new` and
+ * `session/load` are logged as an `mcp` event with only the entry's own env (whether Grok passes it is unverified).
  *
  * Runs under Bun and node. POSIX only.
  */
@@ -18,14 +18,18 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 
 export interface FakeGrokLaunchState {
-  /** `initialize`'s `authMethods` ids (default ["cached_token"]); [] offers none. */
+  /** `initialize`'s `authMethods` ids (default ["grok.com"] signed out, else ["grok.com", "cached_token"]). */
   authMethods?: string[];
-  /** `authenticate` and `session/new` answer -32000, about signing in. */
+  /** `initialize`'s `_meta.defaultAuthMethodId` (default null). */
+  defaultAuthMethodId?: string | null;
+  /** `authenticate` and `session/new` answer -32000 "Authentication required". */
   signedOut?: boolean;
-  /** A `grok` with no `agent stdio`: an unknown-command line and exit 2. */
+  /** A `grok` with no `agent stdio`: it takes `agent stdio` as a prompt. */
   noAgent?: boolean;
   /** `initialize` does not advertise `loadSession`. */
   noLoad?: boolean;
+  /** `initialize` does not advertise `sessionCapabilities.close`. */
+  noClose?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
 }
@@ -46,7 +50,11 @@ const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stri
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
 const args = process.argv.slice(2);
 log({ event: "exec", argv: args });
-if (args[0] !== "agent" || args[1] !== "stdio" || state().noAgent) { process.stderr.write("error: unrecognized subcommand '" + (args[0] || "") + "'\n"); process.exit(2); }
+if (args[0] !== "agent" || args[1] !== "stdio" || state().noAgent) {
+  if (state().signedOut) { process.stderr.write("Error: Not signed in. To authenticate without a browser, run:\n  grok login --device-code\n\nAlternatively, set the XAI_API_KEY environment variable or run \x60grok login\x60 on a machine with a browser.\n"); process.exit(1); }
+  process.stdout.write("Done: " + args.join(" ") + "\n");
+  process.exit(0);
+}
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_GROK_SESSION", "MUSE_SESSION_ID", "T3CODE_THREAD_ID", "QWEN_CODE_SESSION_ID"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 let started = false;
@@ -114,15 +122,26 @@ function handle(msg) {
   }
   if (msg.id === undefined) return;
   const reply = (result) => send({ id: msg.id, result });
-  const fail = (message, code) => send({ id: msg.id, error: { code: code ?? -32603, message } });
+  const fail = (message, code, data) => send({ id: msg.id, error: { code: code ?? -32603, message, ...(data === undefined ? {} : { data }) } });
   switch (msg.method) {
-    case "initialize":
-      return reply({ protocolVersion: 1, agentCapabilities: now.noLoad ? {} : { loadSession: true }, authMethods: (now.authMethods ?? ["cached_token"]).map((id) => ({ id, name: id })), agentInfo: { name: "Grok Build", version: "2.0.13" } });
+    case "initialize": {
+      const sessionCapabilities = now.noClose ? { list: {}, resume: {} } : { list: {}, resume: {}, close: {} };
+      const methods = now.authMethods ?? (now.signedOut ? ["grok.com"] : ["grok.com", "cached_token"]);
+      return reply({
+        protocolVersion: 1,
+        agentCapabilities: { ...(now.noLoad ? {} : { loadSession: true }), mcpCapabilities: { http: true, sse: true }, sessionCapabilities },
+        authMethods: methods.map((id) => ({ id, name: id === "grok.com" ? "Grok Build" : id })),
+        _meta: { agentVersion: "2.0.25", defaultAuthMethodId: now.defaultAuthMethodId ?? null },
+      });
+    }
     case "authenticate":
-      if (now.signedOut) return fail("Authentication required: run grok login", -32000);
+      if (now.signedOut) return fail("Authentication required", -32000, p.methodId === "xai.api_key" ? "Set CURSOR_API_KEY, or XAI_API_KEY for a model endpoint." : undefined);
+      return reply({});
+    case "session/close":
+      if (now.noClose) return fail("Method not found: session/close", -32601);
       return reply({});
     case "session/new":
-      if (now.signedOut) return fail("Authentication required: run grok login", -32000);
+      if (now.signedOut) return fail("Authentication required", -32000, "no auth method id provided");
       session = hex(8) + "-" + hex(4) + "-4" + hex(3) + "-a" + hex(3) + "-" + hex(12);
       runMcp(p.mcpServers);
       return reply({ sessionId: session });

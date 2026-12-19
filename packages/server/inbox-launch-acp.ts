@@ -126,6 +126,8 @@ export interface AcpProcess extends AcpTarget {
   ending: AcpEnding | null;
   /** The session is loaded on this process (made or loaded): turns may go in. */
   ready: boolean;
+  /** Stop sends `session/close` on this process (`closeSession`, read at `initialize`). */
+  closes?: boolean;
   /**
    * The turn running now (or held for the caller `takeTurn` just woke: no prompt yet), since when (ms); its prompts not
    * answered yet, and the newest one, whose answer is the turn's.
@@ -210,8 +212,8 @@ export interface AcpAgentSpec {
   startFailure(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
   steers?: boolean;
-  /** Whether Stop sends `session/close` (once the session is ready). */
-  closeSession: boolean;
+  /** Whether Stop sends `session/close` (once the session is ready); a function: by `initialize`'s answer. */
+  closeSession: boolean | ((initialized: AcpRpc) => boolean);
   /** A turn's stop reason the person should hear about, or null. */
   stopNote(stopReason: unknown): string | null;
   /** A notification for the session that is not a tool call (a title it gave itself). */
@@ -586,6 +588,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     try {
       const hello = await request(p, "initialize", ACP_INITIALIZE, readyMs);
       answered = true;
+      p.closes = typeof spec.closeSession === "function" ? spec.closeSession(hello) : spec.closeSession;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
       const auth = spec.authenticate?.(hello, env) ?? null;
@@ -652,7 +655,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       await Promise.race([turnOver, Bun.sleep(interruptMs)]);
     }
     // The agent's lock on the session goes with it, so a Terminal can open the session at once.
-    if (spec.closeSession && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
+    if (p.closes && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
