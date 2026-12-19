@@ -2113,6 +2113,22 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 [data-doc-text-size] [data-doc-text-root] [data-question-control]:not(input) {
   font-size: calc(11px * var(--doc-text-scale, 1));
 }
+/* A card that takes no answer draws no control: the picked choice keeps a tick in the control's place, the others
+   an empty one, so nothing moves when a card locks. */
+.question-block [data-question-control]:is(input):disabled {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: none;
+}
+.question-block [data-question-control]:is(input):disabled:checked {
+  background: var(--primary);
+  clip-path: polygon(12% 52%, 24% 40%, 41% 57%, 76% 20%, 88% 32%, 41% 81%);
+}
+/* Ended without an answer (QuestionStatusLabel.ended): all but the reason draws quiet. */
+.question-block[data-question-ended] > :not([data-question-ended-reason]) {
+  opacity: 0.6;
+}
 
 /* Document font (Settings → Display → Document font, #1657; see
    utils/documentFont). The app sets data-doc-font and --doc-font-family on the

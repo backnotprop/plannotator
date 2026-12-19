@@ -13,3 +13,14 @@ export function endedElsewhere(q: InboxQuestion, moved: boolean): string | null 
   // The archive closed it unanswered (an archived action item's own words, ActionChecklist); one sent before keeps its tag.
   return moved && closedByArchive(q) ? 'Closed when the thread was archived.' : null;
 }
+
+/**
+ * Why a card that takes no answer ended without one, for the card itself (QuestionStatusLabel.ended): a pick or
+ * words saved on it and never sent are named, so they are not lost silently (they stay drawn on the card).
+ */
+export function endedWithoutAnswer(q: InboxQuestion | undefined, moved: boolean): string | undefined {
+  if (q?.state !== 'closed' || !(q.set_aside_at || ((moved || q.stand_in?.settled) && closedByArchive(q)))) return undefined;
+  const why = endedElsewhere(q, moved);
+  if (!why) return undefined;
+  return q.answer && !q.answer.skipped ? `${why.replace(/\.$/, '')}. Your answer was not sent.` : why;
+}
