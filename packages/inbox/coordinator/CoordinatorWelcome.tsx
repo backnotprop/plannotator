@@ -230,16 +230,17 @@ const FULL_NOTE = {
 
 /**
  * Settings → Agents' "Start new sessions with full permissions" on each computer this window can reach whose agents ask
- * first. Shown only while one does; once pressed it stays, so it can be pressed back.
+ * first. The card shows it only while one does (once pressed it stays, so it can be pressed back); `always`, the setup
+ * page, shows it on too.
  */
-function FullPermissions({ computers, machine }: { computers: Computers; machine: string | null }) {
+export function FullPermissions({ computers, machine, always }: { computers: Computers; machine: string | null; always?: boolean }) {
   const [sending, setSending] = useState<boolean | null>(null);
   const [pressed, setPressed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const linked = linkedMachineIds();
   const reachable = computers.filter((one) => typeof one.asksFirst === 'boolean' && !one.launchOff && !one.away && (one.self || linked.includes(one.machine)));
   const asking = reachable.filter((one) => one.asksFirst);
-  if (!reachable.length || (!asking.length && !pressed)) return null;
+  if (!reachable.length || (!always && !asking.length && !pressed)) return null;
   const on = sending ?? !asking.length;
   const noted = on && sending === null ? reachable.find((one) => one.fullNote) : undefined;
   const toggle = async () => {
@@ -257,10 +258,21 @@ function FullPermissions({ computers, machine }: { computers: Computers; machine
     await readComputers(machine);
     setSending(null);
   };
+  const tick = <WelcomeTick checked={on} onToggle={() => void toggle()}>Bypass agent permissions</WelcomeTick>;
+  const note = noted?.fullNote && `Claude Code${noted.self ? '' : ` on ${noted.name}`}: ${FULL_NOTE[noted.fullNote]}`;
+  if (always) {
+    return (
+      <>
+        <div className="ib-co-set" data-co-full={on ? 'on' : 'off'}>{tick}</div>
+        {note && <p className="ib-co-hint ib-co-full-note">{note}</p>}
+        {error && <p role="alert">{error}</p>}
+      </>
+    );
+  }
   return (
     <div className="ib-wc-roster" data-co-full={on ? 'on' : 'off'}>
-      <WelcomeTick checked={on} onToggle={() => void toggle()}>Bypass agent permissions</WelcomeTick>
-      {noted?.fullNote && <p className="ib-wc-hint">Claude Code{noted.self ? '' : ` on ${noted.name}`}: {FULL_NOTE[noted.fullNote]}</p>}
+      {tick}
+      {note && <p className="ib-wc-hint">{note}</p>}
       {error && <p role="alert" className="ib-wc-error">{error}</p>}
     </div>
   );
