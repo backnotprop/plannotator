@@ -263,6 +263,7 @@ jobs:
       # A failed test runs once more (CI_RETRIES in scripts/ci-e2e-shard.ts); one
       # that passes then is flaky: listed below, and the shard stays green.
       - name: Run the Inbox window proof (this shard's specs)
+        id: inbox
         env:
           SHARD: ${{ matrix.shard }}
           E2E_PLAN: .local/e2e-plan/plan.json
@@ -287,6 +288,15 @@ jobs:
         env:
           LABEL: shard-${{ matrix.shard }}
         run: bun run scripts/e2e-flaky.ts record "$LABEL" .local/e2e-report ".local/e2e-flaky/$LABEL.json"
+
+      - name: Show Inbox tests that failed both attempts
+        if: ${{ !cancelled() && steps.inbox.outcome == 'failure' && hashFiles('.local/e2e-report/report.json') != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@69e2d5cf2851b01e128ba7d803cd875d8e492606
+        with:
+          report: .local/e2e-report/report.json
+          token: ''
+          comment: 'false'
 
       - name: Keep the flaky tests
         if: ${{ !cancelled() }}
