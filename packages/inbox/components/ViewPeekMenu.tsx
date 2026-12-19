@@ -41,7 +41,7 @@ export function ViewPeekMenu({
   onMore: () => void;
 }) {
   const on = useViewsOn(source);
-  const current = LIST_VIEWS.find((v) => on[v.key])?.key ?? 'all';
+  const current = LIST_VIEWS.find((v) => on[v.key])?.key ?? (on.needsYou ? 'needsYou' : 'all');
   // A row's click is ours alone: Base UI's own focuses the row (its list navigation, for Safari), which the close would
   // leave on the page itself. The close is ours too.
   const choose = (run: () => void) => (event: RowClick) => {
