@@ -525,7 +525,7 @@ export const AGENTS: Agent[] = [
       'Start Pi with `--plan` and review its plan in Plannotator.',
       'Pick New Pi session in the Inbox to start one from there.',
     ],
-    shot: { name: 'plannotator-inbox-guided-review-arrives-2026-12-v2', alt: 'A guided review arriving in a thread from Pi' },
+    shot: { name: 'plannotator-inbox-guided-review-arrives-2026-12-v3', alt: 'A guided review arriving in a thread from Pi' },
     docs: 'https://docs.plannotator.ai/open-source/agents/pi',
   },
   {
@@ -601,7 +601,7 @@ export const AGENTS: Agent[] = [
       'Answer a question with picture choices in the Inbox.',
     ],
     shot: {
-      name: 'question-pictures-2026-12',
+      name: 'question-pictures-2026-12-v3',
       alt: 'A question from OpenCode with three berth schedule layouts as picture choices and the second one picked',
     },
     docs: 'https://docs.plannotator.ai/open-source/agents/opencode',

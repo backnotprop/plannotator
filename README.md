@@ -51,8 +51,8 @@ Plannotator is a local, browser-based review surface for AI coding agents: Claud
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-2026-12-dark.webp" />
-      <img src=".github/assets/inbox-2026-12-light.webp" alt="The Plannotator Inbox list: nine threads from four coding agents across three projects, one marked Stopped, one that holds up other work, questions waiting for an answer and a finished run with a guided review" width="720" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-2026-12-v3-dark.webp" />
+      <img src=".github/assets/inbox-2026-12-v3-light.webp" alt="The Plannotator Inbox list: nine threads from four coding agents across three projects, one marked Stopped, one that holds up other work, questions waiting for an answer and a finished run with a guided review" width="720" />
     </picture>
   </a>
 </p>

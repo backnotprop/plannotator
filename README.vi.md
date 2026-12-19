@@ -54,8 +54,8 @@ Plannotator là một giao diện rà soát chạy cục bộ trên trình duy�
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-2026-12-dark.webp" />
-      <img src=".github/assets/inbox-2026-12-light.webp" alt="Danh sách Plannotator Inbox: chín thread từ bốn coding agent thuộc ba dự án, một thread được đánh dấu Stopped, một thread đang chặn công việc khác, các câu hỏi đang chờ trả lời và một lần chạy đã xong kèm guided review" width="720" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-2026-12-v3-dark.webp" />
+      <img src=".github/assets/inbox-2026-12-v3-light.webp" alt="Danh sách Plannotator Inbox: chín thread từ bốn coding agent thuộc ba dự án, một thread được đánh dấu Stopped, một thread đang chặn công việc khác, các câu hỏi đang chờ trả lời và một lần chạy đã xong kèm guided review" width="720" />
     </picture>
   </a>
 </p>
