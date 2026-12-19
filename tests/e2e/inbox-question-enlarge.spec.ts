@@ -43,7 +43,7 @@ const TILES = [':::question', 'Which empty state for quill-docs?', '',
   'Recommended: B · Plain', ':::'].join('\n');
 
 /** A made-up screen of the app, drawn by the browser: what an agent's before and after screenshots look like. */
-const ROWS = [['Rate limits', 'fern-api', 'Bob Tully', 'In review', 62], ['Search page', 'quill-docs', 'Charlie Dunn', 'Shipped', 100], ['Billing export', 'harbor', 'Bob Tully', 'Shipped', 100], ['Webhooks retry', 'fern-api', 'Charlie Dunn', 'In review', 48], ['Dark theme', 'quill-docs', 'Bob Tully', 'Building', 35], ['Audit log', 'harbor', 'Charlie Dunn', 'Shipped', 100], ['Team invites', 'harbor', 'Bob Tully', 'In review', 80], ['SDK 3.2', 'fern-api', 'Charlie Dunn', 'Building', 22], ['Changelog feed', 'quill-docs', 'Bob Tully', 'Shipped', 100], ['Usage alerts', 'harbor', 'Charlie Dunn', 'Building', 54], ['Key rotation', 'fern-api', 'Bob Tully', 'In review', 71], ['Sidebar search', 'quill-docs', 'Charlie Dunn', 'Building', 15]] as const;
+const ROWS = [['Rate limits', 'fern-api', 'Bob Tully', 'In review', 62], ['Search page', 'quill-docs', 'Charlie Dunn', 'Shipped', 100], ['Billing export', 'harbor', 'Bob Tully', 'Shipped', 100], ['Webhooks retry', 'fern-api', 'Charlie Dunn', 'In review', 48], ['Dark theme', 'quill-docs', 'Bob Tully', 'Building', 35], ['Audit log', 'harbor', 'Charlie Dunn', 'Shipped', 100], ['Team invites', 'harbor', 'Bob Tully', 'In review', 80], ['SDK 3.2', 'fern-api', 'Charlie Dunn', 'Building', 22], ['Changelog feed', 'quill-docs', 'Bob Tully', 'Shipped', 100], ['Usage alerts', 'harbor', 'Charlie Dunn', 'Building', 54], ['Key rotation', 'fern-api', 'Bob Tully', 'In review', 71], ['Sidebar search', 'quill-docs', 'Charlie Dunn', 'Building', 15], ['Export to CSV', 'harbor', 'Bob Tully', 'Shipped', 100], ['Token scopes', 'fern-api', 'Charlie Dunn', 'In review', 66], ['Print styles', 'quill-docs', 'Bob Tully', 'Building', 41], ['Seat limits', 'harbor', 'Charlie Dunn', 'In review', 88], ['Retry budget', 'fern-api', 'Bob Tully', 'Shipped', 100], ['Version picker', 'quill-docs', 'Charlie Dunn', 'Building', 29]] as const;
 const screen = (title: string, after: boolean, tone: string) => {
   const pill = (text: string) => `<span style="padding:7px 14px;border-radius:8px;background:#1a1e27;color:#aab1bf;white-space:nowrap">${text} ▾</span>`;
   const filters = ['Status: any', 'Owner: everyone', 'Updated: this week'].map(pill).join('');
@@ -53,7 +53,7 @@ const screen = (title: string, after: boolean, tone: string) => {
   return `<body style="margin:0;font:15px system-ui;background:#0f1218;color:#d7dae0">
 <div style="display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:${tone}"></span><b style="font-size:18px;color:#eef0f4">${title}</b><span style="margin-left:18px;color:#eef0f4">Overview</span><span style="color:#8b93a3">Work</span><span style="color:#8b93a3">People</span><span style="color:#8b93a3">Reports</span><span style="flex:1"></span><span style="width:${after ? 460 : 380}px;padding:8px 14px;border-radius:8px;background:#1a1e27;color:#6f7787;box-sizing:border-box">Search work, people, projects</span>${after ? '' : `<span style="display:flex;gap:10px;flex-basis:${title === 'Harbor' ? '100%' : 'auto'}">${filters}</span>`}<span style="width:32px;height:32px;border-radius:50%;background:#3a4256;display:grid;place-items:center;color:#eef0f4;font-size:13px">CD</span></div>
 <div style="padding:24px 32px"><div style="display:flex;gap:16px">${stat('Open work', '48', '+6 this week')}${stat('In review', '17', '+3 this week')}${stat('Shipped this month', '112', '+21 on last month')}${stat('Waiting on a person', '5', '2 over a day')}<div style="flex:1.4;display:flex;gap:6px;align-items:flex-end;height:118px;padding:14px 18px 0;border-radius:12px;background:#151922;box-sizing:border-box">${bars}</div></div>
-<div style="display:flex;gap:10px;align-items:center;margin:26px 0 10px"><b style="font-size:17px;color:#eef0f4">Work in flight</b><span style="color:#8b93a3">12 of 48</span><span style="flex:1"></span>${after ? filters : ''}</div>
+<div style="display:flex;gap:10px;align-items:center;margin:26px 0 10px"><b style="font-size:17px;color:#eef0f4">Work in flight</b><span style="color:#8b93a3">18 of 48</span><span style="flex:1"></span>${after ? filters : ''}</div>
 <div style="border-radius:12px;background:#151922;overflow:hidden">${ROWS.map(([name, where, who, state, done]) => `<div style="display:flex;gap:16px;align-items:center;padding:14px 20px;border-top:1px solid #1d222d"><span style="width:8px;height:8px;border-radius:50%;background:${colour(state)}"></span><span style="width:260px;color:#eef0f4">${name}</span><span style="width:160px;color:#8b93a3">${where}</span><span style="width:120px;color:${colour(state)}">${state}</span><span style="flex:1;height:6px;border-radius:3px;background:#222733"><span style="display:block;width:${done}%;height:100%;border-radius:3px;background:${colour(state)}"></span></span><span style="width:60px;text-align:right;color:#8b93a3">${done}%</span><span style="width:160px;text-align:right">${who}</span></div>`).join('')}</div></div></body>`;
 };
 const EMPTY = (drawing: boolean) => `<body style="margin:0;font:15px system-ui;background:#0f1218;color:#d7dae0;height:100vh;display:grid;grid-template-rows:auto 1fr"><div style="display:flex;gap:14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:#c084fc"></span><b style="font-size:18px;color:#eef0f4">quill-docs</b><span style="margin-left:18px;color:#8b93a3">Pages</span><span style="color:#eef0f4">Search</span><span style="color:#8b93a3">Themes</span></div><div style="display:grid;place-content:center;justify-items:center;gap:16px">${drawing ? '<svg width="220" height="150" viewBox="0 0 220 150"><rect x="30" y="20" width="160" height="110" rx="12" fill="#151922" stroke="#2a3040" stroke-width="2"/><rect x="48" y="40" width="90" height="10" rx="5" fill="#2a3040"/><rect x="48" y="60" width="124" height="10" rx="5" fill="#222733"/><rect x="48" y="80" width="70" height="10" rx="5" fill="#222733"/><circle cx="160" cy="100" r="22" fill="none" stroke="#c084fc" stroke-width="5"/><path d="M176 116l20 20" stroke="#c084fc" stroke-width="6" stroke-linecap="round"/></svg>' : ''}<b style="font-size:22px;color:#eef0f4">No pages match “webhook retries”</b><span style="color:#8b93a3">Try fewer words, or search every project.</span><span style="padding:9px 18px;border-radius:9px;background:#c084fc;color:#16101f;font-weight:600">Search every project</span></div></body>`;
@@ -72,7 +72,7 @@ let moreThread: string;
 let claude: SimAgent;
 let project: string;
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: shots ? 'default' : 'serial' });
 
 test.beforeAll(async ({ browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -85,7 +85,7 @@ test.beforeAll(async ({ browser }) => {
   url = started.stdout.trim().replace(/#.*$/, '');
   project = scratchProject(join(root, 'src'), 'harbor');
   mkdirSync(join(project, 'shots'), { recursive: true });
-  const draw = await browser.newPage({ viewport: { width: 1900, height: 1100 } });
+  const draw = await browser.newPage({ viewport: { width: 1900, height: 1188 } });
   for (const [name, title, after, tone] of [['before-dashboard', 'Harbor', false, '#e0a23a'], ['after-dashboard', 'Harbor', true, '#e0a23a'], ['before-project', 'fern-api', false, '#6c8cff'], ['after-project', 'fern-api', true, '#6c8cff']] as const) {
     await draw.setContent(screen(title, after, tone));
     await draw.screenshot({ path: join(project, 'shots', `${name}.png`) });
@@ -191,11 +191,11 @@ test('the card grows into the dialog: the picture large, a pick and a note there
       const [p, stage, names, foot, x, head] = [at(d), at(d.querySelector('.ib-qx-stage')), at(d.querySelector('.ib-qx-list')), at(d.querySelector('fieldset > div.border-t')), at(d.querySelector('[data-question-enlarged-close]')), at(d.querySelector('[data-question-heading]'))];
       const style = getComputedStyle(d.querySelector('fieldset')!);
       const tag = d.querySelector('[data-question-heading] > :last-child')!.getBoundingClientRect();
-      return { border: style.borderTopWidth, shadow: style.boxShadow, left: stage.left - p.left, top: stage.top - p.top, under: p.bottom - names.bottom, foot: Math.round(p.bottom - foot.bottom), xRight: p.right - x.right, xInHead: x.top >= head.top && x.bottom <= head.bottom, tagClear: x.left - tag.right,
+      return { border: style.borderTopWidth, shadow: style.boxShadow, left: stage.left - p.left, top: stage.top - p.top, under: p.bottom - names.bottom, foot: Math.round(p.bottom - foot.bottom), xRight: p.right - x.right, xInHead: x.top >= head.top && x.bottom <= head.bottom, xOnTop: !!document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2)?.closest('[data-question-enlarged-close]'), tagClear: x.left - tag.right,
         kids: [...d.querySelector('fieldset')!.children].map((c) => `${[...c.attributes].filter((a) => a.name.startsWith('data-question')).map((a) => a.name.slice(14)).join(',') || c.className.toString().slice(0, 30)} ${Math.round(c.getBoundingClientRect().top - p.top)}-${Math.round(c.getBoundingClientRect().bottom - p.top)}`) };
     });
     console.log('MEASURE layout', JSON.stringify(laid));
-    expect(laid).toMatchObject({ border: '0px', shadow: 'none', left: 24, top: 24, under: 24, foot: 0, xInHead: true });
+    expect(laid).toMatchObject({ border: '0px', shadow: 'none', left: 24, top: 24, under: 24, foot: 0, xInHead: true, xOnTop: true });
     expect(laid.tagClear).toBeGreaterThanOrEqual(8);
     await expect(box.locator('[data-question-accept]')).toBeVisible();
     await shot(page, 'p2-dialog-open');

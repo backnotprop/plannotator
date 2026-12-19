@@ -34,22 +34,24 @@
 .ib-qx-list [data-question-seen-pick] > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .ib-qx-list [data-question-seen-pick] > span > span + span { -webkit-line-clamp: 2; }
 /* The card: a column as tall as the dialog. The question stays at its top and the foot at its bottom; the rest scrolls between them. */
-.ib-qx-side { --qx-x: 36px; --qx-top: 26px; display: flex; flex: none; flex-direction: column; width: clamp(380px, 30%, 500px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 24px 0 28px; }
+.ib-qx-side { --qx-x: 36px; --qx-top: 26px; isolation: isolate; display: flex; flex: none; flex-direction: column; width: clamp(380px, 30%, 500px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 24px 0 28px; }
 .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side { flex: 1; width: auto; padding-inline: 32px; }
 .ib-qx-side :not(fieldset):has(fieldset.question-block) { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; margin: 0 !important; padding: 0 !important; }
 /* The panel is the card's surface here: no box inside the box. */
 .pn-inbox .ib-qx-side fieldset.question-block { display: flex; flex: 1 0 auto; flex-direction: column; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
 .pn-inbox .ib-qx-side fieldset.question-block > * { flex-shrink: 0; }
-.pn-inbox .ib-qx-side fieldset.question-block > [data-question-heading] { position: sticky; top: 0; z-index: 2; margin: 0 -12px; padding: var(--qx-top) calc(12px + var(--qx-x)) 8px 12px; background: var(--qx-bg); }
+.pn-inbox .ib-qx-side fieldset.question-block > [data-question-heading] { position: sticky; top: 0; z-index: 1; margin: 0 -12px; padding: var(--qx-top) calc(12px + var(--qx-x)) 8px 12px; background: var(--qx-bg); }
 .pn-inbox .ib-qx-side fieldset.question-block > div.border-t {
-  position: sticky; bottom: 0; z-index: 2; margin: auto -12px 0 !important; padding: 22px 12px var(--qx-foot, 20px) !important; border-top: 0 !important;
+  position: sticky; bottom: 0; z-index: 1; margin: auto -12px 0 !important; padding: 22px 12px var(--qx-foot, 20px) !important; border-top: 0 !important;
   background: linear-gradient(var(--qx-line), var(--qx-line)) 12px 12px / calc(100% - 24px) 1px no-repeat, var(--qx-bg);
 }
+/* One step between the parts of the question: its paragraphs, what rides on it, its choices. */
+.pn-inbox .ib-qx-side fieldset.question-block > [data-question-part] + [data-question-part], .pn-inbox .ib-qx-side fieldset.question-block > [data-question-seen-staged] + [data-question-part] { margin-top: 12px !important; }
 /* Picture choices take the room the dialog has: one line of them, or two for four to six. */
 .pn-inbox .ib-qx-side .question-block [data-question-tiles] { --ib-qpic-max: max(200px, 100vh - 460px) !important; }
 .pn-inbox .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: max(150px, (100vh - 520px) / 2) !important; }
 /* Close: on the question's line. */
-.ib-qx-close { position: absolute; z-index: 3; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-qx-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 @media (hover: hover) { .ib-qx-close:hover { background: var(--muted); color: var(--foreground); } }
 /* A narrow window: the pictures on top, the card under them; Close in the corner of the stage, which the picture keeps clear of. */
