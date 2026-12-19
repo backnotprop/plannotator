@@ -6143,7 +6143,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const reloadFor = (list: readonly unknown[]) => live.reloadAnswerFor(session, body, list.length > 0);
       // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
       const stepsClaude = sendsClaudeSteps(bridgeHost(body));
-      const stepsLaunched = bridgeHost(body) === "claude-code" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
+      const stepsLaunched = stepsClaude && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
       const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
       const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
@@ -6240,7 +6240,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
-      const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
+      const launchId = sendsClaudeSteps(host) ? launch.claudeLaunchOf(session) : null;
       if (launchId) launch.claudeSteps(launchId, body.events);
       else if (sendsClaudeSteps(host)) outsideSteps.take(session, body.events);
       return json({ ok: true });
