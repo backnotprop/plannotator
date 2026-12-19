@@ -2061,8 +2061,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     leave(`the ${next} version`, go);
   };
   const close = () => leave(null, props.onClose);
-  const closeRef = useRef(close);
-  closeRef.current = close;
+  const lightboxClose = useRef(close);
+  lightboxClose.current = close;
   // A lightbox closes on a click beside the picture: not a drag (a pan), not on a control, not while Box draws.
   useEffect(() => {
     const section = sectionRef.current;
@@ -2076,7 +2076,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       const target = event.target instanceof Element ? event.target : null;
       if (!target || !target.closest('.ib-imgstage') || target.closest('img, button, a, input, textarea, [role="dialog"], .ib-imgbar, [data-region-layer]')) return;
       if (section.querySelector('[aria-label="Box"][aria-pressed="true"]')) return;
-      closeRef.current();
+      lightboxClose.current();
     };
     section.addEventListener('pointerdown', onDown, true);
     section.addEventListener('click', onClick);
@@ -2267,7 +2267,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   index,
                   total: steps.length,
                   name: attachment.name,
-                  noun: optionSet ? (optionSet.pictures ? 'picture' : 'option') : 'file',
+                  noun: optionSet ? 'option' : 'file',
                   open: menuOpen,
                   peekId: fullViewPeekId,
                   onOpenChange: (open) => {
@@ -2966,7 +2966,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 id={fullViewPeekId}
                 steps={allSteps}
                 index={allIndex}
-                within={{ steps, index, noun: optionSet ? (optionSet.pictures ? 'picture' : 'option') : 'file' }}
+                within={{ steps, index, noun: optionSet ? 'option' : 'file' }}
                 phone
                 annotationCounts={annotationCounts}
                 onClose={() => {
