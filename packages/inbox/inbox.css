@@ -7648,21 +7648,13 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    The header's right side is icons only: Artifacts, ⋯ More, a hairline, the close. The Artifacts view swaps the messages for a grid of every artifact, newest message first. */
 .ib-pbody[hidden], .ib-pfoot[hidden] { display: none !important; }
 .pn-inbox .ib-iconbtn.ib-artbtn { width: auto; min-width: 30px; gap: 5px; padding: 0 7px; flex: none; }
-.ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
-/* Off a phone, a thread bar's buttons are 30 px squares with no number (the owner, 2026-12-19, "No numbers": the
-   count is in the tooltip and the name). The coordinator chat's Review count still rides its icon's top-right corner
-   ("Number on the corner", 2026-12-13): it grows to the right to hold it, and a ring of the button's own ground cuts the
-   digits out of the icon's stroke. (Pressed, it is mixed in srgb: in oklch it came out pink on white.) */
+/* Off a phone, a header's buttons are 30 px squares with no number (the owner, 2026-12-19, "No numbers": the count is
+   in the tooltip and the name), the coordinator chat's too. */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
+  .ib-phead { gap: 6px; }
   .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { width: 30px; padding: 0; justify-content: center; }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:has(> .ib-artbtn-n) { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 30px; padding: 0 4px 0 4.5px; gap: 0; justify-content: flex-start; }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: relative; flex: none; align-self: flex-start; margin: 3px 0 0 -2.5px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
   .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
   .ib-phead .ib-vsep { margin: 0; }
   /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays

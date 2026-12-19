@@ -671,7 +671,7 @@ test('the header draws no number: ten open questions and 120 files are 30 px ico
   }
 });
 
-test("the coordinator's header: its counts on a desktop, and one row of 44 px icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
+test("the coordinator's header: no number on a desktop, and one row of 44 px icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   // Ten open questions in the coordinator's own chat, as in the person's screenshot.
   const root = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
@@ -699,7 +699,7 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
     await questions.click();
     await page.mouse.move(1, 1);
     await picture(page, 'desktop-questions-on', true);
-    if (!before) for (const b of await countBoxes(page, chat)) if (b.room !== null) expect(b.room, `${b.name}`).toBeGreaterThanOrEqual(2);
+    if (!before) for (const b of await countBoxes(page, chat)) expect([b.width, b.room], `${b.name}: a 30 px icon, no number`).toEqual([30, null]);
   } finally {
     await desk.close();
   }
@@ -721,15 +721,15 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
             right: box.right,
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
-              const n = b.querySelector('.ib-artbtn-n')?.getBoundingClientRect();
-              return { label: b.getAttribute('aria-label') ?? '', words: [...b.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(''), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right, inside: !n || (n.left >= r.left && n.right <= r.right) };
+              // No number drawn on any (the owner, 2026-12-19): the count is in the name and the tooltip.
+              return { label: b.getAttribute('aria-label') ?? '', words: (b.textContent ?? '').trim(), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right };
             }),
           };
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
         for (const want of [/^Back to/, /^Review/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
-          expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
+          expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '' });
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
           if (i > 0) expect(b.left).toBeGreaterThanOrEqual(drawn.buttons[i - 1]!.right - 0.5);
         }
