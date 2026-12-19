@@ -2189,27 +2189,31 @@ if "!SKIP_SKILLS!"=="0" if not "!EXTRAS_CHOICE!"=="yes" (
     echo   npx skills add backnotprop/plannotator/apps/skills/extra --global
 )
 
-REM Warn if plannotator is configured in both settings.json hooks AND the plugin (causes double execution)
-REM Only warn when the plugin is installed - manual-only users won't have overlap
+REM Warn when the plugin's plan-review hook and a manual one in settings.json
+REM would both run on each plan review. Manual-only users have no overlap. The
+REM rule is install.ps1's Test-ManualPlanHook and install.sh's
+REM manual_plan_hook_present: a PermissionRequest entry whose matcher covers
+REM ExitPlanMode with a command whose program is plannotator. Missing,
+REM unreadable or malformed settings never match.
 if defined CLAUDE_CONFIG_DIR (
     set "CLAUDE_SETTINGS=%CLAUDE_CONFIG_DIR%\settings.json"
 ) else (
     set "CLAUDE_SETTINGS=%USERPROFILE%\.claude\settings.json"
 )
-if exist "!PLUGIN_HOOKS!" if exist "!CLAUDE_SETTINGS!" (
-    findstr /r /c:"\"command\".*plannotator" "!CLAUDE_SETTINGS!" >nul 2>&1
-    if !ERRORLEVEL! equ 0 (
-        echo.
-        echo WARNING: DUPLICATE HOOK DETECTED
-        echo.
-        echo   plannotator was found in your settings.json hooks:
-        echo   !CLAUDE_SETTINGS!
-        echo.
-        echo   This will cause plannotator to run TWICE on each plan review.
-        echo   Remove the plannotator hook from settings.json and rely on the
-        echo   plugin instead ^(installed automatically via marketplace^).
-        echo.
-    )
+set "DUPLICATE_PLAN_HOOK=0"
+set "PLN_DUP_SETTINGS=!CLAUDE_SETTINGS!"
+if exist "!PLUGIN_HOOKS!" if exist "!CLAUDE_SETTINGS!" powershell -NoProfile -ExecutionPolicy Bypass -Command "$o = [Management.Automation.PSCustomObject]; $q = [char]34; $a = [char]39; $c = [char]94; try { $s = Get-Content -LiteralPath $env:PLN_DUP_SETTINGS -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; if ($s -isnot $o -or $s.hooks -isnot $o) { exit 1 }; foreach ($e in @($s.hooks.PermissionRequest)) { if ($e -isnot $o) { continue }; $m = [string]$e.matcher; if ($m -eq '' -or $m -eq '*') { $v = $true } elseif ($m -cmatch ($c + '[A-Za-z0-9_|]+$')) { $v = @($m -split '\|') -ccontains 'ExitPlanMode' } else { try { $v = 'ExitPlanMode' -cmatch $m } catch { $v = $false } }; if (-not $v) { continue }; foreach ($h in @($e.hooks)) { if ($h -isnot $o -or $h.command -isnot [string]) { continue }; $x = $h.command -replace ($c + '\s*([A-Za-z_][A-Za-z0-9_]*=[' + $c + '\s' + $q + $a + ']*\s+)*'), ''; if ($x -match ($c + '([' + $q + $a + '])(.*?)\1')) { $p = $Matches[2] } else { $p = ($x -split '[\s;&|<>]', 2)[0] }; $p = ($p -split '[\\/]')[-1]; if ($p -in @('plannotator', 'plannotator.exe')) { exit 0 } } } } catch { exit 1 }; exit 1" >nul 2>&1 && set "DUPLICATE_PLAN_HOOK=1"
+if "!DUPLICATE_PLAN_HOOK!"=="1" (
+    echo.
+    echo WARNING: DUPLICATE HOOK DETECTED
+    echo.
+    echo   plannotator was found in your settings.json hooks:
+    echo   !CLAUDE_SETTINGS!
+    echo.
+    echo   This will cause plannotator to run TWICE on each plan review.
+    echo   Remove the plannotator hook from settings.json and rely on the
+    echo   plugin instead ^(installed automatically via marketplace^).
+    echo.
 )
 
 REM The full install completed: remember its command-line flags for auto-update.
