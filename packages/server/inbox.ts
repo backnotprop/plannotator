@@ -200,6 +200,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
+import { permissionCovered } from "@plannotator/core/inbox-permission-scope";
 import { inboxRulesModel } from "./inbox-rules";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
@@ -7123,6 +7124,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (read) planLimits.put(plan, read.login ?? null, read.windows.map(w => ({ window: w.window ?? "other", model: w.model, resets_at: w.end, used_percent: w.used })), read.at);
     return read;
   };
+  // The person's Always allow lines (inbox-permission-scope.ts), read where they live: their shared rules.
+  const rememberedLines = () => (inboxRulesModel(loadConfig(), promptWakes()).shared ?? "").split("\n");
   const launch = createInboxLaunch({
     limitLatest: (host, login) => reportedRoom(planLimits.last(host === "codex" ? "codex" : "claude", login ?? null), login),
     limitRead: async host => {
@@ -7163,7 +7166,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
-    rememberedPermissions: { lines: () => (inboxRulesModel(loadConfig(), promptWakes()).shared ?? "").split("\n"), remember: (line) => void dontAsk.addRule(line) },
+    rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,
     lookAgain: () => {
@@ -9472,6 +9475,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json({ ok: true, stopping: true, tailscale_run_only: tailscaleRunOnly });
       }
       // `plannotator inbox --tailscale` while this Inbox runs: publish for this run.
+      // A Claude Code session's Bash prompt (the hooks module's remembered-permission.ts): covered by an Always allow line
+      // for the repo of that folder, by this Inbox's own name for it.
+      if (path === "/api/inbox/control/permission-covered") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const asked = (await req.json().catch(() => null)) as { folder?: unknown; command?: unknown } | null;
+        if (typeof asked?.folder !== "string" || !isAbsolute(asked.folder) || typeof asked.command !== "string") return json({ covered: false });
+        const named = await projectRoots.resolveNamed(asked.folder).catch(() => null);
+        const repo = named ? (store.projectByRoot(named.root)?.name ?? null) : null;
+        return json({ covered: !!repo && permissionCovered(asked.command, repo, rememberedLines()) });
+      }
       if (path === "/api/inbox/control/tailscale") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ tailscale: await tailscale.enableForRun() });
