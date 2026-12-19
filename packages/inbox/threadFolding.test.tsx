@@ -248,7 +248,6 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   expect(article(el, 'msg_A4')!.hasAttribute('data-new')).toBe(true);
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('7 messages');
   expect(el.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 1 message');
-  expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   // Every folded line and every open header is a button that says whether it is open.
   expect(article(el, 'msg_A1')!.querySelector('[data-fold-head]')!.getAttribute('aria-expanded')).toBe('false');
   expect(article(el, 'msg_A4')!.querySelector('[data-fold-head]')!.getAttribute('aria-expanded')).toBe('true');
@@ -300,7 +299,7 @@ test.skipIf(!hasDom)("a folded line's snippet is the person's answers when every
   expect(holdings(el, 'msg_A1')).toEqual(['open=1 open question']);
 });
 
-test.skipIf(!hasDom)('the middle fold opens to lines and focuses the nearest of them; Expand all opens everything; Fold all goes back to lines, keeping the last open', async () => {
+test.skipIf(!hasDom)('the middle fold opens to lines and focuses the nearest of them', async () => {
   const el = await render(seven());
   act(() => (el.querySelector('[data-middle-fold] button') as HTMLButtonElement).click());
   expect(shown(el)).toEqual(['msg_A1:line', 'msg_P1:line', 'msg_A2:line', 'msg_P2:line', 'msg_A3:line', 'msg_P3:line', 'divider', 'msg_A4:open']);
@@ -309,15 +308,6 @@ test.skipIf(!hasDom)('the middle fold opens to lines and focuses the nearest of 
   await settle();
   await waitInAct(40);
   expect(el.querySelector('[data-fold-live]')!.textContent).toBe('3 earlier messages shown');
-
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
-  expect(shown(el)).toEqual(['msg_A1:open', 'msg_P1:open', 'msg_A2:open', 'msg_P2:open', 'msg_A3:open', 'msg_P3:open', 'divider', 'msg_A4:open']);
-  expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Fold the earlier messages');
-  expect(article(el, 'msg_A1')!.querySelector('[data-message-id="msg_A1"]')).not.toBeNull();
-
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
-  expect(shown(el)).toEqual(['msg_A1:line', 'fold', 'msg_A3:line', 'msg_P3:line', 'divider', 'msg_A4:open']);
-  expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
 });
 
 test.skipIf(!hasDom)('opening a line keeps it where it was: the scroll moves by however much the thread above it changed', async () => {
@@ -589,12 +579,11 @@ test.skipIf(!hasDom)('"New" lasts until the person leaves the thread: the thread
   expect(reopened.querySelector('[data-new-pill]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a one-message thread looks as it always did: no fold button, no New, no meta line, no Expand all', async () => {
+test.skipIf(!hasDom)('a one-message thread looks as it always did: no fold button, no New, no meta line', async () => {
   const thread = seven();
   const one: InboxThread = { ...thread, messages: [{ ...thread.messages[0]!, person_seen_seq: 0 }] };
   const el = await render(one);
   expect(el.querySelector('[data-fold-head]')).toBeNull();
-  expect(el.querySelector('[data-expand-all]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')).toBeNull();
   expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
@@ -646,9 +635,6 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
   // Folded, the lines above the reply are not drawn as unread either.
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
-  expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   expect(el.querySelector('.ib-fl-unread')).toBeNull();
   expect(el.querySelector('[data-new]')).toBeNull();
   // The agent writes again after the reply: that one is new.
@@ -987,7 +973,7 @@ function drivenResizeObserver() {
 }
 
 test.skipIf(!hasDom)('a long fold opens 20 at a time, the 20 just above the newer messages; focus on the nearest of them, a screen reader hears the count; Show all opens the rest', async () => {
-  const el = await render(longThread());
+  let el = await render(longThread());
   // The read run keeps the first and the last two; the 46 between hide behind the fold.
   expect(shown(el)).toEqual([`${ROOT}:line`, 'fold', 'msg_L47:line', 'msg_L48:line', 'msg_L49:open']);
   const fold = () => el.querySelector<HTMLElement>('[data-middle-fold]');
@@ -1018,9 +1004,10 @@ test.skipIf(!hasDom)('a long fold opens 20 at a time, the 20 just above the newe
   await waitInAct(40);
   expect(el.querySelector('[data-fold-live]')!.textContent).toBe('20 earlier messages shown, 6 still folded');
 
-  // Fold all starts over; Show all then opens the whole run at once, without the fade.
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
-  act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
+  // Opened again it starts over; Show all then opens the whole run at once, without the fade.
+  act(() => root!.unmount());
+  host!.remove();
+  el = await render(longThread());
   expect(fold()!.textContent).toBe('Show 20 earlier · 46 hiddenShow all');
   act(() => el.querySelector<HTMLButtonElement>('[data-fold-all]')!.click());
   expect(fold()).toBeNull();

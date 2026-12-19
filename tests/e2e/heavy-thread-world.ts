@@ -176,9 +176,14 @@ export async function measureHeavyThread(page: RawPage, url: string, threadId: s
   if (!(await page.waitFor(newestOpen, 60_000))) throw new Error('the thread never drew');
   await pause(1_000);
   const opened = await page.evaluate<Record<string, number>>(STATS);
-  // Every message open, as a person who presses Expand all has it: the most the thread can hold.
-  await page.evaluate(`document.querySelector('[data-expand-all]').click()`);
-  if (!(await page.waitFor(`document.querySelectorAll('[data-message-article]:not([data-folded])').length === ${MESSAGES}`, 60_000))) throw new Error('Expand all never opened the thread');
+  // Every message open, each fold and folded line pressed in turn: the most the thread can hold.
+  await page.evaluate(`(async () => {
+    const pane = document.querySelector('section.ib-pane');
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+    for (let i = 0; i < 100; i++) { const b = pane.querySelector('[data-middle-fold] [data-fold-all]') ?? pane.querySelector('[data-middle-fold] [data-fold-step]'); if (!b) break; b.click(); await frame(); }
+    for (let i = 0; i < 1000; i++) { const l = pane.querySelector('[data-message-article][data-folded] [data-fold-head]'); if (!l) break; l.click(); await frame(); }
+  })()`);
+  if (!(await page.waitFor(`document.querySelectorAll('[data-message-article]:not([data-folded])').length === ${MESSAGES}`, 60_000))) throw new Error('the thread never opened whole');
   await pause(2_000);
   await scrollPane(page, 'bottom');
   await pause(1_000);

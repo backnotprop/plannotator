@@ -35,6 +35,7 @@
  */
 
 import { expect, test, type Page, type TestInfo } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -352,10 +353,9 @@ test('every seeded thread', async ({ page }, info) => {
         await page.mouse.move(0, 0);
       }
 
-      // Expand all, when the thread folds.
-      const expand = page.locator('section.ib-pane [data-expand-all]');
-      if ((await expand.count()) > 0 && (await expand.getAttribute('aria-label')) === 'Expand all messages') {
-        await expand.click();
+      // Every message opened, when the thread folds.
+      if ((await page.locator('section.ib-pane :is([data-folded], [data-middle-fold])').count()) > 0) {
+        await openEveryMessage(page.locator('section.ib-pane'));
         await page.mouse.move(0, 0);
         await pages(page, info, name, 'expanded-');
       }

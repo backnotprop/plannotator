@@ -706,14 +706,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (!reviewView && reviewPlan.current.left.size > 0) reviewPlan.current = { ...reviewPlan.current, left: NO_IDS };
   const foldRef = useRef(fold);
   foldRef.current = fold;
-  // Opened from Reviews: what came before the first review stays out of this view until the thread opens whole, expand-all or a link shows it.
+  // Opened from Reviews: what came before the first review stays out of this view until the thread opens whole or a link shows it.
   const [earlierShownIn, setEarlierShownIn] = useState<string | null>(null);
   const hiddenEarlier = earlierShownIn !== thread.thread_id ? reviewPlan.current.left : NO_IDS;
   if (landing && hiddenEarlier.has(landing.messageId)) setEarlierShownIn(thread.thread_id);
   const walks = useMessageWalks(thread.messages, fresh, sendsDrawn, fold);
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const earlierPress = useEarlierUsage(thread.thread_id, !parked && !coordinatorChat, fold.folded.size > 0 || hiddenNow.size > 0 || !!fold.omitted);
-  const allOpen = !fold.omitted && thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
   const boxAway = useBoxAway({ persistent: coordinatorChat, threadId: thread.thread_id, open: box.open, mine: threadSends.wordsAway.has(thread.thread_id), earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
   useWorkerLinks(sectionRef);
@@ -765,7 +764,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /**
    * The message the person just opened with its head: its body fades in
    * (inbox.css). Folding is instant, and nothing else that opens messages
-   * (the first draw, Expand all, a jump) animates.
+   * (the first draw, a jump) animates.
    */
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const toggleMessage = (id: string) => {
@@ -781,23 +780,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // Only a step's own lines fade in, once: a line folded again later draws still.
       return { ...current, folded, stepped: NO_IDS };
     });
-  };
-  const expandLoaded = () => {
-    perfInteraction('expand-all', thread.messages.length);
-    const id = topVisibleMessage(bodyRef.current);
-    anchorRef.current = { id, top: id ? (articleOf(id)?.getBoundingClientRect().top ?? 0) : 0, focus: null, folding: false };
-    if (allOpen) {
-      const last = thread.messages[thread.messages.length - 1]!;
-      // The last real message stays open with it when notes trail it (it carries the reply's line).
-      const lastReal = lastNonNote(thread.messages);
-      setFoldState((current) => (current ? { ...current, folded: new Set(thread.messages.filter((m) => m !== last && m !== lastReal).map((m) => m.id)), shown: current.hidden.map(() => 0), stepped: NO_IDS } : current));
-      setHeaderFiles({ threadId: thread.thread_id, open: new Set([...headerOpen].filter((id) => id === last.id)) });
-      announce('Earlier messages folded');
-    } else {
-      setFoldState((current) => (current ? { ...current, folded: new Set(), shown: current.hidden.map((ids) => ids.length), stepped: NO_IDS } : current));
-      setEarlierShownIn(thread.thread_id);
-      announce(`All ${thread.messages.length} messages open`);
-    }
   };
   // Anchor the message below the fold. The newly shown messages fill the space above it.
   const stepLoaded = (index: number, all: boolean) => {
@@ -817,8 +799,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const left = rest.length - n + (index === 0 ? fold.omitted ?? 0 : 0);
     announce(`${plural(n, 'earlier message')} shown${left > 0 ? `, ${formatCount(left)} still folded` : ''}`);
   };
-  const earlier = useFirstHistory(thread, loadHistory, !!(landing || file || artifactsRoute || linksRoute || decide || !coordinatorChat), stepLoaded, expandLoaded);
-  const expandAll = () => { if (!allOpen) earlierPress('all'); earlier.expand(); };
+  const earlier = useFirstHistory(thread, loadHistory, !!(landing || file || artifactsRoute || linksRoute || decide || !coordinatorChat), stepLoaded);
   const stepRun = (i: number, all: boolean) => earlier.step(i, all, fold.hidden[i]!.length - (fold.shown[i] ?? 0));
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const history = useRef<ChatHistory>(null);
@@ -4522,7 +4503,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             )}
           </>
         )}
-        {/* The bar: the subject first, then icons with tooltips (approval "inbox-thread-artifacts"): Artifacts, Expand / Fold all, ⋯ More (read actions, Snooze, Archive), the close. */}
+        {/* The bar: the subject first, then icons with tooltips (approval "inbox-thread-artifacts"): Artifacts, ⋯ More (read actions, Snooze, Archive), the close. */}
         {phone && artifactsOn && !worker ? null : (
           <>
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
@@ -4543,12 +4524,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 }}
                 onPost={decisionsPostable ? postOn : undefined}
                 postOnAdd={postAfterAdd}
-                review={pullReview} phone={phone}
+                review={pullReview}
               />
             )}
             {/* Questions sit right before Artifacts, after the PRs (the owner, 2026-12-17). */}
-            {!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}{artifactsButton && !(phone && coordinatorChat) && (
-              <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
+            {!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} actions={openActions.length} />}{artifactsButton && !(phone && coordinatorChat) && (
+              <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? plural(linkList.count, 'link') : plural(artifactList.length, 'artifact'), { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
                   type="button"
@@ -4560,16 +4541,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   data-artifacts-button=""
                 >
                   <Icon name="artifacts" size={17} />
-                  <span className="ib-artbtn-n" aria-hidden="true">
-                    {linksOnly ? linkList.count : artifactList.length}
-                  </span>
-                </button>
-              </Tip>
-            )}
-            {!one && !artifactsOn && !coordinatorChat && !worker && (
-              <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
-                <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
-                  <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
                 </button>
               </Tip>
             )}
