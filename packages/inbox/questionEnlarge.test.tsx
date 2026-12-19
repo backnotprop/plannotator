@@ -55,10 +55,8 @@ describe.skipIf(!hasDom)('a question card enlarged', () => {
     expect(box.getAttribute('aria-label')).toBe('Which header for the harbor dashboard?');
     expect(box.getAttribute('aria-modal')).toBe('true');
     expect(box.contains(document.activeElement)).toBe(true);
-    // The dialog's card has no Enlarge of its own, and its pictures stand in the stage, the captions with the card.
+    // The dialog's card has no Enlarge of its own (the stage and its pictures: tests/e2e/inbox-question-enlarge.spec.ts).
     expect(box.querySelector('[data-question-enlarge]')).toBeNull();
-    expect(box.querySelector('.ib-qx-stage [data-question-seen-frame]')).not.toBeNull();
-    expect(box.querySelectorAll('.ib-qx-side [data-question-seen-pick]').length).toBe(2);
     const radios = box.querySelectorAll<HTMLInputElement>('input[data-question-control]');
     act(() => radios[1]!.click());
     expect(w.picks.length).toBe(1);
@@ -78,7 +76,6 @@ describe.skipIf(!hasDom)('a question card enlarged', () => {
   test('a closed card enlarges to look at and offers nothing to pick', async () => {
     const el = mount(drawMessageBody(world(BODY, true).data(new Map())));
     const box = await open(el);
-    expect(box.querySelector('.ib-qx-stage [data-question-seen-frame]')).not.toBeNull();
     expect([...box.querySelectorAll<HTMLInputElement>('input[data-question-control]')].every((input) => input.disabled)).toBe(true);
     expect(box.querySelector('[data-question-accept]')).toBeNull();
   });

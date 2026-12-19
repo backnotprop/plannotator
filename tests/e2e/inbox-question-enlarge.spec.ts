@@ -209,6 +209,7 @@ test('an answer made in another window while the dialog is open shows in it; a n
     await enlarge(page).click();
     await expect(page.locator('[data-question-enlarged][data-shown]')).toHaveCount(1);
     await page.setViewportSize({ width: 800, height: 700 });
+    await page.waitForTimeout(500);
     const m = await dialog(page).evaluate((d) => ({ stage: d.querySelector('.ib-qx-stage')!.getBoundingClientRect().bottom, side: d.querySelector('.ib-qx-side')!.getBoundingClientRect().top, over: document.documentElement.scrollWidth > innerWidth }));
     expect(m.side).toBeGreaterThanOrEqual(m.stage);
     expect(m.over).toBe(false);
