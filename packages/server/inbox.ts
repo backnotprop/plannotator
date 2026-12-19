@@ -400,7 +400,7 @@ import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
-import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
+import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -693,8 +693,9 @@ const BRIDGE_WAKING_HOSTS: ReadonlySet<string> = new Set(INBOX_WAKING_HOSTS.filt
  * A host whose session's bridge may poll: T3 Code's too, for a thread whose Claude runs the Claude Code mod, and
  * Orca's, for a chat whose plugin polls as it. Only a session that polls now is woken (`live.pollsNow`).
  */
-/** Claude Code's plugin speaks for the session, also as the T3 Code thread it runs in: it sends its steps when asked. */
-const sendsClaudeSteps = (host: string | null): boolean => host === "claude-code" || host === INBOX_T3_HOST;
+/** Whose connection sends a session's steps when asked, and in which host's words: Claude Code's plugin (also as the T3 Code thread it runs in), Pi's extension, OpenCode's plugin. */
+const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"]]);
+const stepsFeedOf = (host: string | null): OutsideFeed | null => (host !== null && OUTSIDE_STEP_HOSTS.get(host)) || null;
 const pollingWakeHost = (host: string): boolean => BRIDGE_WAKING_HOSTS.has(host) || host === INBOX_T3_HOST || host === "orca";
 
 /** Where a request came in: the window's loopback port, or the tailnet-only listener `tailscale serve` points at. */
@@ -1744,15 +1745,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
-  /** The steps of the Claude Code sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
+  /** The steps of the Claude Code, Pi and OpenCode sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
   const outsideSteps: OutsideSteps = createOutsideSteps({
     steps: runSteps,
     feeds: createRunStepFeeds(runSteps),
     watched: () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_"))),
     agentOf: (thread) => {
       const agent = threadAgents.now(thread);
-      if (!agent || !sendsClaudeSteps(agent.host) || threadAgents.machineOf(thread, agent.session)) return null;
+      const feed = stepsFeedOf(agent?.host ?? null);
+      if (!agent || !feed || threadAgents.machineOf(thread, agent.session)) return null;
       const session = live.continuedBy(agent.session) ?? agent.session;
+      // One the Inbox started has its steps from its launch.
+      if (feed !== "claude") return launch.launchedSessions().has(session) ? null : session;
       return launch.claudeLaunchOf(session) === null ? session : null;
     },
     state: (session) => {
@@ -6142,10 +6146,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // when written to is told with its items held back, so the reload runs before the turn they start.
       const reloadFor = (list: readonly unknown[]) => live.reloadAnswerFor(session, body, list.length > 0);
       // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
-      const stepsClaude = sendsClaudeSteps(bridgeHost(body));
+      const stepsSent = stepsFeedOf(bridgeHost(body)) !== null;
       const stepsLaunched = bridgeHost(body) === "claude-code" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
-      const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
-      const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
+      const stepsDue = stepsSent && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
+      const stepsWanted = () => (stepsLaunched || (stepsSent && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
       // Their list from every Claude Code session; `subagents_wanted` (the switch) also tells each subagent of the Inbox.
       const subagentsAsked = bridgeHost(body) === "claude-code" ? { [INBOX_SUBAGENTS_SEEN_FIELD]: subagentsWanted, ...(subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {}) } : {};
@@ -6202,7 +6206,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const stopOrders = subagents.onOrders((waiting) => {
           if (waiting === session) finish();
         });
-        const stopStepsWanted = stepsClaude ? outsideSteps.onWanted((waiting) => void (waiting === session && finish())) : () => {};
+        const stopStepsWanted = stepsSent ? outsideSteps.onWanted((waiting) => void (waiting === session && finish())) : () => {};
         const stopAskWaits = ask.onWaits((waiting) => {
           if (waiting === session) finish();
         });
@@ -6235,14 +6239,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
-      if (sendsClaudeSteps(host)) outsideSteps.sync();
+      if (stepsFeedOf(host)) outsideSteps.sync();
       if (body.busy === false) alertHold.turnEnded(session);
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
       const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
+      const feed = stepsFeedOf(host);
       if (launchId) launch.claudeSteps(launchId, body.events);
-      else if (sendsClaudeSteps(host)) outsideSteps.take(session, body.events);
+      else if (feed) outsideSteps.take(session, body.events, feed);
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_SUBAGENTS_EVENT) {
