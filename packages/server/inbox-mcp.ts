@@ -31,7 +31,7 @@ import { questionsToCheckFields, questionsToCheckText } from "@plannotator/share
 import { INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
@@ -1402,7 +1402,7 @@ function personFacts(store: InboxStore, threadId: string, caller: string | null)
   let unread = false;
   let last: InboxMessage | null = null;
   for (const message of store.thread(threadId)?.messages ?? []) {
-    if (message.author.kind !== "person") continue;
+    if (!isPersonAuthor(message.author)) continue;
     // The Inbox's own notes are not the person's words. Their assistant's words passed on to this caller
     // (inbox-assistant-relay.ts) are unread for it until it took them, as a reply addressed to it is.
     if (isInboxNote(message)) {
@@ -1813,7 +1813,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
-            const replies = thread.messages.filter((m) => m.author.kind === "person").length;
+            const replies = thread.messages.filter((m) => isPersonAuthor(m.author)).length;
             return ok(
               `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
               { thread, url, ...(naming?.structured ?? {}) },

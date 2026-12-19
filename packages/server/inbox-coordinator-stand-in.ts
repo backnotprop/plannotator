@@ -14,7 +14,7 @@
 import { forEachTopLevelLine, formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_HOST_NAMES, isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInClosedWords, standInMove, unknownStandsFor, type StandInClosedHow } from "@plannotator/shared/inbox/coordinator-stand-in";
@@ -180,7 +180,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
 
   /** After the send: its questions stand for those. A replayed send finds them linked already. */
   const link = (message: InboxMessage, links: readonly StandInLink[]) => {
-    if (links.length === 0 || message.author.kind !== "agent") return;
+    if (links.length === 0 || !isAgentAuthor(message.author)) return;
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     if (!c) return;
     for (const one of links) {
@@ -208,7 +208,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
    * and one it has that reads like this one. Each with the new question it reads most like, the most alike first.
    */
   const forgotten = (message: InboxMessage): StandInForgotten[] => {
-    if (message.author.kind !== "agent") return [];
+    if (!isAgentAuthor(message.author)) return [];
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     const asked = c ? store.questionsOf(message.id).filter((q) => q.kind !== "action" && !q.stand_in && waits(q)) : [];
     if (!c || asked.length === 0) return [];
@@ -236,7 +236,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
 
   /** A coordinator may be asking its own question with no open worker question to match. */
   const threadContextHint = (message: InboxMessage): string | null => {
-    if (message.author.kind !== "agent" || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
+    if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     if (!c?.managed.some(entry => !entry.released_at)) return null;
     let linked = false;
@@ -362,7 +362,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     // Taken back or replaced by its agent: who, and the few words it gave on why. Mark read there is the person's own.
     const reason = move.state === "replaced" ? (worker.q.superseded_by?.reason ?? null) : null;
     const author = worker.message.author;
-    const closedBy = move.state === "replaced" && author.kind === "agent" ? author.name?.trim() || (author.host ? (INBOX_HOST_NAMES[author.host] ?? author.host) : "An agent") : null;
+    const closedBy = move.state === "replaced" && isAgentAuthor(author) ? author.name?.trim() || (author.host ? (INBOX_HOST_NAMES[author.host] ?? author.host) : "An agent") : null;
     if (move.state === "replaced") tellClosed(worker.q.superseded_by?.key ? "replaced" : "taken back", reason);
     else if (move.state === "closed" && !worker.q.set_aside_at) tellClosed("archived", null);
     store.settleStandIn(id, { state: move.state, by, at: worker.q.picked_at ?? new Date(now()).toISOString(), ...(closedBy ? { closed_by: closedBy } : {}), ...(reason ? { reason } : {}) }, answer, worker.q.picked_by ?? INBOX_PERSON);

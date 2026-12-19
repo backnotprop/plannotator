@@ -1,4 +1,4 @@
-import { inboxSessionlessSend, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxSessionlessSend, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { ReplyResult } from '../api';
 import { wordsMessage } from '../sendTargets';
@@ -13,7 +13,7 @@ export function diagramReplyTarget(thread: InboxThread, source: string): string 
   if (!origin) return undefined;
   const target = origin.author.kind === 'agent' || origin.to?.session ? origin : wordsMessage(thread);
   if (thread.resolved_at && (thread.archive_seq == null || (target.seq ?? 0) <= thread.archive_seq)) return undefined;
-  if (target.author.kind === 'person') return target.to?.session ? target.id : undefined;
+  if (isPersonAuthor(target.author)) return target.to?.session ? target.id : undefined;
   return !inboxSessionlessSend(target) && !isInboxPermissionSession(target.author.session) ? target.id : undefined;
 }
 

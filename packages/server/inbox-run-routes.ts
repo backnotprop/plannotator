@@ -24,6 +24,7 @@
  * here like any other: same key shape, same checks, same report, which names the action item.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -155,7 +156,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   const askedNames = (message: InboxMessage): Set<string> => {
     const names = new Set<string>();
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
+      if (!isAgentAuthor(m.author)) continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (!s.refused) names.add(s.name);
     }
     return names;
@@ -176,11 +177,11 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   const fieldOwners = (message: InboxMessage, saved: Set<string>, asked: Set<string>, shellHas: (name: string) => boolean): Map<string, string> => {
     const owners = new Map<string, string>();
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
+      if (!isAgentAuthor(m.author)) continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (asked.has(s.name) && !saved.has(s.name) && !owners.has(s.name)) owners.set(s.name, `${m.id}/secret`);
     }
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
+      if (!isAgentAuthor(m.author)) continue;
       for (const block of parseInboxMessageRuns(m.body)) {
         for (const name of secretsOf(block, saved, asked)) if (!saved.has(name) && !shellHas(name) && !owners.has(name)) owners.set(name, `${m.id}/${block.key}`);
       }

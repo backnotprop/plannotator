@@ -427,6 +427,16 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-devin"
     },
+    "host.cloud-capy": {
+      "text": "Capy",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-capy"
+    },
+    "host.cloud-manus": {
+      "text": "Manus",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-manus"
+    },
     "host.kiro": {
       "text": "Kiro",
       "parts": [],

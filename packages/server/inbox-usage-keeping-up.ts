@@ -46,7 +46,7 @@
  *    skill emoji's reply (a reaction, not words) or a Re-ask press.
  * Taken-back messages count nowhere. Action items are not questions.
  */
-import { isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
 import { decisionRowOf, reaskedLookup, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
@@ -79,7 +79,7 @@ const hasWords = (text: unknown): boolean => typeof text === "string" && text.tr
 
 /** Whether a person's message is an answer they wrote (not a note the Inbox wrote, a reaction or a Re-ask press). */
 function personAnswer(m: InboxMessage): boolean {
-  if (m.author.kind !== "person" || isInboxNote(m) || isInboxCoordinatorReply(m)) return false;
+  if (!isPersonAuthor(m.author) || isInboxNote(m) || isInboxCoordinatorReply(m)) return false;
   if ((m.reask?.length ?? 0) > 0) return false;
   return !m.skill_reaction;
 }
@@ -91,7 +91,7 @@ function personAnswer(m: InboxMessage): boolean {
 function settledAt(q: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>): number | null {
   const asked = byId.get(q.message_id);
   const askedAt = asked ? msOf(asked.created_at) : null;
-  if (!asked || asked.author.kind !== "agent" || asked.taken_back_at || askedAt === null) return null;
+  if (!asked || !isAgentAuthor(asked.author) || asked.taken_back_at || askedAt === null) return null;
   // Each way it can stop waiting, at its own moment; one whose moment cannot be read counts from when it was asked.
   const times: (number | null)[] = [];
   if (q.superseded_by) times.push(msOf(byId.get(q.superseded_by.message_id)?.created_at));

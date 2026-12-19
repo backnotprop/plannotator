@@ -25,7 +25,7 @@ import { permissionThreadForReader } from "@plannotator/shared/inbox/permission-
 import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
 import { lookUnchosen, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
@@ -793,7 +793,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       // Permission answers live only on the permission card. They have no message of their own to jump to.
       const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
         m.questions?.some((question) => question.sent_reply_id === messageId));
-      if (!source || source.author.kind !== "person" || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+      if (!source || !isPersonAuthor(source.author) || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       const state = ask.state ?? existing?.state;

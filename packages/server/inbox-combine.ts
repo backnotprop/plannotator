@@ -22,6 +22,7 @@
  * computer's, the chosen agent's.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { commandAsk, commandByOf } from "./inbox-command-by";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -176,7 +177,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       for (const id of store.threadMessageIds(threadId)) {
         const m = store.message(id);
         const session = m?.author.kind === "agent" ? m.author.session : null;
-        if (!m || m.author.kind !== "agent" || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
+        if (!m || !isAgentAuthor(m.author) || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
         seen.add(session);
         const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null, session), threads: 0 };
         agent.threads += 1;
@@ -234,7 +235,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       const open: InboxCombineWakeThread["open"] = [];
       for (const id of ids) {
         const m = store.message(id);
-        if (!m || m.author.kind !== "agent") continue;
+        if (!m || !isAgentAuthor(m.author)) continue;
         for (const q of store.questionsOf(id)) if (q.state === "open" && !q.orphaned) open.push({ ref: `${id}/${q.key}`, prompt: q.prompt.replace(/\s+/g, " ").trim() });
       }
       const root = store.message(threadId)!;
@@ -383,7 +384,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
 
   /** The new thread: the Combine's key on a root message of the asked session. One that failed meanwhile still settles. */
   const arrived = (record: Stored, message: { id: string; thread_id: string; project_id: string; created_at: string; idempotency_key?: string | null; author: { kind: string; session?: string | null } }) => {
-    if ((record.state !== "asked" && record.state !== "failed") || message.author.kind !== "agent" || message.author.session !== record.session || message.id !== message.thread_id) return false;
+    if ((record.state !== "asked" && record.state !== "failed") || !isAgentAuthor(message.author) || message.author.session !== record.session || message.id !== message.thread_id) return false;
     if (message.created_at < record.at || record.threads.some((t) => t.id === message.id)) return false;
     return message.idempotency_key === record.id;
   };
