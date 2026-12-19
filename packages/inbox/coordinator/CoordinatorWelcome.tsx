@@ -1,5 +1,5 @@
 /** The Inbox draws this first message. Edits belong to the same fields as Instructions and setup. */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { COORDINATOR_CAPS } from '../../shared/inbox/coordinator-fields';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
@@ -29,6 +29,8 @@ const GOAL: Record<FirstGoal, string> = { none: 'Tell me your goal. ', sent: 'I�
 
 interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   tot?: CoordinatorTot;
+  /** The face the header shows when it is not a Tot (an agent's own face): drawn in place of the Tot. */
+  mark?: ReactNode;
   goal?: FirstGoal;
   /** Answered: its choices in one line, with Change. */
   settled?: boolean;
@@ -36,11 +38,11 @@ interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   error?: string | null;
 }
 
-export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', settled, error, onEdit, ...choices }: WelcomeProps) {
+export function CoordinatorWelcome({ tot = 'release-captain', mark, goal = 'none', settled, error, onEdit, ...choices }: WelcomeProps) {
   return (
     <section className="ib-wc" data-co-welcome={settled ? 'settled' : 'open'}>
       <div className="ib-wc-hello">
-        <img width={44} height={44} src={TOT_ART[tot]} alt="" draggable={false} />
+        {mark ?? <img width={44} height={44} src={TOT_ART[tot]} data-co-tot={tot} alt="" draggable={false} />}
         <h2>Hi, I’m your coordinator.</h2>
         <p>{GOAL[goal]}I’ll start agents, give each one a thread beside this chat and keep you posted.</p>
       </div>

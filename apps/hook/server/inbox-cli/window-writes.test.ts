@@ -133,6 +133,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST capabilities": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "not yet",
+  // The Context tab's files (inbox-coordinator.md, "Context"): the person's uploads; an agent reads them, adds none yet.
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/files": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "not yet",

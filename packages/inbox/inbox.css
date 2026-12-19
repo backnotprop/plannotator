@@ -13885,13 +13885,13 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-sidescroll:has(> [data-coordinator-group]) [data-sheet-section="projects"] .ib-secrow { margin-top: 1px; }
 .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec > .ib-secrow { margin-top: 6px; }
 .pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
-.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec { gap: 6px; font-weight: 560; }
-.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec > .ib-side-sec-tail { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
-.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec svg.ib-side-sec-chev { visibility: visible; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] ~ :is([data-swarms-section], .ib-agentsec)) .ib-side-sec { gap: 6px; font-weight: 560; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] ~ :is([data-swarms-section], .ib-agentsec)) .ib-side-sec > .ib-side-sec-tail { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] ~ :is([data-swarms-section], .ib-agentsec)) .ib-side-sec svg.ib-side-sec-chev { visibility: visible; }
 @media (min-width: 768px) and (hover: hover) {
   .pn-inbox .ib-sidescroll [data-coordinator-group] .ib-proj-sort,
-  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="agent"] { right: 4px; }
-  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="machine"] { right: 30px; }
+  .pn-inbox .ib-sidescroll [data-coordinator-group] ~ .ib-agentsec [data-agents-add="agent"] { right: 4px; }
+  .pn-inbox .ib-sidescroll [data-coordinator-group] ~ .ib-agentsec [data-agents-add="machine"] { right: 30px; }
 }
 
 /* Rows: 44 px at least, and a name in full on up to two lines. */
