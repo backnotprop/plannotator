@@ -523,6 +523,11 @@ export function createInboxLiveSessions(options: {
   uncertainItemsOf?: (session: string) => string[];
   /** An agy CLI conversation nothing wakes until its agent hands over: the command it runs once; null otherwise. */
   linkCommandOf?: (session: string) => string | null;
+  /**
+   * Whether `session`'s connection said Claude Code took item `itemId` and started no turn for it (`taken_no_turn`,
+   * inbox-undeliverable.ts), and forgetting that once Try again sent it again. Absent: never.
+   */
+  noTurn?: { has: (session: string, itemId: string) => boolean; forget: (session: string) => void };
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
   /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
@@ -1108,10 +1113,15 @@ export function createInboxLiveSessions(options: {
    */
   const stuck = (session: string, itemId: string): boolean =>
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
-  /** The thread's latest person item `session` owes, when that session claimed it and will never deliver it (`stuck`). */
-  const stuckField = (threadId: string, session: string): { stuck?: string[] } => {
+  /**
+   * The thread's latest person item `session` owes, when that session claimed it and will never deliver it (`stuck`),
+   * or when Claude Code took it and started no turn for it (`no_turn`: Try again sends it again).
+   */
+  const stuckField = (threadId: string, session: string): { stuck?: string[]; no_turn?: string[] } => {
     const owed = (store.thread(threadId)?.messages ?? []).filter((m) => m.author.kind === "person" && store.isOwner(m, session)).at(-1);
-    return owed && !owed.delivery && stuck(session, owed.id) ? { stuck: [owed.id] } : {};
+    if (!owed || owed.delivery) return {};
+    if (stuck(session, owed.id)) return { stuck: [owed.id] };
+    return options.noTurn?.has(session, owed.id) ? { no_turn: [owed.id] } : {};
   };
 
   /**
@@ -1735,7 +1745,8 @@ export function createInboxLiveSessions(options: {
         project: live.project,
         sessions: live.sessions,
         // `connection` (additive): how that session is connected now, for the line under the person's message ("Queued", "Sending", Send now).
-        // `stuck` (additive, absent when none): its items that session claimed and will never deliver.
+        // `stuck` (additive, absent when none): its items that session claimed and will never deliver. `no_turn` (additive):
+        // its item Claude Code took and started no turn for.
         ...(asker ? { asker: { session: asker, live: askerLive(asker), connection: askerConnection, ...stuckField(sessionsMatch[1]!, asker) } } : {}),
         // `recipients` (additive, "inbox-tag-agents"): how each session a reply tags is connected now, for its own line.
         ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, session === asker ? askerConnection : connectionOf(session)])) } : {}),
@@ -1798,6 +1809,11 @@ export function createInboxLiveSessions(options: {
     if (tag ? tag.delivery : message.delivery) return message;
     const recipient = tag ? { host: tag.host, session: tag.session } : store.recipientOf(message);
     if (!recipient) throw new InboxError("not_addressed", "Only your reply or message to an agent session can be sent now.");
+    // Try again on one Claude Code took and started no turn for: it goes to that session once more, its claim removed.
+    if (!tag && options.noTurn?.has(recipient.session, message.id)) {
+      options.noTurn.forget(recipient.session);
+      return store.sendAgain(message.id, recipient.session, undefined, { notStarted: true });
+    }
     const connection = connectionOf(recipient.session);
     if (!connection?.send_now) {
       throw new InboxError(

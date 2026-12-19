@@ -3562,6 +3562,7 @@
         "inbox_off",
         "link",
         "next_turn",
+        "no_turn",
         "reads",
         "sending_now",
         "stopped",

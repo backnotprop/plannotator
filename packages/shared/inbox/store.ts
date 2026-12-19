@@ -936,6 +936,8 @@ export interface InboxDeliveryPresence {
    * delivered): the row says it was not delivered, and it may move to another session. Absent: never.
    */
   stuck?(session: string, itemId: string): boolean;
+  /** Whether Claude Code took an item and started no turn for it (`taken_no_turn`): the row says it was not delivered. Absent: never. */
+  noTurn?(session: string, itemId: string): boolean;
   /** The server's wait before an item goes into a busy session's turn by itself (`INBOX_AUTO_SEND_AFTER_MS`). Absent: never. */
   autoSendAfterMs?: number;
   /**
@@ -3237,7 +3239,7 @@ export class InboxStore {
         if (!calls.has(key)) {
           const ask = () => fn(...args);
           calls.set(key, { ask, answer: JSON.stringify(answer) ?? "undefined" });
-          if (name === "uncertain" || name === "stuck") this.deliveryAlerts.set(key, ask);
+          if (name === "uncertain" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
         }
         return answer;
       };
@@ -3252,6 +3254,7 @@ export class InboxStore {
       uncertain: noted("uncertain", bound(presence.uncertain)),
       handed: noted("handed", (session: string, itemId: string) => this.handover.handedTo(session).includes(itemId)),
       stuck: noted("stuck", bound(presence.stuck)),
+      noTurn: noted("noTurn", bound(presence.noTurn)),
       autoSendAfterMs: presence.autoSendAfterMs,
       waitOf: noted("waitOf", bound(presence.waitOf)),
     };
@@ -3295,6 +3298,7 @@ export class InboxStore {
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
     const uncertain = (session: string | null, itemId: string): boolean => !!session && presence?.uncertain?.(session, itemId) === true;
     const stuck = (session: string | null, itemId: string): boolean => !!session && presence?.stuck?.(session, itemId) === true;
+    const noTurn = (session: string | null, itemId: string): boolean => !!session && presence?.noTurn?.(session, itemId) === true;
     const handed = (session: string | null, itemId: string): boolean => !!session && (presence?.handed ?? ((s: string, id: string) => this.handover.handedTo(s).includes(id)))(session, itemId);
     // How long it waited on a busy session, and whether it goes in by itself (approval "inbox-busy-agent-reply"):
     // the server's clock while it waits, the item's own record once the Inbox marked it.
@@ -3350,6 +3354,7 @@ export class InboxStore {
         const decision = inboxDeliveryState({
           delivered: !!last.delivery,
           stuck: !last.delivery && stuck(lastTo.session, last.id),
+          noTurn: !last.delivery && noTurn(lastTo.session, last.id),
           handed: !last.delivery && handed(lastTo.session, last.id) && !uncertain(lastTo.session, last.id),
           waitsOnT3: t3Wait !== null,
           undelivered: !last.delivery && !askerLive(lastTo.session),
@@ -3386,6 +3391,7 @@ export class InboxStore {
       const decision = inboxDeliveryState({
         delivered: !!deliveredAt,
         stuck: replyWaiting && stuck(replySession, last.id),
+        noTurn: replyWaiting && noTurn(replySession, last.id),
         handed: replyWaiting && handed(replySession, last.id) && !uncertain(replySession, last.id),
         waitsOnT3: t3Wait !== null,
         undelivered: false,
@@ -10198,13 +10204,15 @@ export class InboxStore {
   /**
    * Try again on a launched session's turn that ended in an error: the person's message that session took goes to
    * it once more, as a new delivery (no `delivery`, no old mark or claim on it, the Claude Code mod's included), and
-   * waits for it as it did before it went in. Only a message of the person's that `session` itself took.
+   * waits for it as it did before it went in. Only a message of the person's that `session` itself took. `notStarted`:
+   * one not delivered yet that `session`'s connection holds and Claude Code started no turn for (`taken_no_turn`).
    */
-  sendAgain(messageId: string, session: string, limitWaitId?: string): InboxMessage {
+  sendAgain(messageId: string, session: string, limitWaitId?: string, options: { notStarted?: boolean } = {}): InboxMessage {
     const message = this.messages.get(messageId);
     const pause = message && this.messages.get(message.thread_id)?.launch?.limit_pause;
     const ownTell = message?.coordinator_note?.kind === "tell" && pause?.phase === "sending" && pause.id === limitWaitId && pause.session === session && pause.items.some(item => item.id === messageId && item.at === message.delivery?.at);
-    if (!message || message.author.kind !== "person" || (isInboxNote(message) && !ownTell) || message.delivery?.session !== session) {
+    const took = message?.delivery ? message.delivery.session === session : options.notStarted === true && !!message && this.isOwner(message, session);
+    if (!message || message.author.kind !== "person" || (isInboxNote(message) && !ownTell) || !took) {
       throw new InboxError("message_not_found", `No message ${messageId} that session took.`);
     }
     for (const claim of inboxClaimDirs(this.dir, message.id, session)) {

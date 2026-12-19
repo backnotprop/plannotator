@@ -58,6 +58,8 @@ let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 let connection: RecipientConnection | null | undefined;
 let sendNowAnswer: Response | null = null;
+/** More of what the sessions route says of the asker (`no_turn`). */
+let askerMore: Record<string, unknown> = {};
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -65,6 +67,7 @@ beforeEach(() => {
   posted = [];
   connection = undefined;
   sendNowAnswer = null;
+  askerMore = {};
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
@@ -80,7 +83,7 @@ beforeEach(() => {
         home: '/home/me',
         project: PROJECT,
         sessions: [],
-        ...(asked ? { asker: { session: asked, live: true, ...(connection === undefined ? {} : { connection }) } } : {}),
+        ...(asked ? { asker: { session: asked, live: true, ...(connection === undefined ? {} : { connection }), ...askerMore } } : {}),
       });
     }
     return Response.json({});
@@ -232,6 +235,20 @@ test.skipIf(!hasDom)('an idle session that has not taken the reply for 10 minute
   expect(line(el).getAttribute('data-delivery')).toBe('sending');
   expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Sending to Claude Code…');
   expect(el.querySelector('[data-take-back]')).not.toBeNull();
+});
+
+// #5897: Claude Code took a reply and started no turn for it, so it went unanswered while it read as delivered.
+test.skipIf(!hasDom)('taken with no turn started: "Not delivered", and Try again posts it to that session again', async () => {
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: false };
+  askerMore = { no_turn: [REPLY] };
+  const el = await render(thread());
+  expect(line(el).getAttribute('data-delivery')).toBe('undelivered');
+  expect(line(el).textContent).toContain('Not delivered: Claude Code took it and no turn started');
+  const button = el.querySelector('[data-try-again]') as HTMLButtonElement;
+  expect(button.textContent).toBe('Try again');
+  await act(async () => button.click());
+  await settle();
+  expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
 });
 
 // After the refusal that says it was delivered, the thread is read again so the line settles to Delivered.
