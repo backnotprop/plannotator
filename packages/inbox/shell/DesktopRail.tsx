@@ -4,6 +4,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SidebarTrigger } from '@plannotator/ui/components/shell';
+import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
 
 /** The page is in Plannotator Desktop's window: its user agent carries `PlannotatorDesktop/<version>`. */
 export const IN_DESKTOP = typeof navigator !== 'undefined' && /\bPlannotatorDesktop\//.test(navigator.userAgent);
@@ -32,9 +33,31 @@ const chevron = (d: string) => (
   </svg>
 );
 
-export function DesktopRail() {
-  const rail = useRef<HTMLDivElement>(null);
+/** Back and Forward over the window's own history: the same entries the browser's buttons and the swipe walk. */
+export function HistoryButtons({ tips = false }: { tips?: boolean }) {
   const edges = useHistoryEdges();
+  const back = (
+    <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()} data-history-back="">
+      {chevron('m15 18-6-6 6-6')}
+    </button>
+  );
+  const forward = (
+    <button type="button" className="ib-drail-btn" aria-label="Forward" disabled={!edges.forward} onClick={() => history.forward()} data-history-forward="">
+      {chevron('m9 18 6-6-6-6')}
+    </button>
+  );
+  if (!tips) return <>{back}{forward}</>;
+  // A disabled button takes no pointer: no tip on one.
+  return (
+    <>
+      {edges.back ? <Tip content="Back">{back}</Tip> : back}
+      {edges.forward ? <Tip content="Forward">{forward}</Tip> : forward}
+    </>
+  );
+}
+
+export function DesktopRail({ nav = true, tips = false }: { nav?: boolean; tips?: boolean }) {
+  const rail = useRef<HTMLDivElement>(null);
   // The sidebar's allocated width (`.ib-sb-gap`, animated); 0 while closed.
   useLayoutEffect(() => {
     const gap = document.querySelector<HTMLElement>('.ib-sb-gap');
@@ -49,13 +72,8 @@ export function DesktopRail() {
   return (
     <div ref={rail} className="ib-drail" data-desktop-rail="">
       <SidebarTrigger />
-      <span className="ib-drail-sp" />
-      <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()}>
-        {chevron('m15 18-6-6 6-6')}
-      </button>
-      <button type="button" className="ib-drail-btn" aria-label="Forward" disabled={!edges.forward} onClick={() => history.forward()}>
-        {chevron('m9 18 6-6-6-6')}
-      </button>
+      {nav && <span className="ib-drail-sp" />}
+      {nav && <HistoryButtons tips={tips} />}
     </div>
   );
 }

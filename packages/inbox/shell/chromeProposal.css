@@ -1,0 +1,34 @@
+/* PROPOSAL, not shipped (shell/chromeProposal.ts): `?chrome=a|b|c`. A computer only: a phone keeps its own bars. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  /* a, b: one fixed corner control. The strip Plannotator Desktop draws, without the window's buttons beside it:
+     on the heads' line, as wide as the sidebar while it is open, so Back and Forward end at the sidebar's right edge. */
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-drail {
+    position: fixed; z-index: 11; top: 0; left: 0; display: flex; align-items: center; gap: 2px; box-sizing: border-box;
+    width: var(--ib-drail-w, 0px); min-width: max-content; height: var(--ib-host-head-h, 46px); padding: 0 10px;
+  }
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-drail-sp { flex: 1 1 0; min-width: 0; }
+  html[data-chrome] :is(.ib-drail, .ib-hnav) :is(.ib-drail-btn, .ib-sb-trigger) {
+    position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;
+  }
+  html[data-chrome] :is(.ib-drail, .ib-hnav) :is(.ib-drail-btn, .ib-sb-trigger):hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+  html[data-chrome] :is(.ib-drail, .ib-hnav) .ib-drail-btn:disabled { opacity: 0.4; cursor: default; }
+  html[data-chrome] :is(.ib-drail, .ib-hnav) .ib-drail-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  /* The button lives in the strip; the headers' own copies go, and each title starts on the rows' left edge. */
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-sb-trigger:not(.ib-drail > *) { display: none; }
+  /* Closed, the column against the window's edge clears the strip: one button (a), or three and their gaps (b). */
+  html[data-chrome="a"] .ib-main { --ib-controls-left: 48px; }
+  html[data-chrome="b"] .ib-main { --ib-controls-left: 108px; }
+  /* Open, the sidebar's heading sits under the strip, a size down so the row it gives up is a short one. */
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-side { padding-top: var(--ib-host-head-h, 46px); }
+  html:is([data-chrome="a"], [data-chrome="b"]) .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-brand { min-height: 30px; padding-bottom: 8px; gap: 8px; }
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-brand .ib-tater { zoom: 0.6; }
+  html:is([data-chrome="a"], [data-chrome="b"]) .ib-peek-strip { top: var(--ib-host-head-h, 46px); }
+
+  /* c: Back and Forward follow the button in each page's header. */
+  .ib-hnav { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: -8px; }
+  .ib-co-navtoggle + .ib-hnav { order: -2; margin-left: 0; }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-hnav { display: none; }
+}
