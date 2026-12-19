@@ -77,6 +77,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { qwenHome, qwenHomeIsRelative } from "@plannotator/shared/inbox/qwen-sessions";
 import { INBOX_QWEN_TRUST_ON_CONNECT, QWEN_TRUST_REVOKED_REASON, ensureQwenTrust, retryQwenRevoke, setQwenTrust, type QwenTrustOutcome } from "./inbox-qwen-trust";
 import { addJsonMember, removeJsonMember } from "./json-edit";
+import { setAntigravityHooks } from "./inbox-antigravity-hooks";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT, HERMES_WAKE_SETTING, HERMES_WAKE_UNDO_LINE } from "@plannotator/core/inbox-hermes";
 import { hermesFound, hermesPluginInstalled, hermesWakeGranted } from "./inbox-hermes";
 import { findCodexCli } from "@plannotator/shared/codex-cli";
@@ -2365,6 +2366,8 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
     if (options.signal?.aborted) return report;
     if (retry?.kind === "failed" && !retry.repeated) (report.trust_failed ??= []).push({ agent: "qwen", reason: retry.reason });
   }
+  // Antigravity's hooks follow its connection at every run (inbox-antigravity-hooks.ts): in while it is connected, out once it is not.
+  if (!skip.has("antigravity") && agentSpec("antigravity").detect(e)) syncAntigravityHooks(file.agents.antigravity, options);
   // An install that ended while this run worked wrote its outcome (the record, its "Installed…" line or its failure):
   // read again and kept, never written over.
   if (racing.length > 0) {
@@ -3013,6 +3016,7 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
       notice = await setQwenTrust(false, options.dataDir, e).catch((error: unknown) => `Plannotator's trusted-sender token in Qwen Code could not be removed (${error instanceof Error ? error.message : String(error)})`);
     }
   }
+  if (id === "antigravity") syncAntigravityHooks(file.agents.antigravity, options);
   if (file.failures) delete file.failures[id];
   // The band stops naming it: neither a failure nor "connected in another folder" holds once the person acted.
   if (file.last_report) {
@@ -3025,6 +3029,13 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
   }
   writeInboxAgents(options.dataDir, file);
   return strayProblem && notice ? `${strayProblem}. ${notice}` : (strayProblem ?? notice);
+}
+
+/** Antigravity's hooks in while its MCP entry is connected, out otherwise. A file it cannot edit is left; its MCP entry still works. */
+function syncAntigravityHooks(record: InboxAgentRecord | undefined, options: ConnectOptions): void {
+  const on = record?.reach === "mcp" && (record.state === "added" || record.state === "found") && !record.removed_outside_at;
+  const e = options.environment;
+  setAntigravityHooks(on, { homeDir: e.homeDir, self: options.selfCommand, dataDir: options.dataDir, platform: e.platform });
 }
 
 /** After a plain uninstall removed entries: forget their records, so a reinstall connects them again. */
