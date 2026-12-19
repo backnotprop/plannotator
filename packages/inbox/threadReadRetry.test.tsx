@@ -250,6 +250,14 @@ function renderAt(hash: string): HTMLElement {
 
 const pane = (el: HTMLElement, id: string) => el.querySelector(`section.ib-pane[data-thread-id="${id}"]`);
 const waiting = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-thread-wait]');
+const replyButton = (el: HTMLElement) => [...el.querySelectorAll('button')].find((b) => b.textContent?.replace(/\s+/g, ' ').trim() === 'Reply');
+async function openReplyBox(el: HTMLElement): Promise<HTMLTextAreaElement> {
+  const box = () => el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+  await until(() => box() !== null || replyButton(el) !== undefined, 'the Reply button');
+  if (!box()) act(() => replyButton(el)!.click());
+  await until(() => box() !== null, 'the reply box');
+  return box()!;
+}
 
 for (const kind of ['reset', 500] as const) {
   test(`a first read that fails (${kind === 'reset' ? 'a dropped connection, the Inbox gone' : 'a 500'}) is read again by itself, with no event-stream re-read`, async () => {
@@ -338,8 +346,8 @@ for (const kind of ['reset', 'hang'] as const) {
 test('a typed reply survives re-reads that fail (busy, then gone) and the recovery: same words, same box, nothing sent', async () => {
   if (!hasDom) return;
   const el = renderAt(`#thread=${world.waiting}`);
-  await until(() => pane(el, world.waiting) !== null && pokeStream !== null && el.querySelector('.ib-rbox textarea') !== null, 'the thread and its reply box');
-  const box = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  await until(() => pane(el, world.waiting) !== null && pokeStream !== null, 'the thread');
+  const box = await openReplyBox(el);
   const words = `Hold the rollout until the canary clears (${Date.now()}).`;
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   act(() => {
@@ -366,8 +374,8 @@ test('a typed reply survives re-reads that fail (busy, then gone) and the recove
 test('a Send whose answer is slow, pressed again meanwhile, lands once', async () => {
   if (!hasDom) return;
   const el = renderAt(`#thread=${world.waiting}`);
-  await until(() => pane(el, world.waiting) !== null && el.querySelector('.ib-rbox textarea') !== null, 'the thread and its reply box');
-  const box = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  await until(() => pane(el, world.waiting) !== null, 'the thread');
+  const box = await openReplyBox(el);
   const words = `Ship it after the canary (${Date.now()}).`;
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   act(() => {
