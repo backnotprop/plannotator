@@ -21,6 +21,28 @@ export function inboxBlobCopyPath(inboxDirPath: string, sha256: string, width: n
   return join(inboxBlobCopiesDir(inboxDirPath), `${sha256}.w${Math.trunc(width)}.webp`);
 }
 
+/** Each blob's size with its copies added (Settings → Storage): a copy is its blob's, counted and removed with it. */
+export function withInboxBlobCopySizes(inboxDirPath: string, blobSizes: Map<string, number>): Map<string, number> {
+  const dir = inboxBlobCopiesDir(inboxDirPath);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return blobSizes;
+  }
+  for (const name of names) {
+    const sha256 = COPY_RE.exec(name)?.[1];
+    const size = sha256 === undefined ? undefined : blobSizes.get(sha256);
+    if (size === undefined) continue;
+    try {
+      blobSizes.set(sha256!, size + statSync(join(dir, name)).size);
+    } catch {
+      // Gone between the listing and the stat.
+    }
+  }
+  return blobSizes;
+}
+
 /** What the server needs to know of a picture blob just stored. */
 export interface StoredImageBlob {
   sha256: string;

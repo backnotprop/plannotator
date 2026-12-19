@@ -43,6 +43,7 @@ import { basename, join } from "node:path";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { inboxAttachmentId, type InboxAttachment, type InboxInlineImage } from "@plannotator/core/inbox-types";
 import { inboxBlobPath, inboxBlobsDir } from "./attachments";
+import { inboxImageBlobStored } from "./blob-copies";
 import { captureInboxInlineMedia } from "./inline-media-capture";
 import { inboxMessageImageRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync } from "./message-images";
 
@@ -125,7 +126,9 @@ async function place(temp: string, path: string): Promise<void> {
 export async function captureInboxInlineImages(inboxDirPath: string, input: CaptureInlineImagesInput): Promise<CapturedInlineImages> {
   const images: InboxInlineImage[] = [];
   const failures: InlineImageFailure[] = [];
-  const staged: { temp: string; path: string }[] = [];
+  const staged: { temp: string; path: string; image?: InboxInlineImage }[] = [];
+  // A picture's blob in place: its smaller copies are made now, off the send (packages/server/inbox-image-copies.ts).
+  const stored = (image: InboxInlineImage) => inboxImageBlobStored(inboxDirPath, { sha256: image.sent_sha256, size: image.size, width: image.width, height: image.height, media_type: image.media_type });
   let bytes = 0;
   const dir = inboxBlobsDir(inboxDirPath);
   const refs = (input.refs ?? inboxMessageImageRefsInOrder(input.body)).slice(0, input.max ?? INBOX_INLINE_IMAGES_MAX);
@@ -185,7 +188,7 @@ export async function captureInboxInlineImages(inboxDirPath: string, input: Capt
       continue;
     }
     bytes += read.bytes.length;
-    images.push({
+    const image: InboxInlineImage = {
       id: inboxAttachmentId(),
       path: read.real,
       named_path: read.named === read.real ? null : read.named,
@@ -199,14 +202,20 @@ export async function captureInboxInlineImages(inboxDirPath: string, input: Capt
       ...(read.width !== undefined && read.height !== undefined ? { width: read.width, height: read.height } : {}),
       ref,
       ...(input.capturedOnOpenAt ? { captured: "on_open" as const, captured_at: input.capturedOnOpenAt } : {}),
-    });
+    };
+    images.push(image);
+    if (input.stage) staged[staged.length - 1]!.image = image;
+    else stored(image);
   }
   return {
     images,
     failures,
     bytes,
     commit: async () => {
-      for (const { temp, path } of staged.splice(0)) await place(temp, path).catch(() => unlink(temp).catch(() => {}));
+      for (const { temp, path, image } of staged.splice(0)) {
+        const placed = await place(temp, path).then(() => true, () => unlink(temp).then(() => false, () => false));
+        if (placed && image) stored(image);
+      }
     },
     discard: async () => {
       for (const { temp } of staged.splice(0)) await unlink(temp).catch(() => {});

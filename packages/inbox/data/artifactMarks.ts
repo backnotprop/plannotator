@@ -23,15 +23,51 @@ const changed = () => {
 };
 const subscribe = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
 
-/** A thread's files were read: their marks with them (an older Inbox sends none). */
+/**
+ * Files whose bytes on disk are no longer the ones sent, as the last read of their thread's files said: id to the hash
+ * now (null: unreadable). A picture's address names the bytes it draws and is kept for good (images.ts `namedImageUrl`),
+ * so one read live (a body's picture) names these, not the sent ones. Only changed files; the oldest goes past the cap.
+ */
+const moved = new Map<string, string | null>();
+const MOVED_MAX = 2000;
+let movedVersion = 0;
+
+type FileNow = { id?: unknown; changed_since_sent?: boolean; current?: { sha256?: string } | null };
+function noteFilesNow(model: unknown): boolean {
+  const { attachments, inline_images } = (model ?? {}) as { attachments?: unknown; inline_images?: unknown };
+  let any = false;
+  for (const file of [attachments, inline_images].flatMap((list) => (Array.isArray(list) ? (list as FileNow[]) : []))) {
+    if (typeof file?.id !== 'string') continue;
+    const now = file.changed_since_sent || file.current === null ? (file.current?.sha256 ?? null) : undefined;
+    if (now === undefined ? !moved.delete(file.id) : moved.get(file.id) === now) continue;
+    if (now !== undefined) moved.set(file.id, now);
+    any = true;
+  }
+  while (moved.size > MOVED_MAX) moved.delete(moved.keys().next().value!);
+  if (any) movedVersion += 1;
+  return any;
+}
+
+/** The hash of the bytes a file's live address draws now: the sent ones unless a read of its thread said it changed. */
+export function fileNowSha(fileId: string | undefined, sent: string | undefined): string | null | undefined {
+  return fileId !== undefined && moved.has(fileId) ? moved.get(fileId) : sent;
+}
+
+/** Re-draws when a read of a thread's files finds a file changed on disk (`fileNowSha`). */
+export function useFilesNowVersion(): number {
+  return useSyncExternalStore(subscribe, () => movedVersion);
+}
+
+/** A thread's files were read: their marks with them (an older Inbox sends none), and which changed on disk. */
 export function noteThreadMarks(threadId: string, model: unknown): void {
+  const filesMoved = noteFilesNow(model);
   const marks = (model as { artifact_marks?: unknown } | null)?.artifact_marks;
-  if (!Array.isArray(marks)) return;
   // Only a real change re-draws: every read of a thread's files lands here, and the Wall reads its page again on a change.
-  const text = JSON.stringify(marks);
-  if (heard.get(threadId) === text) return;
-  heard.set(threadId, text);
-  byThread.set(threadId, marks as ThreadArtifactMark[]);
+  const text = Array.isArray(marks) ? JSON.stringify(marks) : null;
+  if (text !== null && heard.get(threadId) !== text) {
+    heard.set(threadId, text);
+    byThread.set(threadId, marks as ThreadArtifactMark[]);
+  } else if (!filesMoved) return;
   changed();
 }
 
