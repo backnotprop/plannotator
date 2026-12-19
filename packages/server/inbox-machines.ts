@@ -2197,7 +2197,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Each one's pins as its list last said (an asleep machine's from memory). */
     pinLists: () => artifactPeers().map((peer) => ({ machine: peer.id, pins: peer.list!.artifact_pins })),
     /** Each one's Wall page for its own part of the ask, read now while it is online. */
-    walls: (searchOf: (machine: string) => string) => Promise.all(artifactPeers().map((peer) => readFarWall(peer, searchOf(peer.id)))),
+    walls: (searchOf: (machine: string) => string, mark?: string) => Promise.all(artifactPeers().filter((peer) => !mark || peer.list!.marks.includes(mark)).map((peer) => readFarWall(peer, searchOf(peer.id)))),
   };
   /** Each linked machine's "Show archived" switch as its list last said: a save here goes past the newest. */
   const showArchivedCopies = (): InboxShowArchived[] => [...peers.values()].flatMap((peer) => (peer.list?.show_archived ? [peer.list.show_archived] : []));

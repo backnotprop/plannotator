@@ -23,9 +23,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 // A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
 drawMermaidFencesWithMermaid();
@@ -34,8 +35,6 @@ const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const diagramSvg = hasDom ? await import('@plannotator/ui/test-setup/diagramSvg') : null;
 const mermaid = hasDom ? await import('@plannotator/ui/utils/mermaid') : null;
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;

@@ -18,6 +18,7 @@ import { installFakeOmp } from "../../tests/helpers/fake-omp";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

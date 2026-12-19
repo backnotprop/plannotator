@@ -76,6 +76,20 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way.",
           "type": "string"
         },
+        "key": {
+          "description": "The artifacts of this thread the person should see first, as the whole list after this message: files of this send or earlier ones (path or att_ id). Keep it current as the work moves. To change a file you sent, edit it in place and send it again from the same path: the new send takes the older one's place. Leave it out to keep the list as it is.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "archive": {
+          "description": "Earlier files you sent in this thread that were only working steps (logs, probes, drafts you replaced). They leave the person's view and stay reachable.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "answered_in_reply": {
           "description": "Your own open questions in this thread that the person answered in their reply's words instead of on the card: [{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]; give \"quote\" or \"reply\" (its message id) when more than one of their replies reached you since you asked. The card shows their words as the answer, and they can reopen it.",
           "type": "array",

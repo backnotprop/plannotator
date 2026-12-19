@@ -13,6 +13,7 @@ import { doorWriteKind } from "./inbox-outbox";
 import { createInboxRex, type InboxRex } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import "../../tests/helpers/real-process-timeout";
 
 const fakes: FakeRex[] = [];
 const rexes: InboxRex[] = [];

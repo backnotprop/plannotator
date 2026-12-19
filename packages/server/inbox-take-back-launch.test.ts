@@ -12,6 +12,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { startInboxServer } from "./inbox";
 import { createInboxLaunch } from "./inbox-launch";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

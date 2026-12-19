@@ -17,6 +17,7 @@ import { makeFakeOrca } from "../../tests/helpers/fake-orca";
 import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { createInboxRex, INBOX_REX_FRESH_MS } from "./inbox-rex";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

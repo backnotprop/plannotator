@@ -47,6 +47,7 @@ const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 const parseOpenCodeWatchListFile = (file: string) => parseOpenCodeWatchList(readFileSync(file, "utf8"));
 import { lastMessage, messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model";
 import { aiSession, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
+import "../../tests/helpers/real-process-timeout";
 
 const opencodeBin = process.env.OPENCODE2_BIN;
 const tarball = process.env.OPENCODE_PLUGIN_TARBALL;

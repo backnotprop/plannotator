@@ -21,6 +21,7 @@ import { replacesEndedAsker, thereInThread } from "./inbox-sessions";
 import { doorRouteOf } from "./inbox-devices";
 import { startsAgentThere } from "./inbox-machines";
 import { DOOR_WRITES } from "./inbox-outbox";
+import "../../tests/helpers/real-process-timeout";
 const restore: (() => void)[] = [];
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();

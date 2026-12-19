@@ -22,6 +22,7 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { startInboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

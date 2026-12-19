@@ -1816,9 +1816,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 .pn-inbox .question-block > div.border-t button { position: static; }
 .pn-inbox .question-block > div.border-t button::before { content: none; }
 @media (hover: hover) and (pointer: fine) {
-  .pn-inbox .question-block > div.border-t > button, .pn-inbox .question-block > div.border-t > .ml-auto > button { min-height: 28px; }
-  .pn-inbox .question-block > div.border-t > button:not(.ml-auto) { padding-inline: 10px; background: var(--ib-fill); }
-  .pn-inbox .question-block > div.border-t > button:not(.ml-auto):hover { background: color-mix(in oklab, var(--foreground) 11%, transparent); }
+  .pn-inbox .question-block > div.border-t > button.ml-auto, .pn-inbox .question-block > div.border-t > .ml-auto > button { min-height: 28px; }
 }
 /* The card's radios and checkboxes, drawn by the page: WebKit's native dark-scheme control is a solid near-black
    disc whether picked or not (the owner's iPhone), so picked and unpicked read alike. Unpicked: a hollow ring

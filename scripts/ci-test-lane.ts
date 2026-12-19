@@ -9,14 +9,18 @@
  *
  *  - `heavy-*`: the files that drive real agent processes against a real Inbox
  *    take 1.5 to 4 min each, so each one runs on its own (one process per file).
- *  - `unit-1`..`unit-N`: everything else in the plain `bun test` sweep, split by
- *    Bun's own `--shard=k/N`. Bun shards the file list it discovers, so a new
- *    test file always lands in some shard. The heavy files are left out with
- *    `--path-ignore-patterns`, and because a CLI `--path-ignore-patterns`
- *    REPLACES bunfig.toml's `pathIgnorePatterns` (it does not add to them), the
- *    bunfig patterns are read from bunfig.toml and passed again.
- *  - `dom-1`..`dom-N`: tests/dom-test-list.txt with happy-dom and `--isolate`,
- *    split by `--shard=k/N`.
+ *  - `unit-1`..`unit-N`: every other test file `bun test` would find (bunfig.toml's
+ *    `pathIgnorePatterns` and the heavy files left out), each lane given as a list.
+ *  - `dom-1`..`dom-N`: tests/dom-test-list.txt with happy-dom and `--isolate`.
+ *
+ * A file's lane (`assignLanes`): the files timed in tests/lane-times.json are
+ * spread longest first, each into the lane with the least time so far; any
+ * other file goes by a hash of its path. Adding, renaming or deleting a file
+ * moves no other file, and the lanes stay even in time. (Bun's `--shard`
+ * split the sorted list into blocks: one new file moved the files after it,
+ * and a block of slow linked-Inbox files ran a lane past its time limit.)
+ * Refresh the times from a full run's lane logs:
+ *   bun run scripts/ci-test-lane.ts times <unit and dom job logs>...
  *
  * On a PR the plan job (scripts/ci-affected.ts) picks the lanes and the files:
  * with CI_AFFECTED_TESTS (a JSON list of test files) and CI_AFFECTED_SHARDS set,
@@ -26,7 +30,7 @@
  * scripts/ci-test-lanes.test.ts holds the workflow's matrix to exactly these
  * lanes, so a lane cannot be dropped without the guard failing.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const repoRoot = resolve(import.meta.dir, '..');
@@ -42,20 +46,12 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts', 'packages/server/inbox-coordinator-linked.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
-/**
- * Bun's --shard deals files out one by one, not by time, so the lanes differ
- * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
- * gave lanes of 12-20 min and one hit the job's 20 min limit; at 5 the
- * lanes took 10-18 min on 2026-12-17 and two of them hit the lane's 18 min stop.
- */
-export const UNIT_SHARDS = 6;
-/**
- * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
- * Inbox files (about 2.3 min each) in one lane whenever two new files moved
- * them there, and that lane hit the 18 min stop; 5 keeps the slowest near 11 min.
- */
-export const DOM_SHARDS = 5;
+/** About 78 min of unit tests and 62 min of DOM tests on 2026-12-18; a lane's time varies by a third between machines, so about 11 min a unit lane and 9 a DOM lane. */
+export const UNIT_SHARDS = 7;
+export const DOM_SHARDS = 7;
 export const DOM_LIST = 'tests/dom-test-list.txt';
+/** Seconds per file, by kind of lane, from full runs; files under a second are left out (they go by hash). */
+export const LANE_TIMES = 'tests/lane-times.json';
 
 /**
  * A lane stops itself, naming the test file it was in, when its output or its
@@ -179,6 +175,90 @@ export function domList(): string[] {
     .filter((line) => line !== '' && !line.startsWith('#'));
 }
 
+/** The file names `bun test` finds (bunfig.toml's TEST_FILE patterns); node_modules and dot folders are never searched. */
+const TEST_FILE = /(?:\.test|_test|\.spec|_spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+
+/** Every file of the plain sweep, as `bun test` with no paths would find it, less bunfig's ignore patterns and the heavy files. */
+export function unitFiles(root = repoRoot): string[] {
+  const skip = [...bunfigIgnorePatterns(), ...heavyFiles()].map((pattern) => new Bun.Glob(pattern));
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const rel = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(rel);
+      else if (TEST_FILE.test(entry.name) && !skip.some((glob) => glob.match(rel))) found.push(rel);
+    }
+  };
+  walk('');
+  return found.sort();
+}
+
+export type LaneTimes = Record<'unit' | 'dom', Record<string, number>>;
+
+export function laneTimes(): LaneTimes {
+  const file = join(repoRoot, LANE_TIMES);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as LaneTimes) : { unit: {}, dom: {} };
+}
+
+/** FNV-1a of the path: the lane of a file with no time, the same on every run and machine. */
+function hashLane(file: string, n: number): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < file.length; i++) h = Math.imul(h ^ file.charCodeAt(i), 0x01000193) >>> 0;
+  return h % n;
+}
+
+/**
+ * `files` dealt into `n` lanes (index 0 is lane 1). The timed files are placed from `times` alone, longest first into
+ * the lane with the least time so far (entries for files that are gone still count, so a deletion moves nothing); the
+ * rest go by `hashLane`. So a file's lane never depends on which other files exist.
+ */
+export function assignLanes(files: readonly string[], times: Record<string, number>, n: number): string[][] {
+  const timed = new Map<string, number>();
+  const load = new Array<number>(n).fill(0);
+  for (const [file, seconds] of Object.entries(times).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))) {
+    const k = load.indexOf(Math.min(...load));
+    timed.set(file, k);
+    load[k] += seconds;
+  }
+  const lanes = Array.from({ length: n }, () => [] as string[]);
+  for (const file of files) lanes[timed.get(file) ?? hashLane(file, n)]!.push(file);
+  return lanes;
+}
+
+/**
+ * Seconds per test file from lane job logs (GitHub's, timestamped): each file's ::group:: to its ::endgroup::, the
+ * lane's kind from its `lane unit-3: bun test` line, the mean over the logs, files under a second left out.
+ */
+/** GitHub's log stamps carry 7 digits of a second, more than Date.parse is sure to read. */
+const stampMs = (stamp: string) => Date.parse(`${stamp.slice(0, 19)}Z`) + Number(`0.${stamp.slice(20, -1) || '0'}`) * 1000;
+
+export function timesFromLogs(logs: readonly string[]): LaneTimes {
+  const seen: Record<'unit' | 'dom', Map<string, number[]>> = { unit: new Map(), dom: new Map() };
+  const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) /;
+  for (const log of logs) {
+    let kind: 'unit' | 'dom' | null = null;
+    let open: { file: string; at: number } | null = null;
+    for (const raw of log.split('\n')) {
+      const at = stamp.exec(raw);
+      if (!at) continue;
+      const line = raw.slice(at[0].length).replace(/\x1b\[[0-9;]*m/g, '');
+      const lane = /^lane (unit|dom)-\d+: bun test/.exec(line);
+      if (lane) kind = lane[1] as 'unit' | 'dom';
+      const heading = FILE_HEADING.exec(line);
+      if (heading) open = { file: heading[1]!, at: stampMs(at[1]!) };
+      else if (open && kind && /^(?:::endgroup::|##\[endgroup\])/.test(line)) {
+        const list = seen[kind].get(open.file) ?? [];
+        list.push((stampMs(at[1]!) - open.at) / 1000);
+        seen[kind].set(open.file, list);
+        open = null;
+      }
+    }
+  }
+  const mean = (map: Map<string, number[]>) => Object.fromEntries([...map].map(([file, list]) => [file, list.reduce((a, b) => a + b, 0) / list.length] as const).filter(([, s]) => s >= 1).map(([file, s]) => [file, Math.round(s)] as const).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return { unit: mean(seen.unit), dom: mean(seen.dom) };
+}
+
 export interface LaneRun {
   args: string[];
   env: Record<string, string>;
@@ -206,19 +286,14 @@ export function laneRuns(lane: string, affected: { files: string[]; shards: numb
 
   const unit = /^unit-(\d+)$/.exec(lane);
   if (unit && Number(unit[1]) >= 1 && Number(unit[1]) <= UNIT_SHARDS) {
-    const ignore = [...bunfigIgnorePatterns(), ...heavyFiles()];
-    return [{
-      args: ['test', `--shard=${unit[1]}/${UNIT_SHARDS}`, ...ignore.map((p) => `--path-ignore-patterns=${p}`)],
-      env: {},
-    }];
+    const files = assignLanes(unitFiles(), laneTimes().unit, UNIT_SHARDS)[Number(unit[1]) - 1]!;
+    return files.length ? [{ args: ['test', ...files.map((f) => `./${f}`)], env: {} }] : [];
   }
 
   const dom = /^dom-(\d+)$/.exec(lane);
   if (dom && Number(dom[1]) >= 1 && Number(dom[1]) <= DOM_SHARDS) {
-    return [{
-      args: ['test', '--isolate', `--shard=${dom[1]}/${DOM_SHARDS}`, ...domList()],
-      env: { DOM_TESTS: '1' },
-    }];
+    const files = assignLanes(domList(), laneTimes().dom, DOM_SHARDS)[Number(dom[1]) - 1]!;
+    return files.length ? [{ args: ['test', '--isolate', ...files.map((f) => `./${f}`)], env: { DOM_TESTS: '1' } }] : [];
   }
 
   throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
@@ -237,6 +312,13 @@ function affectedRuns(lane: string, { files, shards }: { files: string[]; shards
   return m[1] === 'unit'
     ? [{ args: ['test', `--shard=${k}/${shards}`, ...paths], env: {} }]
     : [{ args: ['test', '--isolate', `--shard=${k}/${shards}`, ...paths], env: { DOM_TESTS: '1' } }];
+}
+
+if (import.meta.main && process.argv[2] === 'times') {
+  const times = timesFromLogs(process.argv.slice(3).map((file) => readFileSync(file, 'utf8')));
+  writeFileSync(join(repoRoot, LANE_TIMES), `${JSON.stringify(times, null, 1)}\n`);
+  console.log(`${LANE_TIMES}: ${Object.keys(times.unit).length} unit and ${Object.keys(times.dom).length} DOM files timed`);
+  process.exit(0);
 }
 
 if (import.meta.main) {

@@ -17,6 +17,7 @@ import { InboxStore } from '../shared/inbox/store';
 import { createInboxLaunch } from '../server/inbox-launch';
 import { installFakeAgyLaunch } from '../../tests/helpers/fake-agy-launch';
 import { composeGroups } from './compose/model';
+import '../../tests/helpers/real-process-timeout';
 
 const hasDom = typeof document !== 'undefined';
 const { ToPicker } = (hasDom ? await import('./compose/ToPicker') : {}) as typeof import('./compose/ToPicker');

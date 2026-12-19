@@ -14,6 +14,7 @@ import { INBOX_DATA_CHECK_MS } from "@plannotator/server/inbox";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopProvenInboxes, waitGone } from "../../../tests/helpers/inbox-process";
 import { createInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, worldEnv, type InboxWorld } from "../../../tests/helpers/inbox-world";
+import "../../../tests/helpers/real-process-timeout";
 
 const worlds: InboxWorld[] = [];
 const started: { entry: InboxEntry; root: string }[] = [];

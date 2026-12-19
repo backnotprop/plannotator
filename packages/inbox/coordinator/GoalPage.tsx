@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { goalNote } from '../../shared/inbox/coordinator-goal-links';
+import { useFileAway } from '../data/artifactMarks';
+import { MarkLine, RemovedLine } from '../components/FileAway';
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskDetails, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from '../../shared/inbox/coordinator-types';
 import { statusLineOf } from '../../shared/inbox/coordinator';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
@@ -53,7 +55,7 @@ function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordina
 }
 
 /** One picture at a time under its names, as Review has them. One that cannot be read is not offered. */
-function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
+export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
   const [gone, setGone] = useState<readonly string[]>([]);
   const [chosen, setChosen] = useState<string>();
   const [size, setSize] = useState<{ w: number; h: number }>();
@@ -63,6 +65,7 @@ function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPi
   const picked = there.findIndex((picture) => picture.id === chosen);
   const at = picked < 0 ? start : picked;
   const picture = there[at];
+  const away = useFileAway(picture?.id ?? '');
   if (!picture) return null;
   const lost = () => setGone([...gone, picture.id]);
   return <div className="ib-goal-show" style={{ '--names': there.length > 1 ? '44px' : '0px', ...(size ? { '--shape': size.h / size.w, '--tall': `${size.h}px` } : {}) } as CSSProperties}>
@@ -71,7 +74,12 @@ function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPi
       const { naturalWidth, naturalHeight } = event.target as HTMLImageElement;
       if (naturalWidth) setSize({ w: naturalWidth, h: naturalHeight });
     }}>
-      {picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
+      {away ? (
+        <div className="ib-away-stage" data-file-away={away.mark.removed_at ? 'removed' : 'trashed'}>
+          {away.mark.removed_at ? <RemovedLine mark={away.mark} fileId={picture.id} name={picture.name} place="stage" />
+            : <MarkLine mark={away.mark} fileId={picture.id} name={picture.name} threadId={away.threadId} />}
+        </div>
+      ) : picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
         : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} />}
     </div>
   </div>;

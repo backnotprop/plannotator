@@ -21,9 +21,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fakeClaudeCalls, removeFakeClaude, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from '../../tests/helpers/fake-claude-usage';
 import { INBOX_ACCOUNT_SWITCHING } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 /** The tests that switching is off run only while it is off. */
@@ -33,7 +34,6 @@ const OTHER_ROW = INBOX_ACCOUNT_SWITCHING ? 'BUTTON' : 'DIV';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 /** Usage shapes a read can send: a plan with no 5-hour window, and a 0% with no reset time. */
 const WINDOWS = {
   ultra_five_hour_absent: { sevenDay: { pct: 30.0, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '3d 23h', clock: 'Nov 5 12:00' } },
@@ -69,6 +69,11 @@ let linked: { id: string; name: string; answer: () => unknown }[] = [];
 let machineReads: string[] = [];
 /** Set by a test: the merged list has not named the machines, this one included. */
 let listNamesNoMachine = false;
+/** Idle callbacks, held until `runIdle`: happy-dom has none, so the overview's first read is a 200 ms timer, spent before the open is checked on a loaded runner. */
+const noIdle = { requestIdleCallback: globalThis.requestIdleCallback, cancelIdleCallback: globalThis.cancelIdleCallback };
+let idleHeld: IdleRequestCallback[] = [];
+const holdIdle = () => Object.assign(globalThis, { requestIdleCallback: (cb: IdleRequestCallback) => idleHeld.push(cb), cancelIdleCallback: () => {} });
+const runIdle = () => act(async () => idleHeld.splice(0).forEach((cb) => cb({ didTimeout: false, timeRemaining: () => 50 })));
 
 function call(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -190,6 +195,8 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
   window.matchMedia = savedMatchMedia;
+  Object.assign(globalThis, noIdle);
+  idleHeld = [];
 });
 
 /**
@@ -203,9 +210,7 @@ async function until(check: () => boolean, what: string) {
   const end = Date.now() + 3000;
   while (Date.now() < end) {
     if (check()) return;
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 50));
-    });
+    await pause(50);
   }
   throw new Error(`timed out waiting for ${what}`);
 }
@@ -225,9 +230,7 @@ const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, m
 
 async function firstReadShown() {
   await until(() => readsAnswered > 0, 'the first read');
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
-  });
+  await pause(20);
 }
 
 /** A window's usage limit as a read sends it: one gone past its reset is no reading, as the Inbox drops it. */
@@ -272,10 +275,7 @@ async function openAccounts() {
   window.location.hash = '#settings/accounts';
   host = document.createElement('div');
   document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<InboxApp />);
-  });
+  act(() => (root = createRoot(host!)).render(<InboxApp />));
   await until(() => stateOf(host!) !== null, 'the Accounts section');
   return host;
 }
@@ -631,10 +631,7 @@ test.skipIf(!hasDom)("on a phone it is a row in Settings' list of sections, and 
   window.location.hash = '#settings';
   host = document.createElement('div');
   document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<InboxApp />);
-  });
+  act(() => (root = createRoot(host!)).render(<InboxApp />));
   await until(() => host!.querySelector('[data-settings-list] [data-settings-link="accounts"]') !== null, 'the Accounts row');
   act(() => (host!.querySelector('[data-settings-link="accounts"]') as HTMLAnchorElement).click());
   await until(() => stateOf(host!) === 'accounts', 'the accounts on a phone');
@@ -656,10 +653,7 @@ const overview = (el: ParentNode) => el.querySelector('[data-accounts-page]');
 async function openInbox() {
   host = document.createElement('div');
   document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<InboxApp />);
-  });
+  act(() => (root = createRoot(host!)).render(<InboxApp />));
   await until(() => host!.querySelector('.ib-side-foot') !== null, 'the sidebar');
   return host;
 }
@@ -689,10 +683,9 @@ test.skipIf(!hasDom)('the Usage icon sits in the Settings bar with Claude Code o
 test.skipIf(!hasDom)('the foot stays hidden until settings answer, then draws with the row in it, whatever the read is doing', async () => {
   accountsRoute = () => new Promise(() => {});
   let answerSettings = () => {};
-  const held = new Promise<void>((go) => {
-    answerSettings = go;
-  });
+  const held = new Promise<void>((go) => (answerSettings = go));
   settingsRoute = () => held;
+  holdIdle();
   const el = await openInbox();
   const footer = el.querySelector('.ib-side-foot')!;
   expect(footer.hasAttribute('data-held')).toBe(true);
@@ -738,8 +731,10 @@ test.skipIf(!hasDom)('the icon shows the fullest limit of any account, warning f
 
 test.skipIf(!hasDom)('nothing is read as the window opens, then every tool once when it is idle; opening the page reads nothing more; only Refresh asks for a fresh read', async () => {
   serve(listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }));
+  holdIdle();
   const el = await openInbox();
   expect([...accountReads, ...usageAsked]).toEqual([]);
+  await runIdle();
   await until(() => readsAnswered === 1 && usageAsked.length === 3, 'the first read');
   serve(listOf({ alias: 'work', active: true, usage: { fiveHour: limit(96) } }));
   await act(async () => accountsRow(el)!.click());

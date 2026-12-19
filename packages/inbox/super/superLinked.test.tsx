@@ -173,8 +173,9 @@ test.skipIf(!hasDom)("a pause, a delete and the settings' reads of another compu
   held = false;
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'edit', id: FERN, name: 'fern-api PRs' }));
-  await settle();
-  expect(calls.some((c) => c.method === 'GET' && c.path.startsWith(`/api/inbox/m/${STUDIO}/super/${FERN}/quiet?`))).toBe(true);
+  const quietRead = () => calls.some((c) => c.method === 'GET' && c.path.startsWith(`/api/inbox/m/${STUDIO}/super/${FERN}/quiet?`));
+  for (let i = 0; i < 40 && !quietRead(); i++) await settle(50);
+  expect(quietRead()).toBe(true);
 });
 
 test.skipIf(!hasDom)("a super thread's settings say where it runs while another computer is linked", async () => {

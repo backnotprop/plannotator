@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { startFakeRex, type FakeRex } from "../../tests/helpers/fake-rex";
 import { createInboxRex, type InboxRex } from "./inbox-rex";
 import { inboxRexHeadless, inboxRexServerSocket, inboxRexSocketPick, inboxRexSockets } from "./inbox-rex-where";
+import "../../tests/helpers/real-process-timeout";
 
 const paths = (...args: Parameters<typeof inboxRexSockets>) => inboxRexSockets(...args).map((socket) => socket.path);
 

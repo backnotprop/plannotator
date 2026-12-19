@@ -1046,7 +1046,9 @@ export function attachmentFeedback(
     }
     // Never a client's `exportLocation` (a record from before the store dropped it): only the line computed below prints.
     const { exportLocation: _stored, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
-    group.annotations.push(withPictureFiles(annotation as Annotation));
+    // A box on a picture names the picture as the agent knows it (the exporter prints its Image: and Region: lines).
+    const region = annotation.imageRegion ? { ...annotation.imageRegion, src: attachmentLabel(attachment, projectRoot) } : null;
+    group.annotations.push(withPictureFiles((region ? { ...annotation, imageRegion: region } : annotation) as Annotation));
   }
   for (const group of groups.values()) {
     const code = codeCommentBlocks(group.annotations);
