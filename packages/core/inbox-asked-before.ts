@@ -12,12 +12,13 @@ const words = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** The same question: the same words (case, punctuation and spacing aside) and the same choices, in any order. */
-export function sameQuestion(a: { prompt: string; choices: readonly string[] }, b: { prompt: string; choices: readonly string[] }): boolean {
+type Asked = { prompt: string; choices: readonly string[]; pictures?: readonly string[] };
+
+/** The same question: the same words (case, punctuation and spacing aside), the same choices and the same pictures, in any order. */
+export function sameQuestion(a: Asked, b: Asked): boolean {
   if (words(a.prompt) !== words(b.prompt) || words(a.prompt) === "") return false;
-  const ca = a.choices.map(words).sort();
-  const cb = b.choices.map(words).sort();
-  return ca.length === cb.length && ca.every((c, i) => c === cb[i]);
+  const same = (x: readonly string[], y: readonly string[]) => x.length === y.length && [...x].sort().every((c, i) => c === [...y].sort()[i]);
+  return same(a.choices.map(words), b.choices.map(words)) && same(a.pictures ?? [], b.pictures ?? []);
 }
 
 const NO = /^(no|not|change|keep today|today|hold|later|don'?t|deny|skip|none|neither|leave it|wait)\b/i;

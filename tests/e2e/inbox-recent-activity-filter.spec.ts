@@ -80,7 +80,7 @@ const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
 /** The views' bar above the list with Recent activity the one on (shown while a view is on). */
 const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
-const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
+const onButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-to][aria-pressed="true"]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -88,7 +88,7 @@ async function viewOn(page: Page) {
   await recentPick(page).click();
   await expect(page.locator('[data-list-filter-menu]')).toHaveCount(0);
   await expect(recentBar(page)).toBeVisible();
-  await expect(recentBar(page)).toContainText('Recent activity');
+  await expect(recentBar(page)).toContainText('Recent');
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
 }
 /** The list's thread ids, top to bottom. */
@@ -316,9 +316,14 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await expect(bands(page)).toHaveCount(0);
   await timesReadDown(page, seeded);
   await noOverflow(page);
-  // Done is a thumb's target on a phone.
-  const done = await doneButton(page).boundingBox();
-  expect(done!.height).toBeGreaterThanOrEqual(44);
+  // The view's button is a thumb's target on a phone: 44 px of it takes the touch.
+  const reach = await onButton(page).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => button.contains(document.elementFromPoint(x, at)));
+  });
+  expect(reach).toEqual([true, true]);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
   // The narrowest phone, 320 wide: the same, and nothing wider than the screen.
@@ -331,8 +336,8 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await shot(page, '12-phone-320-light.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
-  // Done leaves it for what follows.
-  await doneButton(page).click();
+  // Its button again leaves it for what follows.
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
@@ -383,7 +388,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Needs you', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -536,7 +541,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   await page.keyboard.type(' now');
   await expect(reply).toHaveValue('Ship the copy now today');
   // Left as found: the view off, the box empty, the thread closed.
-  await doneButton(page).click();
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await reply.fill('');
   await pane.locator('[aria-label="Close the thread"]').click();
@@ -544,8 +549,88 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   expect(world.errors).toEqual([]);
 });
 
+test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
+  const { page, threads } = world;
+  await page.addInitScript(() => {
+    const seen = window as unknown as { chipsWithRows?: boolean };
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.ib-lbody [data-thread-id]')) return;
+      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to]');
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { chipsWithRows?: boolean }).chipsWithRows)).toBe(true);
+  const chip = (key: string) => page.locator(`.ib-listcol [data-view-switch-to="${key}"]`);
+  const fresh = page.locator('.ib-listcol [data-view-switch-new]');
+  await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 4).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  // The tooltips: on hover, and on keyboard focus.
+  await chip('recent').hover();
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads you acted in, last 8 hours');
+  await page.mouse.move(700, 600);
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveCount(0);
+  await chip('notSeen').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) waiting on you$/);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const beside of [false, true]) {
+    if (beside) {
+      await rowButton(page, threads.untouched).click();
+      await expect(page.locator('.ib-listcol.ib-narrow')).toHaveCount(1);
+    }
+    await expect(chip('sent')).toHaveCount(0);
+    const rest = await xs();
+    for (const key of ['recent', 'notSeen', 'needsYou']) {
+      await chip(key).click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
+      await expect(fresh).toHaveAttribute('aria-pressed', 'false');
+      expect(await xs(), `${key} on`).toEqual(rest);
+      await fresh.click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
+      expect(await xs(), `${key} back to New`).toEqual(rest);
+      await chip(key).click();
+      await chip(key).click();
+      await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+      expect(await xs(), `${key} pressed again`).toEqual(rest);
+    }
+    await listFilter(page).click();
+    await page.locator('[data-list-filter-menu] [data-list-filter-sent]').click();
+    await expect(chip('sent')).toHaveAttribute('aria-pressed', 'true');
+    expect(await xs(), 'Last sent on').toEqual(rest);
+    await chip('sent').click();
+    await expect(chip('sent')).toHaveCount(0);
+    await expect(fresh).toBeFocused();
+    expect(await xs(), 'Last sent off').toEqual(rest);
+    await expect(page.locator('.ib-listcol [data-view-bar] button')).toHaveText(['New', 'Recent', 'Not seen', 'Needs you']);
+  }
+  await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
+  // "Filter row" hides the chips, the list rising into their room, and shows them again.
+  const top = () => page.locator('.ib-listcol .ib-lbody').evaluate((el) => el.getBoundingClientRect().top);
+  const shownTop = await top();
+  await listFilter(page).click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  expect(await top()).toBeLessThan(shownTop);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  await listFilter(page).click();
+  await expect(page.locator('[data-list-filter-menu] [data-list-filter-chips]')).toHaveAttribute('aria-checked', 'false');
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  expect(await top()).toBe(shownTop);
+  expect(world.errors).toEqual([]);
+});
+
 // Last: it writes a hundred threads the person has not seen.
-test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its end, no button under Done', async () => {
+test('the narrowest phone, a hundred not seen: the row draws no number; scrolled to its end, each view inside the list', async () => {
   const { page, claude, billing } = world;
   for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
   await page.setViewportSize({ width: 320, height: 640 });
@@ -556,13 +641,14 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
   const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
   await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
-  await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
+  await expect(notSeen).toHaveText('Not seen');
+  await expect(notSeen).toHaveAttribute('aria-label', /^Not seen, 1\d\d$/);
   await noOverflow(page);
-  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  // Scrolled fully to the end: each button showing is itself at its right edge, inside the list.
   const ends = await page.evaluate(() => {
     const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
     set.scrollLeft = set.scrollWidth;
-    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const done = { left: document.querySelector('.ib-listcol')!.getBoundingClientRect().right };
     const shownFrom = set.getBoundingClientRect().left;
     return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
       .map((button) => ({ button, box: button.getBoundingClientRect() }))
@@ -573,9 +659,9 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
         beforeDone: box.right <= done.left,
       }));
   });
-  expect(ends.map((end) => end.key)).toContain('sent');
+  expect(ends.map((end) => end.key)).toContain('notSeen');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
-  await doneButton(page).click();
+  await onButton(page).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

@@ -43,6 +43,7 @@ export function Tip({
   when,
   side = 'top',
   align,
+  sideOffset,
   wide = true,
   open,
 }: {
@@ -52,6 +53,8 @@ export function Tip({
   when?: (trigger: Element) => boolean;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
+  /** Its distance from the trigger, where the default would lay it over what is next to the trigger. */
+  sideOffset?: number;
   wide?: boolean;
   /**
    * Shown whatever the pointer does while true (the list rows' badges, while
@@ -89,6 +92,7 @@ export function Tip({
       content={content}
       side={side}
       align={align}
+      sideOffset={sideOffset}
       wide={wide}
       delayDuration={TIP_DELAY_MS}
       shouldOpen={shouldOpen}

@@ -1758,3 +1758,41 @@ describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outs
     expect(w.saved().inboxReveals.old_claude_code).toBeUndefined();
   });
 });
+
+describe("the Refresh tip: at the Inbox control, shown once when seen, never for someone who refreshed by themselves", () => {
+  const KEY = "refresh-tip-key-1";
+  const step = async (w: Awaited<ReturnType<typeof world>>, id: string, key: string, s: "hold" | "keep" | "seen" | "used") => ((await (await w.post("/api/inbox/reveal", { id, key, step: s })).json()) as { show: boolean }).show;
+
+  test("seen once: due until seen, then never again; the seen stamp starts the other tips' gap", async () => {
+    const w = await world();
+    expect((await w.settings()).reveal.refresh_tip).toBe(true);
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(true);
+    expect((await w.settings()).reveal.refresh_tip).toBe(true);
+    expect(await step(w, "refresh_tip", KEY, "seen")).toBe(true);
+    expect(w.saved().inboxReveals.refresh_tip).toEqual({ holds: 1, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ refresh_tip: false, sidebar_tip: false, rail_tip: false });
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(false);
+    expect(await step(w, "refresh_tip", "another-key-22", "hold")).toBe(false);
+  });
+
+  test("never together: while another window holds the Sidebar tip unseen, no Refresh tip, and the other way round", async () => {
+    const heldNow = () => ({ holds: 1, heldKey: "other-window-1", heldAt: new Date().toISOString() });
+    const sidebarUp = await world({ config: { inboxReveals: { sidebar_tip: heldNow() } } });
+    expect(await step(sidebarUp, "refresh_tip", KEY, "hold")).toBe(false);
+    expect(sidebarUp.saved().inboxReveals.refresh_tip).toBeUndefined();
+    const refreshUp = await world({ config: { inboxReveals: { refresh_tip: heldNow() } } });
+    expect(await step(refreshUp, "sidebar_tip", KEY, "hold")).toBe(false);
+    expect(await step(refreshUp, "rail_tip", KEY, "hold")).toBe(false);
+  });
+
+  test("the person refreshed by clicking Inbox first (even on their first day): never shown, and no gap started", async () => {
+    const firstDay = await world({ days: 0 });
+    expect((await firstDay.settings()).reveal.refresh_tip).toBe(false);
+    expect(await step(firstDay, "refresh_tip", KEY, "used")).toBe(false);
+    expect(firstDay.saved().inboxReveals.refresh_tip).toEqual({ refreshedAt: expect.stringMatching(/^\d{4}-/) });
+    const w = await world({ config: { inboxReveals: { refresh_tip: firstDay.saved().inboxReveals.refresh_tip } } });
+    expect((await w.settings()).reveal).toMatchObject({ refresh_tip: false, sidebar_tip: true });
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(false);
+    expect((await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "used" })).status).toBe(422);
+  });
+});

@@ -66,15 +66,18 @@ export async function askedBefore(deps: AskedBeforeDeps, threadId: string | null
   if (!threadId || !store.message(threadId)) return null;
   const asked = parseInboxQuestionBlocks(body);
   if (asked.length === 0 || body.replace(BLOCK, "").trim().length > MORE_THAN_THE_QUESTION) return null;
+  // A block that replaces an earlier one (`Replaces:`, a Re-ask) asks again on purpose.
+  if (asked.some((p) => p.replaces.length > 0) || /^\s*Replaces\s*:/im.test(body)) return null;
   const earlier = store
     .threadMessageIds(threadId)
     .map((id) => store.message(id))
     .filter((m) => m !== null && m.author.kind === "agent")
     .flatMap((m) => store.questionsOf(m!.id).map((q) => ({ message: m!, q })));
   const choicesOf = (p: (typeof asked)[number]) => (p.parsed.choices ?? []).map((c) => c.label);
+  const picturesOf = (choices: readonly { image?: { src: string } }[]) => choices.flatMap((c) => (c.image ? [c.image.src] : []));
 
   // The same question again.
-  const repeats = asked.map((p) => [...earlier].reverse().find(({ q }) => q.state !== "superseded" && sameQuestion({ prompt: p.prompt, choices: choicesOf(p) }, { prompt: q.prompt, choices: q.choices.map((c) => c.label) })));
+  const repeats = asked.map((p) => [...earlier].reverse().find(({ q }) => q.state !== "superseded" && sameQuestion({ prompt: p.prompt, choices: choicesOf(p), pictures: picturesOf(p.parsed.choices ?? []) }, { prompt: q.prompt, choices: q.choices.map((c) => c.label), pictures: picturesOf(q.choices) })));
   if (repeats.every((r) => r !== undefined)) {
     const lines = repeats.map((r) => {
       const { message, q } = r!;
