@@ -257,7 +257,7 @@ function FullPermissions({ computers, machine }: { computers: Computers; machine
   };
   return (
     <div className="ib-wc-roster" data-co-full={on ? 'on' : 'off'}>
-      <WelcomeTick checked={on} onToggle={() => void toggle()}>Let agents work without asking first</WelcomeTick>
+      <WelcomeTick checked={on} onToggle={() => void toggle()}>Bypass agent permissions</WelcomeTick>
       {noted?.fullNote && <p className="ib-wc-hint">Claude Code{noted.self ? '' : ` on ${noted.name}`}: {FULL_NOTE[noted.fullNote]}</p>}
       {error && <p role="alert" className="ib-wc-error">{error}</p>}
     </div>
