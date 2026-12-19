@@ -540,7 +540,7 @@ export function AgentsSection(props: AgentsSectionProps) {
         </Tip>
       </div>
       <div className="ib-agents-body" id={props.bodyId} role="group" aria-labelledby={props.labelId} data-agents-section="" data-flat={captions ? undefined : ''} data-closed={props.closed ? '' : undefined}>
-        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Agents show here while they run.</div>}
+        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Connected agents show here.</div>}
         {/* Closed, nothing is drawn under the heading, whatever thread or machine is open (unlike Pinned and Projects). */}
         {(props.closed ? [] : filled).map((group) => {
           const machine = group.machine;
