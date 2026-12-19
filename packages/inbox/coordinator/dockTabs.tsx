@@ -24,9 +24,9 @@ function tabName(tab: SpaceTab, className: string, hidden: boolean, detail?: str
 export type TabCapacity = number | 'pair';
 export function tabCapacity(width: number, phone: boolean, reserved: number, shrinks = false): TabCapacity {
   // `width` already excludes the actions, picker and expand button; `reserved` is what the fixed tabs (Threads, Context) take.
-  // The selected tab may shrink to its icon, a few letters and its close, unless its ending (a platform) must stay whole.
+  // The selected tab may shrink to its icon, a few letters and its close (a phone's close and name are 44 px each), unless its ending (a platform) must stay whole.
   const room = width - reserved;
-  if (room < (shrinks ? 96 : 136)) return 0;
+  if (room < (!shrinks ? 136 : phone ? 96 : 72)) return 0;
   if (phone || room < 136) return 1;
   if (room < 304) return 'pair';
   return Math.floor(room / 152);
