@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { inboxCloudHostOf, INBOX_CLOUD_PRESET_LABELS, INBOX_CLOUD_PRESETS, type InboxCloudPreset, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
-import { errorText, noEnter } from './cloudShared';
+import { errorText, noEnter, wakeHintOf } from './cloudShared';
 
 function KindPicker({ value, disabled, onChange }: { value: InboxCloudPreset; disabled: boolean; onChange: (preset: InboxCloudPreset) => void }) {
   return (
@@ -30,18 +30,19 @@ export function CloudPairForm({
 }) {
   const [preset, setPreset] = useState<InboxCloudPreset>('claude-routine');
   const [name, setName] = useState('');
+  const [pull, setPull] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
-  const ready = !busy && name.trim() !== '';
+  const ready = !busy && name.trim() !== '' && (preset !== 'copilot' || pull.trim() !== '');
 
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
     setError(null);
     try {
-      const answer = await inboxApi.pairCloudAgent({ name: name.trim(), preset });
+      const answer = await inboxApi.pairCloudAgent({ name: name.trim(), preset, ...(preset === 'copilot' ? { url: pull.trim() } : {}) });
       onPaired(answer, answer.agent.session, answer.setup);
     } catch (cause) {
       setError(errorText(cause));
@@ -57,6 +58,15 @@ export function CloudPairForm({
         <span className="ib-l">Name</span>
         <input ref={first} type="text" className="ib-fbk-contact" placeholder="Nightly fixer" maxLength={60} autoComplete="off" value={name} readOnly={busy} onChange={(event) => setName(event.target.value)} onKeyDown={noEnter} data-cloud-name="" />
       </label>
+      {preset === 'copilot' && (
+        <>
+        <label className="ib-mfield">
+          <span className="ib-l">{wakeHintOf(preset).label}</span>
+          <input type="url" className="ib-fbk-contact ib-mono" placeholder={wakeHintOf(preset).url} spellCheck={false} autoComplete="off" value={pull} readOnly={busy} onChange={(event) => setPull(event.target.value)} onKeyDown={noEnter} data-cloud-pull="" />
+        </label>
+        <span className="ib-cl-note">{wakeHintOf(preset).where}</span>
+        </>
+      )}
       <span className="ib-cl-note">
         It can read and write across this Inbox, under its own name.
       </span>

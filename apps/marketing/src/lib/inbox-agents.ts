@@ -2086,6 +2086,285 @@ export const AGENTS: Agent[] = [
       'Ask Devin to send you a question with options and pick one in the Inbox.',
     ],
   },
+  // Capy (capy.ai) in the cloud: one thread, woken through Capy's API (read 2026-12-19):
+  // https://docs.capy.ai/api-reference/messages/send-message (POST /api/v1/threads/{threadId}/message, Bearer key,
+  // `delivery` queue, `clientKey` keeps a resend once), https://docs.capy.ai/api-reference/authentication.md (keys in
+  // Settings → API), https://docs.capy.ai/secrets.md (Personal environment variables reach threads you start),
+  // https://docs.capy.ai/threads.md (at rest every mode delivers at once). Steps from docs, not run.
+  {
+    slug: 'capy',
+    name: 'Capy',
+    tier: 'cloud',
+    lede: 'Capy pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply goes to the Capy thread you paired as its next message.',
+    diff: 'Reply goes to the paired Capy thread through Capy’s API',
+    inbox: {
+      tool: cloudTool('Capy'),
+      reply: {
+        level: 'part',
+        label: 'With an API key',
+        detail: 'Once you add the thread’s id and a Capy API key in Settings, your message goes to that Capy thread and starts its next turn, at most once a minute per thread. Without them Capy sees your messages only when you ask it to check.',
+        src: 'inboxCloudWakeBody (capy: text, delivery queue, clientKey); docs.capy.ai/api-reference/messages/send-message',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Capy'),
+      {
+        do: 'In Capy open the project’s Environment variables page and, under Personal, add `PLANNOTATOR_PAIRING`. Its value is the pairing string in the message, everything after `Pairing:`. Put the pairing string only there, never in a Capy chat. Personal values reach only the threads you start.',
+      },
+      {
+        do: 'Start a thread in that project and send it this message.',
+        file: 'Message',
+        code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the environment variable PLANNOTATOR_PAIRING. A message in this thread that starts with "Plannotator Inbox:" is my message from my Plannotator Inbox: act on it and answer in its thread. Now tell me it is connected.',
+        see: 'Capy installs `plannotator`, checks the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      { do: 'In Capy open Settings → API and create a key. Copy the key and the thread’s id.' },
+      {
+        do: 'In Settings → Cloud agents press Add wake address and paste the thread id and the key.',
+        see: 'Send a test answers `A run started.` It sends the thread a short message, and Capy ends its turn without doing anything.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without a wake address',
+        steps: [{ do: 'Leave the wake address empty. Capy sees your messages when you ask the thread to check your Plannotator Inbox. Nothing wakes it.' }],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. Your message shows in the Capy thread, and Capy answers in the same Inbox thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Capy'),
+      {
+        symptom: 'Capy says `PLANNOTATOR_PAIRING` is not set',
+        fix: 'Add it under Personal on the project’s Environment variables page, then start the thread yourself: personal values reach only threads you start. If you no longer have the string press New pairing.',
+        src: 'docs.capy.ai/secrets.md (Personal scope); CA:21-24',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The Inbox shows this when Capy turns the key away: a revoked or expired key does that. Make a new one in Settings → API and paste it where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'docs.capy.ai/api-reference/authentication.md (capy/Unauthorized); packages/core/inbox-cloud.ts inboxCloudAnswer',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The Inbox shows this when Capy asks it to wait. The Inbox wakes it again at the time the line shows.', src: 'packages/core/inbox-cloud.ts inboxCloudAnswer (429); docs.capy.ai/api-reference/messages/send-message (429)' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'Capy gave no answer in 15 seconds. Your message may have arrived, so the Inbox doesn’t send it again.', src: 'packages/server/inbox-cloud-wake.ts (timeout: uncertain, never resent)' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Every wake adds a message to the paired thread, and Capy runs a turn for it. Send a test does too.', src: 'docs.capy.ai/api-reference/messages/send-message' },
+      { text: 'While Capy works, a wake waits for the current work to finish. At rest it goes at once.', src: 'docs.capy.ai/api-reference/messages/send-message (delivery queue); docs.capy.ai/threads.md (at rest every mode delivers right away)' },
+      { text: 'A thread wakes Capy at most once a minute. Replies inside that minute go together in one message, oldest first.', src: 'CL:17; NA:306' },
+      {
+        text: 'A wake says how many files you attached. Capy fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)',
+      },
+      { text: 'Your computer must be awake for Capy to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to Capy from New message in the Inbox. The paired thread takes your message and answers in the Inbox thread.',
+      'Ask Capy to send you a question with options and pick one in the Inbox.',
+    ],
+  },
+  // Manus in the cloud: one task, woken through the Manus API (read 2026-12-19):
+  // https://open.manus.ai/docs/v2/task.sendMessage.md (`x-manus-api-key`, `task_id`, `message.content`, `delivery_mode`
+  // queue; running or stopped tasks; 400 failed_precondition while an earlier message awaits approval or 10 are queued;
+  // 403 permission_denied for a task on the owner's computer), https://open.manus.ai/docs/v2/authentication.md (keys in
+  // Settings → Developers), https://open.manus.ai/docs/v2/rate-limits.md (10 a minute, 429). Steps from docs, not run.
+  {
+    slug: 'manus',
+    name: 'Manus',
+    tier: 'cloud',
+    lede: 'Manus pairs with your Inbox from Settings and answers in its threads from its cloud computer. Your reply goes to the Manus task you paired as its next message.',
+    diff: 'Reply goes to the paired Manus task through the Manus API',
+    inbox: {
+      tool: cloudTool('Manus'),
+      reply: {
+        level: 'part',
+        label: 'With an API key',
+        detail: 'Once you add the task’s id and a Manus API key in Settings, your message goes to that Manus task and starts its next turn, at most once a minute per thread. Without them Manus sees your messages only when you ask it to check.',
+        src: 'inboxCloudWakeHeaders (manus: x-manus-api-key), inboxCloudRequest (task_id); open.manus.ai/docs/v2/task.sendMessage.md',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Manus'),
+      {
+        do: 'Start a Manus task and send it the message from Settings. Then send it this one.',
+        file: 'Message',
+        code: 'A message in this task that starts with "Plannotator Inbox:" is my message from my Plannotator Inbox: act on it and answer in its thread.',
+        see: 'Manus installs `plannotator` on its cloud computer, checks the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      { do: 'In Manus open Settings → Developers and press Create API Key. Copy the key and the task’s id.' },
+      {
+        do: 'In Settings → Cloud agents press Add wake address and paste the task id and the key.',
+        see: 'Send a test answers `A run started.` It sends the task a short message, and Manus ends its turn without doing anything.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without a wake address',
+        steps: [{ do: 'Leave the wake address empty. Manus sees your messages when you ask the task to check your Plannotator Inbox. Nothing wakes it.' }],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. Your message shows in the Manus task, and Manus answers in the same Inbox thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Manus'),
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The Inbox shows this when Manus turns the key away. Make a new one in Settings → Developers and paste it where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'open.manus.ai/docs/v2/authentication.md (unauthenticated); packages/core/inbox-cloud.ts inboxCloudAnswer',
+      },
+      {
+        symptom: 'The thread says `Could not wake …: it refused the task`',
+        fix: 'Manus takes no API message for a task that runs on your own computer. Pair a task that runs on its cloud computer.',
+        src: 'open.manus.ai/docs/v2/task.sendMessage.md (403 permission_denied); packages/core/inbox-cloud.ts inboxCloudAnswer (manus 403)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'Manus takes 10 messages a minute through its API and asks the Inbox to wait past that. The Inbox wakes it again at the time the line shows.', src: 'open.manus.ai/docs/v2/rate-limits.md (429 rate_limited)' },
+      {
+        symptom: 'The thread says `Could not reach … (it refused the request). Trying again at …`',
+        fix: 'Manus refuses a message while an earlier one waits for the task owner’s approval, or when 10 are already queued. The Inbox sends it again at the time the line shows.',
+        src: 'open.manus.ai/docs/v2/task.sendMessage.md (400 failed_precondition); packages/core/inbox-cloud.ts inboxCloudAnswer (manus 400 failed_precondition: retry)',
+      },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'Manus gave no answer in 15 seconds. Your message may have arrived, so the Inbox doesn’t send it again.', src: 'packages/server/inbox-cloud-wake.ts (timeout: uncertain, never resent)' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Every wake adds a message to the paired task, and Manus runs a turn for it. Send a test does too.', src: 'open.manus.ai/docs/v2/task.sendMessage.md' },
+      { text: 'While Manus works, a wake waits for the current turn to finish. A stopped task starts at once.', src: 'open.manus.ai/docs/v2/task.sendMessage.md (delivery_mode queue)' },
+      { text: 'A wake’s text stops at 8,000 characters, with a note that the rest is in the Inbox thread. Manus reads it there with `plannotator`.', src: 'packages/core/inbox-cloud.ts MANUS_TEXT_MAX; open.manus.ai/docs/v2/task.sendMessage.md (about 5,000 tokens)' },
+      { text: 'A thread wakes Manus at most once a minute. Replies inside that minute go together in one message, oldest first.', src: 'CL:17; NA:306' },
+      {
+        text: 'A wake says how many files you attached. Manus fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)',
+      },
+      { text: 'Your computer must be awake for Manus to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to Manus from New message in the Inbox. The paired task takes your message and answers in the Inbox thread.',
+      'Ask Manus to send you a question with options and pick one in the Inbox.',
+    ],
+  },
+  // GitHub Copilot cloud agent, woken by an `@copilot` comment on one pull request (read 2026-12-19):
+  // https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (any PR, write
+  // access only, earlier sessions' context), .../customize-the-agent-firewall (custom allowlist), .../configure-secrets-and-variables
+  // (Agents secrets reach the agent as environment variables), .../customize-the-agent-environment (setup steps). Steps from docs, not run.
+  {
+    slug: 'copilot-cloud-agent',
+    name: 'GitHub Copilot cloud agent',
+    tier: 'cloud',
+    lede: 'GitHub Copilot’s cloud agent pairs with your Inbox for one pull request and answers in its threads. Your reply posts an `@copilot` comment on that pull request, which starts its next session.',
+    diff: 'Reply posts an `@copilot` comment in your name · each one starts a Copilot session',
+    inbox: {
+      tool: cloudTool('Copilot'),
+      reply: {
+        level: 'part',
+        label: 'With a comment',
+        detail: 'Your reply makes your own `gh` post one fixed `@copilot` line on the pull request you paired, at most once a minute per thread. Your words go through the relay, never in the comment.',
+        src: 'packages/server/inbox-cloud-copilot.ts; CL:17 (gap); docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (Mention @copilot)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      { ...installCloud, do: 'Install Plannotator on your computer, and sign in to the GitHub CLI there (`gh auth login`) with an account that can write to the repository.' },
+      {
+        do: 'Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick GitHub Copilot, give it a name and paste the address of the pull request Copilot works on.',
+        code: 'plannotator inbox',
+        see: 'Three things to copy. The pairing is shown only this once.',
+      },
+      {
+        do: 'In the repository on GitHub open Settings → Secrets and variables → Agents and add a secret named `PLANNOTATOR_PAIRING` with the pairing. Put it only there, never in a comment, an issue or a commit.',
+      },
+      {
+        do: 'In the repository open Settings → Copilot → Internet access and add the hosts Settings showed to the custom allowlist: `plannotator.ai` and the relay’s host. An organisation must allow repository rules first.',
+      },
+      {
+        do: 'Comment the line Settings showed on the pull request.',
+        file: 'Comment',
+        code: '@copilot Connect to my Plannotator Inbox by following https://plannotator.ai/inbox/cloud-agent.md. The pairing string is in the PLANNOTATOR_PAIRING secret.',
+        see: 'Copilot installs `plannotator`, checks the pairing and says it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'In Settings → Cloud agents press Check beside it.',
+        see: '`gh can wake it on that pull request. Nothing was posted.` Check posts nothing and starts no session.',
+      },
+    ],
+    other: [
+      {
+        title: 'Install before every session',
+        steps: [
+          {
+            do: 'Add a step to `.github/workflows/copilot-setup-steps.yml` on the default branch, in the job named `copilot-setup-steps`. Setup steps are not behind the agent’s firewall.',
+            file: 'Step',
+            code: '- run: curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive',
+          },
+        ],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. The pull request shows your `@copilot` comment and Copilot’s session, and Copilot answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Copilot'),
+      {
+        symptom: 'The thread says `Could not wake …: gh is not signed in on this computer`',
+        fix: 'The comment is posted by `gh` on the computer that holds the pairing. Run `gh auth login` there. Your next reply wakes it.',
+        src: 'packages/server/inbox-cloud-copilot.ts; packages/core/inbox-cloud.ts inboxCloudStatusWords',
+      },
+      {
+        symptom: 'The thread says `… cannot write to that repository`',
+        fix: 'Copilot answers only people with write access, so the Inbox posts nothing. Sign in to `gh` with an account that can write there.',
+        src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (write access); packages/server/inbox-cloud-copilot.ts (viewerPermission)',
+      },
+      {
+        symptom: 'The thread says `… that pull request is closed`',
+        fix: 'Remove it in Settings and pair again with an open pull request.',
+        src: 'packages/server/inbox-cloud-copilot.ts (state OPEN)',
+      },
+      { symptom: 'The thread says `… did not answer in time`', fix: '`gh` gave no answer in 15 seconds. The comment may have posted, so the Inbox doesn’t post it again.', src: 'CL:19; packages/server/inbox-cloud-copilot.ts' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Each wake is a comment on the pull request, in your name: anyone who can see the pull request sees it. It says only `@copilot You have a reply in the Plannotator Inbox. Read it there and continue.`', src: 'packages/core/inbox-cloud.ts INBOX_COPILOT_WAKE_LINE' },
+      { text: 'Each wake starts a Copilot session, which uses your Copilot allowance like any other. Check starts none.', src: 'docs.github.com/en/copilot/concepts/agents/cloud-agent/about-cloud-agent (billing)' },
+      { text: 'A thread wakes Copilot at most once a minute. Replies you send before Copilot calls in after its last comment go to that session, with no new comment. After an hour without a call, the next reply comments again.', src: 'CL:17; packages/server/inbox-cloud-wake.ts' },
+      { text: 'Anyone who can write to the repository can direct Copilot, and Copilot can read the secret. Pair on a repository only you write to, or remove the pairing when you are done.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (write access); docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables' },
+      { text: 'The steps follow GitHub’s docs and have not been run against a real Copilot account.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github' },
+    ],
+    examples: [
+      'Write to Copilot from New message in the Inbox. Its next session on the pull request answers in the thread.',
+      'Ask Copilot to send you a question with options and pick one in the Inbox.',
+    ],
+  },
   {
     slug: 'muse',
     name: 'Muse by Meta',

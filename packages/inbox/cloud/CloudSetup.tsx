@@ -38,6 +38,13 @@ export function CloudSetup({ agent, setup, busy, onRetry, onDone }: { agent: Inb
           <p className="ib-cl-step-t">Send this to {agent.name}. It sets itself up.</p>
           <CopyBox text={setup.message} data="message" label="Shown only now." primary={!connected} />
         </>
+      ) : setup.kind === 'copilot' ? (
+        <>
+          <p className="ib-cl-step-t">Add these to the pull request’s repository on GitHub</p>
+          <CopyBox text={setup.secret} data="secret" label="Settings → Secrets and variables → Agents: new secret PLANNOTATOR_PAIRING · shown only now" />
+          <CopyBox text={setup.domains} data="domains" label="Settings → Copilot → Internet access: custom allowlist" />
+          <CopyBox text={setup.comment} data="comment" label="Then comment this on the pull request" primary={!connected} />
+        </>
       ) : (
         <>
           <p className="ib-cl-step-t">Add these to {agent.name}’s routine</p>

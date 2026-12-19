@@ -66,7 +66,7 @@ describe('the agent pages', () => {
   test('the install prompt gives every agent with a page its own steps and its page', async () => {
     const prompt = await read('inbox/prompt.md');
     expect(prompt).not.toContain('{{');
-    expect(new TextEncoder().encode(prompt).length).toBeLessThan(13 * 1024);
+    expect(new TextEncoder().encode(prompt).length).toBeLessThan(14 * 1024);
     for (const slug of files('inbox/agents/*/index.html').map((f) => f.split('/')[2])) {
       const agent = LISTED_AGENTS.find((a) => a.slug === slug)!;
       expect(prompt, slug).toContain(`[${agent.name}](https://plannotator.ai/llms/agents/${slug}.md)`);
