@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_RUN_STEPS_KEPT, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { INBOX_RUN_DIFF_MAX, INBOX_RUN_OUTPUT_MAX, INBOX_RUN_STEPS_KEPT, INBOX_RUN_TURN_DETAIL_MAX, readInboxRunSteps, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { createRunSteps, wordsDetail } from "./inbox-run-steps";
 
 function clock() {
@@ -327,4 +327,36 @@ test("a linked watch can move between launches without losing the unwatched word
   expect(heard).toEqual(["A here.", "B again."]);
   expect(steps.read("A")!.steps[0]!.detail).toBe("A again.");
   expect(steps.read("B")!.steps[0]!.detail).toBe("Last.");
+});
+
+test("a step's detail is bounded: output keeps its end, a patch its start, a turn's whole detail drops its oldest steps' first", () => {
+  const steps = createRunSteps({ frameMs: 0 });
+  steps.turnStart("lch_b");
+  steps.begin("lch_b", { key: "a", label: "Ran a" });
+  steps.finish("lch_b", "a", { output: "x".repeat(INBOX_RUN_OUTPUT_MAX) + "END", diff: "START" + "y".repeat(INBOX_RUN_DIFF_MAX) });
+  const first = steps.read("lch_b", true)!.steps[0]!;
+  expect(first.output!.length).toBe(INBOX_RUN_OUTPUT_MAX);
+  expect(first.output!.endsWith("END")).toBe(true);
+  expect(first.diff!.length).toBe(INBOX_RUN_DIFF_MAX);
+  expect(first.diff!.startsWith("START")).toBe(true);
+  for (let i = 0; i < 12; i++) {
+    steps.begin("lch_b", { key: `k${i}`, label: `Ran ${i}` });
+    steps.finish("lch_b", `k${i}`, { output: "z".repeat(INBOX_RUN_OUTPUT_MAX), diff: "w".repeat(INBOX_RUN_DIFF_MAX) });
+  }
+  const all = steps.read("lch_b", true)!.steps;
+  const total = all.reduce((sum, step) => sum + (step.output?.length ?? 0) + (step.diff?.length ?? 0), 0);
+  expect(total).toBeLessThanOrEqual(INBOX_RUN_TURN_DETAIL_MAX);
+  expect(all[0]!.output).toBeUndefined();
+  expect(all.at(-1)!.output!.length).toBe(INBOX_RUN_OUTPUT_MAX);
+  // The plan is cut too.
+  steps.plan("lch_b", Array.from({ length: 80 }, (_, i) => ({ content: `${i} ${"p".repeat(400)}`, status: "pending" })));
+  const plan = steps.read("lch_b")!.plan!;
+  expect(plan.length).toBe(50);
+  expect(plan[0]!.content.length).toBeLessThanOrEqual(300);
+});
+
+test("a window reads the checklist off a frame, malformed entries dropped; a frame without one has none", () => {
+  const frame = { launch_id: "lch_x", turn_at: 1, count: 1, heard_at: 2, plan: [{ content: "Cap it", status: "in_progress" }, { content: 4 }, { content: "Gone", status: "cancelled" }], steps: [{ n: 1, label: "Thinking", at: 1, title: "Capping" }] };
+  expect(readInboxRunSteps(frame)!.plan).toEqual([{ content: "Cap it", status: "in_progress" }]);
+  expect(readInboxRunSteps({ ...frame, plan: undefined })).not.toHaveProperty("plan");
 });

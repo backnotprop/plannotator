@@ -62,7 +62,10 @@ export function mergeRunSteps(held: InboxRunSteps | undefined, next: InboxRunSte
       if (heard >= (byN.get(step.n)?.heard ?? 0)) byN.set(step.n, { ...step, heard });
     }
   const steps = [...byN.values()].sort((a, b) => a.n - b.n).slice(-INBOX_RUN_STEPS_KEPT);
-  return { ...(next.heard_at >= held.heard_at ? next : held), steps };
+  const [newer, older] = next.heard_at >= held.heard_at ? [next, held] : [held, next];
+  // A frame carries the plan only when it changed: one without it keeps the last.
+  const plan = newer.plan ?? older.plan;
+  return { ...newer, ...(plan ? { plan } : {}), steps };
 }
 
 export const runSteps = {
