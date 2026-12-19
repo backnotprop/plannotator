@@ -50,6 +50,7 @@ import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import type { LaunchEnv } from "./inbox-launch-env";
+import { postTurnWords } from "./inbox-turn-words";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
@@ -132,6 +133,8 @@ export interface AcpProcess extends AcpTarget {
   turn: { since: number; prompts: Set<string>; latest: string | null; steered?: () => void } | null;
   /** It refused a prompt during a turn: Send now is not offered on this process again. */
   refusedSteer?: true;
+  /** The running turn's words since its last tool call: its answer when it ends well. */
+  words?: string;
   /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
   /** When the agent last sent a `session/update` for its session (ms): `LaunchLive.lastOutputAt`. */
@@ -344,6 +347,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
     if (into === null) {
       p.openCalls.clear();
+      p.words = "";
       markAcpTurn(ctx.launchDir(p.launchId), { ref: p.ref, pid: p.proc.pid, startedAt: p.startedAt, ...(pickup ? { goOn: true } : {}) });
     }
     p.failed = null;
@@ -374,7 +378,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         // A later prompt took the turn over: that one's answer is the turn's.
         if (turn.latest !== turnKey) return;
         const said = spec.stopNote(result.stopReason);
-        if (!said) return;
+        if (!said) {
+          if (result.stopReason === "end_turn" && p.words && threads) postTurnWords(threads, { item, since: turn.since, author: { host: spec.agent, session: p.session, name }, text: p.words }, ctx.log);
+          return;
+        }
         note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
         // A refusal repeats, and a token or turn limit would send the whole request again after the work done: no Try again.
         failed(said, null);
@@ -461,6 +468,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     acpTrackOpen(p.openCalls, update);
     // Only a turn's own updates: `session/load` replays the session's history as updates, with no turn running.
     if (p.turn) ctx.steps?.acp(p.launchId, update);
+    if (p.turn && update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") p.words = (p.words ?? "") + update.content.text;
+    else if (p.turn && update.sessionUpdate === "tool_call") p.words = "";
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
