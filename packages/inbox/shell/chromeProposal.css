@@ -22,6 +22,8 @@
   /* One left edge for what leads every header: 26 px into the pane while the sidebar is open, 4 px after the strip
      while it is closed. Artifacts and Grid (48 px in), What's new (16 px in) and a coordinator's face (22 px in) join it. */
   html[data-chrome] :is(.ib-wall-h, .ib-grid-h) { margin-left: calc(min(0px, var(--ib-controls-left, 0px) - 22px)); }
+  /* Grid sat its title on the button's baseline; without the button, on the line's centre. */
+  html[data-chrome] .ib-grid-h { align-items: center; }
   html[data-chrome] .ib-wn-bar { padding-left: max(22px, var(--ib-controls-left, 0px)); }
   html[data-chrome] .ib-phead > .ib-co-head { padding-left: calc(12px - min(8px, var(--ib-controls-left, 0px))); }
   /* Open, the sidebar's heading sits under the strip, at the size Plannotator Desktop draws it. */
