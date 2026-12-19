@@ -51,11 +51,11 @@ function world() {
     const fact = antigravityHookFact(event, { conversationId: CONV, ...payload });
     if (fact) agy.take(pid ? { ...fact, pid } : fact);
   };
-  return { w, dir, look, hook, read: () => steps.read(CHAT) };
+  return { w, dir, look, hook, steps, read: () => steps.read(CHAT) };
 }
 
 test("the chat's line opens on its hooks only while a window shows it, shows its tool, and ends at Stop", () => {
-  const { w, dir, look, hook, read } = world();
+  const { w, dir, look, hook, read, steps } = world();
   hook("PreInvocation", {});
   look();
   expect(existsSync(join(dir, CONV))).toBe(false);
@@ -73,6 +73,7 @@ test("the chat's line opens on its hooks only while a window shows it, shows its
   hook("PostToolUse", { toolCall: { id: "call-1", name: "run_command", args: {} }, stepIdx: 7, result: "12 pass\n0 fail", error: "" });
   expect(read()!.steps[0]!.end).toBeDefined();
   expect(read()!.steps[0]!.detail).toBe("0 fail");
+  expect(steps.read(CHAT, true)!.steps[0]!.output).toBe("12 pass\n0 fail");
 
   // A subagent's hook is not the chat's; a Stop while background work runs ends nothing.
   hook("PreToolUse", { rootConversationId: "9d1c4f0e-0000-4000-8000-000000000000", toolCall: { id: "sub", name: "view_file", args: { AbsolutePath: "/w/a.ts" } } });

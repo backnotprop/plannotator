@@ -22,6 +22,7 @@
  * so the agent hands them over once per agy launch with
  * `plannotator inbox antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
  */
+import { INBOX_RUN_OUTPUT_MAX } from "./inbox-run-steps";
 
 /** The host id an Antigravity conversation is recorded under. */
 export const INBOX_ANTIGRAVITY_HOST = "antigravity";
@@ -166,6 +167,8 @@ export interface InboxAntigravityHookFact {
   tool?: { id: string; name: string; input: Record<string, string | number | boolean | string[]> };
   failed?: boolean;
   detail?: string;
+  /** PostToolUse: what the tool gave back (`result`), else its `error`; its tail, as a step keeps it. */
+  output?: string;
   /** Stop: nothing of the conversation runs any more (`fullyIdle`). */
   idle?: boolean;
   /** PreInvocation: the agy process it runs in, found above the hook (none on Windows): its turn lasts no longer. */
@@ -212,5 +215,7 @@ export function antigravityHookFact(event: InboxAntigravityHookEvent, payload: u
   if (event === "PreToolUse") return { event, conversation, tool };
   const error = hookText(input.error);
   const detail = error ? lastLine(error) : name === "run_command" ? lastLine(input.result) : undefined;
-  return { event, conversation, tool, ...(error ? { failed: true } : {}), ...(detail ? { detail } : {}) };
+  const result = typeof input.result === "string" && input.result.trim() ? input.result : typeof input.error === "string" && input.error.trim() ? input.error : null;
+  const output = result?.slice(-INBOX_RUN_OUTPUT_MAX);
+  return { event, conversation, tool, ...(error ? { failed: true } : {}), ...(detail ? { detail } : {}), ...(output ? { output } : {}) };
 }

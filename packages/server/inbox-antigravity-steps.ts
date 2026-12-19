@@ -87,7 +87,7 @@ export function createAntigravitySteps(deps: AntigravityStepsDeps) {
         deps.moved();
       }
       if (fact.event === "PreToolUse" && fact.tool) deps.take(fact.conversation, [{ kind: "tool", id: fact.tool.id, name: fact.tool.name, input: fact.tool.input }]);
-      if (fact.event === "PostToolUse" && fact.tool) deps.take(fact.conversation, [{ kind: "tool_end", id: fact.tool.id, ...(fact.detail ? { detail: fact.detail } : {}), ...(fact.failed ? { failed: true } : {}) }]);
+      if (fact.event === "PostToolUse" && fact.tool) deps.take(fact.conversation, [{ kind: "tool_end", id: fact.tool.id, ...(fact.detail ? { detail: fact.detail } : {}), ...(fact.failed ? { failed: true } : {}), ...(fact.output ? { output: fact.output } : {}) }]);
     },
   };
 }
@@ -105,6 +105,7 @@ export function readAntigravityHookFact(body: unknown): InboxAntigravityHookFact
     ...(tool ? { tool: { id: tool.id, name: tool.name, input: tool.input } } : {}),
     ...(value.failed === true ? { failed: true } : {}),
     ...(typeof value.detail === "string" ? { detail: value.detail } : {}),
+    ...(typeof value.output === "string" ? { output: value.output } : {}),
     ...(value.event === "Stop" ? { idle: value.idle !== false } : {}),
     ...(typeof value.pid === "number" && Number.isInteger(value.pid) && value.pid > 1 ? { pid: value.pid } : {}),
   };
