@@ -6,7 +6,7 @@
  * Nothing here runs, writes or sets a timer while the capability switch is off (`on()`).
  */
 import type { InboxMessage, InboxProject, InboxRun } from "@plannotator/core/inbox-types";
-import { inboxId, INBOX_HOST_NAMES, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { inboxId, INBOX_HOST_NAMES, isAgentAuthor, isInboxAcpTableAgent, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type {
   InboxScheduledBefore,
   InboxScheduledChange,
@@ -268,9 +268,9 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code (not tried on a real
-      // install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
-      const notHere = input.agent === "muse" || input.agent === "conductor";
+      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code, Grok Build and the ACP table's (not
+      // tried on a real install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
+      const notHere = input.agent === "muse" || input.agent === "grok" || isInboxAcpTableAgent(input.agent) || input.agent === "conductor";
       if (typeof input.agent !== "string" || notHere || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.", { field: "agent" });
       out.agent = input.agent;
     }

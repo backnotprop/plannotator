@@ -20,6 +20,7 @@
  */
 
 import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -431,7 +432,7 @@ for (const phone of [
       await shot(page, '6-long');
       expect(await sideways(page)).toEqual([]);
       expect(await overlaps(page, '.ib-fline', '.ib-mk, .ib-fl-nm, .ib-fl-sn, .ib-fl-tm, .ib-fl-chip')).toEqual([]);
-      await pane.locator('[data-expand-all]').click();
+      await openEveryMessage(pane);
       await expect(pane.locator('button.ib-fline')).toHaveCount(0);
       expect(await sideways(page)).toEqual([]);
       expect(await overlaps(page, '.ib-fline.ib-is-open', '.ib-mk, .ib-fl-nm, .ib-fl-meta, .ib-fl-tm')).toEqual([]);

@@ -21,10 +21,10 @@ import { feedbackSender, markAllSeen, markGood, markSeen, present } from './revi
 
 export function ReviewSwitch({ review }: { review: Review }) {
   const { count, active } = review;
-  return <Tip content={active ? 'Back to the chat' : 'Review'}>
+  return <Tip content={active ? 'Back to the chat' : count ? `Review · ${count} waiting` : 'Review'}>
     <button type="button" className="ib-iconbtn ib-artbtn ib-review-icon" aria-pressed={active}
       aria-label={count ? `Review, ${count}` : 'Review'} onClick={() => review.show(!active)}>
-      <Icon name="stack" size={17} />{!!count && <span className="ib-artbtn-n" aria-hidden="true">{count}</span>}
+      <Icon name="stack" size={17} />
     </button>
   </Tip>;
 }

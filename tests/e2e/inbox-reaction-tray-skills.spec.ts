@@ -20,6 +20,7 @@
  */
 
 import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -250,7 +251,7 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
     await page.goto(`${world.url}#thread=${world.ledger}`);
     // Read in the test before, the earlier messages fold to a line each and leave the newest one's face no room to come
     // down: opened, as a person opens them, they give it that room.
-    await page.locator('section.ib-pane [data-expand-all]').click();
+    await openEveryMessage(page.locator('section.ib-pane'));
     await expect(page.locator('section.ib-pane [data-folded]')).toHaveCount(0);
     await faceAt(page, 440);
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());

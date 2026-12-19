@@ -198,7 +198,7 @@ export function useThreadSidePane(input: {
   // As the foot's button counts: a question picked in the draft is listed, not counted.
   const waitingCount = threadPaneWaitingCount(shownModel.waiting);
   const button = (
-    <Tip content={openOn ? 'Close Work and decisions' : 'Work and decisions'}>
+    <Tip content={openOn ? 'Close Work and decisions' : waitingCount > 0 ? `Work and decisions · ${waitingCount} waiting on you` : 'Work and decisions'}>
       <button
         type="button"
         className="ib-iconbtn ib-artbtn ib-tp-btn"
@@ -208,11 +208,6 @@ export function useThreadSidePane(input: {
         data-thread-pane-button=""
       >
         <ListCheckGlyph size={17} />
-        {waitingCount > 0 && (
-          <span className="ib-artbtn-n" aria-hidden="true" data-thread-pane-count="">
-            {waitingCount}
-          </span>
-        )}
       </button>
     </Tip>
   );
