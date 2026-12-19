@@ -526,6 +526,7 @@ packages/inbox/openInFile.test.tsx
 packages/inbox/openInRemote.test.tsx
 packages/inbox/htmlLinks.test.tsx
 packages/inbox/markdownLinks.test.tsx
+packages/inbox/linkCards.test.tsx
 packages/inbox/videoAttachment.test.tsx
 packages/inbox/audioAttachment.test.tsx
 packages/inbox/markupAddsToReply.test.tsx

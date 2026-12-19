@@ -512,6 +512,7 @@ import { createInboxPages } from "./inbox-pages";
 import { createInboxFeedback, INBOX_FEEDBACK_PATH } from "./inbox-feedback";
 import { forgeCardRefResolver, resolveInboxCardRefs } from "./inbox-card-refs";
 import { createCardFavicons, type CardFaviconOptions } from "./inbox-card-favicons";
+import { createLinkPreviews, type LinkPreviewOptions } from "./inbox-link-previews";
 import { themeChooserLook, themeChooserOpen } from "@plannotator/shared/inbox/theme-chooser";
 import { createCardMarks } from "./inbox-card-marks";
 import { validateFilePath } from "@plannotator/shared/review-core";
@@ -989,6 +990,8 @@ export interface InboxServerOptions {
   prRuntime?: PRRuntime;
   /** Tests: how a person's web link's favicon is fetched (inbox-card-favicons.ts): a scripted fetch and DNS, never the network. */
   cardFavicons?: CardFaviconOptions;
+  /** Tests: how a message's link card is fetched (inbox-link-previews.ts): a scripted fetch and DNS, never the network. */
+  linkPreviews?: LinkPreviewOptions;
   /** Tests: how a PR author's picture is fetched (inbox-pull-avatars.ts): a scripted fetch and DNS, never the network. */
   pullAvatars?: Partial<PullAvatarOptions>;
   /** Tests: the risk agent and the CLIs found (inbox-pull-risk.ts): a scripted answer, never a real agent. */
@@ -1909,6 +1912,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Board's links, one resolver per source (inbox-card-refs.ts): GitHub and GitLab through the hover cards' lookup.
   const cardRefResolvers = [forgeCardRefResolver(refCards)];
   const cardFavicons = createCardFavicons(options.cardFavicons ?? {});
+  const linkPreviews = createLinkPreviews(options.linkPreviews ?? {});
   // The Board's lane marks (inbox-card-marks.ts): GitHub batched per repository, GitLab through the hover cards.
   const cardMarks = createCardMarks({ refCards, ...(options.refRunner ? { run: options.refRunner } : {}) });
   // A thread's PRs (approval "inbox-pr-binding", inbox-thread-pulls.ts): their state, read only on view, GitHub batched
@@ -11644,6 +11648,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return new Response(icon.body, {
           headers: {
             "content-type": icon.type,
+            "cache-control": "private, max-age=86400",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cross-origin-resource-policy": "same-origin",
+          },
+        });
+      }
+      // A link alone on its line in a message, as a card (inbox-link-previews.ts): its page's title and site, and its
+      // picture or icon served from this origin. Public pages only; a picture only as one the page named.
+      if (path === "/api/inbox/link-preview" || path === "/api/inbox/link-preview/picture") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        const refused = crossSiteCardRead(req);
+        if (refused) return refused;
+        const link = url.searchParams.get("url") ?? "";
+        if (path === "/api/inbox/link-preview") {
+          const found = await linkPreviews.get(link);
+          return found.ok ? json({ preview: found.preview }) : json({ error: "No preview for this link.", code: "link_preview_miss", miss: found.miss }, 404);
+        }
+        const part = url.searchParams.get("part") === "icon" ? "icon" : "image";
+        const picture = await linkPreviews.picture(link, part);
+        if (!picture.ok) return json({ error: "No picture for this link.", code: "link_preview_miss", miss: picture.miss }, 404);
+        return new Response(picture.body, {
+          headers: {
+            "content-type": picture.type,
             "cache-control": "private, max-age=86400",
             "x-content-type-options": "nosniff",
             "content-security-policy": "sandbox; default-src 'none'",

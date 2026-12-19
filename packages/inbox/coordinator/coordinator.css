@@ -423,6 +423,8 @@
 /* Share spare width evenly. A long neighbour must never push another name
    or its close target past the edge of the strip. */
 .ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* The fixed tabs (Threads, Context) keep their names whole; only opened tabs shrink. */
+.ib-co-tabs[data-co-fixed="2"] .pn-space-tabs .pn-space-tab:nth-child(2) { flex-shrink: 0; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
@@ -1031,7 +1033,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-dock[data-co-beside] .ib-co-row[data-selected] { background: var(--co-step); }
 
 /* Key artifacts at the top of Threads (ArtifactStrip.tsx): one row of small pictures, the name under each. */
-.ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 16px 10px; scroll-padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
+.ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 8px 10px; scroll-padding-inline: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
 .ib-co-strip ul::-webkit-scrollbar { display: none; }
 .ib-co-strip li { flex: none; scroll-snap-align: start; }
 .pn-inbox .ib-co-strip-tile { display: flex; flex-direction: column; gap: 6px; width: 124px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
