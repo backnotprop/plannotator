@@ -119,6 +119,7 @@ Any user can create files under `C:\ProgramData`, so on Windows the file can onl
 |----------|---------|-------------|
 | `PLANNOTATOR_JINA` | enabled | Set to `0` or `false` to disable Jina Reader for URL annotation. Set to `1` or `true` to enable (this is the default). Can also be set via `~/.plannotator/config.json` (`{ "jina": false }`) or per-invocation via `--no-jina`. |
 | `JINA_API_KEY` | (none) | Optional Jina Reader API key for higher rate limits. Without it: 20 req/min. With it: 500 req/min. Free keys available from [Jina](https://jina.ai/reader/) and include 10M tokens. |
+| `PLANNOTATOR_ANNOTATE_HISTORY` | enabled | Set to `0` or `false` to keep annotate sessions stateless: no per-file version history copies, no annotate version diff, no durable submitted-feedback records, and no feedback-archive records from annotate surfaces. Copies are otherwise kept under `history/` in the data directory until manually deleted. Can also be set via the active `config.json` (`{ "annotateHistory": false }`); the env var takes precedence. See [Per-file version history](/docs/commands/annotate/#per-file-version-history). |
 
 ## Code review variables
 
