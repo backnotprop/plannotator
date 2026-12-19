@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/backnotprop/plannotator/main/apps/a
   -o ~/.config/amp/plugins/plannotator.ts
 ```
 
-Restart Amp or run `plugins: reload` from the command palette.
+Restart Amp or run `thread: reload configuration` from the command palette.
 
 For project-local installation, copy the plugin to:
 
@@ -81,7 +81,7 @@ export PLANNOTATOR_AMP_USE_SOURCE=1
 export PLANNOTATOR_CWD="$PWD"
 ```
 
-Run `plugins: reload` in Amp. When the plugin is loaded from this repository, it
+Run `thread: reload configuration` in Amp. When the plugin is loaded from this repository, it
 runs the checkout's source entrypoint instead of a global `plannotator` binary.
 You can also point directly at a source entry:
 

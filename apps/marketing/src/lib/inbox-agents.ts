@@ -1350,7 +1350,7 @@ export const AGENTS: Agent[] = [
         code: 'mkdir -p ~/.config/amp/plugins\ncurl -fsSL https://raw.githubusercontent.com/backnotprop/plannotator/main/apps/amp-plugin/plannotator.ts \\\n  -o ~/.config/amp/plugins/plannotator.ts',
       },
       openInbox('The Inbox opens in your browser. Settings → Agents lists Amp.'),
-      { do: '`plannotator inbox` turned the tool on when it found the plugin. Restart Amp or run `plugins: reload` from the command palette.', see: 'The palette lists Plannotator: Review changes, and Amp has a `plannotator_inbox` tool.' },
+      { do: '`plannotator inbox` turned the tool on when it found the plugin. Restart Amp or run `thread: reload configuration` from the command palette.', see: 'The palette lists Plannotator: Review changes, and Amp has a `plannotator_inbox` tool.' },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'Run it in a terminal. Replies don’t wake Amp this way.', code: 'amp mcp add plannotator-inbox -- plannotator inbox mcp' }] },
@@ -1361,7 +1361,7 @@ export const AGENTS: Agent[] = [
       { symptom: 'Amp shows an `invalid structured output` notice', fix: 'Your plannotator is older than the plugin. Update Plannotator.', code: INSTALL, src: 'apps/amp-plugin/README.md:40-56' },
       {
         symptom: 'Amp has no `plannotator_inbox` tool',
-        fix: 'A plugin copied before the Inbox tool has none: add the plugin again. Run `plannotator inbox` once, then run `plugins: reload` in Amp. If you turned the tool off yourself, turn it on in Settings → Agents.',
+        fix: 'A plugin copied before the Inbox tool has none: add the plugin again. Run `plannotator inbox` once, then run `thread: reload configuration` in Amp. If you turned the tool off yourself, turn it on in Settings → Agents.',
         src: 'packages/server/inbox-agents.ts ampPluginInstalled (an older copy keeps MCP); NA (Amp)',
       },
       {
