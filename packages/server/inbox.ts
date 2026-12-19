@@ -6146,8 +6146,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // when written to is told with its items held back, so the reload runs before the turn they start.
       const reloadFor = (list: readonly unknown[]) => live.reloadAnswerFor(session, body, list.length > 0);
       // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
-      const stepsSent = stepsFeedOf(bridgeHost(body)) !== null;
-      const stepsLaunched = bridgeHost(body) === "claude-code" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
+      const stepsFeed = stepsFeedOf(bridgeHost(body));
+      const stepsSent = stepsFeed !== null;
+      const stepsLaunched = stepsFeed === "claude" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
       const stepsDue = stepsSent && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
       const stepsWanted = () => (stepsLaunched || (stepsSent && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
@@ -6244,8 +6245,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
-      const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
       const feed = stepsFeedOf(host);
+      const launchId = feed === "claude" ? launch.claudeLaunchOf(session) : null;
       if (launchId) launch.claudeSteps(launchId, body.events);
       else if (feed) outsideSteps.take(session, body.events, feed);
       return json({ ok: true });
