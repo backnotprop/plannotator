@@ -2505,12 +2505,18 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/** The bridge event: `{ type: 'words', text }`, the session's last words of the turn that just ended (not one stopped). */
+export const INBOX_BRIDGE_WORDS_EVENT = 'words'
+
 export type InboxBridgeStep =
   | { kind: 'turn_start' }
   | { kind: 'turn_end' }
   | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
   | { kind: 'tool'; id: string; name: string; input?: unknown }
-  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
+  // `output`: the result's text; `diff`: the change as a unified patch. An older Inbox ignores both, and `plan`.
+  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string; output?: string; diff?: string }
+  // The agent's whole checklist now: `{ content, status }` entries (`inboxRunPlan` reads `step`/`title` and `done` too).
+  | { kind: 'plan'; entries: unknown[] }
 
 export function parseInboxStepsWanted(text: string): boolean {
   try {

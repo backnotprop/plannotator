@@ -192,11 +192,16 @@ describe("the cloud wake", () => {
       [capy.session, "thr 1/../x", "Paste the thread id."],
       [manus.session, "https://api.manus.ai/v2/task.sendMessage", "Paste the task id."],
       [manus.session, "task id?", "Paste the task id."],
+      [capy.session, "https://capy.example/api/v1/threads/thr_1/message", "Paste the thread id."],
+      [capy.session, "https://api.capy.ai/api/v1/threads/thr_1/message/../../x", "Paste the thread id."],
+      [manus.session, "https://manus.example/v2/task.sendMessage?task_id=TaskAbc123", "Paste the task id."],
+      [manus.session, "https://api.manus.ai/v2/task.sendMessage?task_id=TaskAbc123&x=1", "Paste the task id."],
     ] as const) {
       const refused = await w.call(`/api/inbox/cloud-agents/${session}/wake`, { url: bad, key: KEY });
       expect(refused.status).toBe(422);
       expect(refused.json).toMatchObject({ code: "validation_error", field: "url", error: words });
     }
+    expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: "https://api.capy.ai/api/v1/threads/thr_09/message", key: KEY })).status).toBe(200);
     expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: " thr_01ABC ", key: KEY })).status).toBe(200);
     expect((await w.call(`/api/inbox/cloud-agents/${manus.session}/wake`, { url: "TaskAbc123", key: KEY })).status).toBe(200);
     const list = (JSON.parse(readFileSync(cloudAgentsPath(w.dataDir), "utf8")) as { agents: { session: string; url: string }[] }).agents;
