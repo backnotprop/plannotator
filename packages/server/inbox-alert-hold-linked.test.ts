@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer } from "./inbox";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };

@@ -26,6 +26,7 @@ import {
   standInOpenersFirstOnPathBefore,
   startsChild,
 } from "./helpers/no-browser-scan";
+import "./helpers/real-process-timeout";
 
 const repoRoot = resolve(import.meta.dir, "..");
 

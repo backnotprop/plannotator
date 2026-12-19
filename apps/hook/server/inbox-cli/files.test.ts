@@ -15,6 +15,7 @@ import { waitFor } from "../../../../tests/helpers/inbox-world";
 import { startInboxServer } from "../../../../packages/server/inbox";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
+import "../../../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

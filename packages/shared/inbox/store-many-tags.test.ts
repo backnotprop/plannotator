@@ -7,6 +7,7 @@
 import { expect, test } from "bun:test";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { normalizeInboxTags } from "./store";
+import "../../../tests/helpers/real-process-timeout";
 
 test("twelve tags arrive whole, in the order typed, with a long name kept", () => {
   const long = `Claude Code (worktree agent-a0316994da8440ab5) ${"x".repeat(120)}`;

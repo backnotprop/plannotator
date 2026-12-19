@@ -6,6 +6,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { probeGhAccountRuntime, type FakeGh } from "../../tests/helpers/fake-gh";
+import "../../tests/helpers/real-process-timeout";
 
 let fake: FakeGh | undefined;
 

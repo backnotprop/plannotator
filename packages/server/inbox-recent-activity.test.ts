@@ -18,6 +18,7 @@ import type { InboxListRow, InboxListSection } from "@plannotator/core/inbox-typ
 import { startInboxServer, type InboxServer } from "./inbox";
 import { INBOX_ASK_POLL_FIELD, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { doorCleanups, doorWorld, until, type DoorResult } from "../../tests/helpers/inbox-agent-door-world";
+import "../../tests/helpers/real-process-timeout";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];

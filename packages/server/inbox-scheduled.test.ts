@@ -26,6 +26,7 @@ import { inboxMessageImageRefs, inboxMessageImageRefsInOrder } from "@plannotato
 import { firstWords } from "@plannotator/core/inbox-folding";
 import { inboxRowPreviewWords } from "../core/inbox-row-preview";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import "../../tests/helpers/real-process-timeout";
 
 const NY = "America/New_York";
 const restore: (() => void)[] = [];

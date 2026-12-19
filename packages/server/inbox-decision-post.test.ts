@@ -21,6 +21,7 @@ import type { CommandResult } from "@plannotator/shared/pr-types";
 import { createFakePRRuntime, type FakePRCommand } from "../../tests/helpers/fake-pr-runtime";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { postThreadDecisions } from "./inbox-decision-post";
+import "../../tests/helpers/real-process-timeout";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
