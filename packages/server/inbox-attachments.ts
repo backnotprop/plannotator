@@ -561,7 +561,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
-      const kept = route === "image" ? storedCopyResponse(req, url, store.dir, attachment) : null;
+      const kept = route === "image" ? storedCopyResponse(req, url, store.dir, attachment, versionOf(url) === "current") : null;
       if (kept) return kept;
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {

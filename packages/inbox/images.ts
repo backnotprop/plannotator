@@ -205,6 +205,11 @@ export function namedImageUrl(url: string, sha256: string | null | undefined, fi
   return kept.length > 0 ? `${path}?${kept.join('&')}` : path;
 }
 
+/** An image address handed outside the window (the clipboard, a new tab, another device): names the file, never kept bytes. */
+export function outsideImageUrl(url: string): string {
+  return namedImageUrl(url, null);
+}
+
 /** Whether a URL asks for a smaller copy (`scaledImageUrl`). */
 export function isScaledImageUrl(url: string): boolean {
   return /[?&]w=\d+(?:&|$)/.test(url);

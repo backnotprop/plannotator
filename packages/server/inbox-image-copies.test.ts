@@ -18,7 +18,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { imageQuarterTurned, jpegOrientation } from "@plannotator/shared/review-image";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
 import { inboxMessageImageRoute } from "./inbox-message-images";
-import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths } from "./inbox-image-copies";
+import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths, trimInboxImageCopies } from "./inbox-image-copies";
 
 const hasImage = typeof (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image === "function";
 
@@ -273,11 +273,13 @@ describe("the image route's copies and their cache", () => {
     expect(existsSync(inboxBlobCopyPath(dir, sha, 800))).toBe(false);
     expect((await get(`?w=800&h=${sha}`))!.status).toBe(200);
     expect(readFileSync(inboxBlobCopyPath(dir, sha, 800)).byteLength).toBeGreaterThan(0);
-    // A hit opens nothing: with the file and its blob gone the copy is still served; without the hash the file is read.
-    unlinkSync(join(work, "kept.png"));
+    // A hit reads neither the file nor its blob (the file's stat only): with the blob gone the copy is still served.
     unlinkSync(inboxBlobPath(dir, sha));
     const hit = (await get(`?w=1600&h=${sha}`))!;
     expect(new Uint8Array(await hit.arrayBuffer())).toEqual(new Uint8Array(stored));
+    // A hash never answers for a file that is gone: the address is read as one without it.
+    unlinkSync(join(work, "kept.png"));
+    await expect(get(`?w=1600&h=${sha}`)).rejects.toThrow();
     await expect(get("?w=1600")).rejects.toThrow();
   });
 });
@@ -320,17 +322,19 @@ describe("a picture a message's text shows", () => {
     expect(new Uint8Array(await tile.arrayBuffer())).toEqual(new Uint8Array(kept));
     expect(tile.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect((await get("&w=320"))!.headers.get("cache-control")).toBe("private, no-cache");
-    // The agent wrote other bytes at that path: the sent hash still names the sent bytes, served from their copy with no
-    // read of the file; the window names the file's hash now once its thread's files say it changed (fileNowSha).
+    // The agent wrote other bytes at that path: a hash kept from before (a window not yet told, a copied link) gets
+    // the bytes now, revalidated, never the old copy; the window names the file's hash now once told (fileNowSha).
     const now = png(1900, 1001);
     writeFileSync(join(folder, "shot.png"), now);
-    expect(new Uint8Array(await (await get(`&w=320&h=${image.sent_sha256}`))!.arrayBuffer())).toEqual(new Uint8Array(kept));
+    const stale = (await get(`&w=320&h=${image.sent_sha256}`))!;
+    expect(stale.headers.get("cache-control")).toBe("private, no-cache");
+    expect(new Uint8Array(await stale.arrayBuffer())).not.toEqual(new Uint8Array(kept));
     const changed = (await get(`&w=320&h=${createHash("sha256").update(now).digest("hex")}`))!;
     expect(changed.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(new Uint8Array(await changed.arrayBuffer())).not.toEqual(new Uint8Array(kept));
-    // A hit opens nothing: with the file gone the copy is still served; with no copy for the width it is read, and is not there.
+    // With the file gone, a hash names nothing: the address is read as one without it, and the file is not there.
     unlinkSync(join(folder, "shot.png"));
-    expect((await get(`&w=320&h=${image.sent_sha256}`))!.status).toBe(200);
+    expect((await get(`&w=320&h=${image.sent_sha256}`))!.status).toBeGreaterThanOrEqual(400);
     expect((await get(`&w=320`))!.status).toBeGreaterThanOrEqual(400);
   });
 });
@@ -359,5 +363,26 @@ describe("copies in Settings → Storage", () => {
     expect(answer.status).toBe(200);
     expect(existsSync(inboxBlobCopyPath(store.dir, sha, 320))).toBe(false);
     expect(existsSync(inboxBlobCopyPath(store.dir, sha, 128))).toBe(false);
+  });
+});
+
+describe("the copies folder's limit", () => {
+  test("over it, the copies used longest ago go first, down to 90%; under it nothing goes", async () => {
+    const dir = realpathSync(mkdtempSync(join(root, "copies-limit-")));
+    mkdirSync(inboxBlobCopiesDir(dir), { recursive: true });
+    const now = Date.now();
+    const names = ["a", "b", "c", "d"].map((c, i) => {
+      const path = inboxBlobCopyPath(dir, c.repeat(64), 800);
+      writeFileSync(path, new Uint8Array(1_000));
+      utimesSync(path, new Date(now - (4 - i) * 86_400_000), new Date(now - (4 - i) * 86_400_000));
+      return path;
+    });
+    expect(await trimInboxImageCopies(dir, 4_000)).toBe(4_000);
+    expect(names.every((path) => existsSync(path))).toBe(true);
+    // Used today: the oldest by mtime, read now, moves to the back.
+    readStoredInboxImageCopy(dir, `"${"a".repeat(64)}"`, 800);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await trimInboxImageCopies(dir, 3_000)).toBe(2_000);
+    expect(names.map((path) => existsSync(path))).toEqual([true, false, false, true]);
   });
 });

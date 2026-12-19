@@ -161,7 +161,7 @@ test.skipIf(!hasDom)("More offers local apps only for a file on this computer an
   await unmount();
 
   const image = await viewerMenu(farShot);
-  expect(image.querySelector('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farShot.id}/image?h=${'a'.repeat(64)}`);
+  expect(image.querySelector('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farShot.id}/image`);
   expect(itemsIn(image)).toEqual(['browser', 'copy-path']);
   expect(asked.filter((url) => url.includes('/open-in/apps'))).toEqual([]);
 });

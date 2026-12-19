@@ -22,7 +22,7 @@
 
 import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
@@ -90,7 +90,8 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const src = url.searchParams.get("path");
   const gone = src ? removedPicture(store, message, src) : null;
   if (gone) return refuse(410, "attachment_removed", `${gone.name} was removed from the trash.`);
-  const kept = src ? storedCopyResponse(req, url, store.dir, message.inline_images?.find((image) => image.ref === src)) : null;
+  const image = src ? message.inline_images?.find((each) => each.ref === src) : undefined;
+  const kept = image ? storedCopyResponse(req, url, store.dir, image, !inboxPictureFromUpload(store.dir, image)) : null;
   if (kept) return kept;
   const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
   if (fromContent) return inboxImageResponse(req, fromContent, url, store.dir);
@@ -125,11 +126,14 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
 /**
  * The copy kept on disk (inbox-image-copies.ts) for an address whose `h` names the bytes the file was sent with and
  * whose `w` names a kept width, answered without opening, reading or hashing the original: a copy is its blob's and
- * those bytes never change. Null otherwise (the full read below). The route's guards run first.
+ * those bytes never change. Null otherwise (the full read below). The route's guards run first. `live`: the route serves
+ * the file on disk, so a copy is served only while its stat is the one sent (an `h` the window or a link kept from
+ * before an edit gets the current bytes, revalidated).
  */
-export function storedCopyResponse(req: Request, url: URL, storeDir: string, file: Pick<InboxInlineImage, "sent_sha256" | "name"> | undefined): Response | null {
+export function storedCopyResponse(req: Request, url: URL, storeDir: string, file: Pick<InboxInlineImage, "sent_sha256" | "name" | "path" | "size" | "sent_mtime"> | undefined, live: boolean): Response | null {
   const to = inboxImageWidth(url);
   if (!file || to === null || url.searchParams.get("h") !== file.sent_sha256) return null;
+  if (live && !unchangedOnDisk(file)) return null;
   const etag = `"${file.sent_sha256}"`;
   const copy = readStoredInboxImageCopy(storeDir, etag, to);
   if (!copy) return null;
@@ -144,6 +148,16 @@ export function storedCopyResponse(req: Request, url: URL, storeDir: string, fil
   };
   if (ifNoneMatchHits(req.headers.get("if-none-match"), headers.ETag)) return new Response(null, { status: 304, headers });
   return new Response(req.method === "HEAD" ? null : copy.bytes, { headers: { ...headers, "Content-Length": String(copy.bytes.byteLength) } });
+}
+
+/** The file still has the size and mtime it was sent with (the listing's rule for a large file, attachments.ts). */
+function unchangedOnDisk(file: Pick<InboxInlineImage, "path" | "size" | "sent_mtime">): boolean {
+  try {
+    const stat = statSync(file.path);
+    return stat.size === file.size && stat.mtime.toISOString() === file.sent_mtime;
+  } catch {
+    return false;
+  }
 }
 
 /** A picture of the message whose artifact was removed from the trash: never served again, by any route. */
