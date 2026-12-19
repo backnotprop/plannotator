@@ -79,7 +79,7 @@ test.skipIf(!hasDom)('draws lone public links as cards, asks once each, and keep
     ['Harbor release notes', 'harbor.example'],
     ['gone.example', '/page'],
   ]);
-  expect(asked.map((url) => decodeURIComponent(url.split('url=')[1]!))).toEqual(['https://harbor.example/notes', 'https://gone.example/page']);
+  expect(asked).toEqual(['https://harbor.example/notes', 'https://gone.example/page']);
   // The words above a card, the sentence and the private links stay text.
   expect(host.querySelector('[data-link-cards] > p')?.textContent).toBe('Add this one too:');
   expect(host.querySelectorAll('p a[href]').length).toBe(4);
