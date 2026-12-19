@@ -52,9 +52,10 @@ function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
       .finally(() => setSaving(false));
   };
   return (
-    <label className="ib-wc-instructions" data-cx-instructions="">
-      <span className="ib-wc-label">Instructions</span>
+    <div className="ib-wc-instructions" data-cx-instructions="">
+      <label className="ib-wc-label" htmlFor={`ib-cx-instr-${coordinator.id}`}>Instructions</label>
       <textarea
+        id={`ib-cx-instr-${coordinator.id}`}
         className={`${QUESTION_FIELD} ib-wc-field ib-cx-field`}
         rows={3}
         dir="auto"
@@ -70,7 +71,7 @@ function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
           {error && <span className="ib-wc-error" role="alert">{error}</span>}
         </span>
       )}
-    </label>
+    </div>
   );
 }
 

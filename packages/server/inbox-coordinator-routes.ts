@@ -17,7 +17,7 @@
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after?, workers?, cloud? }, instructions?, welcome?: "done" }` (an earlier window's `max_open` is ignored).
  * - `POST /api/inbox/coordinators/:id/files` `{ add?: upl ids, remove?: att ids }`: its Context files. An upload is copied into
  *   the Inbox's data (`coordinator-files/<id>/<att>/<name>`), so it is read whatever the coordinator's project; then it is told.
- * - `GET /api/inbox/coordinators/:id/files/:att`: that file's bytes, for the window (sandboxed, never run as a page).
+ * - `GET /api/inbox/coordinators/:id/files/:att`: that file's bytes, for the window (a page or drawing sandboxed, never run).
  * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | null }`: the Tot its face shows (coordinator-tot.ts); null: the automatic one.
  * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask, hidden }`: the person hides a thread or a goal in its
  *   panel, or shows it again (their view only).
@@ -415,11 +415,13 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       const kept = options.coordinators.get(file[1]!)?.files?.find((one) => one.id === file[2]);
       const bytes = kept && Bun.file(kept.path);
       if (!kept || !bytes || !(await bytes.exists())) throw new InboxError("coordinator_not_found", "No such file.");
+      const type = kept.media_type || bytes.type || "application/octet-stream";
       return new Response(bytes, {
         headers: {
-          "Content-Type": kept.media_type || bytes.type || "application/octet-stream",
+          "Content-Type": type,
           "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(kept.name)}`,
-          "Content-Security-Policy": "sandbox",
+          // A page or drawing that could run is sandboxed; a PDF is not, or the browser's viewer refuses it.
+          ...(/html|svg|xml/i.test(type) ? { "Content-Security-Policy": "sandbox" } : {}),
           "X-Content-Type-Options": "nosniff",
           "Cache-Control": "no-store",
         },
