@@ -31,7 +31,7 @@
   html:not([data-desktop]) .ib-brand .ib-tater { zoom: 0.6; }
   /* Peeking, the panel's edge starts under the strip, and the strip stays put over the panel's empty top row. */
   html:not([data-desktop]) .ib-peek-strip { top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
-  html:not([data-desktop]) .pn-inbox:has(.ib-peek[data-visible]) .ib-drail { z-index: 51; }
+  html:not([data-desktop]) .ib-drail:has(~ .ib-peek[data-visible], ~ * .ib-peek[data-visible]) { z-index: 51; }
   /* A layer over the column (a review) starts at the window's top too: its bar clears the strip like a head. */
   html:not([data-desktop]) .ib-wlayer { --ib-controls-left: inherit; }
   html:not([data-desktop]) .ib-wlayer > .ib-vhead { padding-left: max(16px, var(--ib-controls-left, 0px)); }
