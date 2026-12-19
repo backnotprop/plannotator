@@ -21,7 +21,7 @@ import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { useArtifactPins } from '../artifactPins';
 import { dayWords, formatCount, plural } from '../format';
 import { Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ArtifactPinButton } from './ArtifactPinButton';
 import { ArtifactSizes, ArtifactSizeContext, useArtifactSize } from './ArtifactSize';
 import { MiniArtifact } from './MiniArtifact';
@@ -309,7 +309,7 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
   return (
     <section ref={scroller} className="ib-dpage ib-wall" aria-label="Artifacts" data-artifacts-wall="" data-size={size} data-phone={phone ? '' : undefined}>
       <div className="ib-dh ib-wall-h">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 tabIndex={-1}>Artifacts</h1>
         {phone && <ArtifactSizes size={size} pick={pick} />}
       </div>

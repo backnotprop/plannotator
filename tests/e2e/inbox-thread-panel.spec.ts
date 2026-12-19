@@ -401,7 +401,7 @@ test('full screen, the Artifacts view and a file beside the thread all come back
 test('the sidebar closed: the list keeps its width and the panel takes the room', async ({ browser }) => {
   const page = await open(browser);
   const before = (await empty(page).boundingBox())!;
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(page.locator('.ib-sb')).toHaveAttribute('data-state', 'collapsed');
   await expect.poll(async () => (await empty(page).boundingBox())!.width).toBeGreaterThan(before.width + 150);
   expect(await width(page)).toBe(380);
@@ -503,7 +503,7 @@ test('a window too narrow for two panes stacks as today and never shows the pane
   await expect(list(page)).not.toHaveClass(/ib-narrow/);
 
   // Closing the sidebar makes the room.
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(empty(page)).toBeVisible();
   await page.context().close();
 });

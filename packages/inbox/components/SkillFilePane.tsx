@@ -19,6 +19,7 @@ import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { holdSkillFile, returnFocusToSkillOpener } from '../skillOpener';
 import { ReferenceHead } from './ReferenceHead';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -39,6 +40,7 @@ export function SkillFilePane({
   full: boolean;
   onClose: () => void;
 }) {
+  useCoversStrip(full);
   const [view, setView] = useState<SkillFileView | null>(null);
   const machine = machineOf(threadId);
   const messageRef = useRef(message);

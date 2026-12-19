@@ -146,14 +146,14 @@ test.skipIf(!hasDom)('the sidebar open: no New message in the list header (the s
   expect(el.querySelector('.ib-side [data-open-compose]')).not.toBeNull();
   expect(headerCompose(el)).toBeNull();
 
-  act(() => (el.querySelector('.ib-lhead [data-sidebar="trigger"]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
   await until(() => sidebarState(el) === 'collapsed', 'the sidebar closed');
   expect(headerCompose(el)).not.toBeNull();
   // The header's right end: New message, then Tidy's ⋮ (the approved Tidy frames).
   expect(headerCompose(el)!.nextElementSibling).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
   expect(el.querySelector('.ib-lhead')!.lastElementChild).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
 
-  act(() => (el.querySelector('.ib-lhead [data-sidebar="trigger"]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
   await until(() => sidebarState(el) === 'expanded', 'the sidebar open');
   expect(headerCompose(el)).toBeNull();
 });
@@ -197,7 +197,7 @@ test.skipIf(!hasDom)('Search in the list header: only while the sidebar is close
   expect(el.querySelector('.ib-side [data-open-search]')).not.toBeNull();
   expect(headerSearch(el)).toBeNull();
 
-  act(() => (el.querySelector('.ib-lhead [data-sidebar="trigger"]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
   await until(() => sidebarState(el) === 'collapsed', 'the sidebar closed');
   const search = headerSearch(el)!;
   expect(search).not.toBeNull();
