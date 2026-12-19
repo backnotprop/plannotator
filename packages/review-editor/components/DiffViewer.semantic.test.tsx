@@ -35,7 +35,7 @@ interface Drawn {
 let drawn: Drawn | null = null;
 
 /**
- * The rows the stand-in paints, with the attributes the fork (vendor/pierre-diffs, sem.12) writes,
+ * The rows the stand-in paints, with the attributes the fork (vendor/pierre-diffs, sem.13) writes,
  * as read from the running review and its source (dist/layout/DiffLayout.js): one row per line with
  * its unified and split index (`data-line-index` "u,s"); in a semantic drawing a changed line takes
  * its operation's type (`change-moved`) and one that no operation covers (a blank line between moved
