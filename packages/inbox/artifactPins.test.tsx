@@ -244,9 +244,11 @@ test.skipIf(!hasDom)('the Wall: Pinned, a type chip and Show more reach its read
   resetArtifactPinsForTest([]);
   const reads: Record<string, unknown>[] = [];
   const read = (async (query: Record<string, unknown>) => {
+    // The Key artifacts band has its own read: none here.
+    if (query.view === 'key') return { serverSession: 's', artifacts: [], next_cursor: null, total: 0, counts: { all: 0, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 0, other: 0 } } };
     reads.push(query);
     const rows = query.pinned ? [] : query.cursor ? [wallRow(3, false)] : [wallRow(1, false), wallRow(2, false)];
-    const page: InboxArtifactsPage & { serverSession: string } = { serverSession: 's', artifacts: rows, next_cursor: query.pinned || query.cursor ? null : '2', total: 3, counts: { all: 3, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 3, other: 0 } } };
+    const page: InboxArtifactsPage & { serverSession: string } = { serverSession: 's', artifacts: rows, next_cursor: query.pinned || query.cursor ? null : '2', total: 3, counts: { all: 3, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: query.pinned ? 0 : 3, other: 0 } } };
     return page;
   }) as unknown as typeof import('./api').inboxApi.artifacts;
   let pinnedNow = false;
@@ -274,10 +276,41 @@ test.skipIf(!hasDom)('the Wall: Pinned, a type chip and Show more reach its read
   expect(el.querySelector('[data-wall-empty] b')?.textContent).toBe('No pinned artifacts yet');
 });
 
+test.skipIf(!hasDom)('the Wall: a kind filter with nothing in it on a page that has artifacts shows no first-run words', async () => {
+  // Counted as the server counts: All and Pinned under the kind filter, each kind under the view alone.
+  const types = { images: 0, videos: 0, pages: 0, documents: 2, other: 0 };
+  for (const pinned of [false, true]) {
+    resetArtifactPinsForTest([]);
+    const read = (async (query: { type?: keyof typeof types | null; view?: string }) => {
+      const n = query.type ? types[query.type] : 2;
+      return { serverSession: 's', artifacts: n && query.view !== 'key' ? [wallRow(1, pinned), wallRow(2, pinned)] : [], next_cursor: null, total: n, counts: { all: n, pinned: pinned ? n : 0, types } };
+    }) as unknown as typeof import('./api').inboxApi.artifacts;
+    const el = mount(
+      <SidebarProvider>
+        <ArtifactsWall pinned={pinned} onPinned={() => {}} onOpen={() => {}} phone={false} read={read} />
+      </SidebarProvider>,
+    );
+    await settle();
+    expect(el.querySelectorAll('[data-wall-artifact]').length).toBeGreaterThan(0);
+    expect(el.querySelector('[data-wall-empty]')).toBeNull();
+    for (const kind of ['images', 'videos', 'pages', 'other']) {
+      act(() => el.querySelector<HTMLButtonElement>(`[data-wall-type="${kind}"]`)!.click());
+      await settle();
+      expect(el.querySelector('[data-wall-empty]')?.getAttribute('data-wall-empty')).toBe('filtered');
+      expect(el.querySelector('[data-wall-empty]')?.textContent).toBe('');
+      act(() => el.querySelector<HTMLButtonElement>(`[data-wall-type="${kind}"]`)!.click());
+      await settle();
+    }
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
 test.skipIf(!hasDom)('the Wall: a pin landing as a type chip is pressed reloads with the chip, never the filter before it', async () => {
   resetArtifactPinsForTest([]);
   const reads: Record<string, unknown>[] = [];
   const read = (async (query: Record<string, unknown>) => {
+    if (query.view === 'key') return { serverSession: 's', artifacts: [], next_cursor: null, total: 0, counts: { all: 0, pinned: 0, types: { images: 0, videos: 0, pages: 0, documents: 0, other: 0 } } };
     reads.push(query);
     const rows = query.type === 'videos' ? [wallRow(1, false)] : [wallRow(1, false), wallRow(2, false), wallRow(3, false)];
     return { serverSession: 's', artifacts: rows, next_cursor: null, total: rows.length, counts: { all: 3, pinned: 0, types: { images: 0, videos: 1, pages: 0, documents: 2, other: 0 } } };

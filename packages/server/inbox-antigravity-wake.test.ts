@@ -22,6 +22,8 @@ import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents
 import { createInboxAntigravityWake, unwrapWindowsAgentApiShim, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT, INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, antigravityHandsOver, replyNextStepText } from "./inbox-mcp";
 import { createFakeAgy, createFakeAgyConversationServer, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CONVERSATION = "6640fa39-c263-49df-b314-312ed85b242f";
 const CLI_CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";

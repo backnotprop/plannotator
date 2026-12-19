@@ -147,9 +147,9 @@ export function useBodyImages({
       img.setAttribute('aria-label', `Open ${name}${img.alt ? `, ${img.alt}` : ''}`);
       if (image) img.setAttribute('data-inline-image', image.id);
       else img.removeAttribute('data-inline-image');
-      img.style.cursor = image && captions?.has(image.id) ? 'pointer' : 'zoom-in';
+      img.style.cursor = 'zoom-in';
     },
-    [imageOf, refOf, captions],
+    [imageOf, refOf],
   );
   // Each picture's box, from its recorded size before it loads (no jump as the thread fills in), and the
   // "Show all" of a very long one. Before paint on every render; again when a picture loads, the body's
@@ -223,6 +223,9 @@ export function useBodyImages({
   const onZoomChoice = useCallback(
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
+      // A card's one picture (a place, a Now or After alone) is a captured file: the viewer. A Now and After pair compares in the lightbox.
+      const single = card && !card.steps[card.index]?.before ? imageOf(card.steps[card.index]!.url) : null;
+      if (single && openImageRef.current) return openImageRef.current(single);
       if (openSetRef.current) return openSetRef.current(key, index, card);
       if (card) return setZoomed(cardPictures(card));
       // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.

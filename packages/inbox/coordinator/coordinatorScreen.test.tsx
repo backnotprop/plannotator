@@ -499,15 +499,25 @@ for (const phone of [false, true]) {
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
         expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
-        // A computer's header has no Threads button: the list always stands beside the chat, nothing can put it away.
+        // A computer's header has no Threads button. Hide panel puts the panel away, and Show panel at the header's end
+        // brings it back (the person, 2026-12-18).
         expect(host!.querySelector('.ib-co-show')).toBeNull();
-        expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(false);
+        const dock = () => host!.querySelector('.ib-co-dock')!;
+        expect(dock().hasAttribute('hidden')).toBe(false);
+        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
+        await act(async () => dock().querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!.click());
+        expect(dock().hasAttribute('hidden')).toBe(true);
+        await act(async () => host!.querySelector<HTMLButtonElement>('.ib-phead [data-co-panel-toggle]')!.click());
+        expect(dock().hasAttribute('hidden')).toBe(false);
+        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
       }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
-      // The bar above the threads offers neither Goals nor Full screen (the person, 2026-12-15); the list folds by its own heading.
+      // The bar above the threads has no Goals (the person, 2026-12-15); the list folds by its own heading. On a computer it
+      // ends with Hide panel (the person, 2026-12-18); Full screen waits for a thread to show.
       expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
+      expect(!!host!.querySelector('.ib-co-tabs [data-co-panel-toggle]')).toBe(!phone);
       await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();

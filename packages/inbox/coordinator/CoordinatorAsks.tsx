@@ -181,12 +181,14 @@ export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, answ
           <span className="ib-co-findslot" aria-hidden="true" />
         </button>
         {/* Beside the caret, shown with it (the person, 2026-12-18: "a little filter button that shows up when I hover"). */}
-        <button ref={findButton} type="button" className="ib-co-findbtn" title="Filter" aria-label="Filter goals and asks"
-          aria-expanded={finding} aria-controls={fieldId} data-on={finding || undefined}
-          onMouseDown={(event) => { if (finding) event.preventDefault(); }}
-          onClick={() => { if (finding) shut(true); else { setOpen(true); setFinding(true); } }}>
-          <IconFilter size={14} aria-hidden="true" />
-        </button>
+        <Tip content="Filter">
+          <button ref={findButton} type="button" className="ib-co-findbtn" aria-label="Filter goals and asks"
+            aria-expanded={finding} aria-controls={fieldId} data-on={finding || undefined}
+            onMouseDown={(event) => { if (finding) event.preventDefault(); }}
+            onClick={() => { if (finding) shut(true); else { setOpen(true); setFinding(true); } }}>
+            <IconFilter size={14} aria-hidden="true" />
+          </button>
+        </Tip>
       </h3>
       <div className="ib-co-find" data-open={finding || undefined} inert={!finding}>
         <div className="ib-co-find-in">

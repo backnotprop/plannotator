@@ -15,6 +15,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxT3Wake, type InboxT3Wake } from "./inbox-t3-wake";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT, replyNextStepText, t3WokenOnlyWhileRunning } from "./inbox-mcp";
 import { type FakeT3, startFakeT3, type T3Access, type T3RuntimeMode, t3ScopeOf } from "../../tests/helpers/fake-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
 const ELSEWHERE = "00000000-0000-4000-8000-000000000009";

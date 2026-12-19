@@ -292,6 +292,10 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread's Key, Archived and Trash marks (inbox-artifact-marks.ts), each by its artifact's key. */
+  artifactMarksOf?: (threadId: string) => unknown[];
+  /** A file whose artifact was emptied from the trash: never served, whether or not its bytes are still on disk. */
+  removedFile?: (threadId: string, attachmentId: string) => boolean;
   /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
   onThreadsGone?: () => void;
 }
@@ -336,6 +340,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
   const attachmentOf = (id: string) => {
     const hit = store.attachment(id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${id}.`);
+    if (context.removedFile?.(hit.message.thread_id, id)) throw new InboxError("attachment_removed", `${hit.attachment.name} was removed from the trash.`);
     return hit;
   };
 
@@ -368,6 +373,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
         // Only a row draws them, so a long one is cut to what a row shows (`shown_cut`, sent-comment-rows.ts).
         sent_message_annotations: comments.onMessages.map(sentCommentShown),
+        // Key, archived, trash (additive: an older window draws its files as before).
+        ...(context.artifactMarksOf ? { artifact_marks: context.artifactMarksOf(threadId) } : {}),
       });
     }
 
@@ -633,10 +640,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         } else await opened.handle.close().catch(() => {});
         const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
         if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
-        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
-        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
+        // Revalidated on every use (a 304 above): a file emptied from the trash is never shown again from a cache.
         const sized = scaled
-          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
         const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });

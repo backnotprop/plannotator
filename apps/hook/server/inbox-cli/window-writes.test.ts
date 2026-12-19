@@ -54,6 +54,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   // Picks, the reply's Send and reopen answer questions: the person's own (an agent answers none; a coordinator answers
   // through `coordinator answer`). Whether another agent may answer a question put to the person is not settled.
   "POST messages/:id/picks": "person",
+  // Emptying the trash removes files for good: the person's press in the window only, never a command.
+  "POST trash/empty": "person",
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
   "POST messages/:id/action": "not yet",

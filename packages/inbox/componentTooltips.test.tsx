@@ -22,6 +22,7 @@ const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as 
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { isTextCut } = (hasDom ? await import('./components/Tip') : {}) as typeof import('./components/Tip');
+const { CoordinatorAsks } = (hasDom ? await import('./coordinator/CoordinatorAsks') : {}) as typeof import('./coordinator/CoordinatorAsks');
 
 const LONG_PROJECT = 'northwind-industries-holdings-platform';
 
@@ -205,3 +206,9 @@ for (const withMenu of [true, false]) {
     expect(described?.textContent).toBe(`/Users/sam/src/${LONG_PROJECT}`);
   });
 }
+
+test.skipIf(!hasDom)('Goals & asks: the filter button beside the caret says Filter in the component tooltip, never a native title', async () => {
+  const el = mount(<CoordinatorAsks coordinator="crd_a" chat="msg_chat" asks={[]} threads={new Map()} onJump={noop} answers={new Map()} onShow={noop} />);
+  expect(nativeTitles(el)).toEqual([]);
+  expect(await tooltipOf(el.querySelector<HTMLElement>('.ib-co-findbtn')!)).toBe('Filter');
+});

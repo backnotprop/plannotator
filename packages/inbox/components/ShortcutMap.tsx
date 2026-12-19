@@ -80,7 +80,7 @@ export function ShortcutMap({ onClose, onSettings }: { onClose: () => void; onSe
         </div>
         <p className="ib-sub" id="ib-map-sub">
           {touchPhone
-            ? 'On this device only ? and the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'
+            ? 'On this device only ?, 1–9 and the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'
             : prefs.singleKeys
               ? 'Single keys work when you are not typing. Esc closes this.'
               : 'Single-key shortcuts are off: only the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'}
@@ -102,7 +102,7 @@ export function ShortcutMap({ onClose, onSettings }: { onClose: () => void; onSe
                           <dd>
                             {bindings.map((binding, i) => (
                               <span key={binding} className="ib-mapkeys">
-                                {i > 0 && joined && <span className="ib-mapor">or</span>}
+                                {i > 0 && (joined || row.range) && <span className="ib-mapor">{row.range ? '–' : 'or'}</span>}
                                 <MapKeys binding={binding} />
                               </span>
                             ))}

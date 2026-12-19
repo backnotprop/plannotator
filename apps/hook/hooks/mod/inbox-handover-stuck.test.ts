@@ -348,15 +348,15 @@ describe('slash commands across a hand-over that never lands', () => {
     await ticks(host, 75)
     // The first is stuck; the second goes in, and its turn runs its own command.
     expect(delivered).toEqual([second.id])
-    link.onMainTurnStart('turn-2', wakeOf(second.id))
-    link.onMainTurnComplete('turn-2')
+    link.slashCommands.turnStarted('turn-2', wakeOf(second.id))
+    link.slashCommands.turnEnded('turn-2', false)
     await ticks(host, 1)
     expect(ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the rollout' }])
     // The first lands late: its turn runs its command.
     land!()
     await ticks(host, 3)
-    link.onMainTurnStart('turn-1', wakeOf(first.id))
-    link.onMainTurnComplete('turn-1')
+    link.slashCommands.turnStarted('turn-1', wakeOf(first.id))
+    link.slashCommands.turnEnded('turn-1', false)
     await ticks(host, 1)
     expect(ran).toEqual([
       { command: 'mattpocock-skills:grill-me', args: 'the rollout' },

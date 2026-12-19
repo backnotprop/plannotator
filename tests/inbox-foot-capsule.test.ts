@@ -128,6 +128,15 @@ const valueOn = (el: El, root: El, prop: string) =>
   rules.filter((r) => r.parent?.type !== 'atrule' && r.selectors.some((s) => s.includes('.ib-pfoot') && !reached(s) && !s.includes('::') && matches(s, el, root))).flatMap((r) => decl(r, prop)?.split(': ')[1] ?? []).at(-1);
 
 describe('the uniform foot', () => {
+  test('at rest no control in the foot has a fill, on any screen: only a pressed 👍 keeps its tint', () => {
+    // Every rule, media queries included (a computer-only fill once came back inside `(hover: hover) and (pointer: fine)`).
+    const restFill = (el: El, root: El) =>
+      rules.filter((r) => r.selectors.some((s) => s.includes('.ib-pfoot') && !reached(s) && !s.includes('::') && matches(s, el, root))).flatMap((r) => (decl(r, 'background') ?? decl(r, 'background-color'))?.split(': ')[1] ?? []).at(-1);
+    const controls = [h('button.ib-btn.ib-pri'), h('button.ib-btn[data-reply-button]'), h('button.ib-btn.ib-ack[aria-pressed=false]'), h('button.ib-btn.ib-oq-btn[data-open-questions]'), h('button.ib-btn.ib-oq-btn.ib-pc-chip'), h('button.ib-btn[data-ended-send]'), h('button.ib-btn.ib-st-line')];
+    const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footrow[data-foot-row]', h('div.ib-footbtns[data-foot-buttons]', ...controls))));
+    expect(controls.map((c) => restFill(c, root))).toEqual(controls.map(() => 'transparent'));
+  });
+
   test('reaching or opening any control in the foot changes paint only, so nothing in the row moves or resizes', () => {
     const reach = rules.filter((r) => r.selectors.some((s) => foot(s) && reached(s)));
     expect(reach.length).toBeGreaterThan(5);

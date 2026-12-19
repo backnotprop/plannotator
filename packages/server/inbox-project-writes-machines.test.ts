@@ -18,6 +18,8 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { startInboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

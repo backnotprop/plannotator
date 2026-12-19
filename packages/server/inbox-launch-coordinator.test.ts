@@ -28,6 +28,8 @@ import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

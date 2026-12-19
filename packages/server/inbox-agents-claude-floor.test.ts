@@ -18,6 +18,8 @@ import { CLAUDE_CODE_MOD_OFF_REASON, createAgentEnvironmentFor, inboxAgentReach,
 import { noteCandidateIds } from "./inbox-agent-notes";
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone } from "./inbox-claude-code-floor";
 import { createInboxLiveSessions } from "./inbox-sessions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 

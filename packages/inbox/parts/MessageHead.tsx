@@ -13,6 +13,7 @@ import { SuperMessageMark } from '../super/rowLook';
 import { ReactFace } from '../thread/ReactStrip';
 import type { MessageActsRef } from './messageActs';
 import './quietTop.css';
+import './headRow.css';
 
 export type MessageHeadData = {
   message: InboxMessageWire;

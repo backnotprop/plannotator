@@ -58,6 +58,7 @@
 
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
+import { COMPACT_DROP_WINDOW_MS, COMPACTING_MAX_MS, holdAfterCompaction, holdAfterDrop, holdAfterStop, type WakeHold } from './inbox-wake-hold'
 import { SubagentFeed } from './subagents'
 import { isAbsolutePath } from './paths'
 import { statFailureText } from './folder-stat'
@@ -1697,11 +1698,18 @@ export class InboxLink {
   /** Replies for one subagent that could not be handed to it: the session gets them. */
   private readonly noDirect = new Set<string>()
   /**
-   * Claude Code dropped a wake (`PromptDropped`: the person stopped the
-   * session and nobody has typed since). No delivery is tried until the
-   * person's own prompt or a turn start says input moves again.
+   * Claude Code dropped a wake (`PromptDropped`, inbox-wake-hold.ts): `input` (the person stopped the session, or
+   * a reason not known to pass) tries nothing until the person's own prompt or a turn start; `retry` (it left the
+   * queue, or a compaction ran around it) tries again at `retryAt` or as the compaction ends.
    */
-  private heldForInput = false
+  private hold: WakeHold | null = null
+  /** When the last tick ran (`startDelivery` reads a `retry` hold's time against it). */
+  private tickAt = 0
+  /** A compaction running since (`onCompactStart`), and when the last one ended. */
+  private compactingSince: number | null = null
+  private compactEndedAt: number | null = null
+  /** The person stopped a main turn (`turn.complete` with `isAborted`) and has not given input since. */
+  private personStopped = false
   private inboxOff = false
   private lastOff = false
   /** When this link started (the session, near enough), and the turn state last told the Inbox (step 8). */
@@ -1733,8 +1741,8 @@ export class InboxLink {
   private noSteer = new Set<string>()
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
-  /** The person's slash commands from the Inbox (inbox-commands.ts). */
-  private readonly commands: InboxSlashCommands
+  /** The person's slash commands from the Inbox (inbox-commands.ts); the controller tells it as main turns start and end. */
+  readonly slashCommands: InboxSlashCommands
   /** What this process loaded, read once (`loadedNow`). */
   private loaded: Promise<{ plugin: LoadedPluginInfo | null; engine: string | null }> | null = null
   /** Where the session started, read once (`folderNow`). */
@@ -1774,7 +1782,7 @@ export class InboxLink {
 
   constructor(private readonly options: InboxLinkOptions) {
     this.host = options.host
-    this.commands = new InboxSlashCommands(this.host)
+    this.slashCommands = new InboxSlashCommands(this.host)
     this.tools = options.tools
     this.owns = options.owner ? null : true
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
@@ -1932,7 +1940,8 @@ export class InboxLink {
    */
   onForeignPrompt(prompt: { turnId?: string; originKind?: string }): void {
     if (!prompt.turnId) this.idleTicks = 0
-    this.heldForInput = false
+    this.hold = null
+    this.personStopped = false
     if (prompt.originKind === 'composer') void this.touch()
   }
 
@@ -2102,6 +2111,7 @@ export class InboxLink {
     const now = await this.host.now()
     // Whether a Send now reply could go in right now: never while this session's own Ask question holds it.
     const sendNow = await this.sendNowNow()
+    this.tickAt = now
     const held = this.heldForInput
     const off = this.inboxOff
     const blocked = this.options.blocked?.(now) ?? null
@@ -2147,6 +2157,8 @@ export class InboxLink {
    * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
    */
   private startDelivery(): void {
+    // A run of retries belongs to the replies it waited on: none left, and none still with Claude Code, it ends.
+    if (this.pending.size === 0 && !this.delivering && this.stuckHandovers.size === 0 && this.hold?.kind === 'retry') this.hold = null
     if (this.disposed || !this.leader || this.delivering || this.inboxOff || this.pending.size === 0) return
     // For one subagent: it goes there at once, whatever the session itself does.
     const direct = [...this.pending.values()].find((command) => this.goesDirect(command))
@@ -2158,7 +2170,7 @@ export class InboxLink {
       })
       return
     }
-    if (this.heldForInput) return
+    if (this.hold && !(this.hold.kind === 'retry' && this.tickAt >= this.hold.retryAt)) return
     // Send now (the person pressed it in the Inbox): the waiting replies go in without waiting for two
     // idle ticks, oldest first (an urgent reply never overtakes an older one), but only when there is a
     // turn they may go into or the session is idle: never into this session's own Ask question.
@@ -2246,9 +2258,45 @@ export class InboxLink {
   }
 
   /** A main-loop turn started: whatever held this session's input has let go. */
-  onMainTurnStart(turnId: string, text: string): void {
-    this.heldForInput = false
-    this.commands.turnStarted(turnId, text)
+  onMainTurnStart(): void {
+    this.hold = null
+    this.personStopped = false
+  }
+
+  /** The person stopped a main turn: a refusal from now until their input waits for it, whatever its reason. */
+  async onMainTurnAborted(): Promise<void> {
+    this.personStopped = true
+    const now = await this.host.now()
+    // Their input arrived meanwhile: it lifted the stop, and the hold it cleared stays cleared.
+    if (!this.personStopped) return
+    const before = this.hold
+    this.hold = holdAfterStop(before, now)
+    if (this.hold !== before) this.host.debug(`inbox: the person stopped the turn; the reply Claude Code refused (${before?.reason}) waits for their next input`)
+  }
+
+  /** Only the person's input lifts it: the Inbox says "Stopped" for this one, never for a hold that retries. */
+  private get heldForInput(): boolean {
+    return this.hold?.kind === 'input'
+  }
+
+  /** Claude Code began installing a compaction (`session.compact`). */
+  async onCompactStart(): Promise<void> {
+    const now = await this.host.now()
+    if (!this.compacting(now)) this.compactingSince = now
+  }
+
+  private compacting(now: number): boolean {
+    return this.compactingSince !== null && now - this.compactingSince <= COMPACTING_MAX_MS
+  }
+
+  /** The compaction is installed: a wake it refused goes again now. */
+  async onCompactEnd(): Promise<void> {
+    const now = await this.host.now()
+    this.compactingSince = null
+    this.compactEndedAt = now
+    const before = this.hold
+    this.hold = holdAfterCompaction(this.hold, now)
+    if (this.hold?.kind === 'retry' && this.hold !== before) this.host.debug(`inbox: a compaction ended; the reply Claude Code refused (${this.hold.reason}) is tried again now`)
   }
 
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
@@ -2261,13 +2309,11 @@ export class InboxLink {
    * carried (the turn was making its last request when the row landed) has
    * not been read: a short turn of its own points Claude at it.
    */
-  onMainTurnComplete(turnId: string, aborted = false): void {
+  onMainTurnComplete(turnId: string): void {
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
-    const run = this.commands.turnEnded(turnId)
     if (this.disposed) return
     for (const entry of ended) if (!entry.stepped) this.followUp(entry.command)
-    this.commands.run(run, aborted)
   }
 
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
@@ -2633,7 +2679,7 @@ export class InboxLink {
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
     // A slash command needs a turn of its own (inbox-commands.ts): it runs when that turn ends.
-    const slash = await this.commands.forDelivery()
+    const slash = await this.slashCommands.forDelivery()
     const run = slash.runOf(command)
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
     const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent, slash.alone).slice(1)))]
@@ -2659,7 +2705,7 @@ export class InboxLink {
       for (const id of ids) await this.release(id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
-    this.commands.hold(command.id, run)
+    this.slashCommands.hold(command.id, run)
     this.host.debug(`inbox: delivering ${command.type} ${ids.join(', ')}${turn ? ` into the running turn ${turn}` : ''}`)
     // Watched by the tick from here until the engine answers (`watchHandover`).
     const since = await this.host.now()
@@ -2710,13 +2756,29 @@ export class InboxLink {
       const late = answered()
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
       // No turn went in: nothing runs after it (a dropped reply is delivered again, and decided again then).
-      this.commands.forget(command.id)
+      this.slashCommands.forget(command.id)
       if (error instanceof PromptDropped) {
-        // Claude Code refused the turn (the person stopped the session and has not typed since): nothing went
-        // in, so the claim is given back and the reply stays pending, to go in at the idle after their input.
+        // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
-        this.heldForInput = true
-        this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}); it waits for the person's next input`)
+        const now = Math.max(this.tickAt, since)
+        const compaction = this.compacting(now) || (this.compactEndedAt !== null && this.compactEndedAt >= since - COMPACT_DROP_WINDOW_MS)
+        const hold = holdAfterDrop(error.reason, { compaction, stopped: this.personStopped }, this.hold, now)
+        this.hold = hold
+        if (hold.kind === 'retry') {
+          this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}${compaction ? '; a compaction ran' : ''}); tried again in ${Math.round((hold.retryAt - now) / 1000)} s (try ${hold.tries + 1})`)
+        } else if (hold.cause === 'gave_up') {
+          this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}) after every retry; it waits for the person's next input`)
+          void this.breadcrumbs.write('wake_retry_gave_up', { id: command.id, session: this.agent.session, reason: error.reason })
+        } else {
+          this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}); it waits for the person's next input`)
+        }
+        // Refused after the tick gave up on it: waiting again, as a reply refused on time does.
+        if (late) {
+          for (const one of group) {
+            this.settled.delete(one.id)
+            this.pending.set(one.id, one)
+          }
+        }
         for (const id of ids) await this.release(id)
         return
       }
@@ -2729,6 +2791,7 @@ export class InboxLink {
       )
       return
     }
+    if (this.hold?.kind === 'retry') this.hold = null
     // Landed after the tick gave up on it: it went in once, and is recorded as delivered once, as on time.
     if (answered()) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: 'taken' })
     // Every one is marked here before the Inbox is told of any: a quit in between leaves none to go in twice.

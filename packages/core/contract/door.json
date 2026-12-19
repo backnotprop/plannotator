@@ -1358,6 +1358,38 @@
       "relay": true
     },
     {
+      "name": "POST artifact-marks",
+      "method": "POST",
+      "path": "artifact-marks",
+      "params": [],
+      "call": "postArtifactMarks",
+      "window": "/api/inbox/artifact-marks",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST trash/empty",
+      "method": "POST",
+      "path": "trash/empty",
+      "params": [],
+      "call": "postTrashEmpty",
+      "window": "/api/inbox/trash/empty",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET events",
       "method": "GET",
       "path": "events",

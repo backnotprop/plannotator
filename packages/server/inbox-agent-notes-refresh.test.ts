@@ -16,6 +16,8 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { addInboxNote, INBOX_NOTE_BLOCK, INBOX_NOTE_EARLIER_BLOCKS, INBOX_NOTE_VERSION, noteStatus, planInboxNoteRemoval, readInboxAgentNotes, refreshInboxNotes, removeInboxNote } from "./inbox-agent-notes";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { startInboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let dataDir: string;

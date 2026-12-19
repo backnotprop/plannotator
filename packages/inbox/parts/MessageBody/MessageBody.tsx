@@ -14,6 +14,8 @@ import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { ImageRowsContext } from '@plannotator/ui/components/imageRow';
+import { LinkCardContext } from '@plannotator/ui/components/linkCard';
+import { renderLinkCard } from '../../linkCards';
 import { useRefRepo } from '../../links';
 import { OpenInCodeSpans } from '../../components/OpenIn';
 import { readsServedFor, useLinkedReadsRev } from '../../linkedReads';
@@ -47,6 +49,7 @@ import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkConte
 import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useFullOpeners, useLooksHost } from './looksHost';
+import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { RevealedTextContext } from './revealedText';
 import { routeOf } from '../../app/route';
 import { writeRoute } from '../../app/writeRoute';
@@ -170,6 +173,7 @@ export function MessageBody({
     <PictureRetry bodyRef={bodyRef} message={message} retries={(src) => refOf(src) !== null}>
     {/* The body fits its pictures itself (images.ts, `.ib-body img[data-ib-fit]`): no image rows from ui. */}
     <ImageRowsContext.Provider value={false}>
+    <LinkCardContext.Provider value={renderLinkCard}>
     <SoftLineBreaksContext.Provider value={ownReply}>
     {/* An agent's links to threads come to the link resolver too (threadRefs/). */}
     <LocalLinkMatchContext.Provider value={refMatch}>
@@ -181,6 +185,7 @@ export function MessageBody({
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
       {raw ? <SentRawText body={message.body} /> : <>
       {(!(replyParts || actionsSent || feedbackShown) || shown !== '') && (
+      <QuestionLooksLead.Provider value>
       <QuestionLooksHost.Provider value={threadLooks}>
       <RevealedTextContext.Provider value={repaintRevealed}>
       <Viewer
@@ -257,6 +262,7 @@ export function MessageBody({
       />
       </RevealedTextContext.Provider>
       </QuestionLooksHost.Provider>
+      </QuestionLooksLead.Provider>
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}
       {skills && openSkill && <SkillChips bodyRef={bodyRef} messageId={message.id} skills={skills.skills} onOpen={openSkill} />}
@@ -285,6 +291,7 @@ export function MessageBody({
     </OpenInCodeSpans>
     </LocalLinkMatchContext.Provider>
     </SoftLineBreaksContext.Provider>
+    </LinkCardContext.Provider>
     </ImageRowsContext.Provider>
     </PictureRetry>
     </ImageResolverContext.Provider>

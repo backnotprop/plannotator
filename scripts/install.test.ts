@@ -75,7 +75,6 @@ describe("install.sh", () => {
 
   test("warns about duplicate hooks", () => {
     expect(script).toContain("DUPLICATE HOOK DETECTED");
-    expect(script).toContain('"command".*plannotator');
   });
 
   test("installs core skills via git sparse-checkout to claude + agents", () => {
@@ -2974,8 +2973,72 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(repeated.out).toContain("DUPLICATE HOOK DETECTED");
       expect(readFileSync(plugin)).toEqual(readFileSync(join(scriptsDir, "..", "apps", "hook", "hooks", "hooks.json")));
     });
+
+    test("a hook that only names plannotator in a path, or settings that cannot be read, never warn", () => {
+      const sandbox = fixture();
+      const plugin = join(sandbox.home, ".claude", "plugins", "marketplaces", "plannotator", "apps", "hook", "hooks", "hooks.json");
+      mkdirSync(join(plugin, ".."), { recursive: true });
+      writeFileSync(plugin, readFileSync(join(scriptsDir, "..", "apps", "hook", "hooks", "hooks.json")));
+      const file = settingsFile(sandbox.home);
+      const stop = { hooks: [{ type: "command", command: `bash ${join(sandbox.home, ".claude", "skills", "plannotator-notes", "stop.sh")}` }] };
+      const other = { matcher: "ExitPlanMode", hooks: [{ type: "command", command: "node /opt/plannotator/check.js" }] };
+      for (const settings of [JSON.stringify({ hooks: { Stop: [stop], PermissionRequest: [other] } }), '{"hooks":{"PermissionRequest":[{"matcher":"ExitPlanMode","hooks":[{"command":"plannotator"']) {
+        writeFileSync(file, settings);
+        const result = runInstallSh(sandbox, args);
+        expect(result.code).toBe(0);
+        expect(result.out).not.toContain("DUPLICATE HOOK DETECTED");
+        expect(readFileSync(file, "utf8")).toBe(settings);
+      }
+    });
   },
 );
+
+// The duplicate plan-review hook warning: a settings.json hook counts only when
+// it would run Plannotator's own plan review, never because "plannotator" is in
+// some other hook's path. One table for the three installers' copies of the rule.
+const planHook = (command: string, matcher?: string, event = "PermissionRequest") =>
+  JSON.stringify({ hooks: { [event]: [{ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command }] }] } });
+const MANUAL_PLAN_HOOK_CASES: Array<[string, string | null, boolean]> = [
+  ["a Stop hook whose script lives in a folder named plannotator", planHook("bash ~/.claude/skills/plannotator-notes/stop.sh", undefined, "Stop"), false],
+  ["a Stop hook that runs plannotator", planHook("plannotator", undefined, "Stop"), false],
+  ["an ExitPlanMode hook running another program from a plannotator folder", planHook("/home/me/plannotator/check.sh", "ExitPlanMode"), false],
+  ["an ExitPlanMode hook running another program with a plannotator argument", planHook("node /opt/plannotator/hook.js plannotator", "ExitPlanMode"), false],
+  ["a program whose name only starts with plannotator", planHook("plannotator-helper", "ExitPlanMode"), false],
+  ["plannotator on another tool's permission request", planHook("plannotator", "Bash"), false],
+  ["plannotator on PreToolUse ExitPlanMode", planHook("plannotator", "ExitPlanMode", "PreToolUse"), false],
+  ["plannotator on ExitPlanMode", planHook("plannotator", "ExitPlanMode"), true],
+  ["plannotator by full path with arguments, pretty-printed", JSON.stringify(JSON.parse(planHook("/Users/me/.local/bin/plannotator --flag", "ExitPlanMode")), null, 2), true],
+  ["a quoted Windows path to plannotator.exe", planHook('"C:\\Program Files\\Plannotator\\plannotator.exe"', "ExitPlanMode"), true],
+  ["plannotator after an environment assignment", planHook("PLANNOTATOR_PORT=1234 plannotator", "ExitPlanMode"), true],
+  ["plannotator under a matcher list", planHook("plannotator", "Bash|ExitPlanMode"), true],
+  ["plannotator under a regex matcher", planHook("plannotator", "Exit.*"), true],
+  ["plannotator under a match-all matcher", planHook("plannotator", "*"), true],
+  ["plannotator with no matcher", planHook("plannotator"), true],
+  ["malformed settings", '{"hooks":{"PermissionRequest":[{"matcher":"ExitPlanMode","hooks":[{"type":"command","command":"plannotator"}', false],
+  ["settings that are not an object", '["plannotator"]', false],
+  ["an invalid regex matcher", planHook("plannotator", "Exit(["), false],
+  ["no settings file", null, false],
+];
+
+function writeSettingsCase(settings: string | null): string {
+  const file = join(mkdtempSync(join(tmpdir(), "plannotator-plan-hook-test-")), "settings.json");
+  if (settings !== null) writeFileSync(file, settings);
+  return file;
+}
+
+describe.skipIf(process.platform === "win32")("install.sh manual_plan_hook_present", () => {
+  const script = readScript("install.sh");
+  const start = script.indexOf("manual_plan_hook_present() {");
+  const fn = script.slice(start, script.indexOf("\n}\n", start) + 2);
+
+  test.each(MANUAL_PLAN_HOOK_CASES)("%s", (_name, settings, expected) => {
+    expect(start).toBeGreaterThan(-1);
+    const r = Bun.spawnSync(["bash", "-c", `${fn}\nmanual_plan_hook_present "$1"`, "bash", writeSettingsCase(settings)], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stderr.toString()).toBe("");
+    expect(r.exitCode === 0).toBe(expected);
+  });
+});
+
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh functional (stubbed PATH, sandbox HOME)",
@@ -3557,8 +3620,9 @@ describe("install.cmd encoded fetcher blob", () => {
 test("PowerShell scanner coverage must not silently vanish on CI", () => {
   // The M7 scanner tests skip when no PowerShell is on the host, which is
   // fine for contributor laptops - but a CI image change dropping pwsh
-  // must fail loudly instead of quietly shrinking coverage.
-  if (process.env.CI) {
+  // must fail loudly instead of quietly shrinking coverage. GitHub's runners
+  // only: a lane run elsewhere with CI=true (an offload machine) has no pwsh.
+  if (process.env.GITHUB_ACTIONS === "true") {
     expect(
       pwshBin,
       "CI has no pwsh/powershell on PATH; the attestation scanner tests would silently skip. Restore PowerShell in the CI image.",
@@ -3717,7 +3781,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
   const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
-  const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
+  const end = ps.indexOf("function Test-ManualPlanHook {");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
   }
@@ -7856,4 +7920,35 @@ describe("ZCode integration in the installers", () => {
     expect(ps1).toContain('"skip-zcode"');
     expect(cmd).toContain("AddInstallFlag skip-zcode");
   });
+});
+
+describe.skipIf(!pwshBin || process.platform === "win32")("install.ps1 and install.cmd manual plan-hook rule under PowerShell", () => {
+  const cmdLine = readScript("install.cmd").split("\n").find((line) => line.includes("$env:PLN_DUP_SETTINGS"));
+  const cmdBody = cmdLine?.match(/-Command "(.*)" >nul 2>&1 && set "DUPLICATE_PLAN_HOOK=1"$/)?.[1];
+
+  function run(driverBody: string, file: string): number | null {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-plan-hook-ps-"));
+    const driverPath = join(dir, "driver.ps1");
+    writeFileSync(driverPath, driverBody);
+    return Bun.spawnSync([pwshBin!, "-NoProfile", "-File", driverPath], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, PLN_DUP_SETTINGS: file },
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exitCode;
+  }
+
+  test("install.ps1 Test-ManualPlanHook", () => {
+    const fn = extractPs1Function("Test-ManualPlanHook");
+    for (const [name, settings, expected] of MANUAL_PLAN_HOOK_CASES) {
+      const code = run(`${fn}\nif (Test-ManualPlanHook $env:PLN_DUP_SETTINGS) { exit 0 } else { exit 1 }\n`, writeSettingsCase(settings));
+      expect([name, code]).toEqual([name, expected ? 0 : 1]);
+    }
+  }, PWSH_SCANNER_TIMEOUT_MS * 2);
+
+  test("install.cmd one-liner", () => {
+    expect(cmdBody).toBeDefined();
+    for (const [name, settings, expected] of MANUAL_PLAN_HOOK_CASES) {
+      expect([name, run(`${cmdBody}\n`, writeSettingsCase(settings))]).toEqual([name, expected ? 0 : 1]);
+    }
+  }, PWSH_SCANNER_TIMEOUT_MS * 2);
 });

@@ -48,7 +48,8 @@ const NO_SLASH: InboxSlashReader = { alone: () => false, worded: (command) => co
 /**
  * The person's slash commands from the Inbox, for one session (`InboxLink`): which waiting messages start one
  * (`forDelivery`), the ones whose note turn went in (`hold`), matched to their turn as it starts (`turnStarted`, by
- * the `(msg_…)` the wake's header carries), and run when that turn ends (`turnEnded`, then `run`).
+ * the `(msg_…)` the wake's header carries), and run when that turn ends (`turnEnded`). `InboxLink` holds it; the
+ * controller tells it as main turns start and end.
  */
 export class InboxSlashCommands {
   /** By message id. More than one when a hand-over got stuck and the next went in. */
@@ -83,20 +84,19 @@ export class InboxSlashCommands {
     for (const run of this.runs.values()) if (run.turnId === null && text.includes(run.marker)) run.turnId = turnId
   }
 
-  /** A main-loop turn ended: the command it announced, no longer held (`run` it), or null. */
-  turnEnded(turnId: string): CommandRun | null {
+  /** A main-loop turn ended: the command it announced runs, no longer held (`aborted`: a toast instead). */
+  turnEnded(turnId: string, aborted: boolean): void {
     const entry = [...this.runs].find(([, held]) => held.turnId === turnId)
-    if (!entry) return null
+    if (!entry) return
     this.runs.delete(entry[0])
-    return { command: entry[1].command, args: entry[1].args }
+    this.run({ command: entry[1].command, args: entry[1].args }, aborted)
   }
 
   /**
    * Run the command its turn announced, as if typed (the engine queues it for idle). Not awaited: this runs inside
    * `turn.complete`, and the command's own turn must not wait on that hook. A stopped turn or a refused command: a toast.
    */
-  run(run: CommandRun | null, aborted: boolean): void {
-    if (!run) return
+  private run(run: CommandRun, aborted: boolean): void {
     if (aborted) {
       this.host.toast(`Plannotator Inbox: /${run.command} did not run, because its turn was stopped. Send it again from the Inbox, or type it.`)
       return

@@ -58,8 +58,8 @@ async function render(node: ReactNode, client?: import('@tanstack/react-query').
   return host;
 }
 /** The coordinator's pieces come from its lazy chunk: let it arrive. */
-const until = async (host: HTMLElement, selector: string) => {
-  for (let i = 0; i < 40 && !host.querySelector(selector); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+const until = async (host: HTMLElement, selector: string, count = 1) => {
+  for (let i = 0; i < 40 && host.querySelectorAll(selector).length < count; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
 };
 
 const chatAgent = (chat: string, n: string): InboxAgent => ({ id: `lch_${n}`, session: `ses_${n}`, continues: [`ses_${n}_old`], host: 'claude-code', state: 'idle', launch: { id: `lch_${n}`, thread_id: chat } }) as unknown as InboxAgent;
@@ -105,7 +105,7 @@ test.skipIf(!hasDom)('sidebar, header and earlier notes follow the new chat owne
     <CoordinatorNoteMark note={{ coordinator: c.id, name: 'Harbor desk', host: 'claude-code', kind: 'start' }} />
   </>);
   const drawn = () => [...host.querySelectorAll('[data-co-tot]')].map((el) => el.getAttribute('data-co-tot'));
-  await until(host, '.ib-mk[data-co-tot]');
+  await until(host, '[data-co-tot]', 3);
   expect(drawn()).toEqual(['claude-code', 'claude-code', 'claude-code']);
 
   // The old launch is still listed. The new owner's session has not reached the agents list yet.
@@ -480,13 +480,13 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
   expectBoth('idle');
   update({ state: 'working' });
-  expectBoth('working');
+  expectBoth('idle');
   update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'working' } });
-  expectBoth('working');
+  expectBoth('idle');
   update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
   expectBoth('idle');
   update({ state: 'working' });

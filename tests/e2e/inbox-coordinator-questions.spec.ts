@@ -25,7 +25,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fakeSpeech, micOf } from './fake-speech';
-import { finger, png } from './phone-touch';
+import { png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
@@ -610,7 +610,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
+test("a question's picture opens over that question's options: the full screen viewer in the chat, an agent's tab and on a passed-up card, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -623,35 +623,39 @@ test("a question's picture opens in the lightbox over that question's options: i
   await r.verb({ verb: 'pass-up', item: `${agent.message_id}/${agent.questions![0]!.key}` });
   const w = await fresh();
   const viewer = (page: Page) => page.locator('[data-image-lightbox]');
-  const label = (page: Page) => viewer(page).locator('[data-lightbox-pill]');
-  /** Opens on A, steps to B and no further, and Escape gives focus back to the zoom pressed. */
-  const through = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
+  /** The chat and an agent's tab (the person, 2026-12-18: "I click on an image, it opens the light box, I can annotate right there"): the viewer over the choices, never Review. */
+  const overChoices = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
     await zoom.scrollIntoViewIfNeeded();
     await opens();
-    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
-    const size = page.viewportSize()!;
-    expect(await viewer(page).boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
-    await page.keyboard.press('ArrowRight');
-    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    await page.keyboard.press('ArrowRight');
-    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    await viewer(page).locator('[data-lightbox-prev]').click();
-    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
-    await page.keyboard.press('Escape');
+    const file = page.locator('[data-attachment-pane]');
+    const caption = page.locator('[data-option-caption]');
+    await expect(file).toHaveClass(/ib-full/);
+    await expect(caption).toContainText('A · One by one');
     await expect(viewer(page)).toHaveCount(0);
-    await expect(zoom).toBeFocused();
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await expect(page.locator('.ib-review-window')).toHaveCount(0);
+    if (!(page.viewportSize()!.width < 500)) {
+      await caption.locator('[data-option-step="next"]').click();
+      await expect(caption).toContainText('B · Together');
+      await expect(caption.locator('[data-option-step="next"]')).toHaveAttribute('aria-disabled', 'true');
+      await caption.locator('[data-option-step="prev"]').click();
+      await expect(caption).toContainText('A · One by one');
+    }
+    await page.keyboard.press('Escape');
+    await expect(file).toHaveCount(0);
+    await expect(zoom).toBeInViewport();
   };
   const inMessage = (page: Page, id: string) => page.locator(`article[data-message-article="${id}"] [data-question-zoom]`).first();
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
     for (const page of [w.here, w.far]) {
-      await through(page, inMessage(page, ask.message_id));
-      await through(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      await overChoices(page, inMessage(page, ask.message_id));
+      await overChoices(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      // The card's picture opened in the agent's own tab: back to the list of threads.
+      const threads = page.getByRole('tab', { name: /^Threads/ });
+      if ((await threads.getAttribute('aria-selected')) !== 'true') await threads.click();
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
-      await through(page, inMessage(page, agent.message_id));
+      await overChoices(page, inMessage(page, agent.message_id));
     }
     // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
     for (const page of [w.here, w.far]) {
@@ -670,17 +674,9 @@ test("a question's picture opens in the lightbox over that question's options: i
       await expect(pane(page, r.chat)).toBeVisible();
     }
 
-    const zoom = inMessage(w.phone, ask.message_id);
-    await through(w.phone, zoom, () => zoom.tap());
-    await zoom.tap();
-    const area = (await viewer(w.phone).locator('[data-lightbox-swipe]').boundingBox())!;
-    const touch = await finger(w.phone, 'chromium');
-    await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
-    await touch.up();
-    await expect(label(w.phone)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    // Nothing behind it took the swipe: the chat is still the screen once it closes.
-    await viewer(w.phone).locator('[data-lightbox-close]').tap();
-    await expect(viewer(w.phone)).toHaveCount(0);
+    await overChoices(w.phone, inMessage(w.phone, ask.message_id), () => inMessage(w.phone, ask.message_id).tap());
+    const zoom = w.phone.locator('[data-co-passed-up] [data-question-zoom]').first();
+    await overChoices(w.phone, zoom, () => zoom.tap());
     await expect(zoom).toBeInViewport();
   } finally {
     await w.close();
@@ -861,14 +857,14 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
-      // A choice's picture opens in the Inbox's one lightbox, as in its thread (#5544), over this question's choices.
+      // A choice's picture opens in the worker's full screen viewer, as in its thread, over this question's choices.
       await one.locator('[data-question-zoom]').first().click();
-      const box = page.locator('[data-image-lightbox]');
+      const box = page.locator('[data-attachment-pane].ib-full');
       await expect(box).toBeVisible({ timeout: 15_000 });
-      await expect(box.locator('[data-lightbox-pill]')).toHaveAccessibleName(/^1 of 2, A · Compact/);
+      await expect(page.locator('[data-option-caption]')).toContainText('Compact');
       await page.waitForTimeout(800);
       await still('9-lightbox');
-      await box.locator('[data-lightbox-close]').click();
+      await page.keyboard.press('Escape');
       await expect(box).toHaveCount(0);
       // A second comment, on a choice's words: it is this question's too.
       await commentOnCard(page, a, 'more room for the season picture', 'More space above the logo.');

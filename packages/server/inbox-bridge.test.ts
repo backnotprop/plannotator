@@ -16,6 +16,8 @@ import type { InboxThread } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_STEPS_EVENT, INBOX_STEPS_WANTED_FIELD, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];

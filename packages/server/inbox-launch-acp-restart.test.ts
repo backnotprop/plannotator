@@ -20,6 +20,8 @@ import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/hel
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

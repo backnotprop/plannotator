@@ -17,6 +17,8 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import type { LaunchTrustReading } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CLEAN: LaunchTrustReading = { warning: null, facts: [], warns: false };
 const HOOKS: LaunchTrustReading = { warning: "This folder has 2 hooks that will run once you trust it.", facts: ["Runs 2 hooks"], warns: true };

@@ -32,6 +32,8 @@ import {
   windowsOutsideHomeRefusal,
   windowsTypedUnderHome,
 } from "./inbox-launch-windows";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const WINDOWS = process.platform === "win32";
 const scratch: string[] = [];

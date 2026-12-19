@@ -2101,7 +2101,8 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
-    this.inbox?.onMainTurnStart(turnId, text)
+    this.inbox?.onMainTurnStart()
+    this.inbox?.slashCommands.turnStarted(turnId, text)
     this.autoReload?.onInputMoved()
     this.inputMoved()
     const drop = this.turns.onTurnStart(turnId, text)
@@ -2109,12 +2110,17 @@ export class PlannotatorMod {
     this.pushBridgeStatus()
   }
 
-  onTurnComplete(turnId: string, answer: string, aborted: boolean): void {
+  /** Aborted by anyone but this mod (Esc, or Stop in the Inbox): the person stopped it, and replies wait for their input. */
+  async onTurnComplete(turnId: string, answer: string, aborted: boolean): Promise<void> {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
+    const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.inbox?.onMainTurnComplete(turnId, aborted)
+    this.inbox?.onMainTurnComplete(turnId)
+    // The person's slash command its turn announced runs now (inbox-commands.ts), never after this session ended.
+    if (!this.disposed) this.inbox?.slashCommands.turnEnded(turnId, aborted)
     this.pushBridgeStatus()
+    if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }
 
   private pushBridgeStatus(): void {

@@ -458,6 +458,8 @@ import { createIconSetFetcher, iconSetsPointer, INBOX_ICON_SETS_DIR } from "./in
 import { createInboxAgentFacesFile } from "@plannotator/shared/inbox/agent-faces";
 import type { InboxAgentFacesWire } from "@plannotator/core/inbox-types";
 import { createInboxArtifactPins } from "./inbox-artifact-pins";
+import { createInboxArtifactMarks } from "./inbox-artifact-marks";
+import { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
 import { inboxCapabilitySwitchesOf, isInboxNote, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
 import { artifactPinsWire } from "./inbox-artifacts-merged";
 import { createInboxSnoozes } from "./inbox-snooze";
@@ -510,6 +512,7 @@ import { createInboxPages } from "./inbox-pages";
 import { createInboxFeedback, INBOX_FEEDBACK_PATH } from "./inbox-feedback";
 import { forgeCardRefResolver, resolveInboxCardRefs } from "./inbox-card-refs";
 import { createCardFavicons, type CardFaviconOptions } from "./inbox-card-favicons";
+import { createLinkPreviews, type LinkPreviewOptions } from "./inbox-link-previews";
 import { themeChooserLook, themeChooserOpen } from "@plannotator/shared/inbox/theme-chooser";
 import { createCardMarks } from "./inbox-card-marks";
 import { validateFilePath } from "@plannotator/shared/review-core";
@@ -987,6 +990,8 @@ export interface InboxServerOptions {
   prRuntime?: PRRuntime;
   /** Tests: how a person's web link's favicon is fetched (inbox-card-favicons.ts): a scripted fetch and DNS, never the network. */
   cardFavicons?: CardFaviconOptions;
+  /** Tests: how a message's link card is fetched (inbox-link-previews.ts): a scripted fetch and DNS, never the network. */
+  linkPreviews?: LinkPreviewOptions;
   /** Tests: how a PR author's picture is fetched (inbox-pull-avatars.ts): a scripted fetch and DNS, never the network. */
   pullAvatars?: Partial<PullAvatarOptions>;
   /** Tests: the risk agent and the CLIs found (inbox-pull-risk.ts): a scripted answer, never a real agent. */
@@ -1220,6 +1225,8 @@ const ERROR_STATUS: Record<string, number> = {
   // Attachments and annotations (step 2).
   attachment_not_found: 404,
   attachment_missing: 404,
+  attachment_removed: 410,
+  attachment_in_trash: 409,
   attachment_changed_type: 409,
   attachment_version_changed: 409,
   attachment_not_text: 415,
@@ -1905,6 +1912,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Board's links, one resolver per source (inbox-card-refs.ts): GitHub and GitLab through the hover cards' lookup.
   const cardRefResolvers = [forgeCardRefResolver(refCards)];
   const cardFavicons = createCardFavicons(options.cardFavicons ?? {});
+  const linkPreviews = createLinkPreviews(options.linkPreviews ?? {});
   // The Board's lane marks (inbox-card-marks.ts): GitHub batched per repository, GitLab through the hover cards.
   const cardMarks = createCardMarks({ refCards, ...(options.refRunner ? { run: options.refRunner } : {}) });
   // A thread's PRs (approval "inbox-pr-binding", inbox-thread-pulls.ts): their state, read only on view, GitHub batched
@@ -2429,8 +2437,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
   const alertHold = createInboxAlertHold(store);
   let coordinatorStandIn: CoordinatorStandIn | null = null;
+  const artifactMarkBook = new InboxArtifactMarkBook(store);
   const mcpContext: InboxMcpContext = {
     store,
+    artifactMarks: artifactMarkBook,
     alertHoldMs: options.alertHoldMs ?? inboxAlertHoldMs(),
     standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
@@ -6513,7 +6523,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread the Inbox launched: its host puts the item in as a turn over the app-server it runs (the launch
     // engine is made below; the wake's first look runs after this function's synchronous part, when it exists).
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
-    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
+    deliver: (session, text, item, how) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item, how) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
@@ -8724,8 +8734,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const boardColumnsRoute = createInboxBoardColumnsRoute({ columns: boardColumns, serverSession, readBody: (req) => readBody(req), json, onChanged: () => { for (const listener of boardColumnListeners) listener(); } });
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
-  const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
-  const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts });
+  const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string, mark?: string) => machines.artifactPins.walls(searchOf, mark) };
+  const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts, marks: artifactMarkBook });
+  const artifactMarks = createInboxArtifactMarks({ book: artifactMarkBook, serverSession, readBody: (req) => readBody(req), json, fromLinkedWindow: (req) => fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(req)?.window === true });
   // Icon sets for agents' icons ("Sets": built in, or fetched into the data folder on one click; inbox-icon-sets.ts).
   const builtInIconSets = createBuiltInIconSets();
   const iconSetFetcher = createIconSetFetcher({ dir: join(inboxDir(dataDir), INBOX_ICON_SETS_DIR), pointer: iconSetsPointer(), builtIn: builtInIconSets.ids });
@@ -8813,7 +8824,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopArtifactPinEvents = store.onArtifactPinsChange(() => {
     for (const listener of artifactPinListeners) listener();
   });
-  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => compose.sweep()), INBOX_UPLOAD_SWEEP_MS);
+  // Key, archive and trash tell windows as a pin does: they read the artifacts again.
+  artifactMarkBook.onChange(() => {
+    for (const listener of artifactPinListeners) listener();
+  });
+  // The trash timer runs with the sweep, never at start: by then every record that names a blob has been read.
+  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), artifactMarks.timer())), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;
@@ -11425,7 +11441,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const boardColumned = await boardColumnsRoute(req, url);
       if (boardColumned) return boardColumned;
       // Pinned artifacts and the Artifacts wall (approval "inbox-artifact-stars").
-      const artifactPinned = await artifactPins.route(req, url);
+      const artifactPinned = (await artifactPins.route(req, url)) ?? (await artifactMarks.route(req, url));
       if (artifactPinned) return artifactPinned;
       // Agent icons' faces: the face each agent shows in every window.
       const faced = await agentFaces.route(req, url);
@@ -11631,6 +11647,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return new Response(icon.body, {
           headers: {
             "content-type": icon.type,
+            "cache-control": "private, max-age=86400",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cross-origin-resource-policy": "same-origin",
+          },
+        });
+      }
+      // A link alone on its line in a message, as a card (inbox-link-previews.ts): its page's title and site, and its
+      // picture or icon served from this origin. Public pages only; a picture only as one the page named.
+      if (path === "/api/inbox/link-preview" || path === "/api/inbox/link-preview/picture") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        const refused = crossSiteCardRead(req);
+        if (refused) return refused;
+        const link = url.searchParams.get("url") ?? "";
+        if (path === "/api/inbox/link-preview") {
+          const found = await linkPreviews.get(link);
+          return found.ok ? json({ preview: found.preview }) : json({ error: "No preview for this link.", code: "link_preview_miss", miss: found.miss }, 404);
+        }
+        const part = url.searchParams.get("part") === "icon" ? "icon" : "image";
+        const picture = await linkPreviews.picture(link, part);
+        if (!picture.ok) return json({ error: "No picture for this link.", code: "link_preview_miss", miss: picture.miss }, 404);
+        return new Response(picture.body, {
+          headers: {
+            "content-type": picture.type,
             "cache-control": "private, max-age=86400",
             "x-content-type-options": "nosniff",
             "content-security-policy": "sandbox; default-src 'none'",
@@ -12668,6 +12708,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
+    artifactMarksOf: (threadId: string) => artifactMarkBook.threadMarks(threadId, Date.now()),
+    removedFile: (threadId: string, attachmentId: string) => artifactMarkBook.removedFile(threadId, attachmentId),
     // A deleted thread or project ends its own start, as archiving does.
     onThreadsGone: () => {
       ownStarts.threadsGone();

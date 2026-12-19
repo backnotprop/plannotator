@@ -33,10 +33,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { INBOX_DRAFT_BODY_MAX, type InboxMessage, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -45,7 +46,6 @@ const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof impor
 const { flushBeforeReload } = (hasDom ? await import('./stalePage') : {}) as typeof import('./stalePage');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const image = (name: string, extra = 0) => new File([Uint8Array.from([...PNG, extra])], name, { type: 'image/png' });
 
