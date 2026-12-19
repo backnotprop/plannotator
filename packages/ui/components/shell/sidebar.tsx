@@ -26,6 +26,7 @@ import * as React from "react";
 
 import { isPhone, PHONE_QUERY } from "../inbox-thread/field/phone";
 import { MotionStyleDiv, type MotionStyleValues } from "./motion-style-div";
+import { useEdgeSwipe } from "./edgeSwipe";
 import { preloadShellAnimate, useCombinedMotionValue, useShellProgress } from "./shell-motion";
 
 // Fallback only: SidebarShell always overrides --sidebar-width with its
@@ -33,6 +34,7 @@ import { preloadShellAnimate, useCombinedMotionValue, useShellProgress } from ".
 const SIDEBAR_WIDTH = "232px";
 const SIDEBAR_WIDTH_PX = 232;
 const SIDEBAR_WIDTH_MOBILE = "260px";
+const SIDEBAR_WIDTH_MOBILE_PX = 260;
 
 function subscribePhone(onChange: () => void): () => void {
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
@@ -215,7 +217,15 @@ function SidebarProvider({
 	);
 }
 
-function Sidebar({ className, children, ...props }: React.ComponentProps<"div">) {
+function Sidebar({
+	className,
+	children,
+	edgeSwipe = false,
+	...props
+}: React.ComponentProps<"div"> & {
+	/** On a phone, a touch from the screen's left edge pulls the closed sheet out (edgeSwipe.ts). */
+	edgeSwipe?: boolean;
+}) {
 	const { isMobile, state, openMobile, setOpenMobile, widthValue, container } = useSidebar();
 
 	// THE sidebar's motion controllers (Workspaces motion contract). Two
@@ -241,15 +251,36 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
 
 	// Mobile offcanvas: presence-style, opacity 0↔1 with x -8↔0 on the same
 	// spring; the sheet stays mounted until progress zero.
-	const mobileMotion = useShellProgress(isMobile && openMobile);
+	// A finger on the sheet (edgeSwipe.ts) holds its progress. Until it closes, a sheet a finger has moved slides from
+	// the edge under the finger instead of fading in place.
+	const [held, setHeld] = React.useState(false);
+	const [slide, setSlide] = React.useState(false);
+	const mobileMotion = useShellProgress(isMobile && openMobile, held);
+	const popupRef = React.useRef<HTMLDivElement>(null);
+	const sheetWidth = () => popupRef.current?.offsetWidth || SIDEBAR_WIDTH_MOBILE_PX;
+	useEdgeSwipe({
+		on: isMobile,
+		edge: edgeSwipe,
+		open: openMobile,
+		progress: mobileMotion.progress,
+		width: sheetWidth,
+		setHeld: (next) => {
+			if (next) setSlide(true);
+			setHeld(next);
+		},
+		setOpen: setOpenMobile,
+	});
+	if (slide && !held && !mobileMotion.mounted) setSlide(false);
 	const mobileClamped = useCombinedMotionValue([mobileMotion.progress], ([value]) =>
 		Math.min(1, Math.max(0, value)),
 	);
+	const slideOn = useMotionValue(0);
+	slideOn.set(slide ? 1 : 0);
 	const mobileOffset = -8;
-	const mobileX = useCombinedMotionValue(
-		[mobileClamped],
-		([value]) => mobileOffset + (0 - mobileOffset) * value,
+	const mobileX = useCombinedMotionValue([mobileClamped, slideOn], ([value, sliding]) =>
+		sliding ? -(1 - value) * sheetWidth() : mobileOffset + (0 - mobileOffset) * value,
 	);
+	const mobileOpacity = useCombinedMotionValue([mobileClamped, slideOn], ([value, sliding]) => (sliding ? 1 : value));
 
 	// The closed sidebar deliberately stays MOUNTED (reversible animation),
 	// so it leaves the tab order and accessibility tree once the close
@@ -278,7 +309,8 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
 						data-sidebar="sidebar"
 						data-slot="sidebar"
 						data-mobile="true"
-						render={renderMotionDiv({ opacity: mobileClamped, x: mobileX }, {
+						ref={popupRef}
+						render={renderMotionDiv({ opacity: mobileOpacity, x: mobileX }, {
 							"--sidebar-width": SIDEBAR_WIDTH_MOBILE,
 						} as React.CSSProperties)}
 						className="ib-sb-sheet"

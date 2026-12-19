@@ -14,6 +14,7 @@ import { monthDay } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { codeParts, latestCardFace, releaseWords, tldrDot } from '../whatsNew';
 import { Modal } from './Updates';
+import { SheetGrab } from './SheetGrab';
 
 const RELEASES_URL = 'https://github.com/backnotprop/plannotator/releases';
 
@@ -253,7 +254,7 @@ export function ReleasesSheet(props: ReleasesListProps & { onClose: () => void; 
   return (
     <Modal labelledBy="ib-wn-sheet-h" onClose={props.onClose} testId="whats-new-releases" ownKeys className="ib-wn-sheet" initialFocus="[data-whats-new-sheet]">
       <div className="ib-wn-sheet-in" tabIndex={-1} data-whats-new-sheet="">
-        <div className="ib-wn-grab" aria-hidden="true" />
+        <SheetGrab sheetSelector="dialog" barClassName="ib-wn-grab" onClose={props.onClose} />
         <div className="ib-wn-phead">
           <h2 id="ib-wn-sheet-h">Releases</h2>
           <button type="button" className="ib-wn-sheet-x" aria-label="Close" onClick={props.onClose}>
