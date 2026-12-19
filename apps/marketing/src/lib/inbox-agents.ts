@@ -1276,13 +1276,24 @@ export const AGENTS: Agent[] = [
     slug: 'copilot-cli',
     name: 'GitHub Copilot CLI',
     tier: 'hooks',
-    lede: 'The plugin opens Copilot CLI’s plans in Plannotator. You connect the Inbox by hand.',
+    lede: 'The plugin opens Copilot CLI’s plans in Plannotator. You connect the Inbox by hand A session you start from the Inbox wakes when you reply. One you start in a terminal reads your answers when it checks.',
     diff: 'Plan review · connect the Inbox by hand',
     inbox: {
       tool: mcpByHand('Copilot CLI'),
-      reply: notWoken('WAKE (copilot not in it)'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'In a session the Inbox started, your reply arrives as its next turn. A session you started in a terminal isn’t woken: it sees your reply when it reads the thread.',
+        'packages/server/inbox-launch-acp-agents.ts; packages/server/inbox.ts (acpTableStartedWake)',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Copilot CLI session in a new message, on macOS or Linux, with Copilot CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        src: 'packages/server/inbox-launch-acp-agents.ts',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Copilot CLI’s approvals come to the Inbox as cards you allow or deny.',
+        'packages/server/inbox-launch-acp-agents.ts (acpTableSpec)',
+      ),
     },
     plannotator: {
       plan: {
@@ -1300,6 +1311,7 @@ export const AGENTS: Agent[] = [
       openInbox('The Inbox opens in your browser.'),
       { do: 'In Copilot CLI add the plugin. Then restart Copilot CLI.', code: '/plugin marketplace add backnotprop/plannotator\n/plugin install plannotator-copilot@plannotator' },
       byHandMcp('Copilot CLI'),
+      { do: 'To start one from the Inbox, pick New Copilot CLI session in a new message. Your reply wakes that session.' },
     ],
     other: [onWindows],
     check: readCheck('Copilot CLI'),
@@ -1307,7 +1319,17 @@ export const AGENTS: Agent[] = [
       { symptom: 'Plan review doesn’t open', fix: 'Restart Copilot CLI after you add the plugin. Plan mode is Shift+Tab.', src: 'apps/copilot/README.md:24-41' },
       { symptom: '`/plannotator-last` fails', fix: 'It reads Copilot’s session log, whose format can change between versions. Update Plannotator.', src: 'apps/copilot/README.md:64' },
       dockPath,
-      neverWoken('Copilot CLI'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a session the Inbox started is woken. One you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox.ts (acpTableStartedWake: launched sessions only)',
+      },
+      { symptom: 'The thread says `Copilot CLI isn\'t signed in`', fix: 'Run `copilot login` in a terminal, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
+      {
+        symptom: 'The thread says `Copilot CLI can\'t continue this session from the Inbox`',
+        fix: 'This Copilot CLI can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
+      },
     ],
     limits: [],
     examples: ['Press Shift+Tab for plan mode and review the plan in Plannotator.'],
@@ -1355,13 +1377,24 @@ export const AGENTS: Agent[] = [
     slug: 'droid',
     name: 'Factory Droid',
     tier: 'hooks',
-    lede: 'The plugin adds review and annotate commands to Droid. You connect the Inbox by hand.',
+    lede: 'The plugin adds review and annotate commands to Droid. You connect the Inbox by hand. A session you start from the Inbox wakes when you reply. One you start in a terminal reads your answers when it checks.',
     diff: 'No plan review · connect the Inbox by hand',
     inbox: {
       tool: mcpByHand('Droid'),
-      reply: notWoken('WAKE (droid not in it)'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'In a session the Inbox started, your reply arrives as its next turn. A session you started in a terminal isn’t woken: it sees your reply when it reads the thread.',
+        'packages/server/inbox-launch-acp-agents.ts; packages/server/inbox.ts (acpTableStartedWake)',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Droid session in a new message, on macOS or Linux, with Droid signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        src: 'packages/server/inbox-launch-acp-agents.ts',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Droid’s approvals come to the Inbox as cards you allow or deny.',
+        'packages/server/inbox-launch-acp-agents.ts (acpTableSpec)',
+      ),
     },
     plannotator: {
       plan: noPlan('apps/droid-plugin/README.md:10; INST:524'),
@@ -1374,13 +1407,24 @@ export const AGENTS: Agent[] = [
       openInbox('The Inbox opens in your browser.'),
       { do: 'Add the plugin. Then open a new Droid session.', code: 'droid plugin marketplace add https://github.com/backnotprop/plannotator\ndroid plugin install plannotator@plannotator', see: '`/plannotator-inbox` opens the Inbox.' },
       byHandMcp('Droid'),
+      { do: 'To start one from the Inbox, pick New Droid session in a new message. Your reply wakes that session.' },
     ],
     other: [],
     check: readCheck('Droid'),
     trouble: [
       { symptom: 'The commands are missing', fix: 'Open a new Droid session. A running one keeps the commands it started with.', src: 'INST:535-539' },
       dockPath,
-      neverWoken('Droid'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a session the Inbox started is woken. One you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox.ts (acpTableStartedWake: launched sessions only)',
+      },
+      { symptom: 'The thread says `Droid isn\'t signed in`', fix: 'Run `droid` in a terminal and sign in with `/login`, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
+      {
+        symptom: 'The thread says `Droid can\'t continue this session from the Inbox`',
+        fix: 'This Droid can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
+      },
     ],
     limits: [{ text: 'Not verified on Windows.', src: 'apps/droid-plugin/README.md (no Windows notes)' }],
     examples: ['`/plannotator-last` opens Droid’s last reply for you to mark up.'],
@@ -1390,13 +1434,24 @@ export const AGENTS: Agent[] = [
     slug: 'kiro-cli',
     name: 'Kiro CLI',
     tier: 'hooks',
-    lede: 'Plannotator adds review and annotate skills to Kiro CLI and it reaches the Inbox through MCP.',
+    lede: 'Plannotator adds review and annotate skills to Kiro CLI and it reaches the Inbox through MCP. A session you start from the Inbox wakes when you reply. One you start in a terminal reads your answers when it checks.',
     diff: 'No plan review · annotate files only',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.kiro/settings/mcp.json` for you.', 'IB:82; AG (kiro)'),
-      reply: notWoken('WAKE (kiro not in it); SET:288'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'In a session the Inbox started, your reply arrives as its next turn. A session you started in a terminal isn’t woken: it sees your reply when it reads the thread.',
+        'packages/server/inbox-launch-acp-agents.ts; packages/server/inbox.ts (acpTableStartedWake)',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Kiro session in a new message, on macOS or Linux, with Kiro CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        src: 'packages/server/inbox-launch-acp-agents.ts',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Kiro’s approvals come to the Inbox as cards you allow or deny.',
+        'packages/server/inbox-launch-acp-agents.ts (acpTableSpec)',
+      ),
     },
     plannotator: {
       plan: noPlan('apps/marketing/src/content/docs/guides/kiro-cli.md:9-10 (no background hooks)'),
@@ -1408,13 +1463,24 @@ export const AGENTS: Agent[] = [
       { do: 'Install Plannotator. It adds the skills and a plannotator agent for Kiro.', code: INSTALL, see: '`Launch it: kiro-cli chat --agent plannotator`' },
       openInbox('The terminal says `Connected Kiro … to the Inbox`.'),
       { do: 'Start Kiro with the plannotator agent.', code: 'kiro-cli chat --agent plannotator' },
+      { do: 'To start one from the Inbox, pick New Kiro session in a new message. Your reply wakes that session.' },
     ],
     other: [{ title: 'Connect the Inbox yourself', steps: [{ do: 'Kiro picks it up without a restart.', file: '~/.kiro/settings/mcp.json', code: MCP_JSON }] }, onWindows],
     check: readCheck('Kiro'),
     trouble: [
       { symptom: 'Plans don’t open in Plannotator', fix: 'Kiro has no hooks Plannotator can use. Call the review and annotate skills yourself.', src: 'apps/marketing/src/content/docs/guides/kiro-cli.md:9-10' },
       notConnected('Kiro'),
-      neverWoken('Kiro'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a session the Inbox started is woken. One you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox.ts (acpTableStartedWake: launched sessions only)',
+      },
+      { symptom: 'The thread says `Kiro isn\'t signed in`', fix: 'Run `kiro-cli login` in a terminal, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
+      {
+        symptom: 'The thread says `Kiro can\'t continue this session from the Inbox`',
+        fix: 'This Kiro can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
+      },
     ],
     limits: [],
     examples: ['Ask the plannotator agent to review your changes.'],
@@ -1508,16 +1574,27 @@ export const AGENTS: Agent[] = [
     slug: 'devin-desktop',
     name: 'Devin Desktop',
     tier: 'mcp',
-    lede: 'Devin Desktop reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    lede: 'Devin Desktop reaches the Inbox through MCP and reads your answers when it checks. A Devin session you start from the Inbox runs in the Devin CLI and wakes when you reply.',
     diff: 'Inbox only · connected for you',
     inbox: {
       tool: mcpTool(
         '`plannotator inbox` adds the `plannotator-inbox` MCP server to Devin for you. Devin Desktop and Devin CLI share it.',
         'IB:82; AG (windsurf: devin mcp add -s user); docs.devin.ai/desktop/devin-local/customizations (shares the Devin CLI format and discovery)',
       ),
-      reply: notWoken('WAKE (windsurf not in it); IB:133 (Not woken)'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'In a session the Inbox started, your reply arrives as its next turn. A Devin Desktop window or a session you started in a terminal isn’t woken: it sees your reply when it reads the thread.',
+        'packages/server/inbox-launch-acp-agents.ts; packages/server/inbox.ts (acpTableStartedWake)',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Devin session in a new message, on macOS or Linux, with the Devin CLI (`devin`) signed in. It runs in the Devin CLI (`devin acp`), not in a Devin Desktop window. The Inbox runs that session, so it stops when the Inbox stops.',
+        src: 'packages/server/inbox-launch-acp-agents.ts',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Devin’s approvals come to the Inbox as cards you allow or deny.',
+        'packages/server/inbox-launch-acp-agents.ts (acpTableSpec)',
+      ),
     },
     plannotator: {
       plan: noPlan('AG and apps/ have no Devin plan hook'),
@@ -1528,6 +1605,7 @@ export const AGENTS: Agent[] = [
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Windsurf / Devin … to the Inbox`. Settings → Agents lists Windsurf / Devin through `MCP server`.'),
+      { do: 'To start one from the Inbox, pick New Devin session in a new message. It runs in the Devin CLI. Your reply wakes that session.' },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
@@ -1539,7 +1617,17 @@ export const AGENTS: Agent[] = [
     trouble: [
       { symptom: 'Settings → Agents says `Not found on this computer`', fix: 'The Inbox looks for `devin` on your `PATH`. Add the server by hand.', src: 'AG (windsurf detect: devin on PATH)' },
       dockPath,
-      neverWoken('Devin Desktop'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a session the Inbox started is woken. A Devin Desktop window or a session you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox.ts (acpTableStartedWake: launched sessions only)',
+      },
+      { symptom: 'The thread says `Devin isn\'t signed in`', fix: 'Run `devin auth login` in a terminal, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
+      {
+        symptom: 'The thread says `Devin can\'t continue this session from the Inbox`',
+        fix: 'This Devin can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
+      },
     ],
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],

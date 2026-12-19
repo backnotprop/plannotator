@@ -242,7 +242,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       expect(t.launch.offers("antigravity")).toBe(switchOn);
       expect(t.launch.offers("codex")).toBe(true);
       if (!switchOn) {
-        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse, grok.");
+        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse, grok, kiro, copilot, devin, droid.");
         expect(t.fake.starts()).toHaveLength(0);
         expect(coordinators.get(c.id)!.managed).toEqual([]);
         continue;

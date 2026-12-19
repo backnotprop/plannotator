@@ -22,6 +22,7 @@ We start nothing that lives on its own. Claude's own supervisor hosts the sessio
 - `packages/server/inbox-launch-conductor.ts`: an agent in Conductor's cloud (`createConductorLaunchHost`, agent `conductor`), on the person's linked Conductor account (see "Agents in Conductor's cloud").
 - `packages/server/inbox-launch-muse.ts`: Muse Code's host (`createMuseLaunchHost`): one `muse acp` per session over the same ACP host (see "Muse Code").
 - `packages/server/inbox-launch-grok.ts`: Grok Build's host (`createGrokLaunchHost`): one `grok agent stdio` per session over the same ACP host (see "Grok Build").
+- `packages/server/inbox-launch-acp-agents.ts`: Kiro, Copilot CLI, Devin and Droid, one row each of one table (`createAcpTableLaunchHosts`) over the same ACP host (see "Kiro, Copilot CLI, Devin and Droid").
 - `packages/server/inbox-launch-env.ts`: the login-shell env, the drop list, the settings-file env and the spawn env.
 - `packages/core/inbox-run-line.ts`: `inboxRunOf`, the run line computed on read (never stored).
 - `packages/core/inbox-scratch.ts`: the scratch folder's name (`inboxScratchSlug`, then `-2`, `-3`).
@@ -453,6 +454,26 @@ A linked machine starts, stops and trusts agents here as this computer's window 
 - **Not verified on a real install**: `grokAuthenticate` (the method ids and `_meta.headless`), `grokSignedOut`, `grokExitedEarly`, `grokResumeArgs`, `GROK_INBOX_TOOL_NAMES` on 2.x, `grokArgv`, `GROK_CLOSE_SESSION`, whether `initialize` advertises `loadSession`, and whether Grok gives the passed MCP entry its `env`.
 - **Proof run still owed.** One real start: the row, the first prompt, a reply, Stop, a reply that resumes (or the `cannotLoad` line), an approval card, and `launch/<id>/start.log`.
 - **Tests.** `packages/server/inbox-launch-grok.test.ts` against `tests/helpers/fake-grok-launch.ts` (invented shapes, marked so), `packages/shared/inbox/coordinator-agents.test.ts`.
+
+### Kiro, Copilot CLI, Devin and Droid
+
+**Grok Build's host, one table row each** (`inbox-launch-acp-agents.ts`; ids, names, commands and session envs in `packages/core/inbox-acp-agents.ts`). On by default, no switch, as Grok Build: To offers "New <name> session" wherever the command is on the plain env's PATH, macOS and Linux only; nothing is run to list it, and missing is a `missing` entry in `not_ready`. Read from the makers' docs on 2026-12-19; no real CLI has been run against it.
+
+| Row (host) | Command | Docs | Resume in Terminal | Signed out |
+| --- | --- | --- | --- | --- |
+| Kiro (`kiro`) | `kiro-cli acp` | kiro.dev/docs/cli/acp (lists `session/load`, `loadSession: true`), kiro.dev/docs/reference/cli-commands | `kiro-cli chat --resume-id <id>` | "Run kiro-cli login in Terminal" |
+| Copilot CLI (`copilot`) | `copilot --acp --stdio` (public preview) | docs.github.com/en/copilot/reference/acp-server (shows initialize, newSession with `mcpServers`, prompt; load and cancel not named), copilot-cli-reference/cli-command-reference | `copilot --resume=<id>` | "Run copilot login in Terminal" |
+| Devin (`devin`) | `devin acp` (the Devin CLI) | docs.devin.ai/cli/reference/commands, docs.devin.ai/cli/changelog/stable (`mcpServers` in `session/new`/`session/load` from v3000.11.1) | `devin --resume <id>` | "Run devin auth login in Terminal" |
+| Droid (`droid`) | `droid exec --output-format acp` | docs.factory.com/ide-integrations (the CLI reference lists no `acp` format; restoring a session is not stated), docs.factory.com/reference/cli-reference | `droid --resume <id>` | "Run droid in Terminal and sign in with /login" |
+
+- **Identity.** `session/new` and every `session/load` pass this Plannotator's `inbox mcp` as a `plannotator-inbox` entry with the row's `sessionEnv` (`PLANNOTATOR_KIRO_SESSION`, `PLANNOTATOR_COPILOT_SESSION`, `PLANNOTATOR_DEVIN_SESSION`, `PLANNOTATOR_DROID_SESSION`) and `PLANNOTATOR_DATA_DIR`; the same two in the process env, without T3 Code's, Qwen Code's, Muse's or Grok Build's markers. The shim reads them after Grok Build's.
+- **Start.** `initialize`, then `session/new { cwd, mcpServers }`; no `authenticate` (each signs in with its own CLI). One plain line on the run line, the message kept: signed out ("<name> isn't signed in. <how>, then try again."), a CLI without the ACP command ("<name> is too old to start from the Inbox. Update <name>, then try again."), and for Devin an `agentInfo.version` below 3000.11.1 (the same words). No sign-in check before start: none is documented as local.
+- **Turns, Stop, resume.** As Grok Build: the wake (`inbox-vibe-wake.ts`, one per row, claim folder `<host>-deliver`, combined in `inbox.ts` as `acpTableStartedWake`) hands each item as `session/prompt`; Stop is `session/cancel`, then stdin closes. A reply after it ended `session/load`s it only when `initialize` advertises `loadSession`; otherwise "<name> can't continue this session from the Inbox. Copy attach command to continue it in Terminal." and the reply waits. Sessions the person started in a terminal (or a Devin Desktop window) are not woken: they read their threads.
+- **Approvals.** Grok Build's (Allow once, Deny on the card; anything else declined with "<name> asked for an approval the Inbox can't show yet; declined."). Full permissions: answered `allow_once` by the host (no row documents a flag for its ACP server). The Inbox's own tools are matched only by `_meta.tool_name` (Vibe's): how each names an MCP call is not documented, so they may ask on the card.
+- **Coordinators and routines.** As Grok Build: `start --agent <host>` whenever New message offers it (`COORDINATOR_WHEN_OFFERED`, not in `coordinator --help`); routines never name them.
+- **Marks.** Copilot CLI and Devin have their marks (`icons.tsx`); Kiro and Droid the neutral glyph.
+- **Not verified on a real install**: each command and its exit for an unknown command, the signed-out error (`acpTableSignedOut`), whether `initialize` advertises `loadSession`, the resume commands, whether the passed MCP entry gets its `env`, the permission request shape, and Devin's `agentInfo.version`.
+- **Tests.** `packages/server/inbox-launch-acp-agents.test.ts` against `tests/helpers/fake-acp-cli-launch.ts` (one fake, invented shapes marked so), and the rows in `inbox-launch-acp-restart.test.ts` and `inbox-launch-terminal.test.ts`.
 
 ### Window routes
 
