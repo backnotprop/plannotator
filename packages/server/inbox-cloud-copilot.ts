@@ -7,6 +7,8 @@ import { prCommandRuntime } from "./pr";
 const PULL_QUERY =
   "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){viewerPermission pullRequest(number:$number){state locked comments(last:50){nodes{body viewerDidAuthor}}}}}";
 
+type Repository = { viewerPermission?: string; pullRequest?: { state?: string; locked?: boolean; comments?: { nodes?: { body?: string; viewerDidAuthor?: boolean }[] } } | null };
+
 const CAN_WRITE = new Set(["ADMIN", "MAINTAIN", "WRITE"]);
 const NO_NETWORK = /could not resolve|no such host|connection refused|network is unreachable|i\/o timeout|dial tcp|TLS handshake|EOF/i;
 
@@ -48,9 +50,9 @@ async function lookAt(runtime: PRRuntime, pull: { owner: string; repo: string; n
     const status = refusal(ran.result.stderr);
     return status === null ? { kind: "unreachable" } : answered(status);
   }
-  let repository: { viewerPermission?: string; pullRequest?: { state?: string; locked?: boolean; comments?: { nodes?: { body?: string; viewerDidAuthor?: boolean }[] } } | null } | null = null;
+  let repository: Repository | null = null;
   try {
-    repository = (JSON.parse(ran.result.stdout) as { data?: { repository?: typeof repository } }).data?.repository ?? null;
+    repository = (JSON.parse(ran.result.stdout) as { data?: { repository?: Repository | null } }).data?.repository ?? null;
   } catch {
     return answered(400);
   }
