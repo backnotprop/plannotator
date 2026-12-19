@@ -1613,6 +1613,18 @@ export interface InboxAck {
 export interface InboxSupersededBy {
   message_id: string;
   key: string | null;
+  /** The agent's few words on why (send_message's `reason`, `inboxTakeBackReason`). Absent: none given, or an older Inbox. */
+  reason?: string;
+}
+
+export const INBOX_TAKE_BACK_REASON_MAX = 160;
+
+/** A take-back's reason as it is kept: plain text on one line, trimmed, at most `INBOX_TAKE_BACK_REASON_MAX` characters. */
+export function inboxTakeBackReason(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const line = value.replace(/\s+/g, " ").trim();
+  const chars = Array.from(line);
+  return chars.length === 0 ? null : chars.length > INBOX_TAKE_BACK_REASON_MAX ? `${chars.slice(0, INBOX_TAKE_BACK_REASON_MAX - 1).join("").trimEnd()}…` : line;
 }
 
 export interface InboxAnsweredInReply {
@@ -2451,7 +2463,14 @@ export interface InboxStandIn {
    */
   passed?: { revision: number; at: string; reply?: string; held?: string; skip?: true; seen?: true } | null;
   /** The worker's question ended some other way than through this card. */
-  settled?: { state: "answered" | "replaced" | "closed"; by?: "person" | "coordinator"; at: string } | null;
+  settled?: {
+    state: "answered" | "replaced" | "closed";
+    by?: "person" | "coordinator";
+    at: string;
+    /** Replaced or taken back there: the asking agent's name, and the few words it gave on why (`InboxSupersededBy.reason`). */
+    closed_by?: string;
+    reason?: string;
+  } | null;
 }
 
 /**

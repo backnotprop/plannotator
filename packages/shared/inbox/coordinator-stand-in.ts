@@ -5,6 +5,7 @@
  */
 import type { QuestionAnswer, QuestionKind } from "@plannotator/core/question-block";
 import type { InboxQuestion, InboxQuestionState, InboxStandIn } from "@plannotator/core/inbox-types";
+import { quoted } from "./coordinator-watch-words";
 
 type Asked = Pick<InboxQuestion, "key" | "kind" | "prompt"> & { choices: readonly { label: string; stands_for?: string }[] };
 
@@ -71,6 +72,16 @@ export type StandInMove =
   | { do: "unskip" }
   /** The answer that went was seen there: from now on, open there means it was taken back. */
   | { do: "seen" };
+
+/** How the worker's question ended unanswered, so the coordinator's own closed with it. */
+export type StandInClosedHow = "taken back" | "replaced" | "archived" | "gone";
+
+/** The coordinator's `closed` item: which of its questions closed and why. The agent's reason goes as the item's `said`. */
+export function standInClosedWords(how: StandInClosedHow, prompt: string, yours: string): string {
+  const p = quoted(prompt, 80);
+  const what = how === "taken back" ? `took back its question ${p} unanswered` : how === "replaced" ? `replaced its question ${p} with a new one` : how === "archived" ? `its thread was archived with ${p} unanswered` : `${p} is gone from its thread`;
+  return `${what}; your question ${yours} closed with it`;
+}
 
 const waits = (state: InboxQuestionState) => state === "open" || state === "picked";
 const answered = (state: InboxQuestionState) => state === "sent" || state === "answered_in_reply";

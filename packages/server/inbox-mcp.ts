@@ -259,6 +259,7 @@ export const SEND_ROUTING_FIELDS = {
     .array(z.string())
     .optional()
     .describe(SUPERSEDES_DESCRIPTION),
+  reason: z.string().optional().describe("With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card."),
   done: z.array(z.string()).optional().describe(INBOX_DONE_DESCRIPTION),
   idempotency_key: z.string().optional().describe("Pass an idempotency_key so a retry never posts twice. Any unique string; sending again with the same key answers the first message."),
   agent_session: z.string().optional().describe(AGENT_SESSION_DESCRIPTION),
@@ -703,6 +704,8 @@ export type AgentSendInput = {
   subagent?: { id: string; name: string };
   /** Earlier questions of the thread this message supersedes (`<message id>` or `<message id>/<key>`). */
   supersedes?: string[];
+  /** Why, in a few words: kept on each question this message supersedes. */
+  reason?: string;
   /** Its own action items of the thread the agent saw done (`<message id>/<key>`, or `<message id>`). */
   done?: string[];
   /** send_message only: the word on the pictures it shows, and what changed (inbox-looks.ts). */
@@ -1125,6 +1128,7 @@ export async function sendAgentMessage(
       base_path: basePath,
       from_project: fromProject,
       supersedes: input.supersedes ?? null,
+      ...(input.reason ? { reason: input.reason } : {}),
       done: input.done ?? null,
       ...(look.mark ? { look: look.mark } : {}),
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
