@@ -12,7 +12,6 @@ import { REFRESH_TIP_TIMES, REFRESH_TIP_WORDS, refreshTipAnchor, useRefreshClose
 import { withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { REFRESH_TIP_BARE } from '../app/refreshTipLook';
 import './refreshTipCard.css';
 
 const GAP = 8;
@@ -140,19 +139,17 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
         <span className="ib-ctip-arrow" data-side="up" style={place ? { left: place.arrow } : undefined} aria-hidden="true" />
       )}
       <p id={textId}>{props.phone ? line : withShortcut(line, { scope: inboxAppShortcuts, action: 'refresh' })}</p>
-      {!REFRESH_TIP_BARE && (
-        <button
-          type="button"
-          className="ib-rt-ok"
-          data-refresh-tip-ok=""
-          tabIndex={leaving ? -1 : undefined}
-          onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={leave}
-        >
-          {REFRESH_TIP_WORDS.ok}
-        </button>
-      )}
+      <button
+        type="button"
+        className="ib-rt-ok"
+        data-refresh-tip-ok=""
+        tabIndex={leaving ? -1 : undefined}
+        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={leave}
+      >
+        {REFRESH_TIP_WORDS.ok}
+      </button>
     </div>
   );
   return createPortal(card, cardRef.current?.closest('.pn-inbox') ?? document.querySelector('.pn-inbox') ?? document.body);
