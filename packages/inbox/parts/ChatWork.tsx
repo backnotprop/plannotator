@@ -92,7 +92,7 @@ export function ChatTurn({ turn: live, now: clock, actor: newest, thread, machin
         {actor && <strong dir="auto">{actor.name}</strong>}
         {shown?.said && <p className="ib-cw-said" dir="auto" ref={cut}>{shown.said}</p>}
         {shown?.current ? (
-          <ul className="ib-ss">
+          <ul className="ib-wst">
             <StepRow step={shown.current} live={!over} since={since} open={pressed.open} onToggle={() => setPressed((was) => ({ open: !was.open, actor }))} />
           </ul>
         ) : !shown && actor && <p className="ib-cw-said">{actor.words}</p>}

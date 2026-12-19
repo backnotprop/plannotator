@@ -55,7 +55,7 @@ test.skipIf(!dom)('a press says in plain words what happens now; what came befor
     // The panel takes new steps at the line's pace, all at once; the newest stretch comes first, and the open step stays open.
     expect(part('before')).not.toContain('Edited');
     await beat();
-    const rows = [...panel.querySelectorAll('[data-cw-before] .ib-ss > li > .ib-ss-row')].map((row) => row.textContent);
+    const rows = [...panel.querySelectorAll('[data-cw-before] .ib-wst > li > .ib-wst-row')].map((row) => row.textContent);
     expect(rows[0]).toContain('Edited 5 files');
     expect(rows.at(-1)).toContain('Read the newest reports');
     expect(panel.querySelector('[data-ss-cmd]')?.textContent).toBe(RAW);

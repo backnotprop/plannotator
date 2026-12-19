@@ -177,8 +177,8 @@ function Output({ text }: { text: string }) {
   const cut = text.length >= INBOX_RUN_OUTPUT_MAX - 1;
   return (
     <>
-      {cut && <div className="ib-ss-cut">Earlier output not shown</div>}
-      <div className="ib-ss-out" ref={ref} data-ss-out="">{cut ? text.slice(text.indexOf('\n') + 1) : text}</div>
+      {cut && <div className="ib-wst-cut">Earlier output not shown</div>}
+      <div className="ib-wst-out" ref={ref} data-ss-out="">{cut ? text.slice(text.indexOf('\n') + 1) : text}</div>
     </>
   );
 }
@@ -186,11 +186,11 @@ function Output({ text }: { text: string }) {
 function Detail({ step, kind }: { step: InboxRunStep; kind: Kind }): ReactNode {
   if (kind === 'thought') {
     const text = thoughtText(step);
-    return text ? <p className="ib-ss-thought" dir="auto">{text}</p> : null;
+    return text ? <p className="ib-wst-thought" dir="auto">{text}</p> : null;
   }
   if (kind === 'edit' && step.diff) {
     return (
-      <div className="ib-ss-code ib-ss-diff" data-ss-diff="">
+      <div className="ib-wst-code ib-wst-diff" data-ss-diff="">
         {patchLines(step.diff).map((line, i) => (
           <div key={i} data-sign={line.sign === ' ' ? undefined : line.sign}><span aria-hidden="true">{line.sign === '@' ? '' : line.sign}</span>{line.text || ' '}</div>
         ))}
@@ -200,8 +200,8 @@ function Detail({ step, kind }: { step: InboxRunStep; kind: Kind }): ReactNode {
   const command = (kind === 'command' || kind === 'agents') && step.description ? step.body : undefined;
   if (!command && !step.output) return null;
   return (
-    <div className="ib-ss-code">
-      {command && <div className="ib-ss-cmd" data-ss-cmd="">{command}</div>}
+    <div className="ib-wst-code">
+      {command && <div className="ib-wst-cmd" data-ss-cmd="">{command}</div>}
       {step.output && <Output text={step.output} />}
     </div>
   );
@@ -222,21 +222,21 @@ function Row({ icon, words, after, at, title, open, onToggle, failed, level, chi
   const id = useId();
   const inner = (
     <>
-      <span className="ib-ss-mark" aria-hidden="true"><Icon name={icon} size={16} /></span>
-      <span className="ib-ss-words" dir="auto">{words}</span>
-      {after && <span className="ib-ss-after">{after}</span>}
-      <span className="ib-ss-end">
+      <span className="ib-wst-mark" aria-hidden="true"><Icon name={icon} size={16} /></span>
+      <span className="ib-wst-words" dir="auto">{words}</span>
+      {after && <span className="ib-wst-after">{after}</span>}
+      <span className="ib-wst-end">
         {at && <time title={title}>{at}</time>}
-        {onToggle && <Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-ss-chev" />}
+        {onToggle && <Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wst-chev" />}
       </span>
     </>
   );
   return (
     <li data-ss-row={level} data-open={open ? '' : undefined} data-failed={failed ? '' : undefined}>
       {onToggle ? (
-        <button type="button" className="ib-ss-row" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>{inner}</button>
-      ) : <div className="ib-ss-row">{inner}</div>}
-      {open && children && <div id={id} className="ib-ss-open">{children}</div>}
+        <button type="button" className="ib-wst-row" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>{inner}</button>
+      ) : <div className="ib-wst-row">{inner}</div>}
+      {open && children && <div id={id} className="ib-wst-open">{children}</div>}
     </li>
   );
 }
@@ -247,8 +247,8 @@ export function StepRow({ step, live, since, open, onToggle }: { step: InboxRunS
   const running = live && step.end === undefined;
   const words = stepWords(step, kind, verb, running);
   const shown = kind === 'thought' && !running
-    ? <><strong>{words}</strong>{thoughtText(step) && <span className="ib-ss-soft"> {firstLine(thoughtText(step))}</span>}</>
-    : words ?? <code className="ib-ss-inline">{firstLine(step.body ?? step.label.replace(/^Ran /, ''))}</code>;
+    ? <><strong>{words}</strong>{thoughtText(step) && <span className="ib-wst-soft"> {firstLine(thoughtText(step))}</span>}</>
+    : words ?? <code className="ib-wst-inline">{firstLine(step.body ?? step.label.replace(/^Ran /, ''))}</code>;
   return (
     <Row level="step" icon={ICON[kind]} words={shown} after={kind === 'edit' ? lineCounts([step]) : undefined}
       at={running ? 'now' : stepTime(since - (step.end ?? step.at))} title={new Date(step.at).toLocaleTimeString()}
@@ -273,7 +273,7 @@ export function Stretches({ turn, skip, live, since }: { turn: InboxRunSteps; sk
   return (
     <section className="ib-cw-before" data-cw-before="">
       <h4>Before</h4>
-      <ul className="ib-ss" data-ss="">
+      <ul className="ib-wst" data-ss="">
         {groups.map((group) => {
           const key = `g${group.key}`;
           const open = opens(pressed, key);
@@ -284,13 +284,13 @@ export function Stretches({ turn, skip, live, since }: { turn: InboxRunSteps; sk
           return (
             <Row key={key} level="group" icon="layers" words={sentence(group.steps)} after={lineCounts(group.steps)} at={at}
               open={open} onToggle={() => toggle(key)}>
-              <ul className="ib-ss-sub">
+              <ul className="ib-wst-sub">
                 {[...group.steps].reverse().map((step) => <StepRow key={step.n} step={step} live={live} since={since} open={opens(pressed, `s${step.n}`)} onToggle={() => toggle(`s${step.n}`)} />)}
               </ul>
             </Row>
           );
         })}
-        {earlier > 0 && <li className="ib-ss-earlier">{plural(earlier, '1 earlier step', '# earlier steps')} not kept</li>}
+        {earlier > 0 && <li className="ib-wst-earlier">{plural(earlier, '1 earlier step', '# earlier steps')} not kept</li>}
       </ul>
     </section>
   );
