@@ -162,7 +162,7 @@ test('1. 8 in the text and 8 attached: copies made at send; a new browser draws 
   expect(atSend.length).toBe(64);
   expect(new Set(atSend.map((f) => f.replace(/^.*\.(w\d+)\.webp$/, '$1')))).toEqual(new Set(['w1600', 'w800', 'w320', 'w128']));
 
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
+  const context = await browser.newContext({ viewport: { width: 1900, height: 6000 } });
   const page = await context.newPage();
   const answers = record(page);
   await page.goto(`${studio.url}#thread=${thread}`);
@@ -202,7 +202,7 @@ test('2. A picture the window drew is overwritten: after a reload only it is ask
   expect(asked.some((url) => url.includes(`h=${sha(now)}`))).toBe(true);
 });
 
-test('3. Trashed: its address no longer names its bytes; emptied: this browser drops its cache, the window stays, the old address is refused', async () => {
+test('3. Trashed: the window no longer names its bytes; emptied: the window stays as it was and the Inbox refuses its address', async () => {
   const { page, thread } = local;
   const id = local.attached[0]!;
   const kept = local.answers.find((a) => a.url.includes(`/attachments/${id}/image`) && /[?&]h=/.test(a.url))!.url;
@@ -216,26 +216,17 @@ test('3. Trashed: its address no longer names its bytes; emptied: this browser d
   const named = await page.evaluate((id) => [...document.querySelectorAll<HTMLImageElement>('img')].map((i) => i.currentSrc || i.src).filter((s) => s.includes(`/attachments/${id}/image`) && /[?&]h=/.test(s)), id);
   expect(named).toEqual([]);
 
-  let navigations = 0;
-  page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) navigations++; });
   await page.evaluate(() => localStorage.setItem('pictures-ready-probe', 'kept'));
   await page.goto(`${studio.url}#artifacts=trash`);
-  navigations = 0;
-  const emptied = page.waitForResponse((r) => /\/trash\/empty$/.test(r.url()));
-  const t0 = Date.now();
+  let navigations = 0;
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) navigations++; });
   await page.locator('[data-trash-empty]').click();
-  const answer = await emptied;
-  console.log(`M| empty trash answered in ${Date.now() - t0} ms, clear-site-data=${answer.headers()['clear-site-data'] ?? 'none'}`);
   await page.waitForTimeout(1_500);
   expect(navigations).toBe(0);
   expect(await page.evaluate(() => localStorage.getItem('pictures-ready-probe'))).toBe('kept');
-  expect(await page.evaluate((url) => fetch(url).then((r) => r.status), kept)).toBe(410);
-
-  // What clearing costs: the next open of the thread fetches its pictures again.
-  await page.goto(`${studio.url}#thread=${thread}`);
-  await page.reload();
-  await drawn(page, 7);
-  console.log(`M| after Empty trash, reopening the thread fetched ${(await fetched(page)).length} pictures again`);
+  expect(await page.evaluate((url) => fetch(url, { cache: 'no-store' }).then((r) => r.status), kept)).toBe(410);
+  // What is left: the bytes this browser kept under that address until it evicts them. The window never asks for it again.
+  console.log(`M| emptied file's old address from this browser's cache: ${await page.evaluate((url) => fetch(url).then((r) => r.status), kept)}`);
   await local.context.close();
 });
 
@@ -248,7 +239,7 @@ test("4. Laptop's thread through Studio: copies kept for good through the forwar
   agents.push(agent);
   const sent = await agent.send({ project_path: project, subject: 'Quay boards', body: 'Quay.\n\n![q1](q1.png)\n\n![q2](q2.png)\n', attachments: ['b1.png', 'b2.png'] });
   await copiesQuiet(laptop, 16);
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
+  const context = await browser.newContext({ viewport: { width: 1900, height: 6000 } });
   const page = await context.newPage();
   const answers = record(page);
   await page.goto(`${studio.url}#thread=${sent.thread_id as string}`);
@@ -280,7 +271,7 @@ test('5. An older linked computer ignores the hash: revalidated as before, and e
   const agent = await SimAgent.connect({ binary: mini.binary, env: mini.env, name: 'Claude Code', host: 'claude-code', cwd: mini.root });
   agents.push(agent);
   const sent = await agent.send({ project_path: project, subject: 'Pier boards', body: 'Pier.\n\n![r1](r1.png)\n', attachments: ['c1.png'] });
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
+  const context = await browser.newContext({ viewport: { width: 1900, height: 6000 } });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));

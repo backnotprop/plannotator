@@ -48,7 +48,7 @@ import {
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxVideoStill } from "./inbox-video-still";
-import { CLEAR_PICTURE_CACHE, inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { contentDisposition, inboxImageResponse, storedCopyResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
@@ -74,12 +74,6 @@ const JSON_HEADERS = {
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
-}
-
-/** Files removed for good: the browser drops the pictures it kept for good (`pictureCacheControl`). */
-function cleared(response: Response): Response {
-  for (const [name, value] of Object.entries(CLEAR_PICTURE_CACHE)) response.headers.set(name, value);
-  return response;
 }
 
 /** Headers every byte answer carries: never sniffed, never run, never read by another site. */
@@ -765,7 +759,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (by && thread)process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
       context.onThreadsGone?.();
-      return cleared(json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) }));
+      return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -783,7 +777,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
       store.deleteProject(id);
       context.onThreadsGone?.();
-      return cleared(json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) }));
+      return json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) });
     }
 
     // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
@@ -800,7 +794,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
       const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
       if (done.deleted > 0) context.onThreadsGone?.();
-      return cleared(json({ ok: done.error === undefined, ...done, store: store.diskUsage() }));
+      return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
     }
 
     return null;

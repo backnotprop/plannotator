@@ -336,7 +336,7 @@ describe("a picture a message's text shows", () => {
 });
 
 describe("copies in Settings → Storage", () => {
-  test("count with their picture, go with it, and a Delete tells this browser to drop the pictures it kept (its cache only)", async () => {
+  test("count with their picture and go with it", async () => {
     const folder = realpathSync(mkdtempSync(join(root, "copies-storage-")));
     const store = InboxStore.open(join(folder, "data"));
     const project = store.ensureProject({ name: "harbor", root: folder });
@@ -357,7 +357,6 @@ describe("copies in Settings → Storage", () => {
     const req = new Request(`http://127.0.0.1:4100/api/inbox/threads/${message.thread_id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", origin: "http://127.0.0.1:4100", host: "127.0.0.1:4100" }, body: JSON.stringify({ serverSession: "s" }) });
     const answer = (await handle(req, new URL(req.url)))!;
     expect(answer.status).toBe(200);
-    expect(answer.headers.get("clear-site-data")).toBe('"cache"');
     expect(existsSync(inboxBlobCopyPath(store.dir, sha, 320))).toBe(false);
     expect(existsSync(inboxBlobCopyPath(store.dir, sha, 128))).toBe(false);
   });

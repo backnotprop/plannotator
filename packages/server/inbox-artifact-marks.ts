@@ -16,7 +16,6 @@ import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } fro
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_SEND_HOLD_MS } from "@plannotator/shared/inbox/attachments";
 import { commandByOf } from "./inbox-command-by";
-import { CLEAR_PICTURE_CACHE } from "./inbox-image-scale";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 
 export const INBOX_ARTIFACT_MARKS_PATH = "/api/inbox/artifact-marks";
@@ -69,10 +68,7 @@ export function createInboxArtifactMarks(options: {
       const done = book.empty(keys);
       // Bytes a send still holds go when the hold ends, not at the next hourly run.
       if (done.held > 0) (setTimeout(timer, INBOX_SEND_HOLD_MS + 1_000) as { unref?: () => void }).unref?.();
-      const answer = json({ emptied: done.artifacts, blobs: done.blobs.length, held: done.held });
-      // Pictures are kept for good by their hash (inbox-image-scale.ts `pictureCacheControl`): what was emptied leaves this browser too.
-      for (const [name, value] of Object.entries(CLEAR_PICTURE_CACHE)) answer.headers.set(name, value);
-      return answer;
+      return json({ emptied: done.artifacts, blobs: done.blobs.length, held: done.held });
     }
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
     // A command's list (`plannotator inbox artifacts key|archive|unarchive`): paths as sent, or att_ ids.

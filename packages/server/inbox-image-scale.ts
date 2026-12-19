@@ -45,9 +45,6 @@ export function pictureCacheControl(url: URL | null, sha256: string | null | und
   return url && sha256 && url.searchParams.get("h") === sha256 ? "private, max-age=31536000, immutable" : "private, no-cache";
 }
 
-/** On an answer that removed files for good (Empty trash, a Delete): this browser drops the pictures it kept, and nothing else. */
-export const CLEAR_PICTURE_CACHE = { "Clear-Site-Data": '"cache"' } as const;
-
 /** The width the request asks for, or null: absent, or not one the window uses. */
 export function inboxImageWidth(url: URL): number | null {
   const raw = url.searchParams.get("w");

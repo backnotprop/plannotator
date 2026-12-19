@@ -99,12 +99,13 @@ test('an agent message shows images from its project and from outside it; the pe
     for (const alt of ['after the fix', 'html image']) {
       // A captured image is a button that opens the viewer (approval "inbox-image-viewer"): found by its alt text.
       const img = body.locator(`img[alt="${alt}"]`);
-      await expect(img).toHaveAttribute('src', route);
+      // Named by the bytes it was captured with (`h`), so a reload draws it from this browser's cache.
+      await expect(img).toHaveAttribute('src', new RegExp(`^${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}&h=[0-9a-f]{64}$`));
       await expectLoaded(img);
     }
     // The agent's image outside the project loads.
     const outside = body.locator('img[alt="outside"]');
-    await expect(outside).toHaveAttribute('src', `/api/inbox/messages/${id}/image?path=${encodeURIComponent('../outside.png')}`);
+    await expect(outside).toHaveAttribute('src', new RegExp(`^/api/inbox/messages/${id}/image\\?path=${encodeURIComponent('../outside.png').replace(/\./g, '\\.')}(?:&h=[0-9a-f]{64})?$`));
     await expectLoaded(outside);
     // So does the one in the hidden folder beside the project.
     await expectLoaded(body.locator('img[alt="beside"]'));
