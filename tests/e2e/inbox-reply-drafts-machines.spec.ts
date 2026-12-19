@@ -8,6 +8,8 @@
  *  2. MacBook's own window shows the same words in its box.
  *  3. Studio's Drafts page lists it.
  *  4. The Send that carries it clears it on MacBook.
+ *  4b. A Send pressed while the Send before it still reads MacBook's thread goes as its own reply; the box closes and
+ *      no draft is left on MacBook.
  *  5. MacBook asleep: the words typed are held here (nothing waiting, no notice) and land on MacBook when it is back.
  *
  *  6. Two windows with conflicting edits retain both through a reload.
@@ -215,6 +217,74 @@ test('4. The Send that carries it clears it on MacBook', async () => {
   await expect.poll(() => onDisk(macbook, thread), { timeout: 15_000 }).toBeNull();
   await pane(page).getByRole('button', { name: 'Close the thread' }).click();
   await expect(row(page, thread).locator('[data-draft-label]')).toHaveCount(0);
+});
+
+test("4b. A Send pressed while the Send before it still reads MacBook's thread: the file goes as its own reply, the box closes, and no draft is left on MacBook", async () => {
+  const asking = await asked(macbook, 'Which retry policy for the refund queue?');
+  await expect.poll(async () => JSON.stringify(await read(studio, '/api/inbox/threads?machines=1')).includes(asking), { timeout: 15_000 }).toBe(true);
+  await page.goto(studio.url);
+  await row(page, asking).click();
+  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  const rbox = pane(page).locator('.ib-rbox');
+  const attach = (name: string) => pane(page).locator('input[type="file"][data-reply-attach]').setInputFiles([{ name, mimeType: 'text/markdown', buffer: Buffer.from(`# ${name}\n`) }]);
+  await box(page).fill('First shot.');
+  await attach('first.md');
+  await expect(rbox.locator('[data-compose-file="done"]')).toHaveCount(1);
+
+  // The first reply is held on its way out, then the read of the thread that follows it.
+  let replies = 0;
+  let reads = 0;
+  let replyGoes!: () => void;
+  let readsGo!: () => void;
+  const replyHeld = new Promise<void>((r) => (replyGoes = r));
+  const readsHeld = new Promise<void>((r) => (readsGo = r));
+  let holdReads = false;
+  const threadRead = new RegExp(`/api/inbox/m/${macbook.id}/threads/${asking}$`);
+  await page.route((url) => url.pathname.endsWith('/reply'), async (route) => {
+    if (route.request().method() === 'POST' && ++replies === 1) await replyHeld;
+    await route.fallback();
+  });
+  await page.route((url) => threadRead.test(url.pathname), async (route) => {
+    if (route.request().method() === 'GET' && holdReads) {
+      reads += 1;
+      await readsHeld;
+    }
+    await route.fallback();
+  });
+  try {
+    await rbox.locator('[data-reply-send]').click();
+    await expect.poll(() => replies).toBe(1);
+    await attach('second.md');
+    await expect(rbox.locator('[data-compose-file-name="second.md"][data-compose-file="done"]')).toHaveCount(1);
+    holdReads = true;
+    replyGoes();
+    await expect.poll(() => reads, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(rbox.locator('[data-compose-file]')).toHaveCount(1);
+    await expect(box(page)).toHaveValue('');
+
+    await rbox.locator('[data-reply-send]').click();
+    await expect.poll(() => replies, { timeout: 15_000 }).toBe(2);
+    await expect(rbox).toHaveCount(0);
+  } finally {
+    replyGoes();
+    readsGo();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+
+  type Mine = { thread: { messages: { author: { kind: string }; body: string; attachments?: { name: string }[] }[] } };
+  const mine = async () => (await read<Mine>(macbook, `/api/inbox/threads/${asking}`)).thread.messages.filter((m) => m.author.kind === 'person');
+  await expect.poll(async () => (await mine()).length, { timeout: 15_000 }).toBe(2);
+  const [first, second] = await mine();
+  expect(first!.body.startsWith('First shot.')).toBe(true);
+  expect((first!.attachments ?? []).map((a) => a.name)).toEqual(['first.md']);
+  expect((second!.attachments ?? []).map((a) => a.name)).toEqual(['second.md']);
+  // The Send before it has ended: nothing of either reply is a draft on MacBook, here, or after a reload.
+  await page.waitForTimeout(1_000);
+  await expect(rbox).toHaveCount(0);
+  expect(onDisk(macbook, asking)).toBeNull();
+  expect(onDisk(studio, asking)).toBeNull();
+  await page.reload();
+  await expect(row(page, asking).locator('[data-draft-label]')).toHaveCount(0);
 });
 
 test('5. MacBook asleep: the words are held here, nothing waits or warns, and they land when it is back', async () => {
