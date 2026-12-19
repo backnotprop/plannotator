@@ -14,8 +14,7 @@
 import { forEachTopLevelLine, formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { agentLabel } from "@plannotator/core/inbox-decision-rules";
-import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInClosedWords, standInMove, unknownStandsFor, type StandInClosedHow } from "@plannotator/shared/inbox/coordinator-stand-in";
@@ -363,7 +362,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     // Taken back or replaced by its agent: who, and the few words it gave on why. Mark read there is the person's own.
     const reason = move.state === "replaced" ? (worker.q.superseded_by?.reason ?? null) : null;
     const author = worker.message.author;
-    const closedBy = move.state === "replaced" && author.kind === "agent" ? author.name?.trim() || agentLabel(author) : null;
+    const closedBy = move.state === "replaced" && author.kind === "agent" ? author.name?.trim() || (author.host ? (INBOX_HOST_NAMES[author.host] ?? author.host) : "An agent") : null;
     if (move.state === "replaced") tellClosed(worker.q.superseded_by?.key ? "replaced" : "taken back", reason);
     else if (move.state === "closed" && !worker.q.set_aside_at) tellClosed("archived", null);
     store.settleStandIn(id, { state: move.state, by, at: worker.q.picked_at ?? new Date(now()).toISOString(), ...(closedBy ? { closed_by: closedBy } : {}), ...(reason ? { reason } : {}) }, answer, worker.q.picked_by ?? INBOX_PERSON);
