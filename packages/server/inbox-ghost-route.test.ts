@@ -128,7 +128,7 @@ test("an author of a kind this build does not know gets a notice with no --to; a
   const said = await call("/api/inbox/ghost", { method: "POST", body: { thread, text: "Done.", by: { session: CODEX.session } } });
   const message = store.message(said.json.message_id as string)!;
   const unknown = { ...message, author: { kind: "kind-from-a-newer-build", name: "the person" } } as unknown as InboxMessage;
-  expect(swarmNoticeOf(store, message)).toBe(`Codex wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} --to Codex "<text>". Never reply only to acknowledge.`);
+  expect(swarmNoticeOf(store, message)).toBe(`Codex wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} --to "Codex" "<text>". Never reply only to acknowledge.`);
   expect(swarmNoticeOf(store, unknown)).toBe(`${INBOX_UNKNOWN_AUTHOR_FOR_AGENT} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} "<text>". Never reply only to acknowledge.`);
   const swarm = world();
   startSwarm(swarm.store, swarm.thread);
