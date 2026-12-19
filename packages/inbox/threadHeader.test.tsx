@@ -180,7 +180,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
     );
   });
   await settle();
-  await until(() => !!host!.querySelector('[data-artifacts-button]'), 'the Artifacts button');
+  await until(() => !!host!.querySelector(over.coordinatorChat ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
 }
 
 async function until(check: () => boolean, what: string, ms = 3000) {
