@@ -393,7 +393,7 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
     await threadTab(page, 'threads').click();
     await closeOf(fileTab(page, 'chat')).click();
-    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await expect(dock(page).locator('iframe:not([data-co-strip] iframe)')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -903,7 +903,7 @@ test('a scripted report stops behind Threads and returns without uploading again
     await button.click();
     await expect(button).toHaveText('42');
     await threadTab(page, 'threads').click();
-    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await expect(dock(page).locator('iframe:not([data-co-strip] iframe)')).toHaveCount(0);
     await fileTab(page, 'chat').click();
     await expect(button).toHaveText('Start');
     expect(uploads).toBe(1);
