@@ -9448,12 +9448,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (run?.state === "waiting_limit") run.waiting_agents = launch.limitCount(run.agent);
     // Its session works in other open threads too: no working line here (inbox-shared-session.ts).
     else if (run?.state === "working" && ((agent) => !!agent && quietIn(live.continuedBy(agent.session) ?? agent.session, thread.thread_id))(threadAgents.now(thread.thread_id))) run.quiet = true;
+    const attachCommands = launch.attachCommandsOf(thread.thread_id);
     const listed = store.listRow(thread.thread_id);
     // Its `tags` too, as the list's rows have them: an archived thread's header line reads them (approval "inbox-thread-tags").
     const tags = listed ? store.allThreadTags().get(thread.thread_id) : undefined;
     const row = listed && tags ? { ...listed, tags } : listed;
     // `row` (additive): the thread's list row, also for an archived thread, which the window's list leaves out.
-    return { serverSession, cursor, thread: withRepo, row: row ? withSnooze(launch.rowDecorator()(row)) : row, ...(run === undefined ? {} : { run, attach_command: launch.attachOf(thread.thread_id) }) };
+    return {
+      serverSession, cursor, thread: withRepo, row: row ? withSnooze(launch.rowDecorator()(row)) : row,
+      ...(run === undefined ? {} : { run, attach_command: launch.attachOf(thread.thread_id) }),
+      ...(attachCommands.length ? { attach_commands: attachCommands } : {}),
+    };
   };
 
   const handle = async (req: Request, via: RequestVia): Promise<Response> => {
