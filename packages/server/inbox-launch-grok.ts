@@ -39,15 +39,15 @@ export const GROK_STOPPED_NOTE = "The Inbox restarted, which ended it. Your repl
 // ── The assumptions, one name each ──
 
 /**
- * ASSUMPTION: xAI's ACP example: `xai.api_key` when XAI_API_KEY is set and offered, else `cached_token` when offered,
- * else "Run grok login first". Only whether XAI_API_KEY is set is read, never its value. No `authMethods`: skipped.
+ * ASSUMPTION: xAI's ACP example: `xai.api_key` when XAI_API_KEY is set and offered, else `cached_token` when offered.
+ * Only whether XAI_API_KEY is set is read, never its value. Neither offered: skipped, so a Grok that needs a sign-in
+ * refuses `session/new` (GROK_SIGNED_OUT by `grokSignedOut`) and one with other method ids still starts.
  */
-export function grokAuthenticate(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | string | null {
+export function grokAuthenticate(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | null {
   const offered = Array.isArray(initialized.authMethods) ? initialized.authMethods.map((m: AcpRpc) => m?.id).filter((id: unknown) => typeof id === "string") : [];
-  if (offered.length === 0) return null;
   if (env.XAI_API_KEY && offered.includes("xai.api_key")) return { methodId: "xai.api_key", _meta: { headless: true } };
   if (offered.includes("cached_token")) return { methodId: "cached_token", _meta: { headless: true } };
-  return GROK_SIGNED_OUT;
+  return null;
 }
 
 /** ASSUMPTION: a signed-out Grok answers `authenticate` or `session/new` with -32000 and words about signing in or a key. */

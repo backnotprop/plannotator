@@ -1642,7 +1642,10 @@ export const AGENTS: Agent[] = [
         src: 'packages/server/inbox-launch-grok.ts (GROK_CANNOT_LOAD)',
       },
     ],
-    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
+    limits: [
+      { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' },
+      { text: 'Starting Grok Build from the Inbox follows xAI’s docs and hasn’t been tried on a real Grok Build yet.', src: 'docs/agent-guides/inbox-launch.md (Grok Build: not verified on a real install)' },
+    ],
     examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.', 'Start Grok Build from a new message and reply in its thread while it works.'],
   },
   // The Claude app (Claude Desktop) runs local stdio MCP servers from claude_desktop_config.json:
