@@ -4,7 +4,7 @@
  * checklist, what is worked on and what waits on the person first, done steps folded; then, quietly, the last few
  * steps. A step reads as its description. Its command shows only when the person opens that step.
  */
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
@@ -12,24 +12,30 @@ import { useThreadSubagents } from '../data/subagents';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, stepMeta, stepsListLabels, stepsListWaits, type StepsAnsweredSince } from '../steps/model';
 import { chatAction } from './runAction';
-import { stepTime } from './RunSteps';
+import { stepCount, stepTime } from './RunSteps';
 import type { Activity } from './sharedActivity';
 import './chatWork.css';
 
 const BEFORE = 3;
+/** The line's own pace (WorkLine.tsx): the panel changes at most this often, all at once. */
+const PACE_MS = 1150;
 /** Steps that are the agent's words or thoughts, not something it did. */
 const WORDS = new Set(['Writing', 'Thinking']);
 
-/** The current step, the agent's last whole message this turn, and the few things it did before, newest first. */
+/**
+ * The current step, the agent's last whole message this turn, and the few things it did before, newest first. While it
+ * writes, the slot keeps its last action, so the rows stay where they are.
+ */
 export function chatTurn(steps: InboxRunSteps, opened: ReadonlySet<number> = new Set()) {
-  const current = latestRunStep(steps.steps);
+  const latest = latestRunStep(steps.steps);
+  const current = latest?.label === 'Writing' ? steps.steps.findLast((step) => !WORDS.has(step.label)) : latest;
   const writing = steps.steps.findLast((step) => step.label === 'Writing');
   const did = steps.steps.filter((step) => step !== current && !WORDS.has(step.label)).reverse();
   // Several reads in a row read the same: one line for them, unless the person has one open.
   const distinct = did.filter((step, i) => i === 0 || opened.has(step.n) || chatAction(step) !== chatAction(did[i - 1]!));
   return {
     said: (writing?.body || writing?.detail || '').trim(),
-    current: current && current.label !== 'Writing' ? current : undefined,
+    current,
     before: distinct.filter((step, i) => i < BEFORE || opened.has(step.n)),
   };
 }
@@ -65,10 +71,29 @@ function Step({ step, when, title, open, onToggle }: { step: InboxRunStep; when:
   );
 }
 
-/** The panel while an agent works. `children` is the checklist, which stands between now and before. */
-export function ChatTurn({ turn, now, actor: newest, thread, machine, children }: {
+/** The latest `value`, at most once per `ms`: a burst shows as one change. */
+function usePaced<T>(value: T, ms: number): T {
+  const [shown, setShown] = useState(value);
+  const at = useRef(performance.now());
+  useLayoutEffect(() => {
+    if (Object.is(shown, value)) return;
+    const take = () => {
+      at.current = performance.now();
+      setShown(value);
+    };
+    const wait = at.current + ms - performance.now();
+    if (wait <= 0) return take();
+    const timer = setTimeout(take, wait);
+    return () => clearTimeout(timer);
+  }, [value, shown, ms]);
+  return shown;
+}
+
+/** The panel while an agent works, and its finished summary once the turn ends. `children` is the checklist, which stands between now and before. */
+export function ChatTurn({ turn: live, now: clock, actor: newest, thread, machine, children }: {
   turn: InboxRunSteps | null; now: number; actor?: Activity; thread?: string; machine: string | null; children: ReactNode;
 }) {
+  const { turn, now } = usePaced(useMemo(() => ({ turn: live, now: clock }), [live, clock]), PACE_MS);
   const [opened, setOpened] = useState<{ numbers: ReadonlySet<number>; actor?: Activity }>({ numbers: new Set() });
   // A reader with a step open stays with that worker, even when another one takes the line.
   const actor = opened.numbers.size ? opened.actor : newest;
@@ -80,16 +105,24 @@ export function ChatTurn({ turn, now, actor: newest, thread, machine, children }
     if (!numbers.delete(n)) numbers.add(n);
     return { numbers, actor };
   });
+  const over = steps?.ended_at !== undefined;
+  const cut = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const said = cut.current;
+    if (!said) return;
+    said.scrollTop = said.scrollHeight;
+    said.toggleAttribute('data-cw-cut', said.scrollHeight > said.clientHeight + 1);
+  });
   const row = (step: InboxRunStep, current: boolean) => (
     <Step key={step.n} step={step} open={opened.numbers.has(step.n)} onToggle={() => toggle(step.n)}
-      when={current ? 'now' : stepTime(now - (step.end ?? step.at))} title={new Date(step.at).toLocaleTimeString()} />
+      when={current && step.end === undefined && !over ? 'now' : stepTime((steps?.ended_at ?? now) - (step.end ?? step.at))} title={new Date(step.at).toLocaleTimeString()} />
   );
   return (
     <>
-      <section className="ib-cw-now" data-cw-now="">
-        <h4>Now</h4>
+      <section className="ib-cw-now" data-cw-now="" data-cw-over={over ? '' : undefined}>
+        <h4>{over ? `Worked for ${stepTime(steps!.ended_at! - steps!.turn_at)} · ${stepCount(steps!.count)}` : 'Now'}</h4>
         {actor && <strong dir="auto">{actor.name}</strong>}
-        {shown?.said && <p className="ib-cw-said" dir="auto">{shown.said}</p>}
+        {shown?.said && <p className="ib-cw-said" dir="auto" ref={cut}>{shown.said}</p>}
         {shown?.current ? <ul>{row(shown.current, true)}</ul> : !shown && actor && <p className="ib-cw-said">{actor.words}</p>}
       </section>
       {children}

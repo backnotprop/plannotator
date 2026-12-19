@@ -352,6 +352,8 @@ export interface LaunchPermissionContext {
   onChange: () => void;
   now?: () => number;
   log?: (line: string) => void;
+  /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
+  remembered?: { lines: () => readonly string[]; remember: (line: string) => void };
 }
 
 /** How a host's permission prompts reach the thread's card (questions written with inbox-launch-permission.ts). */
