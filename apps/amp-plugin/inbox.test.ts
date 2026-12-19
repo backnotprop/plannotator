@@ -11,6 +11,7 @@ import type { InboxThread } from "../../packages/core/inbox-types";
 import { startInboxServer, type InboxServer } from "../../packages/server/inbox";
 import { runInboxConnectionCommand } from "../hook/server/inbox-connection-command";
 import { AmpInbox, INBOX_THREADS_KEPT, spawnInboxConnection, type InboxLinkProcess } from "./plannotator";
+import { removeStubbedHtml, stubHookDistHtml } from "../../tests/helpers/hook-dist-stub";
 
 const saved = { data: process.env.PLANNOTATOR_DATA_DIR, tool: process.env.PLANNOTATOR_INBOX_TOOL };
 const roots: string[] = [];
@@ -361,6 +362,7 @@ test.skipIf(process.platform === "win32")("the plugin's own spawn runs `plannota
   const dataDir = process.env.PLANNOTATOR_DATA_DIR!;
   await inbox(dataDir);
   const cli = resolve(import.meta.dir, "../hook/server/index.ts");
+  const stubs = stubHookDistHtml();
   const savedEnv = { tool: process.env.PLANNOTATOR_INBOX_TOOL, on: process.env.PLANNOTATOR_TEST_INBOX_ON };
   process.env.PLANNOTATOR_INBOX_TOOL = "1";
   process.env.PLANNOTATOR_TEST_INBOX_ON = "1";
@@ -375,6 +377,7 @@ test.skipIf(process.platform === "win32")("the plugin's own spawn runs `plannota
     link.close();
     expect(await link.exited).toBe(0);
   } finally {
+    removeStubbedHtml(stubs);
     if (savedEnv.on === undefined) delete process.env.PLANNOTATOR_TEST_INBOX_ON;
     else process.env.PLANNOTATOR_TEST_INBOX_ON = savedEnv.on;
   }
