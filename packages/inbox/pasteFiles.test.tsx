@@ -532,6 +532,41 @@ test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thre
   expect(JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft).toBeNull();
 }, 30_000);
 
+test.skipIf(!hasDom)('words typed while the Send before them still reads the thread join the empty box, are saved as its draft, and come back after a reload', async () => {
+  const el = await renderApp(`#thread=${world.waiting}`);
+  await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
+  act(() => button(el, 'Reply').click());
+  await until(() => replyBox(el) !== null, 'the reply box');
+  type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'First shot.');
+  let open: () => void = () => {};
+  let go: () => void = () => {};
+  replyGate = new Promise<void>((r) => (go = r));
+  try {
+    act(() => button(el, 'Send').click());
+    await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the first Send in flight');
+  } finally {
+    readGate = new Promise<void>((r) => (open = r));
+    go();
+    replyGate = null;
+  }
+  try {
+    await until(() => heldReads > 0, 'the first Send went, reading the thread again');
+    if (!replyBox(el)) act(() => el.querySelector<HTMLElement>('[data-reply-button]')!.click());
+    await until(() => !!replyBox(el)?.querySelector('textarea'), 'the box for the next words');
+    type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'Second thought.');
+  } finally {
+    readGate = null;
+    open();
+  }
+  await until(async () => JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft?.body === 'Second thought.', 'the newer words saved as the draft');
+  expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
+  expect(await myReplies()).toHaveLength(1);
+  act(() => root?.unmount());
+  host?.remove();
+  const again = await renderApp(`#thread=${world.waiting}`);
+  await until(() => (replyBox(again)?.querySelector('textarea') as HTMLTextAreaElement | null)?.value === 'Second thought.', 'the draft back in the box');
+}, 30_000);
+
 test.skipIf(!hasDom)('a Send that went through but answered an error is read back: the box closes, and the reply is in the thread once', async () => {
   const el = await renderApp(`#thread=${world.waiting}`);
   await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
