@@ -339,7 +339,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   };
   // Full screen holds a thread, a file or Context; closing the last of them brings the chat back.
   useLayoutEffect(() => { if (wide && !onFile && !id && !context) onWide?.(); }, [wide, onFile, id, context]); // eslint-disable-line react-hooks/exhaustive-deps
-  const canWide = onFile || (!narrow && (!!id || context || lines.lines.length > 0));
+  const canWide = onFile || (id ? !narrow : context || lines.lines.length > 0);
   // Only a tab whose ending names its platform or project must keep room for that ending; the others shrink.
   const activeTab = strip.find((t) => t.key === active);
   const shrinks = !activeTab || (!details?.has(active) && !(!activeTab.mono && activeTab.label.includes(' · ')));
