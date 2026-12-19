@@ -41,6 +41,8 @@ import { ArtifactStrip, type StripOpen } from './ArtifactStrip';
 const GOAL = 'goal:';
 const THREADS = 'threads';
 const CONTEXT = 'context';
+/** Chats whose panel shows Context: the page it opens replaces the panel, and Back to chat finds Context again. */
+const onContextChats = new Set<string>();
 const FILE = 'file:';
 
 const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
@@ -268,7 +270,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const onFile = chatOpen || !!(id && onWorkerFile);
-  const [onContext, setOnContext] = useState(false);
+  const [onContext, setOnContextState] = useState(() => onContextChats.has(thread.thread_id));
+  const setOnContext = (on: boolean) => {
+    if (on) onContextChats.add(thread.thread_id);
+    else onContextChats.delete(thread.thread_id);
+    setOnContextState(on);
+  };
   // Opening a thread or file leaves Context; closing it comes back to Threads.
   if (onContext && (id || chatOpen)) setOnContext(false);
   const context = !!CoordinatorContext && onContext && !id && !chatOpen;

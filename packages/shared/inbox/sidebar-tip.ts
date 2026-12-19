@@ -15,7 +15,7 @@
  * sends no step: its claim stamps it at once, with the page's key so that page's retry after a lost answer is shown it
  * again and no other window is.
  */
-import { seenTipClaim, seenTipSeen, type SeenTipSaved, type SeenTipStep } from "./seen-tip";
+import { seenTipClaim, seenTipSeen, type SeenTipOthers, type SeenTipSaved, type SeenTipStep } from "./seen-tip";
 
 /** A day after first use: never on a first-run day. */
 export const SIDEBAR_TIP_TENURE_MS = 24 * 60 * 60 * 1000;
@@ -31,8 +31,8 @@ export interface SidebarTipState {
   /** This Inbox keeps first use (a release build). A dev build keeps none, so it asks for no tenure. */
   tenure: boolean;
   saved: SidebarTipSaved | undefined;
-  /** The message rail pointer's record (`inboxReveals.rail_tip`): no new drawing while a window holds that card unseen. */
-  other?: SeenTipSaved;
+  /** The message rail pointer's and the Refresh tip's records: no new drawing while a window holds one of those cards unseen. */
+  other?: SeenTipOthers;
 }
 
 function tenured(state: SidebarTipState, now: number): boolean {

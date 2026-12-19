@@ -525,7 +525,7 @@ export const AGENTS: Agent[] = [
       'Start Pi with `--plan` and review its plan in Plannotator.',
       'Pick New Pi session in the Inbox to start one from there.',
     ],
-    shot: { name: '4.1', alt: 'A guided review arriving in a thread from Pi' },
+    shot: { name: 'plannotator-inbox-guided-review-arrives', alt: 'A guided review arriving in a thread from Pi' },
     docs: 'https://docs.plannotator.ai/open-source/agents/pi',
   },
   {
@@ -1121,7 +1121,7 @@ export const AGENTS: Agent[] = [
     name: 'Antigravity',
     tier: 'mcp',
     lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked. In agy the agent first runs one command.',
-    diff: 'Reply wakes it · App, IDE and agy',
+    diff: 'Reply wakes it · starts from the Inbox with permission cards · App, IDE and agy',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.gemini/config/mcp_config.json`, the file the App, the IDE and agy all read.', 'AG (antigravity); packages/server/inbox-agents.ts'),
       reply: {
@@ -1130,8 +1130,16 @@ export const AGENTS: Agent[] = [
         detail: 'The Inbox sends your reply into the conversation with Antigravity’s own agent API. An idle conversation starts a turn with it; a busy one reads it at its next step. In agy the agent runs `plannotator inbox antigravity` once per launch first; the App and the IDE need nothing.',
         src: 'packages/server/inbox-antigravity-wake.ts; apps/hook/server/inbox-antigravity-command.ts',
       },
-      start: noStart,
-      permissions: noPermissions,
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Antigravity session in a new message, on macOS or Linux. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Antigravity’s approvals come to the Inbox as cards.',
+        'packages/server/inbox-launch-antigravity-permission.ts',
+      ),
     },
     plannotator: {
       plan: noPlan('No Antigravity plan hook in Plannotator'),
@@ -1167,6 +1175,7 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'Tested with agy 1.5.9 and the App 2.32.1 on macOS. The IDE, Windows and Linux are untested.', src: 'packages/server/inbox-antigravity-wake.ts (the versions in its header)' },
+      { text: 'In a session the Inbox started, a turn can hang after you deny an approval.', src: 'docs/agent-guides/inbox-launch.md (Antigravity, Known open item)' },
     ],
     examples: ['Ask the agent to send you a question in the Plannotator Inbox, then answer it there.'],
   },
@@ -1443,12 +1452,23 @@ export const AGENTS: Agent[] = [
     name: 'Mistral Vibe',
     tier: 'hooks',
     lede: 'A hook opens Vibe’s plans in Plannotator and skills add review and annotate. You connect the Inbox by hand.',
-    diff: 'Plan review · connect the Inbox by hand',
+    diff: 'Starts from the Inbox with permission cards · plan review · connect the Inbox by hand',
     inbox: {
       tool: mcpByHand('Vibe'),
-      reply: notWoken('WAKE (vibe not in it)'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'Your reply arrives as a new turn in a Vibe session the Inbox started, once its turn ends. A Vibe you started in a terminal sees it when it reads the thread.',
+        'packages/server/inbox-vibe-wake.ts:1-7; packages/server/inbox-launch-vibe.ts:7-9',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Vibe session in a new message, on macOS or Linux. Vibe 3.1.3 or newer with `vibe-acp`. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        src: 'packages/server/inbox-launch-vibe.ts:229-236 (INBOX_VIBE_LAUNCH_MIN_VERSION 3.1.3); packages/shared/config.ts:2299 (launch off on Windows unless turned on)',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Vibe’s approvals come to the Inbox as cards.',
+        'packages/server/inbox-launch-vibe-permission.ts',
+      ),
     },
     plannotator: {
       plan: { level: 'yes', label: 'Yes', detail: 'When the agent leaves plan mode the plan opens in Plannotator and Vibe waits for your decision. Vibe 2.25 or newer.', src: 'apps/vibe/hooks/hooks.toml:10-26' },
@@ -1471,7 +1491,11 @@ export const AGENTS: Agent[] = [
       { symptom: 'The installer didn’t find Vibe', fix: 'Run Vibe once so it makes its home folder. Then run the installer again.', src: 'scripts/install.ps1:1250-1256; SH (Vibe detection)' },
       { symptom: 'Plan review doesn’t open', fix: 'It needs Vibe 2.25 or newer.', src: 'SH:3492' },
       { symptom: 'Your edits to `hooks.toml` are gone', fix: 'The installer replaces Plannotator’s block each time it runs. Keep your hooks outside it.', src: 'apps/vibe/hooks/hooks.toml:2-4' },
-      neverWoken('Vibe'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a Vibe session the Inbox started is woken. A Vibe you started in a terminal sees your reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox-vibe-wake.ts:5-7',
+      },
     ],
     limits: [],
     examples: ['Leave plan mode and the plan opens in Plannotator.'],
@@ -1682,6 +1706,7 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'A chat on claude.ai or on your phone can’t reach the Inbox. Only the Claude app on the computer that runs the Inbox can.', src: 'support.claude.com/en/articles/11175166 (local servers aren’t available in claude.ai); HAR:183' },
       { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to the Claude app.', src: 'apps/hook/server/cli.ts' },
+      { text: 'The app’s Code tab is a Claude Code session: with Plannotator installed for Claude Code, your reply wakes it as in Claude Code. Chats and Cowork are not woken.', src: 'docs/agent-guides/claude-code-mod.md:59,226-243 (desktop session kind, #3239)' },
     ],
     examples: ['Ask Claude to send you a question when it needs a decision. Answer it in the Inbox, then tell Claude you answered.'],
   },

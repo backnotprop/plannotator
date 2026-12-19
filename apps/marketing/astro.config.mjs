@@ -2,6 +2,7 @@ import { defineConfig } from 'astro/config';
 import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { INBOX_LAUNCHED, INBOX_POST_ID } from './src/lib/inbox-launch.ts';
 
@@ -22,6 +23,17 @@ const inboxAssets = {
   },
 };
 
+// Image sitemap entries for the Inbox pages: the pictures each built page shows.
+function inboxPageImages(item) {
+  const file = new URL(`./dist${new URL(item.url).pathname}index.html`, import.meta.url);
+  if (!item.url.startsWith('https://plannotator.ai/inbox/') || !existsSync(file)) return item;
+  const html = readFileSync(file, 'utf8');
+  const urls = new Set();
+  for (const [, src] of html.matchAll(/<img\b[^>]*?\ssrc="(\/assets\/inbox[^"]*\.(?:webp|jpg|png))"/g)) urls.add(`https://plannotator.ai${src}`);
+  for (const [, src] of html.matchAll(/<meta property="og:image" content="(https:\/\/plannotator\.ai\/assets\/[^"]+)"/g)) urls.add(src);
+  return urls.size ? { ...item, img: [...urls].map((url) => ({ url })) } : item;
+}
+
 export default defineConfig({
   site: 'https://plannotator.ai',
   output: 'static',
@@ -39,6 +51,7 @@ export default defineConfig({
         page !== 'https://plannotator.ai/plugin-update/' &&
         (!page.startsWith('https://plannotator.ai/blog/') ||
           indexableBlogPages.has(page)),
+      serialize: inboxPageImages,
     }),
   ],
   markdown: {

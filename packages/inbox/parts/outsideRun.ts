@@ -22,8 +22,8 @@ function outsideRunOf(threadId: string, agent: InboxLaunchAgent, turnAt: number)
   };
 }
 
-/** The hosts whose agents' steps reach the Inbox, and the agent each runs: Claude Code (as itself, or as the T3 Code thread it runs in), Pi, OpenCode, Codex (from its rollout file). */
-const STEP_HOSTS: ReadonlyMap<string, InboxLaunchAgent> = new Map([['claude-code', 'claude-code'], ['t3', 'claude-code'], ['pi', 'pi'], ['opencode', 'opencode'], ['codex', 'codex']]);
+/** The hosts whose agents' steps reach the Inbox, and the agent each runs: Claude Code (as itself, or as the T3 Code thread it runs in), Pi, OpenCode, Codex (from its rollout file), Antigravity (through its hooks). */
+const STEP_HOSTS: ReadonlyMap<string, InboxLaunchAgent> = new Map([['claude-code', 'claude-code'], ['t3', 'claude-code'], ['pi', 'pi'], ['opencode', 'opencode'], ['codex', 'codex'], ['antigravity', 'antigravity']]);
 
 /** The newest agent in the thread that sends its steps: only with one is this computer or a linked one asked for them. */
 function stepsAgentOf(messages: readonly InboxMessageWire[]): InboxLaunchAgent | null {
