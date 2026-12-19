@@ -226,3 +226,13 @@
 .pn-inbox .ib-ss-make[aria-disabled] { opacity: 0.5; cursor: default; }
 .ib-ss[data-phone] .ib-ss-make { min-height: 44px; font-size: 14px; }
 .ib-ss-make-err { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
+
+/* The sidebar's Swarms section (SwarmsSection.tsx): between Coordinators and Agents, spaced as Agents is under Coordinators; rows as a coordinator's. */
+.pn-inbox .ib-sidescroll [data-coordinator-group] + [data-swarms-section] > .ib-secrow,
+.pn-inbox .ib-sidescroll [data-coordinator-group] ~ [data-swarms-section]:not([data-closed]) + .ib-agentsec > .ib-secrow { margin-top: 6px; }
+.pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + [data-swarms-section] > .ib-secrow,
+.pn-inbox .ib-sidescroll [data-coordinator-group] ~ [data-swarms-section][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
+.ib-sw-nav > .ib-sw-g { color: var(--muted-foreground); }
+.ib-sw-nav.ib-on > .ib-sw-g { color: var(--primary); }
+.ib-sw-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sb-sheet-in .ib-sw-nav > .ib-sw-g { margin: 0 2px; }
