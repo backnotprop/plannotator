@@ -11,6 +11,7 @@
  *     The toast's Undo brings it back.
  *  3. Laptop stopped: Add an agent still offers Laptop's Codex; the pick shows it not joined yet and nothing is
  *     delivered; Laptop back, Codex is woken once.
+ *  4. Add an agent's list stays under the thread's header with Laptop's newest agent first: that first row takes a press.
  *
  * Pictures (1440×900, light) land in PLANNOTATOR_E2E_PROOF_DIR/swarm-add-linked/ (else .local/proof/swarm-add-linked/;
  * CI keeps .local/proof/ as the shard's artifact). Build the binary first (see inbox.spec.ts).
@@ -380,5 +381,43 @@ test('3. Laptop stopped: Add an agent still offers its Codex, the add waits; Lap
   await expect.poll(async () => (await tagOf())?.delivery ?? null, { timeout: 45_000 }).not.toBeNull();
   await page.waitForTimeout(3_000);
   expect(farCodex.handed.get(added.id)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('4. Add an agent: the list never opens under the thread header; its first row is pressable whichever agent is first', async () => {
+  test.setTimeout(240_000);
+  // Laptop's Claude Code in a new project, started last: first in the list (the owner's agent group, the newest first).
+  const fern = scratchProject(join(laptop.root, 'code'), 'fern-api');
+  const first = { host: 'claude-code', session: '0a1b2c3d-4e5f-4a60-8b71-d2e3f4a5b6c7' };
+  for (const agent of [
+    { host: 'claude-code', session: '1b2c3d4e-5f6a-4b70-9c81-e3f4a5b6c7d8' },
+    { host: 'claude-code', session: '2c3d4e5f-6a7b-4c80-8d91-f4a5b6c7d8e9' },
+    first,
+  ]) {
+    new Poller(laptop, agent, fern).start();
+    await page.waitForTimeout(50);
+  }
+  await openStatus(thread);
+  await page.locator('[data-swarm-status] [data-swarm-add]').click();
+  const rows = page.locator('[data-swarm-add-list] [data-swarm-add-row]');
+  await expect.poll(() => rows.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+  await expect(rows.first()).toHaveAttribute('data-swarm-add-row', first.session);
+  const place = () =>
+    page.evaluate(() => {
+      const list = document.querySelector('[data-swarm-add-list]')!;
+      const head = list.closest('.ib-pane')!.querySelector(':scope > .ib-phead')!.getBoundingClientRect();
+      const box = list.getBoundingClientRect();
+      const button = list.querySelector('[data-swarm-add-row] button')!;
+      const b = button.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, head: head.bottom, view: innerHeight, hit: button.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)) };
+    });
+  await settled();
+  const at = await place();
+  expect(at.top, JSON.stringify(at)).toBeGreaterThanOrEqual(at.head);
+  expect(at.bottom, JSON.stringify(at)).toBeLessThanOrEqual(at.view);
+  expect(at.hit, JSON.stringify(at)).toBe(true);
+  await rows.first().locator('button').click();
+  await expect(page.locator('[data-swarm-add-list]')).toHaveCount(0);
+  await expect(page.locator(`[data-swarm-member="${first.session}"] [data-swarm-state]`)).toHaveText('not joined yet');
   expect(errors).toEqual([]);
 });

@@ -95,7 +95,7 @@ const TAG_LIST_LEAST = 56;
  * There it is placed on the screen instead: as wide as the field, above it up to the header, never past it; with no
  * room above the field, over the box from its row (Send's) up.
  */
-function useMenuSpot(field: HTMLTextAreaElement | null, boundary?: () => VerticalBox | null) {
+export function useMenuSpot(field: HTMLTextAreaElement | null, boundary?: (menu: HTMLElement) => VerticalBox | null) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
   // Every commit (the field grows as the person types, the list filters); the equality guard converges.
@@ -115,7 +115,7 @@ function useMenuSpot(field: HTMLTextAreaElement | null, boundary?: () => Vertica
       const room = Math.max(88, top - headBottom - 8);
       next = { position: 'fixed', top, left: Math.round(wrap.left), width: Math.round(wrap.width), right: 'auto', bottom: 'auto', margin: 0, transform: 'translateY(-100%)', maxHeight: room };
     } else if (menu && box && boundary) {
-      const room = boundary() ?? seenBox(menu.ownerDocument.defaultView ?? window);
+      const room = boundary(menu) ?? seenBox(menu.ownerDocument.defaultView ?? window);
       // Each side less the list's 6 px gap, 8 px from the room's edge and its border (FloatingSkillMenu's SIDE_CHROME).
       const above = box.top - room.top - 16;
       const below = room.bottom - box.bottom - 16;
