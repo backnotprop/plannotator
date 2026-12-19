@@ -1,7 +1,7 @@
 /**
  * The Agent Client Protocol host shared by every agent the Inbox starts over ACP (JSON-RPC 2.0, one message per line,
  * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`), Google Antigravity (inbox-launch-antigravity.ts,
- * `agy acp`) and Meta's Muse Code (inbox-launch-muse.ts, `muse acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
+ * `agy acp`), Meta's Muse Code (inbox-launch-muse.ts, `muse acp`) and xAI's Grok Build (inbox-launch-grok.ts, `grok agent stdio`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
  * `AcpAgentSpec`; the rest is here, once.
  *
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
@@ -188,6 +188,16 @@ export interface AcpAgentSpec {
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
   initialized?(result: AcpRpc): string | null;
+  /**
+   * For an agent whose docs call `authenticate` after `initialize` (Grok Build): its params, by `initialize`'s
+   * `authMethods` and the process env; words for the run line when none fits (signed out); null to skip it.
+   */
+  authenticate?(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | string | null;
+  /**
+   * For an agent whose `session/load` its docs do not state (Grok Build): the run line's words when `initialize` does
+   * not advertise `loadSession`, so a reply after a stop fails there instead of calling `session/load`.
+   */
+  cannotLoad?: string;
   /** A start step's error: the run line's words for it, or null for the agent's own words. */
   startFailure(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
@@ -564,6 +574,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       answered = true;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
+      const auth = spec.authenticate?.(hello, env) ?? null;
+      if (typeof auth === "string") return await fail(auth);
+      if (auth) await request(p, "authenticate", auth, readyMs);
+      if (ref && spec.cannotLoad && hello.agentCapabilities?.loadSession !== true) return await fail(spec.cannotLoad);
       // A coordinator's other ticked projects, for an agent that says it takes them; sent with every load, as ACP asks (agy 1.5.30 keeps one it had when a later load leaves it out).
       const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
       const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};

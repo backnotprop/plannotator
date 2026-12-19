@@ -64,6 +64,7 @@ const OWN_START_AGENTS: Readonly<Record<InboxLaunchAgent, true>> = {
   "mistral-vibe": true,
   antigravity: true,
   muse: true,
+  grok: true,
   conductor: true,
 };
 

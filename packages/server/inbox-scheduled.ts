@@ -268,9 +268,9 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code (not tried on a real
-      // install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
-      const notHere = input.agent === "muse" || input.agent === "conductor";
+      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code and Grok Build (not
+      // tried on a real install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
+      const notHere = input.agent === "muse" || input.agent === "grok" || input.agent === "conductor";
       if (typeof input.agent !== "string" || notHere || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.", { field: "agent" });
       out.agent = input.agent;
     }

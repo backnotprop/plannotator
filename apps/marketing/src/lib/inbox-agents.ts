@@ -1459,11 +1459,13 @@ export const AGENTS: Agent[] = [
     examples: ['Leave plan mode and the plan opens in Plannotator.'],
   },
   {
+    // Cursor is now Grok Build (cursor.com, read 2026-12-19; cursor.com/docs 308s to docs.grok.com/build). The desktop app
+    // still reads ~/.cursor/mcp.json (docs.grok.com/build/agents-window/mcp); the CLI is now `grok`, on the Grok Build page.
     slug: 'cursor',
     name: 'Cursor',
     tier: 'mcp',
-    lede: 'Cursor reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
-    diff: 'Inbox only · connected for you',
+    lede: 'Cursor is now Grok Build. Its desktop app reaches the Inbox through MCP and reads your answers when it checks. Its terminal agent is now the `grok` command.',
+    diff: 'Now Grok Build · desktop app connected for you',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.cursor/mcp.json` for you.', 'IB:82; AG (cursor)'),
       reply: notWoken('WAKE (cursor not in it); IB:133 (Not woken)'),
@@ -1477,6 +1479,7 @@ export const AGENTS: Agent[] = [
       ask: noAsk,
     },
     setup: [
+      { do: 'Using the `grok` command in a terminal? Follow [Grok Build](/inbox/agents/grok-build/) instead. The steps here connect the desktop app.' },
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Cursor … to the Inbox`. Settings → Agents lists Cursor through `MCP server`.'),
       {
@@ -1487,7 +1490,7 @@ export const AGENTS: Agent[] = [
     ],
     other: [
       { title: 'Add to Cursor', steps: [{ do: 'Settings → Agents in the Inbox has an Add to Cursor link. Cursor asks before it adds the server.' }] },
-      { title: 'By hand', steps: [{ do: 'Add this to Cursor’s MCP config.', file: '~/.cursor/mcp.json', code: MCP_JSON }] },
+      { title: 'By hand', steps: [{ do: 'Add this to the desktop app’s MCP config. It keeps the Cursor name.', file: '~/.cursor/mcp.json', code: MCP_JSON }] },
       onWindows,
     ],
     check: readCheck('Cursor'),
@@ -1541,15 +1544,16 @@ export const AGENTS: Agent[] = [
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
-  // Grok Build, xAI's coding agent (CLI). Its MCP setup: https://docs.grok.com/build/features/mcp-servers
+  // Grok Build, xAI's coding agent (CLI), which Cursor's CLI became. Its MCP setup: https://docs.grok.com/build/features/mcp-servers
   // (`grok mcp add <name> -- <command>`, [mcp_servers.<name>] in ~/.grok/config.toml, /mcps refreshes with r).
   // Not in AG: another CLI named `grok` takes another `mcp add` syntax, so the Inbox doesn't run it for you.
+  // Started from the Inbox over `grok agent stdio`: packages/server/inbox-launch-grok.ts.
   {
     slug: 'grok-build',
     name: 'Grok Build',
     tier: 'mcp',
-    lede: 'Grok Build reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
-    diff: 'Inbox only · you add it with one command',
+    lede: 'Grok Build reaches the Inbox through MCP. A session you start from the Inbox wakes when you reply. One you start in a terminal reads your answers when it checks.',
+    diff: 'Starts from the Inbox · reply wakes the sessions it started',
     inbox: {
       tool: {
         level: 'part',
@@ -1557,9 +1561,20 @@ export const AGENTS: Agent[] = [
         detail: 'Add the Inbox with `grok mcp add`. The Inbox doesn’t connect Grok Build for you.',
         src: 'HAR (grok); AG has no entry for it; docs.grok.com/build/features/mcp-servers',
       },
-      reply: notWoken('WAKE (grok not in it)'),
-      start: noStart,
-      permissions: noPermissions,
+      reply: launchedOnly(
+        'In a session the Inbox started, your reply arrives as its next turn. A session you started in a terminal isn’t woken: it sees your reply when it reads the thread.',
+        'packages/server/inbox-launch-grok.ts; packages/server/inbox.ts (grokStartedWake)',
+      ),
+      start: {
+        level: 'yes',
+        label: 'Yes',
+        detail: 'Pick New Grok Build session in a new message, on macOS or Linux, with Grok Build signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        src: 'packages/server/inbox-launch-grok.ts',
+      },
+      permissions: launchedOnly(
+        'In a session the Inbox started, Grok Build’s approvals come to the Inbox as cards you allow or deny.',
+        'packages/server/inbox-launch-grok.ts (GROK_PERMISSION_AGENT)',
+      ),
     },
     plannotator: {
       plan: noPlan('AG and apps/ have no Grok Build plan hook'),
@@ -1575,6 +1590,7 @@ export const AGENTS: Agent[] = [
         code: 'grok mcp add plannotator-inbox -- plannotator inbox mcp',
         prompt: 'after',
       },
+      { do: 'To start one from the Inbox, pick New Grok Build session in a new message. Your reply wakes that session.' },
     ],
     other: [
       {
@@ -1590,10 +1606,20 @@ export const AGENTS: Agent[] = [
         fix: 'Run `grok mcp doctor plannotator-inbox`. It says why the server didn’t start.',
         src: 'docs.grok.com/build/features/mcp-servers (troubleshooting: grok mcp doctor)',
       },
-      neverWoken('Grok Build'),
+      {
+        symptom: 'Your reply never shows up in the session on its own',
+        fix: 'Only a session the Inbox started is woken. One you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
+        src: 'packages/server/inbox.ts (grokStartedWake: launched sessions only)',
+      },
+      { symptom: 'The thread says `Grok Build isn\'t signed in`', fix: 'Run `grok login` in a terminal, then send again.', src: 'packages/server/inbox-launch-grok.ts (GROK_SIGNED_OUT)' },
+      {
+        symptom: 'The thread says `Grok Build can\'t continue this session from the Inbox`',
+        fix: 'This Grok Build can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        src: 'packages/server/inbox-launch-grok.ts (GROK_CANNOT_LOAD)',
+      },
     ],
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
-    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.'],
+    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.', 'Start Grok Build from a new message and reply in its thread while it works.'],
   },
   {
     slug: 'other-mcp-agents',
