@@ -57,8 +57,9 @@ let savedXhr: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** While set, a reply POST waits for it before it reaches the server (a Send in flight). */
 let replyGate: Promise<void> | null = null;
-/** While set, a read of a thread's files waits for it (a Send that went, still reading the thread again). */
-let filesGate: Promise<void> | null = null;
+/** While set, a read of the thread or of its files waits for it (a Send that went, still reading the thread again); `heldReads` counts them. */
+let readGate: Promise<void> | null = null;
+let heldReads = 0;
 /** Set: the next reply POST reaches the server, and the window is told it failed (it went through). */
 let replyFailsAfter = false;
 /** The Inbox is down: a reply and a thread read fail before reaching it. */
@@ -165,7 +166,10 @@ beforeEach(() => {
     const isReply = method === 'POST' && path.endsWith('/reply');
     if (inboxDown && (isReply || /\/api\/inbox\/threads\/[^/?]+$/.test(path))) throw new TypeError('Failed to fetch');
     if (isReply && replyGate) await replyGate;
-    if (method === 'GET' && filesGate && path.includes('/attachments')) await filesGate;
+    if (method === 'GET' && readGate && /\/api\/inbox\/threads\/[^/?]+(?:\/attachments)?(?:\?|$)/.test(path)) {
+      heldReads += 1;
+      await readGate;
+    }
     const answer = await loopback(path, method, body);
     if (isReply && replyFailsAfter) {
       replyFailsAfter = false;
@@ -188,7 +192,8 @@ afterEach(() => {
   if (!hasDom) return;
   inboxDown = false;
   replyFailsAfter = false;
-  filesGate = null;
+  readGate = null;
+  heldReads = 0;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -467,9 +472,10 @@ test.skipIf(!hasDom)('a file pasted while a Send is in flight stays in the box f
 }, 30_000);
 
 /**
- * Sends the reply box's words with a pasted image; a second image is pasted while that Send is in flight, and the Send
- * is held after its reply went, while it reads the thread's files again (`open` lets it end). The box then holds only
- * the second image, and its Send is the next reply's.
+ * Sends the reply box's words with a pasted image; a second image is pasted while that Send is in flight. Its reply then
+ * goes and the Send is held where it reads the thread again (`open` lets it end): the box holds only the second image,
+ * and its Send is the next reply's. On this computer that read is of the thread's files (the thread came back with the
+ * reply), and a next reply waits behind the Send until it ends.
  */
 async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAreaElement; second: string; open: () => void }> {
   await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
@@ -481,7 +487,6 @@ async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAre
   type(text, 'First shot.');
   let open: () => void = () => {};
   let go: () => void = () => {};
-  filesGate = new Promise<void>((r) => (open = r));
   replyGate = new Promise<void>((r) => (go = r));
   try {
     act(() => button(el, 'Send').click());
@@ -489,11 +494,19 @@ async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAre
     expect(paste(text, { files: [image()] })).toBe(true);
     await until(() => tiles(replyBox(el)!).length === 2 && tiles(replyBox(el)!)[1]!.getAttribute('data-compose-file') === 'done', 'the second upload');
   } finally {
+    readGate = new Promise<void>((r) => (open = r));
     go();
     replyGate = null;
   }
-  await until(() => tiles(replyBox(el) ?? document.createElement('div')).length === 1 && !button(el, 'Send').disabled, 'the first Send went');
-  return { text, second: tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!, open };
+  await until(() => heldReads > 0 && tiles(replyBox(el) ?? document.createElement('div')).length === 1 && !button(el, 'Send').disabled, 'the first Send went, reading the thread again');
+  return {
+    text,
+    second: tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!,
+    open: () => {
+      readGate = null;
+      open();
+    },
+  };
 }
 
 type Mine = { thread: { messages: InboxMessage[] } };
@@ -504,11 +517,11 @@ test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thre
   const { second, open } = await sendHeldAfterItWent(el);
   try {
     act(() => button(el, 'Send').click());
-    await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second reply');
-    await until(() => el.querySelector('.ib-rbox') === null, 'the box closed');
   } finally {
     open();
   }
+  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second reply');
+  await until(() => el.querySelector('.ib-rbox') === null, 'the box closed');
   await until(async () => (await myReplies()).length === 2, 'both replies');
   const mine = await myReplies();
   expect(mine[0]!.body.startsWith('First shot.')).toBe(true);
