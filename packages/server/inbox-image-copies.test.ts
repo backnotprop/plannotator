@@ -197,7 +197,7 @@ describe("a photo turned a quarter by EXIF", () => {
     expect(p!.media_type).toBe("image/jpeg");
     expect(await makeInboxImageCopies(dir, blob(p!))).toBe(0);
     expect(existsSync(inboxBlobCopyPath(dir, p!.sent_sha256, 1600))).toBe(false);
-    expect(await makeInboxImageCopies(dir, blob(l!))).toBe(2);
+    expect(await makeInboxImageCopies(dir, blob(l!))).toBe(4);
   });
 });
 
