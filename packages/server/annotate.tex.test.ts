@@ -1,11 +1,12 @@
 /**
  * Annotate server: LaTeX sources (.tex/.sty/.bib).
  *
- * A LaTeX file opens as its own highlighted source, like a config file: the CLI
- * accepts it (it used to answer "File type not supported: .tex"), and /api/plan
- * and /api/doc name it `renderAs: "code"` with the file's RAW text, so the
- * editor shows one code block in the LaTeX grammar with line comments.
- * Pi mirrors this in apps/pi-extension/server/serverAnnotate-tex.test.ts.
+ * The CLI accepts a LaTeX file (it used to answer "File type not supported:
+ * .tex"). A `.tex` document is served as `renderAs: "latex"` with the file's RAW
+ * text, so the editor typesets it with the LaTeX reader; the support files
+ * `.sty` and `.bib` are served as `renderAs: "code"`, one highlighted code block
+ * with line comments. Pi mirrors this in
+ * apps/pi-extension/server/serverAnnotate-tex.test.ts.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -54,13 +55,13 @@ describe("CLI target resolution", () => {
 });
 
 describe("/api/plan", () => {
-  test("a .tex file is served as code with its raw text", async () => {
+  test("a .tex file is served as latex with its raw text", async () => {
     const file = join(dir, "main.tex");
     writeFileSync(file, TEX);
     const server = await startAnnotateServer({ markdown: TEX, filePath: file, htmlContent: MINIMAL_HTML });
     try {
       const json = (await (await fetch(`${server.url}/api/plan`)).json()) as { plan: string; renderAs?: string };
-      expect(json.renderAs).toBe("code");
+      expect(json.renderAs).toBe("latex");
       expect(json.plan).toBe(TEX);
     } finally {
       server.stop();

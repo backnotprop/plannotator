@@ -75,13 +75,16 @@ describe("config and data files in the annotatable seam", () => {
 		expect(codeDocumentLanguage(null)).toBeUndefined();
 	});
 
-	test("LaTeX sources open as code in the LaTeX or BibTeX grammar; .cls is not taken", () => {
-		for (const path of ["paper/main.tex", "macros.STY", "refs.bib"]) {
+	test("LaTeX support files open as code in the LaTeX or BibTeX grammar; .tex goes to the LaTeX reader; .cls is not taken", () => {
+		for (const path of ["macros.STY", "refs.bib"]) {
 			expect(isAnnotatableTextPath(path)).toBe(true);
 			expect(documentRenderKindForPath(path)).toBe("code");
 			expect(annotateDocumentRenderKind({ filePath: `/repo/${path}` })).toBe("code");
 		}
-		expect(codeDocumentLanguage("paper/main.tex")).toBe("latex");
+		// A .tex document is typeset by the LaTeX reader, not shown as one code block.
+		expect(isAnnotatableTextPath("paper/main.tex")).toBe(true);
+		expect(documentRenderKindForPath("paper/main.tex")).toBe("latex");
+		expect(annotateDocumentRenderKind({ filePath: "/repo/paper/main.tex" })).toBe("latex");
 		expect(codeDocumentLanguage("macros.STY")).toBe("latex");
 		expect(codeDocumentLanguage("refs.bib")).toBe("bibtex");
 		// A leading --- in a .tex is content, never frontmatter.
