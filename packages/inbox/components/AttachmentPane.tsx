@@ -385,7 +385,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
    * A set of pictures (a question's choices, a message's own) opens like a lightbox: it steps only through the set, no
    * file list, the name quiet, and the comment box waits until the pen or Comment is pressed. A click beside the picture closes.
    */
-  const lightbox = full && !!props.optionSet && kind === 'image';
+  const lightbox = full && !phone && !!props.optionSet && kind === 'image';
   const [reach, setReach] = useState(false);
   const reachFor = (what: 'pen' | 'comment') => {
     setReach(true);
