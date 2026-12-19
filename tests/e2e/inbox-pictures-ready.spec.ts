@@ -239,6 +239,7 @@ test("4. Laptop's thread through Studio: copies kept for good through the forwar
   agents.push(agent);
   const sent = await agent.send({ project_path: project, subject: 'Quay boards', body: 'Quay.\n\n![q1](q1.png)\n\n![q2](q2.png)\n', attachments: ['b1.png', 'b2.png'] });
   await copiesQuiet(laptop, 16);
+  const studioCopies = copies(studio);
   const context = await browser.newContext({ viewport: { width: 1900, height: 6000 } });
   const page = await context.newPage();
   const answers = record(page);
@@ -252,7 +253,7 @@ test("4. Laptop's thread through Studio: copies kept for good through the forwar
     expect(a.cc, a.url).toBe(KEPT);
     expect(a.type, a.url).toBe('image/webp');
   }
-  expect(copies(studio).length).toBe(64);
+  expect(copies(studio)).toEqual(studioCopies);
   await page.reload();
   await drawn(page, 2);
   expect(await fetched(page)).toEqual([]);
