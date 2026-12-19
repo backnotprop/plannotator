@@ -10,11 +10,12 @@ import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { latestRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { useStepDetail } from '../data/stepDetail';
 import { useThreadSubagents } from '../data/subagents';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, stepMeta, stepsListLabels, stepsListWaits, type StepsAnsweredSince } from '../steps/model';
 import { stepCount, stepTime } from './RunSteps';
-import { planSteps, StepRow, Stretches, useStepDetail } from './StepStretches';
+import { planSteps, StepRow, Stretches } from './StepStretches';
 import type { Activity } from './sharedActivity';
 import './chatWork.css';
 
