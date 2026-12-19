@@ -45,11 +45,13 @@ export function dockTabs(strip: SpaceTab[], active: string, capacity: TabCapacit
     (moving[at]?.mono && moving[at - 1]?.mono)
   );
   const list = at < 0 || moving.length === 1 || (capacity !== 0 && !pair);
+  // One tab selected and no room beside every fixed tab: Threads stays, the fixed tabs after it fold until there is room.
+  const kept = at >= 0 && moving.length === 1 && capacity === 0 ? 1 : fixed;
   const slots = capacity === 'pair' ? (pair ? 2 : 1) : capacity;
   const count = Math.max(at >= 0 || moving.length === 1 ? 1 : 0, slots);
   const start = Math.max(0, Math.min(moving.length - count, at - Math.floor((count - 1) / 2)));
   return strip.map((tab, i) => {
-    if (i < fixed) return list ? tab : { ...tab, name: () => <span hidden>{tab.label}</span> };
+    if (i < fixed) return list && i < kept ? tab : { ...tab, name: () => <span hidden>{tab.label}</span> };
     const j = i - fixed;
     return { ...tab, name: cls => tabName(tab, cls, j < start || j >= start + count, details?.get(tab.key)) };
   });
