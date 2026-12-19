@@ -38,7 +38,7 @@ const EVENT = {
   permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "bun run:*" }], behavior: "allow", destination: "localSettings" }],
 };
 
-function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: boolean; full?: boolean } = {}) {
+function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: boolean; full?: boolean; rules?: string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-launch-permission-"));
   roots.push(dir);
   const clock = { now: options.startMs ?? Date.parse("2026-10-30T15:00:00.000Z") };
@@ -69,6 +69,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     now: options.holdMs ? Date.now : () => clock.now,
     holdMs: options.holdMs ?? 0,
     leaseMs: LEASE,
+    ...(options.rules ? { remembered: { lines: () => options.rules!, remember: (line: string) => void (options.rules!.includes(line) || options.rules!.push(line)) } } : {}),
   });
   const call = async (body: Record<string, unknown>): Promise<{ status: number; body: PermissionAnswer & { code?: string } }> => {
     const response = await permissions.handle(new Request(`http://127.0.0.1/api/inbox/launch/${LAUNCH}/permission`, { method: "POST", body: JSON.stringify(body) }), LAUNCH);
@@ -322,6 +323,44 @@ describe("the permission route", () => {
     deleteLaunch();
     expect((await call({ key: KEY, request_id: "req-00000004", event: EVENT })).status).toBe(410);
     expect(store.threadMessageIds(root.id)).toHaveLength(1);
+  });
+});
+
+describe("a command the person allowed", () => {
+  const upload = (file: string, bucket: string) => ({ ...EVENT, tool_input: { command: `aws s3 cp ./${file} s3://${bucket}/scripts/${file}` }, permission_suggestions: [] });
+
+  const ALWAYS = "Always allow `aws s3 cp` on `s3://acme-install` in plannotator";
+
+  test("Always allow keeps it in their rules for this repo, and the same command on the same bucket goes next time with no card", async () => {
+    const rules: string[] = [];
+    const { store, root, call, answer } = setup({ rules });
+    const first = await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install") });
+    expect(store.questionsOf(first.body.message_id!)[0]!.choices.map((c) => c.label).slice(0, 2)).toEqual(["Allow once", ALWAYS]);
+    answer(first.body.message_id!, { selected: [ALWAYS] });
+    expect((await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install"), message_id: first.body.message_id })).body.choice).toBe("once");
+    expect(rules).toEqual(["In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking."]);
+    const cards = store.threadMessageIds(root.id).length;
+    // Another script to the same bucket: allowed, nothing written in the thread.
+    const next = await call({ key: KEY, request_id: "req-00000102", event: upload("uninstall.sh", "acme-install") });
+    expect(next.body).toEqual({ status: "decided", message_id: null, choice: "once", reason: null });
+    expect(store.threadMessageIds(root.id)).toHaveLength(cards);
+    // Another bucket is asked.
+    expect((await call({ key: KEY, request_id: "req-00000103", event: upload("install.sh", "other-bucket") })).body.status).toBe("waiting");
+  });
+
+  test("Allow once and Deny keep nothing, and the line taken out of their rules asks again", async () => {
+    const rules: string[] = [];
+    const { call, answer } = setup({ rules });
+    for (const [n, pick] of [["111", "Allow once"], ["114", "Deny"]] as const) {
+      const asked = await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install") });
+      answer(asked.body.message_id!, { selected: [pick] });
+      await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install"), message_id: asked.body.message_id });
+    }
+    expect(rules).toEqual([]);
+    rules.push("In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking.");
+    expect((await call({ key: KEY, request_id: "req-00000112", event: upload("a.sh", "acme-install") })).body.status).toBe("decided");
+    rules.length = 0;
+    expect((await call({ key: KEY, request_id: "req-00000113", event: upload("b.sh", "acme-install") })).body.status).toBe("waiting");
   });
 });
 
