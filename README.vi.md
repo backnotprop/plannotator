@@ -49,6 +49,29 @@ Plannotator là một giao diện rà soát chạy cục bộ trên trình duy�
 
 **Nó cắm thẳng vào agent của bạn** thông qua plugin, hook và lệnh. Khi agent đề xuất một quyết định, một kế hoạch, một bản html, hoặc khi nó làm xong việc, ứng dụng mở trong trình duyệt của bạn và bạn đánh dấu, bình luận, rồi gửi phản hồi trực tiếp cho agent để nó xử lý.
 
+### Plannotator Inbox
+
+<p align="center">
+  <a href="https://plannotator.ai/inbox/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
+      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox trên máy tính và điện thoại: các thread từ nhiều agent được nhóm theo nhu cầu của từng agent, một câu hỏi với các lựa chọn bằng hình ảnh mở cạnh danh sách, và một câu hỏi kèm biểu đồ trên điện thoại" width="720" />
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>Xem demo</strong></a> · <a href="https://plannotator.ai/inbox/">Tìm hiểu thêm về Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">Tài liệu</a>
+</p>
+
+Plannotator Inbox là một cửa sổ cục bộ duy nhất, nơi các agent để lại cho bạn tin nhắn, câu hỏi, tệp và guided review trong khi chúng tiếp tục làm việc. Trả lời một câu hỏi bằng một cú nhấp, chú thích một tệp, và nhấn Send khi bạn sẵn sàng. Không có gì giữ phiên agent mở trong lúc bạn làm việc, và câu trả lời của bạn quay lại đúng phiên đã hỏi.
+
+```
+plannotator inbox
+```
+
+Claude Code, Pi và OpenCode kết nối thông qua plugin của Plannotator, và câu trả lời của bạn đến như lượt tiếp theo của chúng. Mọi agent khác kết nối qua MCP bằng `plannotator inbox mcp`, và `plannotator inbox --help` là hướng dẫn mà agent đọc.
+
 <table>
 <tr>
 <td width="40%" valign="middle">
@@ -81,29 +104,6 @@ Với một thay đổi lớn, hãy bắt đầu bằng [guided review](https://
 </td>
 </tr>
 </table>
-
-## Plannotator Inbox
-
-<p align="center">
-  <a href="https://plannotator.ai/inbox/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox trên máy tính và điện thoại: các thread từ nhiều agent được nhóm theo nhu cầu của từng agent, một câu hỏi với các lựa chọn bằng hình ảnh mở cạnh danh sách, và một câu hỏi kèm biểu đồ trên điện thoại" width="720" />
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>Xem demo</strong></a> · <a href="https://plannotator.ai/inbox/">Tìm hiểu thêm về Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">Tài liệu</a>
-</p>
-
-Plannotator Inbox là một cửa sổ cục bộ duy nhất, nơi các agent để lại cho bạn tin nhắn, câu hỏi, tệp và guided review trong khi chúng tiếp tục làm việc. Trả lời một câu hỏi bằng một cú nhấp, chú thích một tệp, và nhấn Send khi bạn sẵn sàng. Không có gì giữ phiên agent mở trong lúc bạn làm việc, và câu trả lời của bạn quay lại đúng phiên đã hỏi.
-
-```
-plannotator inbox
-```
-
-Claude Code, Pi và OpenCode kết nối thông qua plugin của Plannotator, và câu trả lời của bạn đến như lượt tiếp theo của chúng. Mọi agent khác kết nối qua MCP bằng `plannotator inbox mcp`, và `plannotator inbox --help` là hướng dẫn mà agent đọc.
 
 ## Herdr Annotate: Plannotator trong Terminal
 

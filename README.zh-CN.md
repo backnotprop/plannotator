@@ -49,6 +49,29 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 
 **通过插件、钩子和命令，直接接入你的智能体。** 当智能体提出决策、计划、HTML 或完成工作时，应用会在浏览器中打开。你可以添加标记、评论，并将反馈直接发送给智能体，由它据此采取行动。
 
+### Plannotator Inbox
+
+<p align="center">
+  <a href="https://plannotator.ai/inbox/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
+      <img src=".github/assets/inbox-light.webp" alt="桌面端和手机上的 Plannotator Inbox：多个智能体的对话按所需处理事项分组，列表旁打开了一个带图片选项的问题，手机上显示一个附带图表的问题" width="720" />
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>观看演示</strong></a> · <a href="https://plannotator.ai/inbox/">了解 Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">文档</a>
+</p>
+
+Plannotator Inbox 是一个本地窗口：智能体继续工作的同时，可以在这里给你留下消息、问题、文件和引导式审阅。点击即可回答问题，也可以为文件添加批注，有空时按下 Send（发送）。在此期间，智能体会话无需保持打开；你的回复会返回到提出问题的会话。
+
+```
+plannotator inbox
+```
+
+Claude Code、Pi 和 OpenCode 通过 Plannotator 插件连接，你的回复会作为它们的下一轮消息到达。其他智能体均可使用 `plannotator inbox mcp` 通过 MCP 接入，智能体可阅读 `plannotator inbox --help` 了解用法。
+
 <table>
 <tr>
 <td width="40%" valign="middle">
@@ -81,29 +104,6 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 </td>
 </tr>
 </table>
-
-## Plannotator Inbox
-
-<p align="center">
-  <a href="https://plannotator.ai/inbox/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="桌面端和手机上的 Plannotator Inbox：多个智能体的对话按所需处理事项分组，列表旁打开了一个带图片选项的问题，手机上显示一个附带图表的问题" width="720" />
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>观看演示</strong></a> · <a href="https://plannotator.ai/inbox/">了解 Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">文档</a>
-</p>
-
-Plannotator Inbox 是一个本地窗口：智能体继续工作的同时，可以在这里给你留下消息、问题、文件和引导式审阅。点击即可回答问题，也可以为文件添加批注，有空时按下 Send（发送）。在此期间，智能体会话无需保持打开；你的回复会返回到提出问题的会话。
-
-```
-plannotator inbox
-```
-
-Claude Code、Pi 和 OpenCode 通过 Plannotator 插件连接，你的回复会作为它们的下一轮消息到达。其他智能体均可使用 `plannotator inbox mcp` 通过 MCP 接入，智能体可阅读 `plannotator inbox --help` 了解用法。
 
 ## Herdr Annotate：终端中的 Plannotator
 
