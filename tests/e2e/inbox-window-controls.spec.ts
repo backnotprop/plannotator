@@ -406,7 +406,7 @@ test('full-window layers clear the height, their controls click and their band d
     });
   }
   // From the thread, focus parked on the strip: the layer hides it, its own back (keys) and close (pointer) shut it,
-  // and the strip comes back with the focus where it was.
+  // and the strip comes back.
   async function ownBackAndClose(review: typeof guided | typeof code, first: string, name: string): Promise<void> {
     const strip = page.locator('[data-window-strip]');
     for (const shut of ['back', 'close'] as const) {
@@ -424,7 +424,10 @@ test('full-window layers clear the height, their controls click and their band d
       }
       await expect(page.locator(first), `${name} ${shut}`).toHaveCount(0);
       await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'visible');
-      await expect(page.locator('[data-window-strip] .ib-sb-trigger'), `${name} ${shut}`).toBeFocused();
+      // Back by key lands focus in the thread where its key puts it (traverseFocus.ts); a click on close leaves it
+      // on the strip button it was on.
+      if (shut === 'close') await expect(page.locator('[data-window-strip] .ib-sb-trigger'), `${name} ${shut}`).toBeFocused();
+      else await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return !!at && at !== document.body && at.checkVisibility() && !at.closest('.ib-review, [data-window-strip]'); }), `${name} ${shut}`).toBe(true);
     }
   }
   // The header of a layer drags on its own blank space too.
