@@ -10,11 +10,12 @@
 .pn-inbox .ib-wl button { font: inherit; color: inherit; background: none; border: 0; text-align: start; cursor: pointer; }
 .pn-inbox .ib-wl button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-wl-head {
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-inline-start: -8px; padding: 0 8px; border-radius: 8px;
+  box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 8px;
   color: var(--wl-quiet); font-variant-numeric: tabular-nums; transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 .pn-inbox .ib-wl[data-open] .ib-wl-head { color: color-mix(in oklab, var(--foreground) 78%, var(--card)); }
 .ib-wl-chev { flex: none; opacity: .75; }
+.ib-wl-head > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-wl-body { padding: 2px 0 4px; }
 .pn-inbox .ib-wl-row {
   box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 30px; margin: 0 -8px; padding: 4px 8px; border-radius: 8px;
