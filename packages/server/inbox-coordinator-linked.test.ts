@@ -389,9 +389,14 @@ describe("a coordinator's agents on a linked computer", () => {
       const upload = ((await sent.json()) as Json).upload.upload_id as string;
       const added = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true);
       expect(added.status, await added.clone().text()).toBe(200);
-      const answer = (await added.json()) as Json;
-      const file = (answer.coordinator?.files as Json[] | undefined)?.[0];
-      expect(file, JSON.stringify(answer).slice(0, 1500)).toMatchObject({ name: "brief.html", path: expect.stringContaining(join(realpathSync(there.w.dataDir), "inbox", "coordinator-files", there.coordinator)) });
+      const shown = (((await added.json()) as Json).coordinator?.files as Json[] | undefined)?.[0];
+      console.log("CX window answer file:", JSON.stringify(shown));
+      expect(shown?.name).toBe("brief.html");
+      // Kept on that computer, outside uploads/, where its own agent reads it.
+      const own = ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === there.coordinator)!;
+      const file = (own.files as Json[])[0]!;
+      expect([file.id, file.name]).toEqual([shown!.id, "brief.html"]);
+      expect(file.path).toStartWith(join(realpathSync(there.w.dataDir), "inbox", "coordinator-files", there.coordinator) + "/");
       // A second add of the same upload is refused: it became the file.
       expect((await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true)).status).toBe(404);
       expect(readFileSync(file!.path, "utf8")).toBe(`<h1>Brief from ${here.name}</h1>`);
