@@ -2,13 +2,15 @@
  * The window's parts loaded on first use (lazyParts.tsx, #2593). What
  * regresses: a part already fetched still going through Suspense on its first
  * open, where React holds the fallback at least 300 ms (a guided review took
- * ~345 ms to draw its diff where the inline bundle took ~50 ms); and a load
- * that failed once (the Inbox restarting) never tried again.
+ * ~345 ms to draw its diff where the inline bundle took ~50 ms); a part
+ * opened before its fetch was done mounting again once it is in (an open menu
+ * closing by itself); and a load that failed once (the Inbox restarting) never
+ * tried again.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act, Suspense } from 'react';
+import { act, Suspense, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
@@ -70,6 +72,35 @@ test.skipIf(!hasDom)('a part opened before its fetch is done still opens, throug
   await act(async () => land({ default: Reader }));
   for (let i = 0; i < 20 && !el.querySelector('[data-reader]'); i++) await act(async () => new Promise((r) => setTimeout(r, 50)));
   expect(el.querySelector('[data-reader]')?.textContent).toBe('Token refresh');
+});
+
+test.skipIf(!hasDom)('a part opened before its fetch is done keeps its state when its host draws again after it arrives', async () => {
+  let land: (mod: { default: typeof Menu }) => void = () => {};
+  function Menu({ title }: { title: string }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <button type="button" data-menu={open ? 'open' : 'closed'} onClick={() => setOpen(true)}>
+        {title}
+      </button>
+    );
+  }
+  const part = lazyPart(() => new Promise<{ default: typeof Menu }>((resolve) => (land = resolve)));
+  const draw = (title: string) => (
+    <Suspense fallback={<p data-fallback="" />}>
+      <part.Part title={title} />
+    </Suspense>
+  );
+  const el = renderNow(draw('Side by side'));
+  await act(async () => land({ default: Menu }));
+  for (let i = 0; i < 20 && !el.querySelector('[data-menu]'); i++) await act(async () => new Promise((r) => setTimeout(r, 50)));
+  const menu = el.querySelector<HTMLButtonElement>('[data-menu]')!;
+  act(() => menu.click());
+  expect(menu.dataset.menu).toBe('open');
+  // The host draws again (a picture loaded, a zoom): the same mount, still open.
+  act(() => root!.render(draw('Onion skin')));
+  expect(el.querySelector('[data-menu]')).toBe(menu);
+  expect(menu.dataset.menu).toBe('open');
+  expect(menu.textContent).toBe('Onion skin');
 });
 
 test.skipIf(!hasDom)('a fetch that failed is tried again on the next preload', async () => {
