@@ -27,6 +27,7 @@ import { sendAlongWith } from '../thread/replyQueue';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import { usePanelOpen } from './panelOpen';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -79,6 +80,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
   const [wideTabs, setWideTabs] = useState(false);
+  const [panelOpen, setPanelOpen] = usePanelOpen();
   const tagSeam = useCoordinatorTags(coordinator !== null);
   const items = useMemo(() => (coordinator && !away ? passedUpOf(coordinator) : NO_ITEMS), [coordinator, away]);
   const passed = usePassedUpStates(items);
@@ -122,6 +124,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       const name = fromOpen && said && named === 'File' ? said : named;
       setChatFileTab(fileNow ? { state: 'open', file: fileNow, name } : { state: 'open', ref: refNow!, name });
       setShowSide(true);
+      setPanelOpen(true);
       setTarget(null);
       setWorkerFocus(false);
       setPendingOpen(null);
@@ -150,8 +153,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setAgentFile(null);
     setTarget(next);
     setShowSide(true);
+    setPanelOpen(true);
     setWorkerFocus(next !== null);
-  }, [chat, closeChatFile]);
+  }, [chat, closeChatFile, setPanelOpen]);
   // An agent's open: never the person's focus or keys.
   const showQuiet = (next: WorkerTarget) => {
     if (phone) return show(next); // A tap on View opens a phone screen.
@@ -159,6 +163,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setPendingOpen(null);
     setTarget(next);
     setShowSide(true);
+    setPanelOpen(true);
   };
   const reveal = ({ what, name }: InboxCoordinatorOpened) => {
     if (what.kind === 'thread') return showQuiet({ id: what.thread_id });
@@ -239,7 +244,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     </PassedUpAnswersProvider>
   );
   const narrow = phone || compact;
-  const wide = !narrow && wideTabs;
+  const docked = !narrow && panelOpen;
+  const wide = docked && wideTabs;
   const covered = review.active || (narrow && showSide) || wide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
@@ -342,7 +348,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
+        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} panel={narrow || panelOpen ? undefined : () => setPanelOpen(true)} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
@@ -383,8 +389,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           }} />
       </CoordinatorBoundary>}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
+        <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (narrow ? showSide : panelOpen)} obscured={pane.props.parked || pane.props.covered}
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onClosePanel={narrow ? undefined : () => { setWideTabs(false); setPanelOpen(false); setWorkerFocus(false); }} openChatArtifact={(at) => (at.file ? pane.props.onOpenFile?.({ ...at.file, view: 'side' }) : jumpToAsk(at.message_id))} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
             setFromReview(false);
             if (narrow) { review.returnAfterBack(); back(false); } else review.show(true);
           } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />

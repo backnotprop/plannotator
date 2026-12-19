@@ -4227,21 +4227,104 @@ if [ "$skip_skills" -eq 0 ] && [ "$extras_choice" != "yes" ]; then
     echo "  npx skills add backnotprop/plannotator/apps/skills/extra --global"
 fi
 
-# Warn if plannotator is configured in both settings.json hooks AND the plugin (causes double execution)
-# Only warn when the plugin is installed — manual-only users won't have overlap
+# True when Claude Code settings file $1 has its own plan-review hook: a
+# PermissionRequest entry whose matcher covers ExitPlanMode with a command whose
+# program is plannotator (any folder, any arguments). A command that only names
+# plannotator in a path or argument is someone else's hook. Missing, unreadable
+# or malformed settings never match. install.ps1 (Test-ManualPlanHook) and
+# install.cmd apply the same rule.
+manual_plan_hook_present() {
+    [ -f "$1" ] || return 1
+    awk '
+        BEGIN { SQ = "\047"; ENVRE = "^[A-Za-z_][A-Za-z0-9_]*=[^ \t\"\047]*[ \t]+" }
+        function program_is_plannotator(s,   q, e, j) {
+            sub(/^[ \t\r\n]+/, "", s)
+            while (match(s, ENVRE)) s = substr(s, RLENGTH + 1)
+            q = substr(s, 1, 1)
+            if (q == "\"" || q == SQ) {
+                e = index(substr(s, 2), q)
+                if (e == 0) return 0
+                s = substr(s, 2, e - 1)
+            } else if (match(s, /[ \t\r\n;&|<>]/)) s = substr(s, 1, RSTART - 1)
+            for (j = length(s); j > 0; j--) {
+                q = substr(s, j, 1)
+                if (q == "/" || q == "\\") { s = substr(s, j + 1); break }
+            }
+            s = tolower(s)
+            return s == "plannotator" || s == "plannotator.exe"
+        }
+        function covers_exit_plan(m,   p, a, j) {
+            if (m == "" || m == "*") return 1
+            if (m ~ /^[A-Za-z0-9_|]+$/) {
+                p = split(m, a, "|")
+                for (j = 1; j <= p; j++) if (a[j] == "ExitPlanMode") return 1
+                return 0
+            }
+            return "ExitPlanMode" ~ m
+        }
+        function in_entry() {
+            return t[1] == "o" && k[1] == "hooks" && t[2] == "o" && k[2] == "PermissionRequest" && t[3] == "a" && t[4] == "o"
+        }
+        function string_value(s) {
+            if (d == 4 && in_entry() && k[4] == "matcher") matcher[x[3]] = s
+            if (d == 6 && in_entry() && k[4] == "hooks" && t[5] == "a" && t[6] == "o" && k[6] == "command" && program_is_plannotator(s)) runs[x[3]] = 1
+        }
+        { buf = buf $0 "\n" }
+        END {
+            n = length(buf); i = 1; d = 0; ok = 1; top = 0
+            while (i <= n) {
+                c = substr(buf, i, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+                if (top) { ok = 0; break }
+                if (c == "{" || c == "[") {
+                    if (d > 0 && t[d] == "o" && w[d]) { ok = 0; break }
+                    d++; t[d] = (c == "{") ? "o" : "a"; w[d] = 1; x[d] = 0; k[d] = ""; i++; continue
+                }
+                if (c == "}" || c == "]") {
+                    if (d == 0 || (c == "}" && t[d] != "o") || (c == "]" && t[d] != "a")) { ok = 0; break }
+                    d--; if (d == 0) top = 1
+                    i++; continue
+                }
+                if (c == ",") {
+                    if (d == 0) { ok = 0; break }
+                    if (t[d] == "a") x[d]++; else w[d] = 1
+                    i++; continue
+                }
+                if (c == ":") {
+                    if (d == 0 || t[d] != "o" || !w[d]) { ok = 0; break }
+                    w[d] = 0; i++; continue
+                }
+                if (c == "\"") {
+                    s = ""; i++
+                    while (i <= n) {
+                        c = substr(buf, i, 1)
+                        if (c == "\"") break
+                        if (c == "\\") {
+                            i++; c = substr(buf, i, 1)
+                            if (c == "n") c = "\n"; else if (c == "t") c = "\t"; else if (c == "r") c = "\r"; else if (c == "u") c = "\\u"
+                        }
+                        s = s c; i++
+                    }
+                    if (i > n) { ok = 0; break }
+                    i++
+                    if (d > 0 && t[d] == "o" && w[d]) k[d] = s
+                    else { string_value(s); if (d == 0) top = 1 }
+                    continue
+                }
+                if (d > 0 && t[d] == "o" && w[d]) { ok = 0; break }
+                while (i <= n && index(" \t\r\n,]}", substr(buf, i, 1)) == 0) i++
+                if (d == 0) top = 1
+            }
+            if (!ok || d != 0 || !top) exit 1
+            for (e in runs) if (covers_exit_plan((e in matcher) ? matcher[e] : "")) exit 0
+            exit 1
+        }' "$1" 2>/dev/null
+}
+
+# Warn when the plugin's plan-review hook and a manual one in settings.json
+# would both run on each plan review. Manual-only users have no overlap.
 CLAUDE_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
-duplicate_plan_hook=0
-if [ -f "$PLUGIN_HOOKS" ] && [ -f "$CLAUDE_SETTINGS" ] && grep -q '"command".*plannotator' "$CLAUDE_SETTINGS" 2>/dev/null; then
-    # The opt-in T3 Bash hook has no counterpart in the default plugin.
-    # Inspect event/matcher pairs so compact JSON with a real plan-hook
-    # overlap still warns even when it also contains the T3 hook.
-    if grep -q 't3-hook' "$CLAUDE_SETTINGS"; then
-        if "$INSTALL_DIR/plannotator" t3-hook plan-hook-present "$CLAUDE_SETTINGS"; then duplicate_plan_hook=1; fi
-    else
-        duplicate_plan_hook=1
-    fi
-fi
-if [ "$duplicate_plan_hook" -eq 1 ]; then
+if [ -f "$PLUGIN_HOOKS" ] && manual_plan_hook_present "$CLAUDE_SETTINGS"; then
     echo ""
     echo "⚠️ ⚠️ ⚠️  WARNING: DUPLICATE HOOK DETECTED  ⚠️ ⚠️ ⚠️"
     echo ""

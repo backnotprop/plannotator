@@ -334,6 +334,7 @@ import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLa
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
+import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
@@ -511,6 +512,7 @@ import { createInboxPages } from "./inbox-pages";
 import { createInboxFeedback, INBOX_FEEDBACK_PATH } from "./inbox-feedback";
 import { forgeCardRefResolver, resolveInboxCardRefs } from "./inbox-card-refs";
 import { createCardFavicons, type CardFaviconOptions } from "./inbox-card-favicons";
+import { createLinkPreviews, type LinkPreviewOptions } from "./inbox-link-previews";
 import { themeChooserLook, themeChooserOpen } from "@plannotator/shared/inbox/theme-chooser";
 import { createCardMarks } from "./inbox-card-marks";
 import { validateFilePath } from "@plannotator/shared/review-core";
@@ -988,6 +990,8 @@ export interface InboxServerOptions {
   prRuntime?: PRRuntime;
   /** Tests: how a person's web link's favicon is fetched (inbox-card-favicons.ts): a scripted fetch and DNS, never the network. */
   cardFavicons?: CardFaviconOptions;
+  /** Tests: how a message's link card is fetched (inbox-link-previews.ts): a scripted fetch and DNS, never the network. */
+  linkPreviews?: LinkPreviewOptions;
   /** Tests: how a PR author's picture is fetched (inbox-pull-avatars.ts): a scripted fetch and DNS, never the network. */
   pullAvatars?: Partial<PullAvatarOptions>;
   /** Tests: the risk agent and the CLIs found (inbox-pull-risk.ts): a scripted answer, never a real agent. */
@@ -1908,6 +1912,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Board's links, one resolver per source (inbox-card-refs.ts): GitHub and GitLab through the hover cards' lookup.
   const cardRefResolvers = [forgeCardRefResolver(refCards)];
   const cardFavicons = createCardFavicons(options.cardFavicons ?? {});
+  const linkPreviews = createLinkPreviews(options.linkPreviews ?? {});
   // The Board's lane marks (inbox-card-marks.ts): GitHub batched per repository, GitLab through the hover cards.
   const cardMarks = createCardMarks({ refCards, ...(options.refRunner ? { run: options.refRunner } : {}) });
   // A thread's PRs (approval "inbox-pr-binding", inbox-thread-pulls.ts): their state, read only on view, GitHub batched
@@ -6517,7 +6522,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread the Inbox launched: its host puts the item in as a turn over the app-server it runs (the launch
     // engine is made below; the wake's first look runs after this function's synchronous part, when it exists).
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
-    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
+    deliver: (session, text, item, how) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item, how) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
@@ -7622,6 +7627,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
+    files: { keep: (id, uploads) => keepCoordinatorFiles(store.dir, id, uploads), drop: (id, files) => dropCoordinatorFiles(store.dir, id, files) },
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
     onProjects: async (c, { before, folder, setup }) => {
       const folders = await settleCoordinatorFolders(c.id, before, folder);
@@ -7684,6 +7690,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       workers: selected ?? (c.welcome ? "all" : undefined),
       cloud: providers.length ? { providers: providers.filter((one) => !cloud || cloud.providers.includes(one)), rule: cloud?.rule ?? "" } : undefined,
       instructions: c.instructions?.text,
+      files: c.files,
     });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.
@@ -11641,6 +11648,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return new Response(icon.body, {
           headers: {
             "content-type": icon.type,
+            "cache-control": "private, max-age=86400",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cross-origin-resource-policy": "same-origin",
+          },
+        });
+      }
+      // A link alone on its line in a message, as a card (inbox-link-previews.ts): its page's title and site, and its
+      // picture or icon served from this origin. Public pages only; a picture only as one the page named.
+      if (path === "/api/inbox/link-preview" || path === "/api/inbox/link-preview/picture") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        const refused = crossSiteCardRead(req);
+        if (refused) return refused;
+        const link = url.searchParams.get("url") ?? "";
+        if (path === "/api/inbox/link-preview") {
+          const found = await linkPreviews.get(link);
+          return found.ok ? json({ preview: found.preview }) : json({ error: "No preview for this link.", code: "link_preview_miss", miss: found.miss }, 404);
+        }
+        const part = url.searchParams.get("part") === "icon" ? "icon" : "image";
+        const picture = await linkPreviews.picture(link, part);
+        if (!picture.ok) return json({ error: "No picture for this link.", code: "link_preview_miss", miss: picture.miss }, 404);
+        return new Response(picture.body, {
+          headers: {
+            "content-type": picture.type,
             "cache-control": "private, max-age=86400",
             "x-content-type-options": "nosniff",
             "content-security-policy": "sandbox; default-src 'none'",

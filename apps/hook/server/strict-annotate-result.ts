@@ -15,7 +15,7 @@ export interface AnnotateOutcome {
   /** The editor's Done with nothing to send. Read only by the host result
    *  record; stdout, `--json` and the strict gate keep `feedback` as is. */
   nothingToSend?: boolean;
-  /** The submitted annotations; the non-strict `--json` record reports their count. */
+  /** The submitted annotations; both JSON records report their count. */
   annotations?: unknown[];
   /** On an `exit` that keeps the draft: "agent" (host close) or "tab" (the
    *  gate's tab closed with no decision). Only "tab" reaches `--json`. */
@@ -77,20 +77,48 @@ export function annotateStartupFailureExitCode(
   return isStrictAnnotateInvocation(strict) ? STRICT_GATE_ERROR_EXIT_CODE : 1;
 }
 
-export function serializeStrictAnnotateResult(
+/** What the session was of: an absolute path, a URL, or a bundle's files. */
+export type AnnotateTarget = string | readonly string[];
+
+/**
+ * The one JSON decision record behind `--json` stdout and the strict gate
+ * (`--require-approval` / `--result-file`), so the two cannot drift.
+ * `annotationCount` rides approved and annotated records that carried an
+ * annotations list; `target` rides every record. `nothingToSend` is the one
+ * `--json`-only field: the strict record keeps its bytes for a bare Done (#1701).
+ */
+export function annotateDecisionRecord(
   result: AnnotateOutcome,
+  target: AnnotateTarget | undefined,
+  options: { nothingToSend: boolean },
 ): string {
+  const count = Array.isArray(result.annotations) ? { annotationCount: result.annotations.length } : {};
+  const targetField = target === undefined || target.length === 0
+    ? {}
+    : { target: typeof target === "string" ? target : [...target] };
   if (result.approved) {
     return JSON.stringify({
       decision: "approved",
       ...(result.feedback ? { feedback: result.feedback } : {}),
+      ...count,
+      ...targetField,
     });
   }
-  if (result.exit) return JSON.stringify({ decision: "dismissed", ...dismissedClosedByFields(result) });
+  if (result.exit) return JSON.stringify({ decision: "dismissed", ...dismissedClosedByFields(result), ...targetField });
   return JSON.stringify({
     decision: "annotated",
     feedback: result.feedback || "",
+    ...(options.nothingToSend && result.nothingToSend === true ? { nothingToSend: true } : {}),
+    ...count,
+    ...targetField,
   });
+}
+
+export function serializeStrictAnnotateResult(
+  result: AnnotateOutcome,
+  target?: AnnotateTarget,
+): string {
+  return annotateDecisionRecord(result, target, { nothingToSend: false });
 }
 
 export function annotateOutcomeExitCode(

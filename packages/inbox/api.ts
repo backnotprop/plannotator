@@ -1775,13 +1775,14 @@ export const inboxApi = {
   /** Pin one artifact of a thread (its key: an attachment id, or `guide:<message id>`), or unpin it. */
   setArtifactPinned: (threadId: string, key: string, pinned: boolean) => post<{ pins: InboxArtifactPin[] }>(inboxUrl('/artifact-pins', undefined, machineOf(threadId)), { thread_id: threadId, key, pinned }),
   /** The Artifacts wall: a page of every thread's artifacts, newest first. */
-  artifacts: (query: { pinned?: boolean; view?: 'key' | 'all' | 'archived' | 'trash'; type?: InboxArtifactType | null; archived?: boolean; cursor?: string | null; limit?: number }, signal?: AbortSignal) => {
+  artifacts: (query: { pinned?: boolean; view?: 'key' | 'all' | 'archived' | 'trash'; type?: InboxArtifactType | null; archived?: boolean; cursor?: string | null; limit?: number; threads?: readonly string[] }, signal?: AbortSignal) => {
     const params = new URLSearchParams({ machines: '1' });
     if (query.pinned) params.set('pinned', '1');
     if (query.type) params.set('type', query.type); if (query.view) params.set('view', query.view);
     params.set('archived', query.archived ? 'include' : 'exclude');
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
+    if (query.threads?.length) params.set('threads', query.threads.join(','));
     return get<InboxArtifactsPage & { serverSession: string }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
   },
   /** Star or unstar, on the thread's own machine (approval "inbox-linked-marks"). */

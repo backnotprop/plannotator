@@ -13,7 +13,8 @@ import { createOpenCodeLaunchHost, installedOpenCodePlugin, openCodeSpawnEnv } f
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

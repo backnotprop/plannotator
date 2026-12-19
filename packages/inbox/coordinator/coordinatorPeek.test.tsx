@@ -109,6 +109,8 @@ test.skipIf(!hasDom)('local and linked step events update only the named worker,
   const reads: string[] = [];
   let next = 'Check pagination';
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    // The panel's artifacts strip reads on its own (ArtifactStrip.tsx); these tests count the steps reads.
+    if (String(input).includes('/artifacts?')) return Response.json({ artifacts: [] });
     reads.push(String(input));
     if (!String(input).endsWith('/steps')) return Response.json({ cursor: 1, thread: { thread_id: PAGE.id, messages: [] } });
     return Response.json({ on: true, steps: [{ ...STEPS[0], steps: [
@@ -189,7 +191,7 @@ test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot res
     host={host} phone compact visible={visible} lines={linesOf(LINES)} target={null} show={() => {}}
     onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
   const replies: ((answer: Response) => void)[] = [];
-  globalThis.fetch = Object.assign(() => new Promise<Response>((resolve) => replies.push(resolve)), { preconnect: realFetch.preconnect });
+  globalThis.fetch = Object.assign((input: RequestInfo | URL) => (String(input).includes('/artifacts?') ? Promise.resolve(Response.json({ artifacts: [] })) : new Promise<Response>((resolve) => replies.push(resolve))), { preconnect: realFetch.preconnect });
   await render(dock(false));
   await act(async () => {
     stepsBus.emit('*');
@@ -392,6 +394,7 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   const reads: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
+    if (path.includes('/artifacts?')) return Response.json({ artifacts: [] });
     reads.push(path);
     if (path.includes('/steps')) return Response.json({ on: true, steps: [] });
     const questions = [
@@ -431,10 +434,10 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   await act(async () => list.click());
   expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => openThread(done.id).click());
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(1);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
   expect(list.getAttribute('aria-selected')).toBe('true');
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {

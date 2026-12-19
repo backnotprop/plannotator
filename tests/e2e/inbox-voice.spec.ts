@@ -1275,7 +1275,10 @@ test.describe('a take being transcribed outlives full screen’s card', () => {
         await page.goto(`${w.url}${fileHash(w)}`);
         const { card, field } = await transcribing(page, w);
         await page.locator('[data-fcomp-mode="comment"]').click();
+        // An empty comment field's Escape leaves full screen (f1fca8422b); with words it leaves only the field.
+        await card.locator('[data-image-composer] textarea').fill('A thought');
         await page.keyboard.press('Escape');
+        await expect(card).toBeVisible();
         w.send({ release: true });
         await expect.poll(() => draftOf(w, w.filed.thread)).toBe('Before. Landed.');
         await page.locator('[data-fcomp-mode="reply"]').click();

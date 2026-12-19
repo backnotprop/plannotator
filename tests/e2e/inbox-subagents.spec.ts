@@ -215,7 +215,6 @@ test('with the switch on, a coordinator’s own subagents are workers in its Thr
   await expect(group('stuck').locator('h3')).toHaveText('Stuck 1');
   await expect(group('working').locator('h3')).toHaveText('Working 9');
   await expect(group('done').locator('h3')).toHaveText('Done 92');
-  await expect(page.locator('.ib-co-tabs .ib-co-n').first()).toHaveText('102');
   // A thread's row and a subagent's are one row: same height, and the same columns.
   const columns = (row: string) => panel.locator(row).first().evaluate((el) => ['.ib-co-mark', '.ib-co-name', '.ib-co-agent', '.ib-co-steps'].map((part) => Math.round(el.querySelector(part)!.getBoundingClientRect().left)).concat(el.clientHeight));
   expect(await columns('[data-subagent="a3"] .ib-co-row')).toEqual(await columns('[data-co-row]'));

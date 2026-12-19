@@ -710,8 +710,15 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
       await expect(dock.locator(`[role="tab"][data-key="file:${task}"]`)).toHaveAttribute('aria-selected', 'true');
       await expect(dock.locator('.ib-refview')).toContainText('Three months of clusters.', { timeout: 20_000 });
       await expect(on).toHaveURL(new RegExp(`#thread=${root}$`));
-      // A phone folds the thread's tab into the picker behind the file.
-      if (!phone) await dock.locator(`[role="tab"][data-key="${task}"]`).click();
+      // Behind the file the thread's tab is in the open-tabs menu on a phone, and on a computer when the strip has no room.
+      if (!phone) {
+        const tab = dock.locator(`[role="tab"][data-key="${task}"]`);
+        if (await tab.isVisible()) await tab.click();
+        else {
+          await dock.locator('.ib-co-tabs [data-co-pick]').click();
+          await on.locator(`[data-co-option="${task}"]`).click();
+        }
+      }
       if (phone) {
         expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
         continue;
