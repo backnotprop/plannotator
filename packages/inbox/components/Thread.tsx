@@ -4363,7 +4363,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     messages: thread.messages,
   };
   // A coordinator's turns stand in its chat, each before the first message that came after it began (WorkLog.tsx).
-  const workLogs = useWorkLogs({ thread: thread.thread_id, launchId: coordinatorChat && launched ? launched.id : null, machine: machine?.id ?? null, live: shownRun?.state === 'working', feed, windowed: !!thread.message_window, lists: stepLists });
+  const workLogs = useWorkLogs({ thread: thread.thread_id, launchId: coordinatorChat && launched ? launched.id : null, machine: machine?.id ?? null, live: shownRun?.state === 'working', sending: !!chatSend, feed, windowed: !!thread.message_window, lists: stepLists });
   const nextRecipient = pillActive && rcptPicked?.[0] && !isStartRow(rcptPicked[0]) ? rcptPicked[0] : null;
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
