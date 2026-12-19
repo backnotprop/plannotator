@@ -48,7 +48,7 @@
 /* One step between the parts of the question: its paragraphs, what rides on it, its choices. */
 .pn-inbox .ib-qx-side fieldset.question-block > [data-question-part] + [data-question-part], .pn-inbox .ib-qx-side fieldset.question-block > [data-question-seen-staged] + [data-question-part] { margin-top: 12px !important; }
 /* Picture choices take the room the dialog has: one line of them, or two for four to six. */
-.pn-inbox .ib-qx-side .question-block [data-question-tiles] { --ib-qpic-max: max(200px, 100vh - 460px) !important; }
+.pn-inbox .ib-qx-side .question-block [data-question-tiles] { --ib-qpic-max: max(200px, 100vh - 360px) !important; }
 .pn-inbox .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: max(150px, (100vh - 520px) / 2) !important; }
 /* Close: on the question's line. */
 .ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }

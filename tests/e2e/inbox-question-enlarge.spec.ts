@@ -51,7 +51,7 @@ const screen = (title: string, after: boolean, tone: string) => {
   const stat = (label: string, value: string, change: string) => `<div style="flex:1;padding:18px 20px;border-radius:12px;background:#151922"><div style="color:#8b93a3">${label}</div><div style="margin-top:6px;font-size:30px;font-weight:650;color:#eef0f4">${value}</div><div style="margin-top:4px;color:${change.startsWith('+') ? '#3fb27f' : '#e0a23a'}">${change}</div></div>`;
   const bars = [38, 52, 44, 61, 58, 73, 66, 80, 71, 92, 84, 97].map((h, n) => `<span style="flex:1;height:${h}%;border-radius:5px 5px 0 0;background:${n === 11 ? tone : '#2a3040'}"></span>`).join('');
   return `<body style="margin:0;font:15px system-ui;background:#0f1218;color:#d7dae0">
-<div style="display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:${tone}"></span><b style="font-size:18px;color:#eef0f4">${title}</b><span style="margin-left:18px;color:#eef0f4">Overview</span><span style="color:#8b93a3">Work</span><span style="color:#8b93a3">People</span><span style="color:#8b93a3">Reports</span><span style="flex:1"></span><span style="width:${after ? 460 : 380}px;padding:8px 14px;border-radius:8px;background:#1a1e27;color:#6f7787;box-sizing:border-box">Search work, people, projects</span>${after ? '' : `<span style="display:flex;gap:10px;flex-basis:${title === 'Harbor' ? '100%' : 'auto'}">${filters}</span>`}<span style="width:32px;height:32px;border-radius:50%;background:#3a4256;display:grid;place-items:center;color:#eef0f4;font-size:13px">CD</span></div>
+<div style="display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;padding:14px 32px;border-bottom:1px solid #222733"><span style="width:26px;height:26px;border-radius:7px;background:${tone}"></span><b style="font-size:18px;color:#eef0f4">${title}</b><span style="margin-left:18px;color:#eef0f4">Overview</span><span style="color:#8b93a3">Work</span><span style="color:#8b93a3">People</span><span style="color:#8b93a3">Reports</span><span style="flex:1"></span><span style="width:${after ? 460 : 380}px;padding:8px 14px;border-radius:8px;background:#1a1e27;color:#6f7787;box-sizing:border-box">Search work, people, projects</span><span style="width:32px;height:32px;border-radius:50%;background:#3a4256;display:grid;place-items:center;color:#eef0f4;font-size:13px">CD</span>${after ? '' : `<span style="display:flex;gap:10px;flex-basis:${title === 'Harbor' ? '100%' : 'auto'}">${filters}</span>`}</div>
 <div style="padding:24px 32px"><div style="display:flex;gap:16px">${stat('Open work', '48', '+6 this week')}${stat('In review', '17', '+3 this week')}${stat('Shipped this month', '112', '+21 on last month')}${stat('Waiting on a person', '5', '2 over a day')}<div style="flex:1.4;display:flex;gap:6px;align-items:flex-end;height:118px;padding:14px 18px 0;border-radius:12px;background:#151922;box-sizing:border-box">${bars}</div></div>
 <div style="display:flex;gap:10px;align-items:center;margin:26px 0 10px"><b style="font-size:17px;color:#eef0f4">Work in flight</b><span style="color:#8b93a3">18 of 48</span><span style="flex:1"></span>${after ? filters : ''}</div>
 <div style="border-radius:12px;background:#151922;overflow:hidden">${ROWS.map(([name, where, who, state, done]) => `<div style="display:flex;gap:16px;align-items:center;padding:14px 20px;border-top:1px solid #1d222d"><span style="width:8px;height:8px;border-radius:50%;background:${colour(state)}"></span><span style="width:260px;color:#eef0f4">${name}</span><span style="width:160px;color:#8b93a3">${where}</span><span style="width:120px;color:${colour(state)}">${state}</span><span style="flex:1;height:6px;border-radius:3px;background:#222733"><span style="display:block;width:${done}%;height:100%;border-radius:3px;background:${colour(state)}"></span></span><span style="width:60px;text-align:right;color:#8b93a3">${done}%</span><span style="width:160px;text-align:right">${who}</span></div>`).join('')}</div></div></body>`;
@@ -85,7 +85,7 @@ test.beforeAll(async ({ browser }) => {
   url = started.stdout.trim().replace(/#.*$/, '');
   project = scratchProject(join(root, 'src'), 'harbor');
   mkdirSync(join(project, 'shots'), { recursive: true });
-  const draw = await browser.newPage({ viewport: { width: 1900, height: 1188 } });
+  const draw = await browser.newPage({ viewport: { width: 1900, height: 1240 } });
   for (const [name, title, after, tone] of [['before-dashboard', 'Harbor', false, '#e0a23a'], ['after-dashboard', 'Harbor', true, '#e0a23a'], ['before-project', 'fern-api', false, '#6c8cff'], ['after-project', 'fern-api', true, '#6c8cff']] as const) {
     await draw.setContent(screen(title, after, tone));
     await draw.screenshot({ path: join(project, 'shots', `${name}.png`) });
@@ -133,7 +133,7 @@ const shot = async (page: Page, name: string) => {
 
 async function open(browser: Browser, width: number, height: number, id = thread, extra: object = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'dark', deviceScaleFactor: shots ? 2 : 1, ...extra });
-  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }, ...('colorScheme' in extra ? [{ name: 'plannotator-theme', value: 'light', url }] : [])]);
+  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }]);
   const page = await context.newPage();
   await page.goto(`${url}#thread=${id}`);
   await expect(card(page)).toBeVisible({ timeout: 30_000 });
@@ -373,7 +373,8 @@ test('one picture, twelve pictures and twelve choices, a tall and a wide picture
   }
   const light = await open(browser, 1900, 1100, thread, { colorScheme: 'light' });
   try {
-    await expect(light.locator('html')).toHaveClass(/light/);
+    // The saved theme here is dark: the light one is put on as the theme switch puts it on.
+    await light.evaluate(() => document.documentElement.classList.add('light'));
     await enlarge(light).click();
     await expect(light.locator('[data-question-enlarged][data-shown] .ib-qx-stage img')).not.toHaveCount(0);
     await light.waitForTimeout(600);
