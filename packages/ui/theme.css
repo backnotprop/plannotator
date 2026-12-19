@@ -2136,14 +2136,15 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 }
 /* Ended without an answer (QuestionStatusLabel.ended): all but the reason draws quiet. The foot keeps its strength:
    what a host puts there on an ended card still takes a press. */
-.question-block[data-question-ended] > :not([data-question-ended-reason], [data-question-foot]) {
+.question-block[data-question-ended] > :not([data-question-ended-reason], [data-question-foot], :has([data-question-tiles])),
+.question-block[data-question-ended] :is([data-question-tile-picture], [data-question-tile-caption]) {
   opacity: 0.6;
 }
 .question-block[data-question-ended] > [data-question-ended-reason] {
   overflow-wrap: anywhere;
 }
 /* Nothing is recommended on a card that takes no answer. */
-.question-block[data-question-ended] [data-question-recommendation] {
+.question-block[data-question-ended] :is([data-question-recommendation], [data-question-tile] [data-question-tag="rec"]) {
   display: none;
 }
 

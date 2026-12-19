@@ -25,6 +25,8 @@ test('the closed line in each form', () => {
   expect(endedElsewhere(closed({ state: 'replaced', at: AT }), false)).toBe(`Closed by the agent · ${t}`);
   expect(endedElsewhere(closed({ state: 'replaced', at: AT, closed_by: 'Claude Code' }), false)).toBe(`Closed by Claude Code · ${t}`);
   expect(endedElsewhere(closed({ state: 'replaced', at: AT, closed_by: 'Claude Code', reason: 'asked in the coordinator chat instead.' }), false)).toBe(`Closed by Claude Code: asked in the coordinator chat instead · ${t}`);
+  // A reason the server cut short: no comma or space left hanging before its "…".
+  expect(endedElsewhere(closed({ state: 'replaced', at: AT, closed_by: 'Claude Code', reason: 'nothing here needs deciding any more, …' }), false)).toBe(`Closed by Claude Code: nothing here needs deciding any more… · ${t}`);
   // Its thread was archived, or the question is gone: no agent closed it.
   expect(endedElsewhere(closed({ state: 'closed', at: AT }), false)).toBe(`The agent no longer asks this · ${t}`);
 });

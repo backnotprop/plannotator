@@ -11,8 +11,14 @@ const words = (value: unknown): string | null => (typeof value === 'string' && v
  * Inbox writes neither). Null: it ended some other way.
  */
 export function closedByAgent(q: Pick<InboxQuestion, 'stand_in'>): { by: string | null; reason: string | null } | null {
-  const settled = q.stand_in?.settled as ({ state?: string; closed_by?: unknown; reason?: unknown } | null | undefined);
+  const settled = q.stand_in?.settled;
   return settled?.state === 'replaced' ? { by: words(settled.closed_by), reason: words(settled.reason) } : null;
+}
+
+/** "Closed by Claude Code: <why>": the reason without its last full stop, and without the comma or space the server's cut left before its "…". */
+export function closedByLine(by: string | null, reason: string | null | undefined): string {
+  const why = words(reason)?.replace(/[\s.,;:]+(?=…$)/, '').replace(/[.\s]+$/, '');
+  return `Closed by ${by ?? 'the agent'}${why ? `: ${why}` : ''}`;
 }
 
 export function endedElsewhere(q: InboxQuestion, moved: boolean): string | null {
@@ -24,7 +30,7 @@ export function endedElsewhere(q: InboxQuestion, moved: boolean): string | null 
   if (settled) {
     const closer = closedByAgent(q);
     if (!closer) return `The agent no longer asks this · ${whenTime(settled.at)}`;
-    return `Closed by ${closer.by ?? 'the agent'}${closer.reason ? `: ${closer.reason.replace(/[.\s]+$/, '')}` : ''} · ${whenTime(settled.at)}`;
+    return `${closedByLine(closer.by, closer.reason)} · ${whenTime(settled.at)}`;
   }
   // The archive closed it unanswered (an archived action item's own words, ActionChecklist); one sent before keeps its tag.
   return moved && closedByArchive(q) ? 'Closed when the thread was archived.' : null;
