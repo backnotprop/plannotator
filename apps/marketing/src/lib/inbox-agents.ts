@@ -1588,11 +1588,11 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Devin session in a new message, on macOS or Linux, with the Devin CLI (`devin`) signed in. It runs in the Devin CLI (`devin acp`), not in a Devin Desktop window. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Devin CLI session in a new message, on macOS or Linux, with the Devin CLI signed in. It runs in the Devin CLI (`devin acp`), not in a Devin Desktop window. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-acp-agents.ts',
       },
       permissions: launchedOnly(
-        'In a session the Inbox started, Devin’s approvals come to the Inbox as cards you allow or deny.',
+        'In a session the Inbox started, Devin CLI’s approvals come to the Inbox as cards you allow or deny.',
         'packages/server/inbox-launch-acp-agents.ts (acpTableSpec)',
       ),
     },
@@ -1605,7 +1605,7 @@ export const AGENTS: Agent[] = [
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Windsurf / Devin … to the Inbox`. Settings → Agents lists Windsurf / Devin through `MCP server`.'),
-      { do: 'To start one from the Inbox, pick New Devin session in a new message. It runs in the Devin CLI. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Devin CLI session in a new message. Your reply wakes that session.' },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
@@ -1622,10 +1622,10 @@ export const AGENTS: Agent[] = [
         fix: 'Only a session the Inbox started is woken. A Devin Desktop window or a session you started in a terminal sees a reply when it reads the thread. Tell it to check the Inbox.',
         src: 'packages/server/inbox.ts (acpTableStartedWake: launched sessions only)',
       },
-      { symptom: 'The thread says `Devin isn\'t signed in`', fix: 'Run `devin auth login` in a terminal, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
+      { symptom: 'The thread says `Devin CLI isn\'t signed in`', fix: 'Run `devin auth login` in a terminal, then send again.', src: 'packages/server/inbox-launch-acp-agents.ts (acpTableWords)' },
       {
-        symptom: 'The thread says `Devin can\'t continue this session from the Inbox`',
-        fix: 'This Devin can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
+        symptom: 'The thread says `Devin CLI can\'t continue this session from the Inbox`',
+        fix: 'This Devin CLI can’t reopen a stopped session for the Inbox. Copy attach command in the thread and go on in a terminal.',
         src: 'packages/server/inbox-launch-acp-agents.ts (cannotLoad)',
       },
     ],

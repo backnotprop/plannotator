@@ -22,7 +22,7 @@ We start nothing that lives on its own. Claude's own supervisor hosts the sessio
 - `packages/server/inbox-launch-conductor.ts`: an agent in Conductor's cloud (`createConductorLaunchHost`, agent `conductor`), on the person's linked Conductor account (see "Agents in Conductor's cloud").
 - `packages/server/inbox-launch-muse.ts`: Muse Code's host (`createMuseLaunchHost`): one `muse acp` per session over the same ACP host (see "Muse Code").
 - `packages/server/inbox-launch-grok.ts`: Grok Build's host (`createGrokLaunchHost`): one `grok agent stdio` per session over the same ACP host (see "Grok Build").
-- `packages/server/inbox-launch-acp-agents.ts`: Kiro, Copilot CLI, Devin and Droid, one row each of one table (`createAcpTableLaunchHosts`) over the same ACP host (see "Kiro, Copilot CLI, Devin and Droid").
+- `packages/server/inbox-launch-acp-agents.ts`: Kiro, Copilot CLI, Devin CLI and Droid, one row each of one table (`createAcpTableLaunchHosts`) over the same ACP host (see "Kiro, Copilot CLI, Devin CLI and Droid").
 - `packages/server/inbox-launch-env.ts`: the login-shell env, the drop list, the settings-file env and the spawn env.
 - `packages/core/inbox-run-line.ts`: `inboxRunOf`, the run line computed on read (never stored).
 - `packages/core/inbox-scratch.ts`: the scratch folder's name (`inboxScratchSlug`, then `-2`, `-3`).
@@ -455,7 +455,7 @@ A linked machine starts, stops and trusts agents here as this computer's window 
 - **Proof run still owed.** One real start: the row, the first prompt, a reply, Stop, a reply that resumes (or the `cannotLoad` line), an approval card, and `launch/<id>/start.log`.
 - **Tests.** `packages/server/inbox-launch-grok.test.ts` against `tests/helpers/fake-grok-launch.ts` (invented shapes, marked so), `packages/shared/inbox/coordinator-agents.test.ts`.
 
-### Kiro, Copilot CLI, Devin and Droid
+### Kiro, Copilot CLI, Devin CLI and Droid
 
 **Grok Build's host, one table row each** (`inbox-launch-acp-agents.ts`; ids, names, commands and session envs in `packages/core/inbox-acp-agents.ts`). On by default, no switch, as Grok Build: To offers "New <name> session" wherever the command is on the plain env's PATH, macOS and Linux only; nothing is run to list it, and missing is a `missing` entry in `not_ready`. Read from the makers' docs on 2026-12-19; no real CLI has been run against it.
 
@@ -463,7 +463,7 @@ A linked machine starts, stops and trusts agents here as this computer's window 
 | --- | --- | --- | --- | --- |
 | Kiro (`kiro`) | `kiro-cli acp` | kiro.dev/docs/cli/acp (lists `session/load`, `loadSession: true`), kiro.dev/docs/reference/cli-commands | `kiro-cli chat --resume-id <id>` | "Run kiro-cli login in Terminal" |
 | Copilot CLI (`copilot`) | `copilot --acp --stdio` (public preview) | docs.github.com/en/copilot/reference/acp-server (shows initialize, newSession with `mcpServers`, prompt; load and cancel not named), copilot-cli-reference/cli-command-reference | `copilot --resume=<id>` | "Run copilot login in Terminal" |
-| Devin (`devin`) | `devin acp` (the Devin CLI) | docs.devin.ai/cli/reference/commands, docs.devin.ai/cli/changelog/stable (`mcpServers` in `session/new`/`session/load` from v3000.11.1) | `devin --resume <id>` | "Run devin auth login in Terminal" |
+| Devin CLI (`devin`) | `devin acp` | docs.devin.ai/cli/reference/commands, docs.devin.ai/cli/changelog/stable (`mcpServers` in `session/new`/`session/load` from v3000.11.1) | `devin --resume <id>` | "Run devin auth login in Terminal" |
 | Droid (`droid`) | `droid exec --output-format acp` | docs.factory.com/ide-integrations (the CLI reference lists no `acp` format; restoring a session is not stated), docs.factory.com/reference/cli-reference | `droid --resume <id>` | "Run droid in Terminal and sign in with /login" |
 
 - **Identity.** `session/new` and every `session/load` pass this Plannotator's `inbox mcp` as a `plannotator-inbox` entry with the row's `sessionEnv` (`PLANNOTATOR_KIRO_SESSION`, `PLANNOTATOR_COPILOT_SESSION`, `PLANNOTATOR_DEVIN_SESSION`, `PLANNOTATOR_DROID_SESSION`) and `PLANNOTATOR_DATA_DIR`; the same two in the process env, without T3 Code's, Qwen Code's, Muse's or Grok Build's markers. The shim reads them after Grok Build's.

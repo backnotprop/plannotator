@@ -6669,7 +6669,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agent: { host: INBOX_GROK_HOST, name: INBOX_GROK_NAME, claimDir: "grok-deliver" },
   });
 
-  // The same, one wake each, for Kiro, Copilot CLI, Devin and Droid sessions New message started (inbox-launch-acp-agents.ts).
+  // The same, one wake each, for Kiro, Copilot CLI, Devin CLI and Droid sessions New message started (inbox-launch-acp-agents.ts).
   const acpTableStartedWake = combineInboxVibeWakes(
     INBOX_ACP_TABLE_AGENTS.map(({ host, name }) =>
       createInboxVibeWake({

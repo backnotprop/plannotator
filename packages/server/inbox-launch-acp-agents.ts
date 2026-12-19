@@ -9,7 +9,7 @@
  * `session/load`s it, only when `initialize` advertises `loadSession`: otherwise that reply fails with the row's
  * `cannotLoad` words on the run line. A session the person started has no marker: it is not woken.
  *
- * Read from the makers' docs on 2026-12-19 (docs/agent-guides/inbox-launch.md, "Kiro, Copilot CLI, Devin and Droid",
+ * Read from the makers' docs on 2026-12-19 (docs/agent-guides/inbox-launch.md, "Kiro, Copilot CLI, Devin CLI and Droid",
  * lists the pages), never from a real run. Each thing a real run must settle is marked ASSUMPTION below.
  */
 

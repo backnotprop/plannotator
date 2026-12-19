@@ -591,7 +591,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-devin": "Devin",
   kiro: "Kiro",
   copilot: "Copilot CLI",
-  devin: "Devin",
+  devin: "Devin CLI",
   droid: "Droid",
 };
 
@@ -1655,7 +1655,7 @@ export interface InboxAddressee {
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
  * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
- * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin and Droid
+ * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin CLI and Droid
  * (inbox-acp-agents.ts, each owned by the Inbox over ACP; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
  * Antigravity, Muse Code, Grok Build and the ACP table's can also start in
  * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).

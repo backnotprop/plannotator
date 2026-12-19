@@ -193,7 +193,7 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
   // Every agent New message can start, Oh My Pi (#3443), Antigravity, Muse Code, Grok Build and the ACP table's among them.
-  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin and Droid');
+  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
     await act(async () => (enabledRow()!.querySelector('[role="switch"]') as HTMLButtonElement).click());

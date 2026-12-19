@@ -1,5 +1,5 @@
 /**
- * Kiro, Copilot CLI, Devin and Droid (the ACP table, inbox-launch-acp-agents.ts) through the real launch engine and
+ * Kiro, Copilot CLI, Devin CLI and Droid (the ACP table, inbox-launch-acp-agents.ts) through the real launch engine and
  * the real wake (inbox-vibe-wake.ts, each agent's claim folder), against one fake per agent
  * (tests/helpers/fake-acp-cli-launch.ts), never the real CLIs. Each guards, for every row: To offers it, with no
  * switch, wherever its command is found, without running it; missing, it is not offered; a routine never names it; a

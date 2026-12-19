@@ -433,7 +433,7 @@
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES copilot"
     },
     "host.devin": {
-      "text": "Devin",
+      "text": "Devin CLI",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES devin"
     },
