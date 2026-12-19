@@ -259,6 +259,8 @@ export class AmpInbox {
   private ids = 0;
   private readonly calls = new Map<number, (event: InboxEvent | null) => void>();
   private readonly threads = new Map<string, string>();
+  /** Threads in a turn, so a session opened again mid-turn (a restart, the switch) is never taken for idle. */
+  private readonly busy = new Set<string>();
   /** Each reply id's append, by `<thread>\n<id>`: null once it went in, else why not. */
   private readonly delivered = new Map<string, Promise<string | null>>();
 
@@ -339,6 +341,7 @@ export class AmpInbox {
       this.calls.clear();
     }
     const code = await link.exited.catch(() => null);
+    if (!ready && code === INBOX_USAGE_EXIT) this.amp.logger.log("[plannotator] this plannotator has no Inbox connection for Amp: run plannotator update, then reload plugins");
     this.retry(!ready && code === INBOX_USAGE_EXIT);
   }
 
@@ -358,7 +361,12 @@ export class AmpInbox {
       this.tool.unsubscribe();
       this.tool = null;
     }
-    if (on) for (const [thread, cwd] of this.threads) this.send({ type: "open", session: thread, cwd });
+    if (on) for (const [thread, cwd] of this.threads) this.open(thread, cwd);
+  }
+
+  private open(thread: string, cwd: string | undefined): void {
+    this.send({ type: "open", session: thread, cwd });
+    if (this.busy.has(thread)) this.send({ type: "state", session: thread, busy: true });
   }
 
   private register(spec: InboxToolSpec): { unsubscribe(): void } {
@@ -371,7 +379,9 @@ export class AmpInbox {
         if (!thread) throw new Error("No Amp thread.");
         const cwd = this.threads.get(thread) ?? this.fallbackCwd();
         this.remember(thread, cwd);
-        this.send({ type: "open", session: thread, cwd });
+        // A tool call runs inside a turn, even one that began before this plugin loaded; its agent.end clears it.
+        this.busy.add(thread);
+        this.open(thread, cwd);
         const answer = await this.call({ type: "call", session: thread, cwd, input, wakes: true });
         if (!answer) throw new Error("The Plannotator Inbox connection is not running.");
         if (answer.is_error === true) throw new Error(String(answer.text ?? ""));
@@ -397,9 +407,11 @@ export class AmpInbox {
 
   private turn(thread: string, busy: boolean, cwd?: string): void {
     if (busy) this.remember(thread, cwd ?? this.threads.get(thread) ?? this.fallbackCwd());
+    if (busy) this.busy.add(thread);
+    else this.busy.delete(thread);
     if (!this.on || !this.threads.has(thread)) return;
-    if (busy) this.send({ type: "open", session: thread, cwd: this.threads.get(thread) });
-    this.send({ type: "state", session: thread, busy });
+    if (busy) this.open(thread, this.threads.get(thread));
+    else this.send({ type: "state", session: thread, busy });
   }
 
   /** Only a thread this process saw gets a reply, and only into that thread: the session id is its thread id. */
@@ -435,6 +447,7 @@ export class AmpInbox {
     if (this.threads.size <= INBOX_THREADS_KEPT) return;
     const oldest = this.threads.keys().next().value as string;
     this.threads.delete(oldest);
+    this.busy.delete(oldest);
     this.send({ type: "close", session: oldest });
   }
 

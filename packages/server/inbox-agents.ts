@@ -1164,12 +1164,13 @@ export function openclawPluginInstalled(e: AgentEnvironment): boolean {
 /** What Plannotator's Amp plugin file carries once it holds the Inbox connection (apps/amp-plugin/plannotator.ts); an older copy has no tool. */
 export const AMP_PLUGIN_INBOX_MARK = '"inbox", "connection", "--host", "amp"';
 
-/** Plannotator's Amp plugin with the Inbox connection, in Amp's system plugins folder or the project's (`.amp/plugins`). Read only. */
-export function ampPluginInstalled(e: AgentEnvironment, cwd: string = process.cwd()): boolean {
-  return [join(xdgConfigHome(e), "amp", "plugins", "plannotator.ts"), resolve(cwd, ".amp", "plugins", "plannotator.ts")].some((file) => {
-    const read = readAgentFile(file, 4 * 1024 * 1024);
-    return read.kind === "file" && read.text.includes(AMP_PLUGIN_INBOX_MARK);
-  });
+/**
+ * Plannotator's Amp plugin with the Inbox connection, in Amp's own plugins folder. Read only. Never a project's
+ * `.amp/plugins`: the Inbox's working folder is wherever it was started, and the way must not change with it.
+ */
+export function ampPluginInstalled(e: AgentEnvironment): boolean {
+  const read = readAgentFile(join(xdgConfigHome(e), "amp", "plugins", "plannotator.ts"), 4 * 1024 * 1024);
+  return read.kind === "file" && read.text.includes(AMP_PLUGIN_INBOX_MARK);
 }
 
 const CLAUDE_PLUGIN_ID = /^plannotator@/;

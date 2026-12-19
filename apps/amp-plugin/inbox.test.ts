@@ -213,7 +213,8 @@ test("the switch: off takes the tool away and opens nothing; on brings it back a
   expect(conn.links[0]!.sent).toEqual([]);
   conn.emit({ type: "switch", on: true });
   await until(() => host.tools.length === 1);
-  expect(conn.links[0]!.sent).toEqual([{ type: "open", session: "T-a", cwd: dir }]);
+  // T-a is mid-turn: opened as busy, so a waiting reply is not put into the running turn.
+  expect(conn.links[0]!.sent).toEqual([{ type: "open", session: "T-a", cwd: dir }, { type: "state", session: "T-a", busy: true }]);
   conn.emit({ type: "switch", on: false });
   await until(() => host.tools.length === 0);
 });
@@ -233,8 +234,10 @@ test("the connection ending: a waiting call fails, it starts again, and the thre
   await expect(answered).rejects.toThrow("not running");
   await until(() => conn.links.length === 2);
   conn.ready();
-  await until(() => conn.links[1]!.sent.length > 0);
-  expect(conn.links[1]!.sent).toEqual([{ type: "open", session: "T-a", cwd: dir }]);
+  await until(() => conn.links[1]!.sent.length > 1);
+  expect(conn.links[1]!.sent).toEqual([{ type: "open", session: "T-a", cwd: dir }, { type: "state", session: "T-a", busy: true }]);
+  host.end("T-a", "cancelled");
+  expect(conn.links[1]!.sent.at(-1)).toEqual({ type: "state", session: "T-a", busy: false });
 
   const old = fakeAmp();
   const refused = scripted();
