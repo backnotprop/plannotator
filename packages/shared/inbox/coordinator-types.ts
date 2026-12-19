@@ -139,6 +139,10 @@ export interface CoordinatorWorkerOffers {
   workers?: { agent: string; name: string; code?: InboxLaunchNotReady; boatOnly?: boolean; over_ssh?: boolean; notStartable?: boolean }[];
   workersPending?: boolean;
   launchOff?: boolean;
+  /** Settings → Agents' "Start new sessions with full permissions" is not on for every agent here (on only because Claude Code follows its own setup counts as not). Absent from an older Inbox. */
+  asksFirst?: boolean;
+  /** It is on, but Claude Code still starts without it: its bypass notice not accepted here, or bypass mode turned off in its settings. */
+  fullNote?: "needs_consent" | "bypass_off";
 }
 
 /** The computers "Looks after" lists: the coordinator's own first, then the ones linked to it, as it reads them now. */
