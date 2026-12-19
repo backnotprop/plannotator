@@ -28,6 +28,7 @@ import type { LaunchEnv } from "./inbox-launch-env";
 import { createOhMyPiLaunchHost, ompAgentDir, ompApprovalAnswer, ompPluginInstalled, ompPluginsDirs, ompSessionDirOf, ompSessionsRoot, OMP_STOPPED_NOTE } from "./inbox-launch-omp";
 import { ompApprovalPrompt, ompPermissionEvent } from "./inbox-launch-omp-permission";
 import { piSessionContinues, piSessionProcesses } from "./inbox-launch-pi";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

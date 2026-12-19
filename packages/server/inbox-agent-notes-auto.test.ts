@@ -16,6 +16,7 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { writeOldConfig } from "../../tests/helpers/saved-config";
 import { addInboxNote, autoAddInboxNotes, INBOX_NOTE_BLOCK, INBOX_NOTE_START, markAutoNotesSaid, markNotesAsked, removeInboxNote, unsaidAutoNotes } from "./inbox-agent-notes";
 import { connectInboxAgents, createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
+import "../../tests/helpers/real-process-timeout";
 
 let fake: FakeAgents;
 let dataDir: string;

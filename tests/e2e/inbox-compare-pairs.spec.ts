@@ -87,7 +87,11 @@ for (const one of [
       const { defaultBrowserType: _, ...context } = one.context as (typeof devices)[string];
       const page = await (await browser.newContext(context)).newPage();
       const errors: string[] = [];
-      page.on('pageerror', (error) => errors.push(error.message));
+      // WebKit reports the window's own reads cut off by a navigation (page.goto) as "… due to access control
+      // checks": not an error of the page.
+      page.on('pageerror', (error) => {
+        if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+      });
       await page.goto(`${url}#thread=${thread}`);
       const after = page.getByRole('button', { name: 'Open the picture: After, The new header' });
       await after.scrollIntoViewIfNeeded();

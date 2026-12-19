@@ -16,6 +16,7 @@ import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { sideDebugInput, sideDebugMessage, sideDebugStartOf, type SideDebugFacts } from "../inbox/ask/sideDebug";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
+import "../../tests/helpers/real-process-timeout";
 
 const restore: (() => void)[] = [];
 afterEach(() => {

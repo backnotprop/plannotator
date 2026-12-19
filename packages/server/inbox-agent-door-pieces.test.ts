@@ -8,6 +8,7 @@ import { runInboxCallCommand } from "../../apps/hook/server/inbox-call-command";
 import { INBOX_CALL_PIECE_BYTES } from "../../apps/hook/server/inbox-call-pieces";
 import { createInboxAgentPieces, INBOX_AGENT_PIECES_DIR, INBOX_AGENT_PIECES_KEEP_MS } from "./inbox-agent-pieces";
 import { doorCleanups, doorWorld, filesUnder } from "../../tests/helpers/inbox-agent-door-world";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());

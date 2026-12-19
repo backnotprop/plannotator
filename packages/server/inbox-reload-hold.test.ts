@@ -6,6 +6,7 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createReloadHold, INBOX_RELOAD_HOLD_MS, reloadsOnlyWhenWritten, type ReloadQuietDeps } from "./inbox-reload-hold";
+import "../../tests/helpers/real-process-timeout";
 
 // After an update the person does not want every agent running /reload-plugins.
 // The regressions this catches: an agent a coordinator looks after, or a

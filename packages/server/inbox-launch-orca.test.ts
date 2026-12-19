@@ -20,6 +20,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

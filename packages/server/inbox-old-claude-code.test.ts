@@ -12,6 +12,7 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { createAgentEnvironmentFor, inboxAgentReach, type ConnectOptions } from "./inbox-agents";
 import { claudeCodeFloorRead } from "./inbox-claude-code-floor";
 import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere, type OldClaudeCodeStore } from "./inbox-old-claude-code";
+import "../../tests/helpers/real-process-timeout";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 

@@ -17,6 +17,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import "../../tests/helpers/real-process-timeout";
 
 type Json = Record<string, any>;
 

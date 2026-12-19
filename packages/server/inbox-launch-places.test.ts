@@ -20,6 +20,7 @@ import { orcaRepoIdOf } from "./inbox-launch-orca";
 import { createStartPlaces } from "./inbox-launch-places";
 import { INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SHARED_AGAIN } from "@plannotator/core/inbox-run-line";
 import { createInboxRex, type InboxRexListedSession, type InboxRexOpened, type InboxRexOpenRequest } from "./inbox-rex";
+import "../../tests/helpers/real-process-timeout";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

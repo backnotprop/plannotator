@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
+import "../../tests/helpers/real-process-timeout";
 
 const CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
 const TOKEN = "cli-token-0123456789abcdef";

@@ -19,6 +19,7 @@ import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { HIDDEN_SUBCOMMANDS } from "./cli";
 import { parseCardCommand } from "./card-command";
+import "../../../tests/helpers/real-process-timeout";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];

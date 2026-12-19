@@ -29,6 +29,7 @@ import {
 import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
 import { createInboxLiveSessions, INBOX_SESSION_LABEL_MAX, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
 import { createFakeAgyConversationServer, type FakeAgyConversationServer } from "../../tests/helpers/fake-agy";
+import "../../tests/helpers/real-process-timeout";
 
 const ONE = "6640fa39-c263-49df-b314-312ed85b242f";
 const TWO = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
