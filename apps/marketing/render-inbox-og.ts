@@ -1,6 +1,6 @@
 // Renders inbox-og.html to inbox-assets/inbox-og.jpg (1200x630 JPEG).
 // Usage: bun apps/marketing/render-inbox-og.ts [out.jpg] [template.html]
-// The home page's card: bun apps/marketing/render-inbox-og.ts apps/marketing/public/assets/plannotator-home-og-v1.jpg home-og.html
+// The home page's card: bun apps/marketing/render-inbox-og.ts apps/marketing/public/assets/plannotator-home-og-v2.jpg home-og.html
 // Needs the network for the Google Fonts the template loads.
 import { chromium } from '@playwright/test';
 import { fileURLToPath } from 'node:url';

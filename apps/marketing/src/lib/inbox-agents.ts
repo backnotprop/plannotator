@@ -437,8 +437,8 @@ export const AGENTS: Agent[] = [
       'Pick New Claude Code session in the Inbox to start one from there.',
     ],
     shot: {
-      name: 'design-doc',
-      alt: "Claude Code's design doc next to its thread with a Mermaid diagram two saved comments and a third being written",
+      name: 'design-doc-2026-12',
+      alt: "Claude Code's design doc open beside its thread with a Mermaid diagram and a comment on one line",
     },
     docs: 'https://docs.plannotator.ai/open-source/agents/claude-code',
   },
@@ -525,7 +525,7 @@ export const AGENTS: Agent[] = [
       'Start Pi with `--plan` and review its plan in Plannotator.',
       'Pick New Pi session in the Inbox to start one from there.',
     ],
-    shot: { name: 'plannotator-inbox-guided-review-arrives-2026-12', alt: 'A guided review arriving in a thread from Pi' },
+    shot: { name: 'plannotator-inbox-guided-review-arrives-2026-12-v2', alt: 'A guided review arriving in a thread from Pi' },
     docs: 'https://docs.plannotator.ai/open-source/agents/pi',
   },
   {
@@ -601,8 +601,8 @@ export const AGENTS: Agent[] = [
       'Answer a question with picture choices in the Inbox.',
     ],
     shot: {
-      name: 'question-pictures',
-      alt: 'A question from OpenCode with three invoice layouts as picture choices and the second one picked',
+      name: 'question-pictures-2026-12',
+      alt: 'A question from OpenCode with three berth schedule layouts as picture choices and the second one picked',
     },
     docs: 'https://docs.plannotator.ai/open-source/agents/opencode',
   },
@@ -1523,7 +1523,7 @@ export const AGENTS: Agent[] = [
     ],
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Cursor.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Cursor to send you a question when it needs a decision. Answer it in the Inbox.'],
-    shot: { name: 'first-run-2026-12', alt: 'The first run screen where the Inbox works beside your agents with a tour and a button to connect them' },
+    shot: { name: 'first-run-2026-12-v2', alt: 'The first run screen where the Inbox works beside your agents with a tour and a button to connect them' },
   },
   {
     slug: 'devin-desktop',
