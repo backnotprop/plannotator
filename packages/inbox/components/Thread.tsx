@@ -84,7 +84,7 @@ import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
 import { RunLine, RunLineAfter } from './RunLine';
-import { WorkLog, workLogLook } from '../parts/WorkLog';
+import { WorkLog } from '../parts/WorkLog';
 import { useRunTurnAt } from '../data/runSteps';
 import { ChatAction } from './ChatAction';
 import { RunStopPlace } from './RunStop';
@@ -4364,13 +4364,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     messages: thread.messages,
   };
   // Proposal (WorkLog.tsx): the latest turn's work stands in the chat before the first message that came after it began.
-  const logLook = launched ? workLogLook() : null;
+  const logLook = coordinatorChat && !!launched;
   const logLive = shownRun?.state === 'working';
   const logReply = logLive ? null : (feed.at(-1)?.id ?? null);
   const logTurnAt = useRunTurnAt(logLook && launched ? launched.id : null, machine?.id ?? null, logLive, logReply);
   const logAt = logTurnAt == null ? -2 : feed.findIndex((m) => Date.parse(m.created_at) >= logTurnAt);
   const workLog = logLook && launched && logTurnAt != null
-    ? <WorkLog key="work-log" thread={thread.thread_id} launchId={launched.id} machine={machine?.id ?? null} live={logLive} reply={logReply} look={logLook} lists={stepLists} />
+    ? <WorkLog key="work-log" thread={thread.thread_id} launchId={launched.id} machine={machine?.id ?? null} live={logLive} reply={logReply} lists={stepLists} />
     : null;
   const nextRecipient = pillActive && rcptPicked?.[0] && !isStartRow(rcptPicked[0]) ? rcptPicked[0] : null;
   const next = useNextEditor({

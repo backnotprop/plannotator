@@ -71,15 +71,16 @@ async function coord(P) {
 }
 
 async function long() {
+  const L = Number(process.env.LONG_MS || 400);
   const huge = Array.from({ length: 3000 }, (_, i) => `[${String(i + 1).padStart(4, "0")}] tests/upload/retry-${i % 37}.test.ts › retries after ${(i * 13) % 900} ms with jitter ${(i * 7) % 100}% … ok (${(i % 9) + 1} ms)`).join("\n") + "\n\n3000 pass\n0 fail";
   for (let i = 0; i < 60; i++) {
     const k = i % 6;
     if (i === 30) { await run("bun test tests/upload --reporter verbose", "Run every upload test", huge, 400); continue; }
     if (k === 0) await words("agent_thought_chunk", `**Checking part ${i / 6 + 1}.** Looking at the next module before touching anything.`);
-    else if (k === 1 || k === 2) await read(`src/upload/part-${i}-${"a-very-long-file-name-that-keeps-going-and-going".slice(0, (i % 4) * 12)}.ts`, 90);
-    else if (k === 3) await search(`retry-${i}`, `src/upload/part-${i}.ts:${i * 3}`, 90);
-    else if (k === 4) await run(`rg -n "retry-${i}" src/upload`, `Look for retry-${i}`, `src/upload/part-${i}.ts:${i}: export const retry${i} = 1;`, 90);
-    else await edit(`src/upload/part-${i}.ts`, `export const retry${i} = 1;\n`, `export const retry${i} = 2;\n`, 90);
+    else if (k === 1 || k === 2) await read(`src/upload/part-${i}-${"a-very-long-file-name-that-keeps-going-and-going".slice(0, (i % 4) * 12)}.ts`, L);
+    else if (k === 3) await search(`retry-${i}`, `src/upload/part-${i}.ts:${i * 3}`, L);
+    else if (k === 4) await run(`rg -n "retry-${i}" src/upload`, `Look for retry-${i}`, `src/upload/part-${i}.ts:${i}: export const retry${i} = 1;`, L);
+    else await edit(`src/upload/part-${i}.ts`, `export const retry${i} = 1;\n`, `export const retry${i} = 2;\n`, L);
   }
   await words("agent_message_chunk", "Done: sixty steps.");
 }

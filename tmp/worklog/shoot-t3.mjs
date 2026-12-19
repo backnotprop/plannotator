@@ -1,0 +1,95 @@
+// node shoot-t3.mjs <url> <sandbox> <outDir>: the seven moments of T3's frames, then the break tests.
+import { chromium } from '/tmp/worklog-proposal-wt/node_modules/@playwright/test/index.mjs';
+import { realpathSync, writeFileSync } from 'node:fs';
+const [url, sbx, out] = process.argv.slice(2);
+const port = new URL(url).port;
+const origin = url.replace(/\/$/, '');
+const project = realpathSync(`${sbx}/home/code/release`);
+const mcp = async (name, args) => {
+  const r = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name, arguments: args } }) });
+  return (await r.text()).slice(0, 300);
+};
+await mcp('send_message', { body: 'release is ready.', project_path: project, agent_session: 'ses-seed', agent_host: 'claude-code' });
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'dark' });
+const host = new URL(url).hostname;
+await ctx.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator'], ['plannotator-inbox-text-size', '14']].map(([name, value]) => ({ name, value, domain: host, path: '/' })));
+const p = await ctx.newPage();
+p.on('pageerror', (e) => console.log('pageerror', e.message));
+const shot = async (name) => { await p.mouse.move(1890, 600); await p.waitForTimeout(350); await p.screenshot({ path: `${out}/${name}.png` }); console.log('shot', name); };
+await p.goto(url); await p.waitForTimeout(1500);
+await p.locator('[data-coordinator-new]').first().click();
+const d = p.locator('dialog[data-compose]');
+await d.locator('[data-compose-to]').click();
+await d.locator('[data-compose-start="antigravity"]').first().click();
+await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release. Signing and the download page are the open parts. Keep me posted here.');
+await d.getByRole('textbox', { name: 'Thread name' }).fill('Release desk').catch(() => {});
+await d.locator('[data-compose-send]').click();
+await d.waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
+await p.waitForTimeout(800);
+await p.locator('[data-sidebar="trigger"]:visible').first().click().catch(() => {});
+const chat = decodeURIComponent(/thread=([^&]+)/.exec(p.url())?.[1] ?? '');
+console.log('chat', chat, p.url());
+const pane = p.locator('section.ib-pane[data-co-chat]').first();
+await pane.locator('[data-work-log="live"]').waitFor({ timeout: 40000 });
+const t = await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${chat}`, { headers: { Origin: origin } })).json();
+const session = t.thread.messages[0].to?.session;
+console.log('session', session);
+
+const log = pane.locator('[data-work-log]');
+const row = (re) => log.locator('button.ib-wl-row').filter({ hasText: re }).first();
+await p.waitForTimeout(14500);
+await shot('ours-mid-turn');
+await log.locator('.ib-wl-live').click(); await p.waitForTimeout(1500);
+await shot('ours-mid-turn-log-open');
+await pane.locator('[data-work-log="over"]').waitFor({ timeout: 90000 });
+console.log(await mcp('send_message', { reply_to: chat, body: 'Two agents are on it: **Download page** on this Mac and **Signing** on boat. I wrote the 2.4 changelog entry and it passes the check. I\'ll cut the tag once Signing says notarization passed.', project_path: project, agent_session: session, agent_host: 'antigravity' }));
+await p.waitForTimeout(2500);
+await shot('ours-finished');
+await log.locator('.ib-wl-head').click(); await p.waitForTimeout(400);
+await row(/^Started 2 agents/).click(); await p.waitForTimeout(400);
+await shot('ours-log-open');
+await row(/^Checked the changelog/).click(); await p.waitForTimeout(500);
+await shot('ours-command-open');
+await row(/^Checked the changelog/).click();
+await row(/^Edited CHANGELOG/).click(); await p.waitForTimeout(500);
+await shot('ours-edit-open');
+await row(/^Edited CHANGELOG/).click();
+await row(/^Started 2 agents/).click();
+await log.locator('[data-wl-row="group"] > button.ib-wl-row').first().click(); await p.waitForTimeout(500);
+await shot('ours-checklist-open');
+await row(/^Checked on its agents|^Saw which/).hover(); await p.waitForTimeout(400);
+await p.screenshot({ path: `${out}/ours-row-hover.png` }); console.log('shot ours-row-hover');
+// Break it: a 60-step turn with one 3000-line output.
+writeFileSync(`${sbx}/mode`, 'long');
+const box = pane.getByRole('textbox').last();
+await box.click(); await box.fill('Run every upload test and fix what fails.');
+await p.keyboard.press('Enter');
+const live = pane.locator('[data-work-log="live"]').last();
+await live.waitFor({ timeout: 40000 });
+await p.waitForTimeout(3500);
+await shot('break-0-60-steps-live');
+await live.locator('.ib-wl-live').click();
+await p.waitForTimeout(12000);
+await shot('break-1-60-steps-live-open');
+await pane.locator('[data-work-log="over"]').waitFor({ timeout: 120000 }).catch(() => console.log('long turn not over'));
+await mcp('send_message', { reply_to: chat, body: 'Done: every upload test passes.', project_path: project, agent_session: session, agent_host: 'antigravity' });
+await p.waitForTimeout(2500);
+const log3 = pane.locator('[data-work-log]').last();
+await log3.locator('.ib-wl-head').click(); await p.waitForTimeout(600);
+await log3.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await p.waitForTimeout(400);
+await shot('break-2-60-steps-open');
+const g = log3.locator('[data-wl-row="group"]').filter({ hasText: /ran 1 command/ });
+console.log('groups with a command', await g.count());
+await log3.locator('button.ib-wl-row').filter({ hasText: /^Thought|ran 1 command|ran 2 commands/ }).nth(2).click().catch(() => {});
+const big = log3.locator('button.ib-wl-row').filter({ hasText: /^Ran every upload test/ }).first();
+if (!(await big.count())) {
+  for (const h of await log3.locator('[data-wl-row="group"] > button.ib-wl-row').all()) { await h.click(); if (await big.count()) break; await h.click(); }
+}
+await big.click(); await p.waitForTimeout(600);
+await log3.locator('[data-wl-out]').last().evaluate((el) => el.closest('li').scrollIntoView({ block: 'center' }));
+await p.waitForTimeout(400);
+await shot('break-3-long-output');
+await b.close();
