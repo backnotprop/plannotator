@@ -664,7 +664,7 @@ the JSON records, and uses the CLI's resolved path in its `File:` line too.
 Same-named open reviews are told apart in headings, status and toasts by
 `plannotatorDistinctSubjects` (shortest distinct path tail:
 `releases-2026-10-04/QUESTIONS.md`). Plain CLI stdout ("The user approved.")
-and the strict-gate record are unchanged. A code review's target is taken at DECISION time,
+is unchanged; the strict-gate record carries `target` like the `--json` record. A code review's target is taken at DECISION time,
 not at launch: both review servers put `target` on the decision (the active PR's URL after an
 in-place `/api/pr-switch`, the workspace root, or the working tree the active diff reads), and the
 CLI record, the `opencode-review` record and Pi use it (a static patch keeps the patch file the CLI
