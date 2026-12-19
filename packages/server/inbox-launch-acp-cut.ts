@@ -8,7 +8,7 @@
  * started), so the pickup waits for that process to be gone before it loads the session.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const FILE = "acp-turn.json";
@@ -26,7 +26,10 @@ export interface AcpTurnRecord {
 export function markAcpTurn(launchDir: string, record: AcpTurnRecord): void {
   if (!record.ref || !existsSync(launchDir)) return;
   try {
-    writeFileSync(join(launchDir, FILE), JSON.stringify(record));
+    // Whole or not at all: the next Inbox reads it after this one may have been killed.
+    const temp = join(launchDir, `${FILE}.${process.pid}.tmp`);
+    writeFileSync(temp, JSON.stringify(record));
+    renameSync(temp, join(launchDir, FILE));
   } catch {
     // Not kept: a restart then leaves the turn as before, for the person's reply.
   }
@@ -39,14 +42,20 @@ export function clearAcpTurn(launchDir: string): void {
 
 /** The turn an earlier Inbox closed during, for session `ref`, read once: the record goes as it is read. */
 export function takeAcpTurn(launchDir: string, ref: string): AcpTurnRecord | null {
-  let record: AcpTurnRecord | null = null;
+  let text: string;
   try {
-    record = JSON.parse(readFileSync(join(launchDir, FILE), "utf8")) as AcpTurnRecord;
+    text = readFileSync(join(launchDir, FILE), "utf8");
   } catch {
     return null;
   }
+  // Read once, then gone: a half-written one too.
   clearAcpTurn(launchDir);
-  return record?.ref === ref ? record : null;
+  try {
+    const record = JSON.parse(text) as AcpTurnRecord | null;
+    return record?.ref === ref ? record : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
