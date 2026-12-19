@@ -434,7 +434,7 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   await act(async () => list.click());
   expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => openThread(done.id).click());
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(1);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
   expect(list.getAttribute('aria-selected')).toBe('true');
   expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
