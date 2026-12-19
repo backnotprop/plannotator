@@ -17,6 +17,9 @@ import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
 import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
+import { SwarmsSection, useSwarmRows } from '../swarm/SwarmsSection';
+import { SwarmGlyph } from '../swarm/SwarmBadge';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
 import { SuperSection } from '../super/SuperSection';
 import { useSuperOn } from '../super/superOn';
@@ -386,6 +389,11 @@ export function Sidebar(props: SidebarProps) {
   // Agents shows while the list names agents (an Inbox from before them names none) or a machine is linked.
   const agentsRead = useInboxAgents();
   const agentsDrawn = agentsRead !== null || machineList.length > 0;
+  const swarmOn = useSwarmSwitch();
+  const swarms = useSwarmRows(props.agentRows, swarmOn && props.reviewOnly !== true);
+  const swarmsClosed = sections.closed('swarms');
+  const swarmsLabelId = useId();
+  const swarmsBodyId = useId();
   /** The project a menu action ran on: once its row is gone (Archive all hid it), focus goes to Inbox, never the page. */
   const actedOn = useRef<string | null>(null);
   /** A project combined from its rename field: its row goes, and focus lands on the ⋯ of the project it went into. */
@@ -414,7 +422,7 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target instanceof Element && asideRef.current?.contains(event.target) ? event.target : null;
-      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-coordinator-group]') ? 'coordinators' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
+      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-coordinator-group]') ? 'coordinators' : target?.closest('[data-swarms-section]') ? 'swarms' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
     };
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
@@ -474,6 +482,7 @@ export function Sidebar(props: SidebarProps) {
     artifacts: Boolean(props.onArtifacts),
     copyPrompt: props.connectPrompt !== false,
     agents: agentsDrawn,
+    swarms: swarms.length > 0,
     tags: props.tags?.shown === true,
     phone,
     reviewOnly: props.reviewOnly === true,
@@ -482,6 +491,7 @@ export function Sidebar(props: SidebarProps) {
   const shows = (item: InboxSidebarItem) => drawn.has(item) && inboxSidebarShown(layout, item);
   // Hidden in Customize sidebar (the owner, 2026-11-09): the whole section goes, heading and all. Agents keep running.
   const agentsShown = shows('agents');
+  const swarmsShown = shows('swarms');
   const tagsShown = shows('tags');
   const starredShown = shows('starred');
   const projectsShown = shows('projects');
@@ -737,6 +747,19 @@ export function Sidebar(props: SidebarProps) {
   // A keyed sibling keeps an in-progress rename mounted when the switch changes in another window.
   const agents = (
     <Fragment key="agents">
+      {swarmsShown && (
+        <SwarmsSection
+          rows={swarms}
+          current={props.page === 'inbox' ? (props.openThreadId ?? null) : null}
+          closed={swarmsClosed}
+          labelId={swarmsLabelId}
+          bodyId={swarmsBodyId}
+          onOpen={(row) => pick(() => props.onOpenPin?.(row))()}
+          header={
+            <SectionHeader section="swarms" id={swarmsLabelId} controls={swarmsBodyId} label="Swarms" iconNode={coordinators.on ? null : <SwarmGlyph size={16} />} open={!swarmsClosed} count={0} onToggle={() => fold('swarms')} />
+          }
+        />
+      )}
       {agentsShown && (
         <AgentsSection
           machines={props.machines ?? NO_MACHINES}
@@ -892,7 +915,7 @@ export function Sidebar(props: SidebarProps) {
             announce={props.announce}
           />,
         )}
-        {projectsShown && sheetSection('projects',
+        {projectsShown && !firstRun && sheetSection('projects',
         <>
         {/* Two controls side by side, never one inside the other: the header opens and closes, the icon changes the order. */}
         <div className="ib-secrow">
@@ -911,9 +934,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}
-          {firstRun ? (
-            !projectsClosed && <div className="ib-side-empty">{foldersLabel} appear here when an agent writes from one.</div>
-          ) : shown.length === 0 ? (
+          {shown.length === 0 ? (
             !projectsClosed && (
               <div className="ib-side-empty" data-projects-hidden="">
                 {/* Projects whose threads were deleted rather than archived are not in Settings → Archived. */}

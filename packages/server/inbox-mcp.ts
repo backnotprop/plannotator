@@ -267,6 +267,8 @@ export const SEND_ROUTING_FIELDS = {
 };
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext, InboxSpacesMcpContext {
+  /** The send-time check (inbox-asked-before.ts): what a question about to be sent was already answered by. */
+  askedBefore?: (threadId: string | null, body: string, base: string) => Promise<import("./inbox-asked-before").AskedBefore | null>;
   /** Key, archive and trash (inbox-artifact-marks.ts): send_message's `key` and `archive`. */
   artifactMarks?: InboxArtifactMarkBook;
   store: InboxStore;
@@ -1589,6 +1591,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
+        // Asked already, or a merge of a look the person approved: not posted; the agent gets the answer (inbox-asked-before.ts).
+        const target = { ...message, ...placed, ...own };
+        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
+          const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+          const before = await context.askedBefore(into, target.body, callerWorkingFolder(ctx) ?? (target.project_path && isAbsolute(target.project_path) ? target.project_path : project.root));
+          if (before) return ok(before.text, { thread_id: into, posted: false, asked_before: before.questions, kind: before.kind });
+        }
         const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";

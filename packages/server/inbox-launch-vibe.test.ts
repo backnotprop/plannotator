@@ -304,7 +304,9 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
     await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
     await until("the line cleared", async () => (await afterTurn(t, root)).run === null);
-    expect((await afterTurn(t, root)).notes).toHaveLength(1);
+    // The good turn's last words are Vibe's message (it sent none itself); the failed turn left only its note.
+    await until("its words", async () => (await afterTurn(t, root)).notes.length === 2);
+    expect((await afterTurn(t, root)).notes).toEqual(["Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest.", "On it."]);
   });
 
   test("Try again on a failed turn that took several messages sends all of them again, as one turn", async () => {

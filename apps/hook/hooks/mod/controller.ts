@@ -2116,6 +2116,7 @@ export class PlannotatorMod {
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
     this.inbox?.onMainTurnComplete(turnId)
+    if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
     if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }
