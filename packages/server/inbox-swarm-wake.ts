@@ -29,9 +29,9 @@ export function swarmNoticeOf(store: InboxStore, message: InboxMessage): string 
   const parent = store.ghostParentOf(message.thread_id);
   if (!parent) return null;
   const swarm = store.ghostIsSwarm(parent);
-  const wake = swarm ? (from: string, to?: string) => SWARM_WORDS.wake(from, to) : (from: string, to?: string) => GHOST_WORDS.wake(from, parent, to);
+  const wake = swarm ? (from: string, to?: string | null) => SWARM_WORDS.wake(from, to) : (from: string, to?: string | null) => GHOST_WORDS.wake(from, parent, to);
   const author = message.author;
-  if (!isAgentAuthor(author)) return isPersonAuthor(author) ? (swarm ? SWARM_WORDS.wakePerson : GHOST_WORDS.wakePerson(parent)) : wake(describeAuthorForAgent(author));
+  if (!isAgentAuthor(author)) return isPersonAuthor(author) ? (swarm ? SWARM_WORDS.wakePerson : GHOST_WORDS.wakePerson(parent)) : wake(describeAuthorForAgent(author), null);
   const name = author.name ?? "An agent";
   const notice = wake(name);
   if (notice.length <= NOTICE_MAX) return notice;

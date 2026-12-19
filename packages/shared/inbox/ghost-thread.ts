@@ -33,8 +33,8 @@ export const GHOST_WORDS = {
   hint: (thread: string) =>
     `Another agent works in this thread too. Only if you need something from it: plannotator inbox ghost --thread ${thread} "<text>" (add --to "<name>" for one agent). The person is not notified. Never write only to acknowledge.`,
   /** The wake's first line for another agent's ghost message (one line, at most 300 characters). */
-  wake: (from: string, thread: string, to: string = from) =>
-    `${from} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} --to ${ghostQuoted(to)} "<text>". Never reply only to acknowledge.`,
+  wake: (from: string, thread: string, to: string | null = from) =>
+    `${from} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread}${to === null ? "" : ` --to ${ghostQuoted(to)}`} "<text>". Never reply only to acknowledge.`,
   /** The wake's first line for the person's words from the ghost pane. */
   wakePerson: (thread: string) =>
     `The person wrote to you in the side thread of thread ${thread}. If it needs an answer: plannotator inbox ghost --thread ${thread} "<text>". Ask the person anything in the thread itself.`,

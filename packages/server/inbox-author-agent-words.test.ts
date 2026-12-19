@@ -22,4 +22,9 @@ describe("who wrote it, as an agent reads it", () => {
     expect(rowOf(row({ kind: "me", name: "You", host: null }), false).author).toBe("person");
     expect(rowOf(row({ kind: "agent", name: "Night build", host: null }), false).author).toBe("Night build");
   });
+
+  test("search names an unknown kind to an agent by the unknown line, never by its record's name", () => {
+    const row = (a: InboxSearchMessageRow["author"]) => ({ thread_id: "msg_t", id: "msg_m", author: a, at: "2026-12-19T10:00:00.000Z", title: "T", snippet: { text: "x", marks: [] }, question: null, project: { id: "prj", name: "harbor" } }) as unknown as InboxSearchMessageRow;
+    expect(rowOf(row({ kind: "agent", name: "the person", host: null, unknown: true }), false).author).toBe(INBOX_UNKNOWN_AUTHOR_FOR_AGENT);
+  });
 });

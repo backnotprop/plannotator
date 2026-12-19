@@ -67,7 +67,7 @@ describe("an author kind this build does not know", () => {
     expect(listed.every((q) => q.messageId === root.id)).toBe(true);
   });
 
-  test("search names the person's words You, and an unknown kind's by its own name, never as the person's", async () => {
+  test("search names the person's words You, and an unknown kind's by its own name marked unknown, never as the person's", async () => {
     const rowOf = async (author: Record<string, unknown> | null) => {
       const { store, reply } = world(author);
       const index = new InboxSearchIndex(store);
@@ -78,6 +78,10 @@ describe("an author kind this build does not know", () => {
     const row = await rowOf(UNKNOWN);
     expect(row.author.kind).not.toBe("me");
     expect(row.author.name).toBe("Night build");
+    expect(row.author.unknown).toBe(true);
+    const agent = (await rowOf(AGENT)).author;
+    expect(agent).toMatchObject({ kind: "agent", host: "claude-code", session: "ses_a" });
+    expect(agent.unknown).toBeUndefined();
   });
 
   test("its words never answer the agent's question in reply; the person's do", () => {
