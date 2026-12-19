@@ -103,7 +103,7 @@ export async function askedBefore(deps: AskedBeforeDeps, threadId: string | null
   const files = await deps.changedSince(open[0]!, approvedLook.q.picked_at!);
   if (files === null || files.some(touchesScreen)) return null;
   const { message, q } = approvedLook;
-  const changed = files.length === 0 ? "nothing changed in it since" : `only tests, docs or CI changed in it since (${files.length} file${files.length === 1 ? "" : "s"})`;
+  const changed = files.length === 0 ? "nothing changed in it since" : `only tests, Markdown or CI files changed in it since (${files.length} file${files.length === 1 ? "" : "s"})`;
   return {
     kind: "look",
     questions: [`${message.id}/${q.key}`],
