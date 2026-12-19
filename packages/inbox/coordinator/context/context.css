@@ -2,8 +2,8 @@
 .ib-co-scroll.ib-cx { position: relative; padding: 18px 20px 28px; }
 .ib-cx-in { margin: 0; max-width: 560px; gap: 22px; }
 /* The owner's reference: a soft tray with a lighter sheet tucked into it; the whole card is the button. */
-.pn-inbox .ib-cx-setup { display: block; width: 100%; padding: 18px 18px 0; overflow: hidden; border-radius: 14px; background: color-mix(in oklch, var(--foreground) 5%, transparent); text-align: start; transition: background-color 160ms ease-out, transform 120ms ease-out; }
-.ib-cx-sheet { display: grid; gap: 4px; margin-bottom: -6px; padding: 14px 16px 24px; border-radius: 10px 10px 0 0; background: color-mix(in oklch, var(--foreground) 10%, var(--background)); box-shadow: 0 -1px 0 color-mix(in oklch, var(--foreground) 6%, transparent), 0 -6px 16px -10px rgb(0 0 0 / 0.5); transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out; }
+.pn-inbox .ib-cx-setup { display: block; width: 100%; padding: 18px 18px 0; overflow: hidden; border-radius: 14px; background: color-mix(in oklch, var(--foreground) 6%, transparent); text-align: start; transition: background-color 160ms ease-out, transform 120ms ease-out; }
+.ib-cx-sheet { display: grid; gap: 4px; margin-bottom: -6px; padding: 14px 16px 24px; border-radius: 10px 10px 0 0; background: color-mix(in oklch, var(--foreground) 6%, transparent); box-shadow: 0 -6px 18px -12px rgb(0 0 0 / 0.45); transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out; }
 .ib-cx-setup-t { color: var(--foreground); font-size: var(--ib-fs-14, 14px); font-weight: 600; }
 .ib-cx-setup-d { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-cx-setup:active { transform: scale(0.99); }
@@ -21,8 +21,8 @@
 .ib-cx[data-cx-over]::after { content: ''; position: absolute; inset: 8px; border-radius: 12px; pointer-events: none; background: color-mix(in oklch, var(--primary) 7%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--primary) 45%, transparent); }
 @media (hover: hover) and (pointer: fine) {
   .pn-inbox .ib-cx-open:hover { background: var(--muted); }
-  .pn-inbox .ib-cx-setup:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); }
-  .pn-inbox .ib-cx-setup:hover .ib-cx-sheet { transform: translateY(-3px); background: color-mix(in oklch, var(--foreground) 12%, var(--background)); }
+  .pn-inbox .ib-cx-setup:hover { background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+  .pn-inbox .ib-cx-setup:hover .ib-cx-sheet { transform: translateY(-3px); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
 }
 @media (hover: none), (pointer: coarse) {
   .pn-inbox .ib-cx-x { opacity: 1; width: 44px; height: 44px; }
