@@ -18,8 +18,8 @@
  * message names opens beside the thread as from the thread's card: the dialog tucks into its pill meanwhile and comes
  * back on the same card once the file closes.
  *
- * No new keyboard shortcuts: Tab, Enter, Space, the arrows inside a choice group, and Escape, which walks out one
- * layer at a time (a field, the overview, then the dialog).
+ * Keys: 1–9 pick and Enter sends or accepts the recommended choice (decisionKeys.ts); Tab, Space, the arrows inside a
+ * choice group, and Escape, which walks out one layer at a time (a field, the overview, then the dialog).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -41,6 +41,8 @@ import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
 import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { decidePicture, type DecidePicture } from '../app/decideViewer';
+import { choiceSetOfPicture } from '../optionSets';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
@@ -91,6 +93,7 @@ import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { useDecisionKeys } from './decisionKeys';
 
 /** The answer lands as a stamp before the card leaves (brief §7). */
 const STAMP_MS = 350;
@@ -130,7 +133,7 @@ export interface DecisionModeProps {
    * (the card's "N files in this message") it lands on the message itself. `file`: an attached file's id, or a file
    * the message names; the dialog comes back once it closes.
    */
-  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }) => void;
+  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }) | DecidePicture, question?: { messageId: string; key?: string }) => void;
   /** The sitting ends. */
   onClose: () => void;
   /** Tells the pill how many are left. */
@@ -1056,6 +1059,7 @@ export function DecisionMode(props: DecisionModeProps) {
     if (overview) return setOverview(false);
     close();
   };
+  useDecisionKeys(dialogRef, !!(lightbox || proto));
 
   const chips = useMemo(() => queue.globalQueue ? [] : sessionChips(queue), [queue]);
   const position = headLine(queue);
@@ -1120,11 +1124,18 @@ export function DecisionMode(props: DecisionModeProps) {
     return <ThreadPermissionCard attachCommand={held.attach_command} message={message} thread={held.thread} machine={decision.machine ?? null} onChanged={sent} />;
   };
 
-  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed. */
+  /** A captured picture: the thread's full screen viewer over the dialog (app/decideViewer.ts). */
+  const openPicture = (decision: InboxDecision, fileId: string, set?: { messageId: string; key: string; choice: number } | string | null, focus: string | null = null) => {
+    flushTyped();
+    props.onTuck(decision.thread.id, decidePicture(fileId, set ?? choiceSetOfPicture(messageOf(decision.message.id) ? [messageOf(decision.message.id)!] : [], fileId), focus));
+  };
+  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed (the lightbox for one not captured). */
   const openOptionSet = (decision: InboxDecision, key: string, choice: number) => {
     const message = messageOf(decision.message.id);
     const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
-    setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
+    const kept = message?.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
+    if (kept) openPicture(decision, kept.id, { messageId: decision.message.id, key, choice });
+    else setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
   };
 
   return (
@@ -1286,6 +1297,7 @@ export function DecisionMode(props: DecisionModeProps) {
                 props.onTuck(current.thread.id, { ...ref, messageId: current.message.id });
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
+              onPicture={(fileId, focus, set) => openPicture(current, fileId, set, focus ?? null)}
               onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
               onTryPrototype={(key) => {
                 flushTyped();

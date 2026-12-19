@@ -166,7 +166,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     idOf: (button) => button.getAttribute('data-thread-id') ?? (button.matches('button.ib-band') ? bandMenuId(button.parentElement!.getAttribute('data-section-id')!) : null),
     has: (id) => {
       const band = bandOf(id);
-      return band !== null ? (bands?.actionsOf(band).length ?? 0) > 0 : props.rowOf(id) !== null;
+      // A scheduled New message (Send later) is no thread yet: no thread actions; its page has Send now, Edit, Cancel.
+      return band !== null ? (bands?.actionsOf(band).length ?? 0) > 0 : !!props.rowOf(id) && !props.rowOf(id)!.later;
     },
     buttonFor,
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now

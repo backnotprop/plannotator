@@ -21,6 +21,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { findMuse, museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -122,7 +124,7 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     const scheduled = createInboxScheduled({ store: t.store, launch: t.launch, on: () => true, launchOn: () => true, resolveProject: async () => t.project, recordAttachments: async () => [], displayFolder: (p) => p, log: () => {} });
     cleanup.push(() => scheduled.stop());
     const made = scheduled.create({ name: "Daily", prompt: "Check.", schedule: null, folder: { project_id: t.project.id }, agent: "muse" }, { kind: "person" });
-    await expect(made).rejects.toThrow("agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.");
+    await expect(made).rejects.toThrow("agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.");
     expect(scheduled.list()).toHaveLength(0);
   });
 

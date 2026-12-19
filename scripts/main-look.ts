@@ -10,6 +10,8 @@
  *  3. Queue, most relevant first: type checks of the projects the change reaches, the guards, then the tests the map gives the changed files.
  *  4. Runs the queue on every core until the budget (LOOK_BUDGET_S); what it did not reach is listed, never dropped silently.
  *  5. A test that fails is run again at once: passing then makes it "unsteady", failing again makes the look red.
+ *     The look builds nothing: the CLI's built pages are stubbed for the whole run (each test's own stub would be
+ *     removed under the tests running beside it), and a test that still misses a build output "could not run", never red.
  *  6. Suspect: for each failure, the merge in the range that touched the failing test, the files its output names, or what it imports.
  *  7. Report: the job summary, with the merges in the range and the likeliest one per failure. Nothing is posted anywhere else.
  *  8. The verdict, first failing test and suspect are the name of the workflow's last step: `status` and the next look read them back.
@@ -21,6 +23,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildGraph, changesBetween, closureOf, CORE_GUARDS, ownTests, plan, pushLight, testFiles, windowTests, type Change, type Graph } from './ci-affected';
 import { domList, heavyFiles } from './ci-test-lane';
+import { removeStubbedHtml, stubHookDistHtml } from '../tests/helpers/hook-dist-stub';
 
 // ---------------------------------------------------------------------------
 // CONFIG: this repository's names.
@@ -127,7 +130,16 @@ async function greenBase(api: Api, head: string, past: Look[]): Promise<string |
 // The queue
 
 export type Item = { kind: 'types' | 'guard' | 'test'; name: string; cmd: string[]; env?: Record<string, string>; why: string; file?: string };
-export type Result = Item & { state: 'pass' | 'fail' | 'unsteady' | 'cut'; ms: number; out: string };
+export type Result = Item & { state: 'pass' | 'fail' | 'unsteady' | 'cut' | 'unbuilt'; ms: number; out: string };
+
+/** The build output a failure says is missing (`Cannot find module` of a file under a `dist/` folder), or null: such a test could not run here. */
+export function missingBuild(out: string): string | null {
+  for (const m of out.matchAll(/Cannot find module '([^']+)' from '([^']+)'/g)) {
+    const file = m[1]!.startsWith('.') ? resolve(dirname(m[2]!), m[1]!) : m[1]!;
+    if (/(^|\/)dist\//.test(file)) return file.startsWith(`${repoRoot}/`) ? file.slice(repoRoot.length + 1) : file;
+  }
+  return null;
+}
 
 /** The type-check projects of the root script, with what each needs. */
 export function typeProjects(): string[] {
@@ -220,7 +232,7 @@ export async function runQueue(items: Item[], deadline: number, slots: number, r
       if (left < 5_000) { todo.unshift(item); return; }
       const t0 = Date.now();
       const first = await run(item, Math.min(left, CONFIG.fileCapS * 1000));
-      let state: Result['state'] = first.ok ? 'pass' : first.cut ? 'cut' : 'fail';
+      let state: Result['state'] = first.ok ? 'pass' : first.cut ? 'cut' : missingBuild(first.out) ? 'unbuilt' : 'fail';
       if (state === 'fail' && item.kind !== 'types') {
         const again = await run(item, Math.min(Math.max(deadline - Date.now(), 1), CONFIG.fileCapS * 1000));
         if (again.ok) state = 'unsteady';
@@ -230,6 +242,20 @@ export async function runQueue(items: Item[], deadline: number, slots: number, r
   };
   await Promise.all(Array.from({ length: Math.max(1, slots) }, worker));
   return { results, notReached: todo };
+}
+
+/**
+ * runQueue with the CLI's built pages stubbed for the whole run. The look builds nothing, and each CLI test stubs
+ * only the pages missing when it starts and removes them when it ends: with tests running side by side, the first
+ * to end took the pages from under the others ("Cannot find module '../dist/index.html'"). The unit lanes run
+ * one file at a time, so only the look met it.
+ */
+export async function runLook(...args: Parameters<typeof runQueue>): ReturnType<typeof runQueue> {
+  const stubs = stubHookDistHtml();
+  // The look's hang stop exits the process: the stubs still go.
+  const clean = () => removeStubbedHtml(stubs);
+  process.once('exit', clean);
+  try { return await runQueue(...args); } finally { process.off('exit', clean); clean(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -296,11 +322,12 @@ async function look(args: string[]) {
   const g = buildGraph();
   const { items, left, notes } = queue(g, changes);
   const slots = Number(env.LOOK_SLOTS) || availableParallelism();
-  const { results, notReached } = await runQueue(items, deadline, slots);
+  const { results, notReached } = await runLook(items, deadline, slots);
 
   const failed = results.filter((r) => r.state === 'fail');
   const unsteady = results.filter((r) => r.state === 'unsteady');
   const cut = results.filter((r) => r.state === 'cut');
+  const unbuilt = results.filter((r) => r.state === 'unbuilt');
   const fails = failed.map((r) => {
     const reach = r.file ? closureOf(g, [r.file]) : reaching(g, []);
     if (r.kind === 'types') for (const f of changes.map((c) => c.path)) reach.add(f);
@@ -308,7 +335,7 @@ async function look(args: string[]) {
   });
   const verdict: Verdict = failed.length ? 'red' : unsteady.length ? 'unsteady' : 'green';
   const suspects = [...new Set(fails.flatMap(({ c }) => (c ? [ref(c)] : [])))];
-  const extra = [failed.length && `${failed.length} failing`, unsteady.length && `${unsteady.length} unsteady`, (notReached.length + cut.length) && `${notReached.length + cut.length} not reached`].filter(Boolean).join(', ');
+  const extra = [failed.length && `${failed.length} failing`, unsteady.length && `${unsteady.length} unsteady`, unbuilt.length && `${unbuilt.length} could not run (no build)`, (notReached.length + cut.length) && `${notReached.length + cut.length} not reached`].filter(Boolean).join(', ');
   const first = fails[0]?.r.name ?? unsteady[0]?.name;
   const line = formatLine({ verdict, base, head, suspects, ...(first ? { failing: first } : {}) }, extra);
 
@@ -317,6 +344,7 @@ async function look(args: string[]) {
   md.push(`Ran ${results.length} of ${items.length} checks (${results.filter((r) => r.kind === 'types').length} type checks, ${results.filter((r) => r.kind !== 'types').length} test files) on ${slots} cores.`);
   for (const { r, c } of fails) md.push('', `**Failing: \`${r.name}\`** (${r.why}). Likeliest: ${c ? `${ref(c)} ${c.subject} (${c.sha.slice(0, 10)})` : 'no merge in the range touched what it reads'}`, '```', tail(r.out, 40), '```');
   for (const r of unsteady) md.push(`- Unsteady (failed, then passed at once): \`${r.name}\``);
+  for (const r of unbuilt) md.push(`- Could not run (needs \`${missingBuild(r.out)}\`, which this look does not build; heavy.yml runs it): \`${r.name}\``);
   if (commits.length) md.push('', `Merges in the range (${commits.length}):`, ...commits.slice(0, 60).map((c) => `- ${c.sha.slice(0, 10)} ${c.subject}`));
   const missed = [...cut.map((r) => `${r.name} (stopped at the time limit)`), ...notReached.map((i) => i.name), ...left];
   if (missed.length) md.push('', `Not reached in ${CONFIG.budgetS} s (${missed.length}; heavy.yml runs them):`, ...missed.slice(0, 80).map((m) => `- ${m}`));

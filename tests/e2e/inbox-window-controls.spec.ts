@@ -202,14 +202,14 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 46 px, as `.ib-lhead` below.
   expect((await boxOf(page, '.ib-dh')).top).toBe(0);
-  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(46);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
   expect(await top(page, '.ib-brand')).toBe(14);
-  expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
+  expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
   // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
@@ -381,8 +381,9 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
     expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead h1')).centre, sidebar).toBe(line);
+    // The head's 1 px rule can take half a pixel off its content, as below.
+    expect(Math.abs((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
     // The sidebar's first row starts where the buttons' room ends.
     if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H);

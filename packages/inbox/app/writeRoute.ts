@@ -26,7 +26,7 @@ export function hashOf(route: Route): string {
   else if (route.page === 'accounts') hash = 'accounts';
   else if (route.page === 'grid') hash = 'grid';
   else if (route.page === 'spaces') hash = route.space ? `spaces=${encodeURIComponent(route.space)}` : 'spaces';
-  else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
+  else if (route.page === 'artifacts') hash = route.shelf ? `artifacts=${route.shelf}` : route.pinned ? 'artifacts=pinned' : 'artifacts';
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
   else if (route.page === 'board')
     hash =
@@ -85,6 +85,7 @@ export function hashOf(route: Route): string {
       if (route.ref.line) params.set('line', String(route.ref.line));
       if (route.ref.lineEnd) params.set('to', String(route.ref.lineEnd));
       if (route.ref.skill) params.set('skill', '');
+      if (route.ref.full) params.set('view', 'full');
     }
     if (route.thread && route.guide) params.set('guide', route.guide);
     if (route.thread && route.guide) writeReviewAt(params, route.guideAt);

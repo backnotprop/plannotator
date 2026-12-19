@@ -4,8 +4,9 @@
  * agent here that works on a thread there (`POST agent-close`, inbox-devices.ts). Bun only (the Inbox).
  *
  * The thread and the transcript stay: a reply starts the same session again, as after Stop. Never ended: an agent
- * mid-turn, waiting on the person, with a message on its way, with unfinished work in another thread, in the pane the
- * person has in front, or in a terminal they typed in within `TYPED_WITHIN_MS`. What cannot be told is a refusal,
+ * mid-turn, waiting on the person (unless its coordinator asks and the Inbox started it, so their reply starts it
+ * again), with a message on its way, with unfinished work in another thread, in the pane the person has in front, or in
+ * a terminal outside Rex and Herdr they typed in within `TYPED_WITHIN_MS`. What cannot be told is a refusal,
  * never a guess: an agent is only closed when the Inbox knows it is at rest and knows its process.
  *
  * How, by what it runs in (inbox-runs-in.ts):
@@ -57,7 +58,7 @@ export interface InboxAgentCloseDeps {
   /** It is a running coordinator's own chat session. */
   coordinates: (sessions: readonly string[]) => boolean;
   /** A thread on this computer where it waits on the person (snoozed too), or has unfinished work in one that is not of `finished`. */
-  owes: (sessions: readonly string[], finished: readonly string[]) => AgentOwes | null;
+  owes: (sessions: readonly string[], finished: readonly string[], waiting?: readonly string[]) => AgentOwes | null;
   /** The same on the linked computers it works for; a refusal thrown when one it works for cannot say. `asker`: the one that asks for this close. */
   owesElsewhere: (sessions: readonly string[], asker: string | null) => Promise<AgentOwes | null>;
   rex: Pick<InboxRex, "paneNow" | "closePane">;
@@ -227,7 +228,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
    * `ids`: every session id its conversation has had (a `/clear` or a branch goes on under a new one), so what was
    * written to or by an earlier one counts; never an id that is another agent's now.
    */
-  const atRest = (session: string, finished: readonly string[]): { agent: InboxAgent; ids: string[] } | null => {
+  const atRest = (session: string, finished: readonly string[], waiting: readonly string[]): { agent: InboxAgent; ids: string[]; waits: boolean } | null => {
     const all = deps.agents();
     const agent = all.find((a) => a.session === session) ?? all.find((a) => a.continues?.includes(session)) ?? null;
     const own = new Set(all.filter((a) => a !== agent).map((a) => a.session));
@@ -235,13 +236,14 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     if (deps.coordinates(ids)) throw refuse("own_session", "That is a coordinator's own session. Nothing was closed.");
     const mark = agent?.status_mark;
     if (mark?.state === "blocked" && mark.where === "terminal") throw refuse("agent_waits_on_person", "Its agent waits on the person at a prompt in its terminal. Nothing was closed.");
-    if (agent?.state === "waiting" || mark?.state === "blocked") throw refuse("agent_waits_on_person", "Its agent waits on the person's answer. Nothing was closed.");
+    const waits = agent?.state === "waiting" || mark?.state === "blocked";
+    if (waits && waiting.length === 0) throw refuse("agent_waits_on_person", "Its agent waits on the person's answer. Nothing was closed.");
     if (agent?.state === "working" || mark?.state === "working" || busyNow(ids) === true) throw refuse("agent_working", "Its agent is in the middle of a turn. Close it when it is idle.");
     if (!agent || !agent.live || agent.state === "ended" || agent.launch?.run === "stopped") return null;
     if (ids.some(deps.pending)) throw refuse("message_waiting", "A message to its agent has not been taken yet. Close it once the agent has read it.");
-    const owes = agentOwesRefusal(deps.owes(ids, finished));
+    const owes = agentOwesRefusal(deps.owes(ids, finished, waiting));
     if (owes) throw owes;
-    return { agent, ids };
+    return { agent, ids, waits };
   };
   /** Whether a turn runs under any of its ids; null when nothing says. */
   const busyNow = (ids: readonly string[]): boolean | null => {
@@ -269,9 +271,11 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
   const twice = () => refuse("close_unsure", "The same session is open in two places, and one of them may be in the middle of a turn. Nothing was closed.");
   const unsure = () => refuse("close_unsure", "The Inbox could not tell which process is its agent's. Nothing was closed.");
 
-  const close = async (asked: string, options: { finished?: readonly string[]; asker?: string } = {}): Promise<InboxAgentClosed> => {
+  /** `waiting`: threads where it may wait on the person's answer: closed then only where the Inbox started it and stops it itself, so their reply starts it again. */
+  const close = async (asked: string, options: { finished?: readonly string[]; asker?: string; waiting?: readonly string[] } = {}): Promise<InboxAgentClosed> => {
     const finished = options.finished ?? [];
-    const rest = atRest(asked, finished);
+    const waiting = options.waiting ?? [];
+    const rest = atRest(asked, finished, waiting);
     if (!rest) return { closed: false, already: true, runs_in: deps.runsIn(asked, null), left: null };
     const { agent, ids } = rest;
     const { session, host } = agent;
@@ -289,7 +293,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     };
     /** Right before it ends: still at rest, and still the same conversation. */
     const stillAtRest = () => {
-      if (atRest(asked, finished)?.agent.session !== session) throw refuse("close_unsure", "Its session changed while the Inbox looked. Nothing was closed.");
+      if (atRest(asked, finished, waiting)?.agent.session !== session) throw refuse("close_unsure", "Its session changed while the Inbox looked. Nothing was closed.");
       if (byPaneAlone) itsPaneStill();
     };
 
@@ -434,9 +438,12 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     // gone, the processes that are surely its own.
     const itsPane = inOwnTab || (!!there && !!said);
     if (itsPane ? inPane.length === 0 : named.length === 0) throw unsure();
+    if (rest.waits && !inOwnTab) throw refuse("agent_waits_on_person", "Its agent waits on the person's answer, and their reply would not start it again. Nothing was closed.");
     const pids = itsPane ? inPane : named;
     if (named.length > 1) throw twice();
-    await notTyping(pids);
+    // A Rex or Herdr pane says whether it is in front of the person (`inFront` above). Its terminal's last input does not:
+    // Rex writes to every pane at once (all twelve idle panes on the owner's Mac read input within 13 s on 2026-12-18).
+    if (!there) await notTyping(pids);
     runsNoOther(pids);
     stillAtRest();
     if (inOwnTab) {

@@ -98,7 +98,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await tool({ reply_to: chat, body: 'The editor, its layout and the outline.', agent_host: 'pi', agent_session: PI, attachments: ['design/editor.webm', 'design/layout.ts', 'design/outline.md'] });
   await tool({ reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, and the page itself if you want to click around.', agent_host: 'pi', agent_session: PI, attachments: ['design/landing.png', 'design/landing.html'] });
   writeFileSync(join(folder, 'design', 'notes.md'), '# Landing page\n\n- The hero is shorter.\n- Three cards under it.\n');
-  await tool({ reply_to: worker, body: 'My notes on the new hero.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
+  writeFileSync(join(folder, 'design', 'brief.md'), '# Hero brief\n\nOne headline, one button.\n');
+  // One message: an older one folds once read, and its files are then out of reach.
+  await tool({ reply_to: worker, body: 'My notes on the new hero. The brief I worked from is `design/brief.md`.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
 });
 test.afterAll(async () => {
   try {
@@ -164,7 +166,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     await expect(dock(page).locator('[data-co-dockedge] .ib-handle-hit')).toBeVisible();
     await shots2(page, '1-chat-picture-tab');
 
-    // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
+    // Full screen (as in Spaces): the tabs over the chat; Show chat brings the chat back as it was.
     await page.locator('[data-co-wide-toggle]').click();
     await expect(chatPane(page)).toBeHidden();
     const main = (await page.locator('.ib-main').boundingBox())!;
@@ -174,7 +176,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(Math.abs(wide.x - tabs.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
     await shots2(page, '1b-chat-picture-full-screen');
-    await dock(page).getByRole('button', { name: '‹ Chat' }).click();
+    await dock(page).getByRole('button', { name: 'Show chat' }).click();
     await expect(chatPane(page)).toBeVisible();
     await expect(page.locator('[data-co-wide-toggle]')).toHaveAttribute('aria-pressed', 'false');
     expect(Math.abs((await chatPane(page).boundingBox())!.width - beside)).toBeLessThanOrEqual(1);
@@ -224,6 +226,37 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
     await page.keyboard.press('Delete');
     await expect(fileTab(page, worker)).toHaveCount(0);
     await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a file a worker\'s message names opens as its file tab, never as the worker\'s thread in place of the chat', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    const panel = dock(page).locator('.ib-co-worker:not([hidden])');
+    await panel.locator('[data-file-ref="design/brief.md"]').click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await expect(fileTab(page, worker)).toHaveText('brief.md');
+    const file = panel.locator('.ib-view');
+    await expect(file).toContainText('One headline, one button.');
+    expect(await inside(file, panel)).toBe(true);
+    await expect(chatPane(page)).toBeVisible();
+    expect(route(page)).toContain(`thread=${chat}`);
+    expect(route(page)).not.toContain('ref=');
+    await shots2(page, '3-worker-named-file-tab');
+
+    await threadTab(page, worker).click();
+    await expect(file).toHaveCount(0);
+    await fileTab(page, worker).click();
+    await expect(panel.locator('.ib-view')).toContainText('One headline, one button.');
+    await closeOf(fileTab(page, worker)).click();
+    await expect(fileTab(page, worker)).toHaveCount(0);
+    await expect(panel.locator('section.ib-pane')).toBeVisible();
   } finally {
     await context.close();
   }
@@ -360,7 +393,7 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
     await threadTab(page, 'threads').click();
     await closeOf(fileTab(page, 'chat')).click();
-    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await expect(dock(page).locator('iframe:not([data-co-strip] iframe)')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -870,7 +903,7 @@ test('a scripted report stops behind Threads and returns without uploading again
     await button.click();
     await expect(button).toHaveText('42');
     await threadTab(page, 'threads').click();
-    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await expect(dock(page).locator('iframe:not([data-co-strip] iframe)')).toHaveCount(0);
     await fileTab(page, 'chat').click();
     await expect(button).toHaveText('Start');
     expect(uploads).toBe(1);

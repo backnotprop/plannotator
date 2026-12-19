@@ -400,9 +400,12 @@ function spoken(parts: { where?: string; now?: QuestionChangeValue; after?: Ques
   return out.join(' ');
 }
 
-/** A picture's alt without the side's own label written at its start ("Now: the row…" → "the row…"). */
+/** The words an alt may start with that name the side it is on: its label, or the line it was written on. */
+const SIDE_WORDS: Record<string, string> = { Now: 'now|before', After: 'after', New: 'new|after' };
+
+/** A picture's alt without the side's own name written at its start ("Now: the row…", "Before, the row…" → "the row…"). */
 const altWithout = (label: string, alt: string | undefined): string =>
-  (alt ?? '').replace(new RegExp(`^${label}\\s*[:·—–-]?\\s*`, 'i'), '').trim();
+  (alt ?? '').replace(new RegExp(`^(?:${SIDE_WORDS[label] ?? label})\\b\\s*[:,;.·—–-]?\\s*`, 'i'), '').trim();
 
 /** One picture: opens in the viewer; a held picture is the host's placeholder; a failed one says so. */
 function Picture({ value, label, name, caption, host, onOpen }: {

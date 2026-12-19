@@ -11,6 +11,7 @@ import { diffsWorkerCatalogs } from '../../build/diffs-worker-catalogs';
 import { inboxPageMarks } from '../../build/inbox-page-marks';
 import { webTreeSitterServedWasm } from '../../build/web-tree-sitter-served-wasm';
 import { excalidrawLocal } from '../../build/excalidraw-local';
+import { inboxViewerParts } from '../../build/inbox-viewer-parts';
 
 /**
  * What the window and the phone's surface (vite.surface.config.ts) build with
@@ -111,7 +112,7 @@ export default mergeConfig(
   defineConfig({
     esbuild: { charset: 'ascii' },
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), inboxImports(pkg.version), packedInboxApp(), inboxPageMarks()],
+    plugins: [inboxViewerParts(path.resolve(__dirname, '../..')), compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), inboxImports(pkg.version), packedInboxApp(), inboxPageMarks()],
     resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
     // Fonts and pictures over 4 KB are files in the pack, fetched when drawn and cached across releases
     // (build/pack-inbox.ts); smaller ones stay data URLs. The surface (vite.surface.config.ts) keeps inlining all.

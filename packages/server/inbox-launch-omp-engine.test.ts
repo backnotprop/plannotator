@@ -10,7 +10,7 @@
  * A small bridge stands in for the Inbox's: no Inbox is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -18,6 +18,8 @@ import { installFakeOmp } from "../../tests/helpers/fake-omp";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -252,6 +254,8 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
     const earlier = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
     await until("the session saved", () => t.fake.sessionFiles().some((file) => file.endsWith(`_${earlier}.jsonl`) && readFileSync(file, "utf8").split("\n").filter(Boolean).length >= 3));
     const answer = t.store.sendMessage({ project_id: t.project.id, author: { kind: "agent", host: "pi", session: earlier, name: "Oh My Pi" }, body: "Tidied.", reply_to: root.id, idempotency_key: "answer-1" }).message;
+    // Its run's end read before the Inbox stops: a run the stop cut short is picked up by the next start, reply and all.
+    await until("the first run ended", async () => !existsSync(join(t.store.dir, "launch", root.launch!.id, "acp-turn.json")) && (await t.launch.runOf(root.id))?.state !== "working");
     await t.launch.stop();
     await until("the first omp ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
     const { reply } = t.store.sendReply(answer.id, { words: "Thanks, now the links.", idempotency_key: "reply-1" });

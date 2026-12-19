@@ -21,6 +21,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   report: ["report", "reports"],
   silent: ["silent", "silent"],
   stale: ["stale", "stale"],
+  idle: ["idle agent", "idle agents"],
   checks: ["checks failing", "checks failing"],
   machine: ["machine", "machines"],
   limit: ["plan limit", "plan limits"],

@@ -29,6 +29,9 @@ import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
 import { Tip } from './Tip';
+import { ArtifactsArchived, ArtifactsTrash, WallTileMore, WallTrashButton } from './WallMarks';
+import { writeRoute } from '../app/writeRoute';
+import { useMarksVersion } from '../data/artifactMarks';
 
 const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'images', name: 'Images' },
@@ -96,7 +99,11 @@ const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow
           </span>
         </span>
       </button>
-      <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
+      <span className="ib-wall-acts">
+        <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
+        <WallTrashButton row={row} />
+        <WallTileMore row={row} name={name} />
+      </span>
     </>
   );
 });
@@ -139,6 +146,13 @@ function WallFilterMenu({ archived, onArchived, phone }: { archived: boolean; on
               </span>
               <span className="ib-pmi-l">Show archived</span>
             </Menu.CheckboxItem>
+            <Menu.Separator className="ib-pm-sep" />
+            {(['archived', 'trash'] as const).map((shelf) => (
+              <Menu.Item key={shelf} className="ib-pmi" label={SHELF_NAME[shelf]} onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null, shelf })} data-wall-open={shelf}>
+                <Icon name={shelf === 'trash' ? 'trash' : 'archive'} size={15} />
+                <span className="ib-pmi-l">{SHELF_NAME[shelf]}</span>
+              </Menu.Item>
+            ))}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -146,7 +160,11 @@ function WallFilterMenu({ archived, onArchived, phone }: { archived: boolean; on
   );
 }
 
+const SHELF_NAME = { archived: 'Archived', trash: 'Trash' } as const;
+
 export interface ArtifactsWallProps {
+  /** `#artifacts=archived` or `#artifacts=trash`: the archived artifacts, or the Trash page. */
+  shelf?: 'archived' | 'trash';
   /** `#artifacts=pinned`: only the pinned ones. */
   pinned: boolean;
   onPinned: (pinned: boolean) => void;
@@ -156,7 +174,13 @@ export interface ArtifactsWallProps {
   read?: typeof inboxApi.artifacts;
 }
 
-export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi.artifacts }: ArtifactsWallProps) {
+export function ArtifactsWall(props: ArtifactsWallProps) {
+  if (props.shelf === 'trash') return <ArtifactsTrash read={props.read} />;
+  if (props.shelf === 'archived') return <ArtifactsArchived read={props.read} render={(row) => <WallTile row={row} onOpen={props.onOpen} />} />;
+  return <ArtifactsWallMain {...props} />;
+}
+
+function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.artifacts }: ArtifactsWallProps) {
   const back = useRef(wallPlace());
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
@@ -169,6 +193,16 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const loaded = useRef(0);
   const reads = useRef(0);
   const { pins } = useArtifactPins();
+  const marks = useMarksVersion();
+  // Key artifacts first (not under Pinned): their own read, the rest come under All.
+  const view = pinned ? undefined : ('all' as const);
+  const [keyRows, setKeyRows] = useState<InboxArtifactRow[] | null>(null);
+  useEffect(() => {
+    if (pinned) return setKeyRows(null);
+    let live = true;
+    void read({ view: 'key', type, archived, limit: INBOX_ARTIFACTS_PAGE_MAX }).then((answer) => live && setKeyRows(answer.artifacts), () => live && setKeyRows([]));
+    return () => void (live = false);
+  }, [read, pinned, type, archived, marks]);
 
   // The first page (and as many rows as are shown, after a pin changes): a filter change starts again.
   const load = useCallback(
@@ -179,7 +213,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
         const rows: InboxArtifactRow[] = [];
         let cursor: string | undefined;
         do {
-          const answer = await read({ pinned, type, archived, cursor, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit - rows.length)) });
+          const answer = await read({ pinned, view, type, archived, cursor, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit - rows.length)) });
           if (at !== reads.current) return;
           rows.push(...answer.artifacts);
           if (limit <= INBOX_ARTIFACTS_PAGE_MAX || rows.length >= limit || !answer.next_cursor || !answer.artifacts.length || answer.next_cursor === cursor) {
@@ -194,7 +228,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       };
       void loadPages().catch(() => at === reads.current && setFailed(true));
     },
-    [read, pinned, type, archived],
+    [read, pinned, view, type, archived],
   );
   const latestLoad = useRef(load);
   latestLoad.current = load;
@@ -220,22 +254,22 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key, counts });
     onOpen(row);
   };
-  // A pin changed (here, another window, a phone): the counts and the Pinned list follow.
-  const firstPins = useRef(true);
+  // A pin changed (here, another window, a phone): the counts and the Pinned list follow. The pins' first read is no change.
+  const pinsSeen = pins && pins.map((pin) => `${pin.machine ?? ''}:${pin.key}`).join(' ');
+  const seen = useRef({ pins: pinsSeen, marks });
   useEffect(() => {
-    if (firstPins.current) {
-      firstPins.current = false;
-      return;
-    }
+    const before = seen.current;
+    seen.current = { pins: pinsSeen, marks };
+    if ((before.pins === null || before.pins === pinsSeen) && before.marks === marks) return;
     const timer = setTimeout(() => latestLoad.current(loaded.current), 120);
     return () => clearTimeout(timer);
-  }, [pins]);
+  }, [pinsSeen, marks]);
 
   const loadMore = useCallback(() => {
     if (!page?.next || more) return;
     setMore(true);
     const at = reads.current;
-    void read({ pinned, type, archived, cursor: page.next }).then(
+    void read({ pinned, view, type, archived, cursor: page.next }).then(
       (answer) => {
         setMore(false);
         if (at !== reads.current) return;
@@ -245,7 +279,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       },
       () => setMore(false),
     );
-  }, [page, more, read, pinned, type, archived]);
+  }, [page, more, read, pinned, view, type, archived]);
 
   // More load as the end comes near.
   const end = useRef<HTMLDivElement>(null);
@@ -264,6 +298,13 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     if (last && last.day === day) last.rows.push(row);
     else days.push({ day, rows: [row] });
   }
+
+  const tile = (row: InboxArtifactRow, defer: boolean) =>
+    size === 'mini' ? (
+      <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id} label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
+    ) : (
+      <WallTile row={row} onOpen={open} />
+    );
 
   return (
     <section ref={scroller} className="ib-dpage ib-wall" aria-label="Artifacts" data-artifacts-wall="" data-size={size} data-phone={phone ? '' : undefined}>
@@ -308,7 +349,10 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
             Loading the artifacts…
           </p>
         )
-      ) : page.rows.length === 0 ? (
+      ) : page.rows.length === 0 && !keyRows?.length && type !== null && Object.values(counts?.types ?? {}).some((n) => n > 0) ? (
+        // Only the kind filter is empty: All and Pinned count under the filter, each kind under the view alone.
+        <div className="ib-art-empty" data-wall-empty="filtered" />
+      ) : page.rows.length === 0 && !keyRows?.length ? (
         <div className="ib-art-empty" data-wall-empty="">
           <span className="ib-art-empty-ic">
             <Icon name={pinned ? 'pin' : 'artifacts'} size={28} />
@@ -318,6 +362,13 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
         </div>
       ) : (
         <ArtifactSizeContext.Provider value={size}>
+          {!!keyRows?.length && (
+            <section className="ib-wall-day ib-wall-key" aria-label="Key artifacts" data-wall-key="">
+              <h2 className="ib-wall-sec-h">Key artifacts</h2>
+              <ArtifactGrid kind="wall" label={plural(keyRows.length, 'artifact')} items={keyRows} keyOf={(row) => row.key} render={(row, defer) => tile(row, defer)} />
+            </section>
+          )}
+          {!!keyRows?.length && page.rows.length > 0 && <h2 className="ib-wall-sec-h ib-wall-all-h">All</h2>}
           {days.map((d) => (
             <section key={d.day} className="ib-wall-day" aria-label={d.day}>
               <h2 className="ib-wall-day-h">{d.day}</h2>
@@ -326,10 +377,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
                 label={plural(d.rows.length, 'artifact')}
                 items={d.rows}
                 keyOf={row => row.key}
-                render={(row, defer) => size === 'mini' ? (
-                  <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id}
-                    label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
-                ) : <WallTile row={row} onOpen={open} />}
+                render={(row, defer) => tile(row, defer)}
                 restore={back.current ? { index: d.rows.findIndex(row => row.key === back.current?.key), top: back.current.top, ready: restore } : undefined}
               />
             </section>

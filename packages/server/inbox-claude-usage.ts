@@ -20,6 +20,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxAccount, InboxAccountsRead, InboxAccountUsage, InboxUsageWindow } from "@plannotator/core/inbox-types";
 import { accountDir, readAccountFolders, type AccountFolder } from "./inbox-account-folders";
+import { claudeBeyondPath } from "./inbox-claude-cli";
 import { runUntilExit, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_CACHE_MS, INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_ACCOUNTS_TIMEOUT_MS } from "./inbox-accounts";
 
@@ -142,11 +143,14 @@ export interface ClaudeUsageOptions {
   hardLimitMs?: number;
   /** Default `INBOX_ACCOUNTS_CACHE_MS`. */
   cacheMs?: number;
+  /** Folders `claude` is also looked for in when the PATH has none (inbox-claude-cli.ts); unset: the PATH alone. */
+  alsoIn?: () => readonly string[];
 }
 
 type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "login">;
 
-export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS }: ClaudeUsageOptions) {
+export function createClaudeUsage({ environment: given, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS, alsoIn }: ClaudeUsageOptions) {
+  const environment = alsoIn ? claudeBeyondPath(given, alsoIn) : given;
   /** `good`: the newest reading that did not fail, for `last()`: a failed run later does not take its figures away. */
   const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null; good: { at: number; reading: Reading } | null }>();
 

@@ -411,7 +411,8 @@ test('every seeded thread', async ({ page }, info) => {
     await page.clock.setFixedTime(new Date(run.seed.frozenAt));
     await open(page, `thread=${id('files')}`);
     await page.addStyleTag({ content: '.ib-toast { visibility: hidden !important; }' });
-    await page.locator('section.ib-pane [data-ack]').click();
+    await page.locator('section.ib-pane [data-message-more]').last().click();
+    await page.locator('[data-menu-reaction="👍"]').first().click();
     await page.mouse.move(0, 0);
     await expect(page.locator('section.ib-pane [data-ack-pill="pending"]')).toBeVisible();
     // The 👍 and the Mark read it brings are stamped by the Inbox's clock as the capture runs.

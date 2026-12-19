@@ -164,10 +164,11 @@ export const INBOX_ACTION_RUN_REPORT_LINES = 20;
  * An action item's commands as its Done, Can't do it or Skip reply carries them (the owner, 2026-12-17: "The agent can
  * get the result when I say I'm done"): per command, whether it ran, how it ended, how long, its last lines. One
  * paragraph (no blank line), so the window's sent reply, which draws the item apart, leaves it out with the item.
- * Empty when the item has no command the person could run.
+ * Empty when the person ran none of the item's commands here.
  */
 export function inboxActionRunsText(commands: readonly InboxActionRunLine[]): string {
-  if (commands.length === 0) return "";
+  // None ran here: the person may have done it in their own terminal, so nothing is said of them.
+  if (!commands.some((one) => one.run)) return "";
   const out = ["Its commands, as the person ran them here (secrets hidden as ••••):"];
   for (const { command, run } of commands) {
     const name = `\`${commandHead(command).replace(/`/g, "'")}\``;

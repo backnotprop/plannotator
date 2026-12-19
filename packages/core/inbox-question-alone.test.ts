@@ -7,7 +7,8 @@
  */
 import { expect, test } from "bun:test";
 import { parseInboxQuestionBlocks } from "./inbox-questions";
-import { questionAround, withQuestionAround } from "./inbox-question-alone";
+import { findQuestionBlocks } from "./question-block";
+import { questionAround, questionProse, withQuestionAround } from "./inbox-question-alone";
 
 const BODY = [
   "Here is the new start. [Click through it](First-message.html).",
@@ -81,4 +82,29 @@ test("a block indented in a list keeps its Shows lines at its own indent", () =>
 test("a sound comes as a link, which opens; a film linked by name comes as a film, which plays", () => {
   const body = "![Chime](/a/chime.mp3) and [the film](walk.mp4) and [the shot](/a/shot.png)\n\n:::question\nThis sound?\n\n- [ ] Yes\n- [ ] No\n:::";
   expect(questionAround(body, parseInboxQuestionBlocks(body)[0]!.key).map((i) => [i.kind, i.src])).toEqual([["link", "/a/chime.mp3"], ["image", "walk.mp4"], ["image", "/a/shot.png"]]);
+});
+
+test("a later question's explanation is its own words, not the first card's words or diagram", () => {
+  const body = "Opening.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n![First only](/a.png)\n\n:::question\nFirst?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAbout the second.\n\n:::question\nSecond?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAfter everything.";
+  const [first, second] = parseInboxQuestionBlocks(body);
+  expect(questionProse(body, first!.key)).toContain("flowchart LR");
+  expect(questionProse(body, second!.key)).toBe("About the second.");
+});
+
+test("a callout above the first question is its explanation, picture kept", () => {
+  const body = ":::note\nRead this first.\n\n![Today](today.png)\n:::\n\n:::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::";
+  const key = findQuestionBlocks(body, { frontmatter: false })[0]!.key;
+  expect(questionProse(body, key)).toContain("![Today](today.png)");
+});
+
+test("a later question gets its own words first, then the shared intro, never the first question's words", () => {
+  const body = "Three things. INTRO.\n\n![Today](today.png)\n\nONE: the theme.\n\n:::question\nFirst?\n\n- [ ] Yes\n- [ ] No\n:::\n\nTWO: the sidebar.\n\n:::question\nSecond?\n\n- [ ] Yes\n- [ ] No\n:::";
+  const [, second] = parseInboxQuestionBlocks(body);
+  expect(questionProse(body, second!.key)).toBe("TWO: the sidebar.\n\nThree things. INTRO.");
+});
+
+test("a long opening puts the paragraph right above the card first, so folding never hides it", () => {
+  const body = `About something else. ${"Long words. ".repeat(60)}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThe release is Friday.\n\n:::question\nRelease?\n\n- [ ] Yes\n- [ ] No\n:::`;
+  const key = findQuestionBlocks(body, { frontmatter: false })[0]!.key;
+  expect(questionProse(body, key).startsWith("The release is Friday.\n\nAbout something else.")).toBe(true);
 });

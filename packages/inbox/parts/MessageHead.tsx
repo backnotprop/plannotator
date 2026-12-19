@@ -12,6 +12,8 @@ import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
 import { ReactFace } from '../thread/ReactStrip';
 import type { MessageActsRef } from './messageActs';
+import './quietTop.css';
+import './headRow.css';
 
 export type MessageHeadData = {
   message: InboxMessageWire;
@@ -32,7 +34,11 @@ export type MessageHeadData = {
   /** The name as the agent's menu (parts/AuthorNameMenu.tsx), or null: plain text. */
   nameMenu: AuthorMenu | null;
   folder: string;
+  /** The thread's own folder: the head says "in <folder>" only for another one. */
+  home: string;
   toLabel: string;
+  /** The person's message to the thread's one agent, untagged, its session not ended: "to <agent>" goes unsaid. */
+  soloTo: boolean;
   ended: boolean;
   tagNames: string | null;
   fileCount: number;
@@ -76,6 +82,8 @@ export function drawMessageHead(d: MessageHeadData) {
   const { message, one, isNew, revealed, time, name, named, kind, authorLabel, acts } = d;
   const isAgent = message.author.kind === 'agent';
   const hide = one ? undefined : true;
+  const quietIn = d.folder === d.home;
+  const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.nudge && message.board_request !== true;
   const toggle = () => acts.current.toggleMessage(message.id);
   const count =
     d.fileCount > 0 ? (
@@ -120,10 +128,10 @@ export function drawMessageHead(d: MessageHeadData) {
                 )}
               </Tip>
               <span className="ib-fl-meta">
-                <span className="ib-fl-in" aria-hidden={hide}>
+                <span className="ib-fl-in" aria-hidden={hide} data-quiet={quietIn ? '' : undefined}>
                   in <bdi>{d.folder}</bdi>{' '}
                 </span>
-                <span className="ib-fl-to" aria-hidden={hide}>
+                <span className="ib-fl-to" aria-hidden={hide} data-quiet={quietTo ? '' : undefined}>
                   <span className="ib-to-sep">·</span>{' '}
                   <span className="ib-to">
                     to {d.toLabel}

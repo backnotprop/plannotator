@@ -21,7 +21,7 @@ import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { earlyLoad, listPath, readResponse } from './earlyList';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
-import { readThread } from './threadUpdates';
+import { readThread, type ThreadReadOptions } from './threadUpdates';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
@@ -1154,8 +1154,8 @@ export const inboxApi = {
   /** The list's "Show archived" (⋮ menu): one switch on every linked machine and window. */
   saveShowArchived: (on: boolean) => post<{ show_archived: { on: boolean; rev: number } }>(inboxUrl('/settings'), { show_archived: { on } }),
   /** A thread, split for the window after reassembling any message updates. */
-  thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal) =>
-    readThread(threadId, (path) => timeoutMs === undefined ? get<ThreadModel>(path, signal) : getWithin<ThreadModel>(path, timeoutMs, signal))
+  thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal, options?: ThreadReadOptions) =>
+    readThread(threadId, (path) => timeoutMs === undefined ? get<ThreadModel>(path, signal) : getWithin<ThreadModel>(path, timeoutMs, signal), options)
       .then((model) => threadModelOf(threadId, model)),
   /** `store=0`: without the Storage sizes (the server sends them only to a page older than `storage()`). */
   settings: () => settingsRead(() => get<SettingsModel>(inboxUrl('/settings', 'store=0'))),
@@ -1775,13 +1775,14 @@ export const inboxApi = {
   /** Pin one artifact of a thread (its key: an attachment id, or `guide:<message id>`), or unpin it. */
   setArtifactPinned: (threadId: string, key: string, pinned: boolean) => post<{ pins: InboxArtifactPin[] }>(inboxUrl('/artifact-pins', undefined, machineOf(threadId)), { thread_id: threadId, key, pinned }),
   /** The Artifacts wall: a page of every thread's artifacts, newest first. */
-  artifacts: (query: { pinned?: boolean; type?: InboxArtifactType | null; archived?: boolean; cursor?: string | null; limit?: number }, signal?: AbortSignal) => {
+  artifacts: (query: { pinned?: boolean; view?: 'key' | 'all' | 'archived' | 'trash'; type?: InboxArtifactType | null; archived?: boolean; cursor?: string | null; limit?: number; threads?: readonly string[] }, signal?: AbortSignal) => {
     const params = new URLSearchParams({ machines: '1' });
     if (query.pinned) params.set('pinned', '1');
-    if (query.type) params.set('type', query.type);
+    if (query.type) params.set('type', query.type); if (query.view) params.set('view', query.view);
     params.set('archived', query.archived ? 'include' : 'exclude');
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
+    if (query.threads?.length) params.set('threads', query.threads.join(','));
     return get<InboxArtifactsPage & { serverSession: string }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
   },
   /** Star or unstar, on the thread's own machine (approval "inbox-linked-marks"). */

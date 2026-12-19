@@ -833,13 +833,13 @@ const icons = new Map<HTMLElement, Icon>();
 // A covered page still has layout and can intersect the viewport. Keep the three
 // gates together, including for a host's own rig with no pointer tracker or agent tile.
 type MarkWatch = { outside: boolean; update: (off: boolean) => void };
-const watched = new Map<HTMLElement, MarkWatch>();
+const watched = new Map<Element, MarkWatch>();
 
-function checkVisibility(el: HTMLElement, watch: MarkWatch) {
+function checkVisibility(el: Element, watch: MarkWatch) {
   watch.update(watch.outside || document.hidden || !!el.closest('[data-marks-covered]'));
 }
 
-export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void): () => void {
+export function watchMarkMotion(el: Element, update: (off: boolean) => void): () => void {
   if (!watched.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
   const watch = { outside: false, update };
   watched.set(el, watch);
@@ -848,10 +848,14 @@ export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void)
   return () => unwatch(el);
 }
 
-function unwatch(el: HTMLElement) {
+function unwatch(el: Element) {
   observer?.unobserve(el);
   watched.delete(el);
-  if (!watched.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
+  if (!watched.size) {
+    document.removeEventListener('visibilitychange', pageVisibilityChanged);
+    observer?.disconnect();
+    observer = undefined;
+  }
 }
 
 function syncMotion(icon: Icon, off: boolean): void {
@@ -890,7 +894,7 @@ function screenWatch(): IntersectionObserver | null {
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const el = entry.target as HTMLElement;
+            const el = entry.target;
             const watch = watched.get(el);
             if (!watch) continue;
             watch.outside = !entry.isIntersecting;

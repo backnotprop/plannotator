@@ -15,9 +15,11 @@ import type { InboxThread } from "@plannotator/core/inbox-types";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
-import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT } from "./inbox-mcp";
+import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT, inboxSubagentThreadText } from "./inbox-mcp";
 import { t3CeilingOfScope, t3GrantModeOf } from "./inbox-t3-wake";
 import { type FakeT3, startFakeT3, type T3Access, type T3RuntimeMode, T3_THREAD_ID_FORMS, t3ScopeOf } from "../../tests/helpers/fake-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -327,8 +329,12 @@ describe("a reply to a T3 thread whose Claude runs the Claude Code mod: one owne
           arguments: { body: "Which queue?", project_path: "/tmp", agent_session: session, ...(host ? { agent_host: host } : {}) },
           ...(wakes ? { _meta: { [INBOX_WAKES_META_KEY]: true } } : {}),
         });
-        // The thread's link ends the first line; the reply line is the second.
-        return (result.content as { text: string }[])[0]!.text.split("\n")[1]!;
+        // A Claude Code sender is also asked to name the thread to its subagents: that sentence is Claude Code's alone
+        // and comes off here. The thread's link ends the first line; the reply line is the second.
+        const text = (result.content as { text: string }[])[0]!.text;
+        const own = inboxSubagentThreadText(String((result.structuredContent as { thread_id: string }).thread_id));
+        expect(text.includes(own)).toBe(host === "claude-code");
+        return text.replace(own, "").split("\n")[1]!;
       };
       const ends = (text: string, line: string) => expect(text === line || text.endsWith(` ${line}`)).toBe(true);
       // An interactive Claude Code session, Pi and OpenCode 2, each woken by its own connection.

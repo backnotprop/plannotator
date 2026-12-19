@@ -18,7 +18,7 @@ The record of what the person said about things they were shown, so an approved 
 
 - the screens a change touches and what was said about them;
 - screens it changes with no yes of its own;
-- what it **takes back**: lines an approved commit added (its named commits, else the merged pull requests of its thread) that a later change removed and that are not back, walked change by change, so a screen approved and taken out again inside one release still shows. Comments don't count. It prints the first lines gone: a few changed lines may be a later fix, which only a reader can tell. Exit 3.
+- what it **takes back**: lines an approved commit added (its named commits, else the merged pull requests linked to it, else its thread's when the thread has only one) that a later change removed and that are not back, walked change by change, so a screen approved and taken out again inside one release still shows. Comments don't count. A line that only gained words (a condition, another selector) is listed but does not count, since what it gained may hide it. It prints the first lines gone: a few changed lines may be a later fix, which only a reader can tell. Exit 3.
 
 It does not compare pictures. Only pull requests of this repository (its origin) count. A release check reads `approvals export` (no words, titles or names, and nothing of other projects) with `check --from <file>`; a missing or unreadable export never blocks.
 

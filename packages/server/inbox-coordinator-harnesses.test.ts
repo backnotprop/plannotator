@@ -20,6 +20,8 @@ import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { installFakeOpenCodeLaunch } from "../../tests/helpers/fake-opencode-launch";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

@@ -11,11 +11,14 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { DRAW_ALL } from './VisibleRows';
 import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
-import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { fileKindOf, sameFile, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { viewerClosesBack } from '../app/decideViewer';
+import { useFullFileBack } from './fullFileBack';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
@@ -30,20 +33,26 @@ import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentP
 import { GoalPage } from './GoalPage';
 import { goalAnswers, type GoalAnswer } from './goalAnswers';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
+import { Tip } from '../components/Tip';
+import { CoordinatorContext } from './context';
+import { PanelRightIcon } from './PanelIcon';
+import { ArtifactStrip, type StripOpen } from './ArtifactStrip';
 
 const GOAL = 'goal:';
 const THREADS = 'threads';
+const CONTEXT = 'context';
 const FILE = 'file:';
 
 const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
 
 /** Only the strip draws on the press. Keep the current panel in place until the route takes
  * over. A later press replaces this one, and leaving the dock cancels it. */
-function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, ...props }: Omit<ComponentProps<typeof SpaceTabs>, 'tabs'> & {
+function DockStrip({ press, strip, capacity, details, fixed, active, onOpen, onClose, ...props }: Omit<ComponentProps<typeof SpaceTabs>, 'tabs'> & {
   press: ChatFileTabs['press'];
   strip: SpaceTab[];
   capacity: TabCapacity;
   details?: ReadonlyMap<string, string>;
+  fixed: number;
 }) {
   const [pending, setPending] = useState<{ name: string; open: () => void; href: string; returning?: boolean } | null>(null);
   // A second key can arrive in the same task, before the strip has committed.
@@ -91,7 +100,7 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
   const selected = pending ? key : active;
-  return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
+  return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details, fixed)}
     onOpen={id => {
       if (pending && id === key) return;
       // Taking the press back is not a second press on Threads (scroll to top).
@@ -135,6 +144,10 @@ export interface TabsProps {
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
+  /** Beside the chat on a computer: closes the panel (its button in the chat's header opens it again). */
+  onClosePanel?: () => void;
+  /** A strip artifact in the chat itself (a worker's opens in its tab). */
+  openChatArtifact?: StripOpen;
 }
 
 interface DockProps extends TabsProps {
@@ -147,8 +160,9 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide, onClosePanel, openChatArtifact }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const fixed = CoordinatorContext ? 2 : 1;
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -157,9 +171,10 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const chatOpen = !!chatFile?.open;
   const id = target?.id;
   const fileOf = target?.file;
-  if (target?.id && target.file && workerFiles.get(target.id)?.file !== target.file) {
-    setWorkerFiles(new Map(workerFiles).set(target.id, { file: target.file, name: target.fileName ?? 'File' }));
-  }
+  const refOf = target?.ref;
+  const fileTabOf: CoordinatorFileTab | null = fileOf ? { file: fileOf, name: target.fileName ?? 'File' } : refOf ? { ref: refOf, name: target.fileName ?? 'File' } : null;
+  if (target?.id && fileTabOf && !sameFile(workerFiles.get(target.id), fileTabOf)) setWorkerFiles(new Map(workerFiles).set(target.id, fileTabOf));
+  const onWorkerFile = !!fileTabOf;
   const viewing = visible && !obscured;
   const dockId = `ib-co-dock-${useId()}`;
   // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize.
@@ -169,7 +184,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (!parent || typeof ResizeObserver === 'undefined') return;
     const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
     const measure = () => {
-      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone));
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixed));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
       if (dock.current?.clientWidth) setTight(phone && dock.current.clientWidth < 370);
     };
@@ -183,7 +198,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [onCompact, phone]);
+  }, [onCompact, phone, fixed]);
 
   const goals = useMemo(() => new Map(coordinator.asks?.map(goal => [GOAL + goal.key, goal])), [coordinator.asks]);
   useLayoutEffect(() => {
@@ -204,7 +219,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     // Only from the person's own place in the dock (or nowhere): an agent's open must not take their focus.
     const from = document.activeElement;
     if ((id || compact || chatOpen || from?.closest('.ib-co-tabs')) && (!from || from === document.body || dock.current?.contains(from))) tab?.focus({ preventScroll: true });
-  }, [id, !!fileOf, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, onWorkerFile, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (key: string) => {
     setTabs(tabs.filter((t) => t !== key));
@@ -221,12 +236,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     });
   };
 
-  const closeFile = (owner: string) => {
+  const closeFile = useFullFileBack(thread.thread_id, !phone, target, show, (owner: string) => {
     const next = new Map(workerFiles);
     next.delete(owner);
     setWorkerFiles(next);
     if (id === owner) show({ id: owner });
-  };
+  });
   const chatTab = chatFile?.tab ?? null;
   useLayoutEffect(() => {
     if (!tabs.length && !chatTab) tabsByCoordinator.delete(coordinator.id);
@@ -235,8 +250,23 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
 
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
-  const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
-  const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
+  const onFile = chatOpen || !!(id && onWorkerFile);
+  const [onContext, setOnContext] = useState(false);
+  // Opening a thread or file leaves Context; closing it comes back to Threads.
+  if (onContext && (id || chatOpen)) setOnContext(false);
+  const context = !!CoordinatorContext && onContext && !id && !chatOpen;
+  const listBeside = wide && !onFile && !context;
+  const listShown = viewing && !chatOpen && !context && (!id || listBeside);
+  const panelSteps = usePanelSteps(lines.byId, listShown, host?.stepsBus.subscribe);
+  // A newly opened chat paints before a long list mounts: an update from a frame callback renders after that frame.
+  // The dock already reserves its width and listens for steps. Rows never unmount on a later resize or edit.
+  const [listReady, setListReady] = useState(() => phone || !beside || !!target || lines.lines.length <= DRAW_ALL);
+  useLayoutEffect(() => {
+    if (listReady) return;
+    const frame = requestAnimationFrame(() => setListReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [listReady]);
+  const ownSubagents = usePanelSubagents(coordinator, listShown);
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
   const [filter, setFilter] = useState<string | null>(null);
   useLayoutEffect(() => { if (showWorkers) setFilter(null); }, [showWorkers]);
@@ -265,7 +295,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     </span>;
   };
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents?.lines.length ?? 0)}</span></span> },
+    { key: THREADS, label: 'Threads' },
+    ...(CoordinatorContext ? [{ key: CONTEXT, label: 'Context' }] : []),
     ...tabs.flatMap((key): SpaceTab[] => {
       const goal = goals.get(key);
       if (goal) return [{ key, label: goal.name, closable: true, icon: <StepIcon status={goal.state === 'complete' ? 'done' : goal.state === 'open' ? 'todo' : 'doing'} /> }];
@@ -276,14 +307,30 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     }),
     ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
   ];
-  const details = typeof capacity === 'number' && capacity > strip.length - 1 ? undefined : tabDetails(tabs.flatMap((key) => {
+  const details = typeof capacity === 'number' && capacity > strip.length - fixed ? undefined : tabDetails(tabs.flatMap((key) => {
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
-  const onFile = chatOpen || !!(id && fileOf);
-  useLayoutEffect(() => { if (wide && !onFile) onWide?.(); }, [wide, onFile]); // eslint-disable-line react-hooks/exhaustive-deps
-  const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
+  const active = chatOpen ? `${FILE}chat` : id && onWorkerFile ? `${FILE}${id}` : (id ?? (context ? CONTEXT : THREADS));
+  // Full screen is the Inbox's look: the list beside the open thread. With none open yet, the first one opens.
+  const toggleWide = () => {
+    if (!wide && !id && !chatOpen && !context) {
+      const first = lines.groups.find((g) => g.lines.length)?.lines[0]?.id;
+      if (first) show({ id: first });
+    }
+    onWide?.();
+  };
+  // Full screen holds a thread, a file or Context; closing the last of them brings the chat back.
+  useLayoutEffect(() => { if (wide && !onFile && !id && !context) onWide?.(); }, [wide, onFile, id, context]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canWide = onFile || !!id || context || lines.lines.length > 0;
+  const openArtifact: StripOpen = (at) => {
+    if (at.thread_id === thread.thread_id) return openChatArtifact?.(at);
+    if (!lines.byId.has(at.thread_id)) return openOutside(at.thread_id);
+    show(at.file ? { id: at.thread_id, file: at.file, fileName: at.name } : { id: at.thread_id, messageId: at.message_id });
+  };
   const openTab = (key: string) => {
+    setOnContext(key === CONTEXT);
+    if (key === CONTEXT) return show(null);
     if (key === THREADS) {
       // Return from the Asks section in one press. Returning from a worker tab keeps the list's place.
       if (active === THREADS) dock.current?.querySelector('.ib-co-scroll')?.scrollTo?.({ top: 0 });
@@ -293,7 +340,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (key.startsWith(FILE)) {
       const owner = key.slice(FILE.length);
       const file = workerFiles.get(owner);
-      return file ? show({ id: owner, file: file.file, fileName: file.name }) : undefined;
+      return file ? show({ id: owner, ...('file' in file ? { file: file.file } : { ref: file.ref }), fileName: file.name }) : undefined;
     }
     show({ id: key });
   };
@@ -305,17 +352,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
 
   return (
     <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
-      data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
+      data-co-file={chatOpen ? 'chat' : onWorkerFile ? 'worker' : undefined} data-co-wide={wide || undefined} data-co-beside={listBeside && id ? '' : undefined}>
       {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
-        {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : (compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
-          onWide?.();
-          requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
-        }}>‹ Chat</button>}
-        <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+        {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
+        <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} fixed={fixed} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
-            {strip.length > 2 && (
-              <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}
+            {strip.length > fixed + 1 && (
+              <CoordinatorPick label={`${strip.length - fixed} open tabs`} summary={strip.length - fixed} value={active}
                 options={strip.map(tab => ({ value: tab.key, label: tab.label, mark: tab.icon }))}
                 onChange={(key) => {
                   openTab(key);
@@ -323,22 +367,37 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
                 }} />
             )}
             <div className="ib-co-tools-slot" ref={chatOpen ? chatFile?.tools : setSlot} />
-            {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
-            {/* Only an open file fills the window; the Threads list and a thread do not (the person, 2026-12-15). */}
-            {!compact && onWide && onFile && (
-              <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
-                <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
-              </button>
+            {(active === THREADS || listBeside) && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
+            {!compact && onWide && canWide && (
+              <Tip content={wide ? 'Show chat' : 'Full screen'}>
+                <button type="button" className="ib-co-wide" aria-label={wide ? 'Show chat' : 'Full screen'} aria-pressed={wide} onClick={toggleWide} data-co-wide-toggle="" data-co-panel-full="">
+                  <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
+                  {wide && <span className="ib-co-wide-l">Show chat</span>}
+                </button>
+              </Tip>
+            )}
+            {!compact && onClosePanel && (
+              <Tip content="Hide panel">
+                <button type="button" className="ib-co-wide" aria-label="Hide panel" onClick={onClosePanel} data-co-panel-toggle="">
+                  <PanelRightIcon size={15} />
+                </button>
+              </Tip>
             )}
           </>} />
       </nav>
-      <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
+      <div className="ib-co-panel" hidden={chatOpen || context || (!!id && !listBeside)} data-co-list={listBeside ? 'beside' : undefined} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
+          {listReady && <CoordinatorList review={review} direct={listBeside ? (id ?? '') : undefined}
+            strip={<ArtifactStrip coordinator={coordinator} lines={lines} chatAt={thread.messages.at(-1)?.created_at} visible={listShown} open={openArtifact} />} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
             selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
-            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
+            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={listShown} />} />}
         </PanelSteps.Provider>
       </div>
+      {CoordinatorContext && (
+        <div className="ib-co-panel" hidden={!context} {...spaceTabPanelProps(prefix, CONTEXT)}>
+          <CoordinatorContext coordinator={coordinator} thread={thread} visible={viewing && context} phone={phone} />
+        </div>
+      )}
       <div className="ib-co-panel" ref={chatFile?.mount} hidden={!chatOpen} {...spaceTabPanelProps(prefix, `${FILE}chat`)} />
       {tabs.map((key) => {
         const line = lines.byId.get(key);
@@ -353,15 +412,16 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           </div>
         );
         return (
-          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
+          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && onWorkerFile ? '' : undefined} {...spaceTabPanelProps(prefix, selected && onWorkerFile ? `${FILE}${key}` : key)}>
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
-                <FileTools.Provider value={selected && fileOf && viewing ? slot : null}>
+                <FileTools.Provider value={selected && onWorkerFile && viewing ? slot : null}>
                   <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
                     <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
                       visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
-                      close={() => close(key)} file={selected ? (fileOf ?? null) : null}
-                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                      close={() => close(key)} file={selected ? (fileOf ?? null) : null} namedFile={selected ? (refOf ?? null) : null}
+                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : viewerClosesBack(key) || closeFile(key))}
+                      openNamedFile={(ref, name) => (ref ? show({ id: key, ref, fileName: name }) : closeFile(key))} />
                   </WorkerHeader.Provider>
                 </FileTools.Provider>
               </RegionBoundary>

@@ -15,7 +15,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperSection, SUPER_OPEN_COOKIE } = (hasDom ? await import('./SuperSection') : {}) as typeof import('./SuperSection');
-const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as typeof import('./SuperDialogHost');
 const { useSuperLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn, adoptSuperTailnet } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
@@ -183,7 +183,10 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
     resetSuperStoreForTests();
     github = status;
     await openEdit();
-    const line = document.querySelector(`[data-super-github="${String(status.state)}"]`);
+    // The line reads "reading" until the connection's read answers: 50 ms was not always enough on a busy machine.
+    const at = `[data-super-github="${String(status.state)}"]`;
+    for (const end = Date.now() + 3_000; !document.querySelector(at) && Date.now() < end; ) await settle(20);
+    const line = document.querySelector(at);
     expect(line?.textContent).toContain(words);
     const buttons = line ? [...line.querySelectorAll('button')] : [];
     expect(buttons.length).toBe(action ? 1 : 0);

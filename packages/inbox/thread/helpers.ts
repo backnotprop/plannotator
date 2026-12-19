@@ -24,6 +24,7 @@ export const NO_OUTBOX: readonly OutboxView[] = [];
 
 /** The fold state of one open thread: in memory only, decided once when the thread opens. */
 export interface FoldState {
+  omitted?: number;
   threadId: string;
   /** Messages shown as one line. A message that arrives later is not in it, so it shows open. */
   folded: Set<string>;

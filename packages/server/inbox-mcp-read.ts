@@ -664,7 +664,7 @@ export function windowedThread(
   threadId: string,
   input: ThreadReadInput,
   url: string,
-): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number } {
+): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number; whole: Set<string> } {
   // With the reader, so a reply that tags it reads `tagged_you` (approval "inbox-tag-agents").
   const thread = store.agentThread(threadId, input.caller ?? null, input.heldBack);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
@@ -833,7 +833,23 @@ export function windowedThread(
   const shownIds = new Set(order);
   const unshown = all.filter((m) => !shownIds.has(m.id) && owedHere(m)).map((m) => seq.get(m.id)!);
   const stop = unshown.length > 0 ? Math.min(...unshown) - 1 : Number.POSITIVE_INFINITY;
-  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1) };
+  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1), whole: shownWhole(store, all, messages) };
+}
+
+/**
+ * The messages a read handed over whole, as their wake would carry them (inbox-codex-unqueue.ts): shown in full with
+ * the body as sent (not cut, no section left out), each question it answered shown in full with it, and a review
+ * batch's lead with every comment of its batch. A message shown as one line, or only in part, is not.
+ */
+function shownWhole(store: InboxStore, all: readonly InboxMessageWire[], messages: readonly AgentMessage[]): Set<string> {
+  const intact = new Set(messages.filter((m) => m.body_bytes === undefined).map((m) => m.id));
+  const needs = new Map<string, string[]>();
+  for (const m of all) {
+    for (const q of store.questionsOf(m.id)) if (q.sent_reply_id) needs.set(q.sent_reply_id, [...(needs.get(q.sent_reply_id) ?? []), m.id]);
+    const lead = m.review_batch && !m.review_batch.lead ? all.find((o) => o.review_batch?.lead && o.review_batch.id === m.review_batch!.id) : undefined;
+    if (lead) needs.set(lead.id, [...(needs.get(lead.id) ?? []), m.id]);
+  }
+  return new Set([...intact].filter((id) => (needs.get(id) ?? []).every((other) => intact.has(other))));
 }
 
 /**

@@ -805,4 +805,11 @@ describe("trust is asked of the folder the launch gets", () => {
     expect((await trusting.start({ project: undefined, folder: join(base, "trusted-name") })).status).toBe(200);
     expect(trusting.started[0]!.body.to).toEqual({ launch: { agent: "codex", folder: realFolder } });
   });
+
+  test("an untrusted folder's refusal says not to get around it, and names the folder", async () => {
+    const w = setup({ untrusted: true });
+    const refused = await w.start({ project: undefined, folder: "/home/charlie/taxes" });
+    expect(refused.json.code).toBe("folder_untrusted");
+    expect(refused.json.error).toContain("Do not start another agent or use another folder instead. Ask the person in your chat, in one line that names /home/charlie/taxes");
+  });
 });

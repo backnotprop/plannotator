@@ -8,7 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
 const { AccountsPage } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
-const { AccountsRow } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
+const { UsageRing } = (hasDom ? await import('./components/UsageRing') : {}) as typeof import('./components/UsageRing');
 const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
 const { OverviewProvider } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
 const { forgetUsageReads } = (hasDom ? await import('./usageReads') : {}) as typeof import('./usageReads');
@@ -392,19 +392,19 @@ test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and a
     const el = host;
     act(() => {
       root = createRoot(el);
-      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><AccountsRow on threads={writers} onOpen={() => {}} /><AccountsPage phone={false} threads={writers} /></OverviewProvider></AccountsProvider></SidebarProvider>);
+      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><UsageRing on threads={writers} onOpen={() => {}} /><AccountsPage phone={false} threads={writers} /></OverviewProvider></AccountsProvider></SidebarProvider>);
     });
-    await until(() => !!el.querySelector('.ib-uo-nav') && !!el.querySelector('.ib-uo-command'), 'setup on the page and in the sidebar');
+    await until(() => !!el.querySelector('[data-accounts-nav][data-setup]') && !!el.querySelector('.ib-uo-command'), 'setup on the page and in the sidebar');
     expect(el.querySelector('[data-ov-row]')).toBeNull();
     await act(async () => (el.querySelector('.ib-uo-command') as HTMLElement).click());
     expect(copies).toEqual(['claude auth login']);
     click(el.querySelector('.ib-uo-later'));
-    expect(el.querySelector('.ib-uo-nav, .ib-uo-command')).toBeNull();
+    expect(el.querySelector('[data-setup], .ib-uo-command')).toBeNull();
     click(el.querySelector('.ib-uo-reopen'));
     signedIn = true;
     await click(el.querySelector('[data-ov-refresh]'));
     await until(() => !!el.querySelector('[data-ov-row="claude-code:self:1"]'), 'Claude usage once signed in');
-    expect(el.querySelector('.ib-uo-nav')).toBeNull();
+    expect(el.querySelector('[data-setup]')).toBeNull();
     expect(el.querySelectorAll('[data-usage-step]')).toHaveLength(1);
     expect(writes).toEqual([]);
   } finally {

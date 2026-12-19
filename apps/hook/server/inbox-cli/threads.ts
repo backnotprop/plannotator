@@ -184,11 +184,11 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "list",
-    args: "[--project <p>] [--state <s>] [--tag <t>] [--text <words>] [--computer <c>] [--archived] [--limit <n> | --all] [--after <n>]",
+    args: "[--project <p>] [--state <s>] [--tag <t>] [--text <words>] [--swarm] [--computer <c>] [--archived] [--limit <n> | --all] [--after <n>]",
     refs: 0,
     flags: ["--project", "--state", "--tag", "--text", "--limit", "--after"],
-    switches: ["--archived", "--all"],
-    help: "The threads by section, as the window lists them: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived. --archived adds the archived threads to the others.",
+    switches: ["--archived", "--all", "--swarm"],
+    help: "The threads by section, as the window lists them: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived. --archived adds the archived threads to the others. --swarm keeps only the threads that have a swarm.",
     example: "list --state waiting --project api",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -200,6 +200,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
         .filter((ref) => !state || stateOf(ref.row) === state)
         .filter((ref) => !tag || ref.tags.some((t) => t.toLowerCase() === tag))
         .filter((ref) => !text || `${nameOf(ref.row)} ${ref.row.subject ?? ""}`.toLowerCase().includes(text))
+        .filter((ref) => !a.flags.has("--swarm") || ref.row.swarm === true)
         // The window's sections in its order, each in the order the window lists it (a pin does not move a thread there).
         .sort((x, y) => ORDER.indexOf(stateOf(x.row)) - ORDER.indexOf(stateOf(y.row)));
       const after = Number(flag("--after") ?? 0) || 0;

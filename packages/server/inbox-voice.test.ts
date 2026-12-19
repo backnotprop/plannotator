@@ -22,6 +22,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_VOICE_MAX_CLIP_BYTES } from "@plannotator/core/inbox-types";
 import { installFakeCodex, type FakeCodex, type FakeCodexState } from "../../tests/helpers/fake-codex-app-server";
 import { savedConfig } from "../../tests/helpers/saved-config";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const FIRST_TOKEN = "tok-first-secret-value";
 const FRESH_TOKEN = "tok-fresh-secret-value";

@@ -18,6 +18,14 @@ export interface SubagentLine {
 }
 
 const STATE_WORDS: Record<InboxSubagentView['state'], string> = { working: 'Working', waiting: 'Waiting', paused: 'Paused', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
+/** Opened, how it stands and for how long: "working for 35 s", "finished in 4 min". */
+const PEEK_WORDS: Record<InboxSubagentView['state'], string> = { working: 'working for', waiting: 'waiting after', paused: 'paused', done: 'finished in', failed: 'failed after', stopped: 'stopped after' };
+
+/** "Subagent", "Explore subagent", "Subagent of Check the links": what it is, said plainly where it opens. */
+function whoseWords({ sub, of }: SubagentLine): string {
+  const kind = sub.type && sub.type !== 'general-purpose' ? `${sub.type} subagent` : 'Subagent';
+  return of ? `${kind} of ${of}` : kind;
+}
 
 /** Where a thread in the same state stands. One told to stop is over, as a finished one is: nobody waits on it. */
 function placeOf(one: InboxSubagentView): CoordinatorPlace {
@@ -60,12 +68,13 @@ function Peek({ id, line, held, onJump }: { id: string; line: SubagentLine; held
   const steps = held.open?.launch_id === one.key ? held.open : null;
   // A paused one's last step was cut off when it was last heard, and is not going on now.
   const cut = steps && one.state === 'paused' && steps.ended_at === undefined ? steps.heard_at : null;
-  const doing = one.state === 'working' || one.state === 'waiting' ? one.doing : undefined;
+  // What it does now, only while its steps are not listed below (the last of them says it).
+  const doing = (one.state === 'working' || one.state === 'waiting') && !steps?.steps.length ? one.doing : undefined;
   // Paused, no clock runs: nothing does.
-  const said = [STATE_WORDS[one.state], one.state !== 'paused' && stepTime((one.ended_at ?? now) - one.started_at), doing?.label, doing?.detail].filter(Boolean);
+  const said = [whoseWords(line), `${PEEK_WORDS[one.state]}${one.state === 'paused' ? '' : ` ${stepTime((one.ended_at ?? now) - one.started_at)}`}`, doing?.label, doing?.detail].filter(Boolean);
+  // Its name, what it was asked, is the row's line above, whole while open: said once.
   return (
     <div className="ib-co-peek" id={id}>
-      <strong dir="auto">{one.name}</strong>
       <div className="ib-sub-now" dir="auto">{said.join(' · ')}</div>
       {one.asked && <button type="button" className="ib-sub-asked" onClick={() => onJump(one.asked!)}>Waiting on you ›</button>}
       {held.work && <Work work={held.work} onJump={onJump} />}

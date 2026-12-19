@@ -5,6 +5,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { InboxApiError } from '../apiError';
 import { inboxApi } from '../api';
+import { noteThreadMarks } from '../data/artifactMarks';
 import { DecisionMode } from '../decisions/DecisionMode';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -48,6 +49,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     queryKey: ['review-files', current?.thread.id, current?.id], enabled: active && !!current,
     queryFn: async () => {
       const model = await inboxApi.attachments(current!.thread.id);
+      noteThreadMarks(current!.thread.id, model);
       return [...model.attachments, ...(model.inline_images ?? [])];
     },
   });
@@ -137,10 +139,12 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
       onTuck={(id, file, question) => {
         questionPlace.current = question?.key ? question.messageId + '/' + question.key : null;
+        const picture = typeof file === 'object' && 'picture' in file ? file : null;
+        const ref = typeof file === 'object' && !('picture' in file) ? file : null;
         full({
-          id, messageId: question?.messageId ?? (typeof file === 'object' ? file.messageId : undefined),
-          fileName: typeof file === 'object' ? file.path : undefined, questionKey: question?.key,
-          file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined,
+          id, messageId: question?.messageId ?? ref?.messageId,
+          fileName: ref?.path, questionKey: question?.key,
+          file: picture ? { id: picture.picture, version: 'current', focus: picture.focus ?? null, view: 'full', set: picture.set } : typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined,
         });
       }}
       onClose={() => show(false)} /> : current ? (

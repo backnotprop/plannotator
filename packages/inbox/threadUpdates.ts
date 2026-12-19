@@ -2,6 +2,16 @@ import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
 import { THREAD_KEEP } from './data/client';
 import { threadReadUrl, threadUrl } from './inboxUrl';
 
+export type ThreadReadOptions = { newest: 24 } | { refresh: NonNullable<ThreadModel['thread']['message_window']> };
+
+function threadQuery(base: Snapshot | undefined, options?: ThreadReadOptions): string {
+  if (base) return 'known_messages=' + encodeURIComponent(base.stamp);
+  if (!options) return '';
+  if ('newest' in options) return options.newest === 24 ? 'newest=24' : '';
+  // A peer without gap support will return full history. Never ask for a moving suffix here.
+  return options.refresh.gap ? 'known_gap=' + encodeURIComponent(options.refresh.gap) : '';
+}
+
 type Read = ThreadModel & {
   message_stamp?: string;
   message_patch?: { from: string; length: number; positions: number[] };
@@ -30,12 +40,15 @@ function applyPatch(base: Snapshot | undefined, read: Read) {
 export function createThreadReader() {
   const recent = new Map<string, Snapshot>();
 
-  return async (path: string, get: (url: string) => Promise<Read>, resolvedPath = () => path): Promise<ThreadModel> => {
+  return async (path: string, get: (url: string) => Promise<Read>, resolvedPath = () => path, options?: ThreadReadOptions): Promise<ThreadModel> => {
     // Hold the exact base this request advertised, even if another read finishes first.
     // A cold ?machines=1 lookup must learn the thread's owner before asking for patches.
     const base = recent.get(path);
-    const read = await get(base ? path + '?known_messages=' + encodeURIComponent(base.stamp) : path);
+    // A warm base already gives us the entire history for the cost of a patch.
+    const query = threadQuery(base, options);
+    const read = await get(query ? path + (path.includes('?') ? '&' : '?') + query : path);
     const { message_stamp, message_patch, ...model } = read;
+    if (model.thread.message_window) return model;
     if (message_patch) {
       const messages = applyPatch(base, read);
       if (!messages) {
@@ -57,6 +70,6 @@ export function createThreadReader() {
 const read = createThreadReader();
 
 /** A cold read can discover a linked owner. Cache the result under that owner's URL. */
-export function readThread(threadId: string, get: (url: string) => Promise<ThreadModel>) {
-  return read(threadReadUrl(threadId), get, () => threadUrl(threadId));
+export function readThread(threadId: string, get: (url: string) => Promise<ThreadModel>, options?: ThreadReadOptions) {
+  return read(threadReadUrl(threadId), get, () => threadUrl(threadId), options);
 }

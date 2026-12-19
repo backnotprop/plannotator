@@ -16,6 +16,8 @@ import type { QuestionLooksHostValue } from '@plannotator/ui/components/blocks/Q
 export interface MessageBodyProps {
   /** Draw only this question's card (decision mode, one question at a time); absent: the whole message. */
   onlyQuestion?: string;
+  /** With `onlyQuestion`: text already shown above the card. What it names is not listed again under "Look at". */
+  drawnAbove?: string;
   hideQuestionStatus?: boolean;
   /** The file open beside the thread (its attachment id): a question's thing to look at that is it is marked open. */
   openFile?: string | null;
@@ -49,7 +51,8 @@ export interface MessageBodyProps {
    * A link in the body to one of this message's attachments was followed. `start`: an HTML page's query and
    * fragment from the link (`mock.html?variant=2` → `?variant=2`), which the page opens with.
    */
-  onOpenAttachment: (attachment: InboxAttachment, start?: string) => void;
+  /** `view`: the person's choice of view does not apply, the file opens in this one. */
+  onOpenAttachment: (attachment: InboxAttachment, start?: string, view?: 'full') => void;
   /**
    * A file this agent message names (approval "inbox-file-refs-open-viewer": a link that is not attached, a code span
    * that is a path, a bare path, a picture that did not load) opens beside the thread. Absent: as before.

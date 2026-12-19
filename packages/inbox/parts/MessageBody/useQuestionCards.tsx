@@ -9,7 +9,7 @@ import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
 import { DontAskFooterEnd } from '../../components/DontAsk';
-import { TryPrototypeTab } from '../../components/PrototypeWindow';
+import { TryPrototypeTab } from '../../components/prototypeOptions';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';

@@ -210,6 +210,12 @@ describe("no-network documents", () => {
     expect(injectNoNetworkCsp(tricky).indexOf(NO_NETWORK_CSP_META)).toBe("<!DOCTYPE html>".length);
   });
 
+  test("a </head> written inside the page's own script is not the splice point", () => {
+    const script = `<script>const wrap = "<html><head></head><body>";</script>`;
+    const page = `<!DOCTYPE html><html><head>${script}</head><body></body></html>`;
+    expect(injectIntoHead(page, INJECTION)).toBe(`<!DOCTYPE html><html><head>${script}${INJECTION}</head><body></body></html>`);
+  });
+
   test("the page's own CSP is still removed, and the viewer's survives the head injection", () => {
     const page = `<!DOCTYPE html><html><head>${MARKER}<meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body></body></html>`;
     const out = injectNoNetworkCsp(injectIntoHead(page, INJECTION));

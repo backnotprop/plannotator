@@ -13,7 +13,7 @@
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
  *    thrown away, list filters, the list's view and order, a person
- *    using the window). Only the facts in USAGE_WINDOW_FACTS, n a whole
+ *    using the window, a thread's earlier messages opened). Only the facts in USAGE_WINDOW_FACTS, n a whole
  *    number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day); anything else
  *    is dropped. 204: a count is never worth an error in a person's window.
  *  Both POSTs come only from this Inbox's window: the server's same-origin
@@ -55,6 +55,10 @@ export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set([
   "inbox.list.sort_recent",
   "inbox.list.sort_sent",
   "inbox.person.used",
+  "inbox.earlier.opens",
+  "inbox.earlier.row_opened",
+  "inbox.earlier.show_pressed",
+  "inbox.earlier.opens_looked_back",
 ]);
 
 export interface InboxUsage {

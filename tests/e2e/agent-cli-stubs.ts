@@ -83,13 +83,19 @@ export function agentCliCalls(dir: string): string[] {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean);
 }
 
+/** Codex's account read as each config spells it: with no entry of the Inbox's or a stdio one, and with a `url` one. */
+const CODEX_ACCOUNT_READS = [
+  "codex -c mcp_servers.plannotator-inbox={command='plannotator',args=['inbox','mcp'],env={PLANNOTATOR_ASK_AI_CHILD='1'},enabled=false} app-server",
+  'codex -c mcp_servers.plannotator-inbox.enabled=false app-server',
+];
+
 /**
  * The usage reads every Inbox window makes when it opens (the Accounts row): Claude Code's own usage read
  * (`CLAUDE_USAGE_ARGS`, inbox-claude-usage.ts), and OpenCode 2's limits (`OPENCODE_USAGE_ARGS`, as `opencode2` or as an
  * OpenCode 2 `opencode`), and Antigravity's version, asked before its `agy usage` (which a stub's answer never
- * reaches). tests/agent-cli-stubs.test.ts keeps them equal to the server's.
+ * reaches), and Codex's account read (inbox-codex-account.ts: a short `codex app-server` with the Inbox's own entry off). tests/agent-cli-stubs.test.ts keeps them equal to the server's.
  */
-export const WINDOW_READS: readonly string[] = ['claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources  --strict-mcp-config --no-session-persistence', ...['opencode2', 'opencode'].map((bin) => `${bin} api --standalone GET /api/experimental/usage/limits`), 'agy --version'];
+export const WINDOW_READS: readonly string[] = ['claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources  --strict-mcp-config --no-session-persistence', ...['opencode2', 'opencode'].map((bin) => `${bin} api --standalone GET /api/experimental/usage/limits`), 'agy --version', ...CODEX_ACCOUNT_READS];
 
 /** Playwright globalSetup: stubs first on the runner's PATH; the returned teardown fails the run if any was called, but for a window's usage reads (`WINDOW_READS`). */
 export default async function guardAgentClis(): Promise<() => Promise<void>> {

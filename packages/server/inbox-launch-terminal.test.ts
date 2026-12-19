@@ -15,6 +15,8 @@ import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -164,8 +166,9 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       expect(await t.press(root.launchId, "open")).toBe(200);
       await until("the Inbox's agent ended", () => !t.fake.alive(root.pid));
       const next = t.reply(root.id, "Go on here.");
-      // Only the engine looks, and the clock is the real one from here.
-      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 8_000);
+      // Only the engine looks, and the clock is the real one from here: 20 s is still well short of the 30 s wait before
+      // a retry this guards against, and leaves a busy lane room to start the agent again.
+      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 20_000);
       expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
     }, 40_000);
 

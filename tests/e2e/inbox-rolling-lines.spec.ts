@@ -175,14 +175,13 @@ test('working and finished: Pi’s live action and history, on a desktop and a p
   // Every step: the failed command marked.
   await desk.locator('[data-run-steps-reel]').click();
   const list = desk.locator('[data-run-steps-list] li');
-  await expect(list).toHaveCount(6);
+  await expect(list).toHaveCount(5);
   await expect(list.nth(1)).toContainText('Read projectTicks.ts');
   await expect(list.nth(2)).toContainText('Edited ProjectMenu.tsx');
   await expect(list.nth(2).locator('i')).toHaveText(/^\d+ s$/);
-  await expect(list.nth(5)).toContainText('Two windows can tick at once, so the store has to merge them by id.');
+  await expect(desk.locator('[data-run-steps-pop] [data-work-raw]')).toHaveText('Two windows can tick at once, so the store has to merge them by id.');
   await expect(list.nth(3)).toHaveAttribute('data-failed', '');
   await expect(list.nth(3)).toContainText('Ran bun test projects');
-  await expect(list.nth(5)).toContainText('now');
   // In a popover on the lines, not a panel below the messages: the lines stay in place and close it again.
   await expect(desk.locator('[data-run-steps] [data-run-steps-list]')).toHaveCount(0);
   await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();

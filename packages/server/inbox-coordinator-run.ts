@@ -26,7 +26,7 @@ import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { addRefusal, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
@@ -163,6 +163,10 @@ export interface CoordinatorRunDeps {
   now: () => number;
 }
 
+/** The one refusal for a folder the person has not trusted: it says not to get around it. */
+export const folderUntrusted = (folder: string, why = "") =>
+  new InboxError("folder_untrusted", `${folder} is not a trusted folder, and only the person can trust one.${why ? ` ${why}` : ""} Do not start another agent or use another folder instead. Ask the person in your chat, in one line that names ${folder}, to start one thread there from New message.`);
+
 /**
  * The name on a coordinator's messages (`coordinator_note.name`, drawn in place of "You"): only the name the person
  * gave it from the window, never anything its agent can set (the chat's thread name is the agent's), and never a
@@ -188,7 +192,7 @@ const bad = (field: string, words: string) => new InboxError("validation_error",
 /** A live entry of this coordinator's for the thread: else `thread_not_managed`. */
 function ownLive(c: InboxCoordinator, threadId: string): InboxCoordinatorThread {
   const entry = c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
-  if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+  if (!entry) throw new InboxError("thread_not_managed", notOnListWords(c, threadId));
   return entry;
 }
 
@@ -558,9 +562,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
     // Only the person trusts a folder (New message's Trust and start): a start there is refused, and nothing is written.
     // On boat it works in its machine's own copy: nothing on this computer to trust.
-    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
+    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw folderUntrusted(folder);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
-      throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Use one that \`projects\` lists, or ask the person to start one thread there from New message once.`);
+      throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);

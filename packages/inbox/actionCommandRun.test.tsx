@@ -144,10 +144,15 @@ test.if(hasDom)('Run sends that command and its key; the output and the exit cod
   expect(sent).toEqual([{ key: VIEW, command: 'npm view harbor version' }]);
   const under = () => host!.querySelector<HTMLElement>(`[data-action-command="${VIEW}"]`)!;
   await until(() => under().dataset.runState === 'done');
+  // Done is one quiet line: the command, a check, how long. The output is one press away; no word of what the agent got.
+  const line = under().querySelector('[data-action-run-row]')!.textContent!;
+  expect(line).toContain('npm view harbor version');
+  expect(line).toContain('0.9 s');
+  expect(under().querySelector('[data-action-run-row] [data-run-now]')!.textContent).toBe('');
+  expect(under().querySelector('[data-run-output]')).toBeNull();
+  await act(async () => under().querySelector<HTMLButtonElement>('[data-run-more-toggle]')!.click());
   expect(under().querySelector('[data-run-output]')!.textContent).toContain('0.9.0');
-  expect(under().querySelector('[data-run-status]')!.textContent).toContain('exit code 0');
-  // Nothing went to the agent yet: the item's Done carries the run, so no line says it did.
-  expect(under().querySelector('[data-run-hint]')).toBeNull();
+  expect(under().textContent).not.toContain('exit code');
   // The other command did not run, and nothing marked the item.
   expect(host!.querySelector(`[data-action-command="${PUBLISH}"]`)!.getAttribute('data-run-state')).toBe('idle');
   expect(marks).toEqual([]);
@@ -237,6 +242,8 @@ test.if(hasDom)('a run stalled on typing offers the Run card\'s Open in terminal
   runApi.terminal = async (_id, key, command) => (opened.push(`${key} ${command}`), { ok: true, terminal: 'Terminal', copied: true });
   mount();
   const under = () => host!.querySelector<HTMLElement>(`[data-action-command="${VIEW}"]`);
+  await until(() => !!under()?.querySelector('[data-run-more-toggle]'));
+  await act(async () => under()!.querySelector<HTMLButtonElement>('[data-run-more-toggle]')!.click());
   await until(() => !!under()?.querySelector('[data-run-terminal]'));
   const button = under()!.querySelector<HTMLButtonElement>('[data-run-terminal]')!;
   expect(button.textContent).toBe('Open in terminal');
@@ -247,4 +254,37 @@ test.if(hasDom)('a run stalled on typing offers the Run card\'s Open in terminal
   expect(opened).toEqual([`${VIEW} npm view harbor version`]);
   await until(() => !!under()!.querySelector('[data-run-note]')!.textContent);
   expect(under()!.querySelector('[data-run-note]')!.textContent).toBe('Opened Terminal on your Mac in ~/harbor. The command is on its clipboard: paste it there.');
+});
+
+test.if(hasDom)('a run waiting on a question gets one field in its line: Enter sends the answer to that run, masked for a password, and the field keeps nothing', async () => {
+  const sent: { key: string; text: string; secret: boolean }[] = [];
+  let answered = false;
+  runApi.state = async () =>
+    wire([PUBLISH, VIEW], {
+      [VIEW]: runView(VIEW, answered ? { lines: ['Password: '], total_lines: 1 } : { waiting_for_input: true, partial: 'Password: ' }),
+      [PUBLISH]: runView(PUBLISH, { lines: ['Publishing…'], total_lines: 1 }),
+    });
+  runApi.input = async (_id, key, text, secret) => {
+    sent.push({ key, text, secret });
+    answered = true;
+    return { ok: true };
+  };
+  mount();
+  const field = () => host!.querySelector<HTMLInputElement>(`[data-action-command="${VIEW}"] [data-action-run-row] [data-run-answer]`);
+  await until(() => !!field());
+  // Only the run that waits asks.
+  expect(host!.querySelector(`[data-action-command="${PUBLISH}"] [data-run-answer]`)).toBeNull();
+  expect(field()!.type).toBe('password');
+  expect(host!.querySelector(`[data-action-command="${VIEW}"] [data-run-question]`)!.textContent).toContain('Password:');
+  const input = field()!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, 'TEST_ONLY_TYPED_123');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await until(() => sent.length === 1);
+  expect(sent).toEqual([{ key: VIEW, text: 'TEST_ONLY_TYPED_123', secret: true }]);
+  await settle(60);
+  expect(host!.innerHTML).not.toContain('TEST_ONLY_TYPED_123');
 });

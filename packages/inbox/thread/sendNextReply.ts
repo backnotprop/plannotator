@@ -40,6 +40,8 @@ interface NextReply {
   post: ReturnType<typeof useSendReply>['mutateAsync'];
   onSentRead?: (read: ThreadModel) => Promise<boolean>;
   onChanged: () => Promise<void>;
+  /** It went (pressed here, not a reply a page that went kept). */
+  went?: () => void;
 }
 
 /** This editor has no server draft to claim or clear. Capture the destination and
@@ -93,7 +95,7 @@ export function sendNextReply(next: NextReply) {
   return true;
 }
 
-type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter' | 'went'>;
 
 /** A page that went took the files still uploading with it: the reply it kept is shown, and sent, without them. */
 function withoutLostFiles(saved: KeptReply): KeptReply {
@@ -115,6 +117,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
     ...preview, queued: true, leaving: true, writing: new Set(saved.writing),
     failed: recovered ? { line: saved.waiting ? filesNotSent(saved.waiting) : saved.prepared ? 'Delivery not confirmed.' : 'Not sent.', retry, dismiss } : undefined,
   });
+  const wentOut = () => (drawing.went(), next.went?.());
   let active = false;
   let sent = saved.sent ?? 0;
   function submit(again = false) {
@@ -132,7 +135,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
         // An unprepared reply was saved before the first request could leave.
         if (again && saved.prepared && await replyLanded(shown.thread_id, key) === 'yes') {
           forget();
-          drawing.went();
+          wentOut();
           void next.onChanged().then(drawing.read, drawing.read);
           return;
         }
@@ -170,7 +173,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
           if (result.held) return drawing.held(result.held);
           const written = result.reply as InboxMessageWire | null;
           if (written) drawing.written(written.id);
-          drawing.went();
+          wentOut();
           if (next.linked) {
             void next.onChanged().then(drawing.read, drawing.read);
             return;
@@ -184,7 +187,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
         if (sent === requests.length || (!refused && await replyLanded(shown.thread_id, preview.key) === 'yes')) {
           forget();
           uploadsWent(requests.at(-1)?.input.uploads ?? []);
-          drawing.went();
+          wentOut();
           void next.onChanged().then(drawing.read, drawing.read);
           return;
         }
@@ -206,6 +209,8 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
   answers: readonly { id: string }[];
   toEnd: () => void;
+  /** This reply went: the host closes a box it left with nothing in it, as after any Send (a chat's box stays). */
+  emptied: () => void;
   sending: boolean;
   blocked: boolean;
   setError: (line: string) => void;
@@ -240,7 +245,7 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
     const words = draft.field!.get().trim();
     if (used || (!words && !going.size && !picks.size)) return;
     used = true;
-    if (!sendNextReply({ ...host, words, quote: draft.quote, files: sendFilesOf(files.take(going)), picks })) {
+    if (!sendNextReply({ ...host, words, quote: draft.quote, files: sendFilesOf(files.take(going)), picks, went: host.emptied })) {
       used = false;
       files.letGo(going);
       host.setError('Could not save the next reply. Your draft is still here.');

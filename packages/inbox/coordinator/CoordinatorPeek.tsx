@@ -1,15 +1,21 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { agentRunWords } from '../agents/AgentPlace';
+import { Icon } from '../icons';
 import { STEP_STATUS_WORDS } from '../steps/model';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import type { useRowSteps } from './coordinatorStepChanges';
 
+/** The row's own Hide, for its drop-down on a touch screen and the phone, where no button shows on the row. */
+export const PeekHide = createContext<(() => void) | null>(null);
+
 export function OpenThread({ line, onOpen }: { line: CoordinatorLine; onOpen: () => void }) {
   const where = agentRunWords({ agent: line.thread.agent, machine: line.machine });
+  const hide = useContext(PeekHide);
   return <>
     <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>
+    {hide && <button type="button" className="ib-co-peekhide" onClick={hide}><Icon name="eyeOff" size={14} />Hide</button>}
     {where && <span className="ib-co-runs" title={where} dir="auto">{where}</span>}
   </>;
 }

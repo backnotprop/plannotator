@@ -36,7 +36,6 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_WHEN_OFFERED } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
@@ -269,9 +268,10 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Never a kind routines are not wired for (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
-      const notYet = (COORDINATOR_WHEN_OFFERED as readonly string[]).includes(input.agent as string);
-      if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
+      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code (not tried on a real
+      // install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
+      const notHere = input.agent === "muse" || input.agent === "conductor";
+      if (typeof input.agent !== "string" || notHere || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");

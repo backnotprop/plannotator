@@ -29,6 +29,7 @@ import { join, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
 import { INBOX_UPLOAD_MAX_BYTES, isInboxTextKind, type InboxAttachment, type InboxInlineImage, type InboxMessageWire } from "@plannotator/core/inbox-types";
 import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing";
+import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { openInboxAttachmentVersion } from "@plannotator/shared/inbox/attachments";
 import { inboxMarkupsDir, isInboxMarkupName } from "@plannotator/shared/inbox/markups";
 import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
@@ -182,6 +183,9 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
   if (isDotenvFileName(hit.name)) throw refuse("attachment_refused", `${hit.name}: the Inbox does not hand out a .env file.`);
   const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
   if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
+  const trash = "record" in hit.source ? inboxFileTrashState(store, message.thread_id, hit.file) : null;
+  if (trash === "removed") throw refuse("attachment_removed", `${hit.name} was removed from the trash.`);
+  if (trash === "trashed") throw refuse("attachment_in_trash", `${hit.name} is in the trash: the person put it there.`);
   const opened = await openSource(store.dir, hit.source);
   if (opened.size > INBOX_UPLOAD_MAX_BYTES) {
     await opened.handle.close().catch(() => {});

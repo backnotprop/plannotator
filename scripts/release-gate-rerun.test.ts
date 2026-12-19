@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EXPECTED_SKIPS, FLAKY_STEP, HEAVY_GATE, OLD_BLAME_JOB, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
 import { RANGE_COMMITS, importer, isTestOnlyPath, pickSuites, rerunVerdict, runtimeTestImports, suitesOf, type Reads, type Referrer } from './release-gate-rerun';
+import { realProcessTimeout } from '../tests/helpers/real-process-timeout';
+realProcessTimeout();
 
 const REPO = 'acme/plannotator';
 const T = 't'.repeat(40);
