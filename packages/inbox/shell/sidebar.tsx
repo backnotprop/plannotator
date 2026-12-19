@@ -12,12 +12,12 @@ export function SidebarProvider(props: ComponentProps<typeof ShellProvider>) {
 }
 
 export function SidebarShell({ children, ...props }: ComponentProps<typeof Shell>) {
-	// A browser's strip first, so Tab reaches it before the page. Under a host's window buttons it goes after the page
-	// instead, as Desktop's does: Blink reads app regions in layout order, so a later header's drag would take its clicks.
+	// A browser's strip first, before the sidebar, so Tab reaches it before the sidebar and the page. Under a host's window
+	// buttons it goes after the page instead, as Desktop's does: Blink reads app regions in layout order, so a later
+	// header's drag would take its clicks.
 	const hosted = useSyncExternalStore(watchHost, readHost, () => false);
 	return (
-		<Shell toggleShortcut="b" widthStorageKey="plannotator-inbox-sidebar-width" {...props}>
-			{!IN_DESKTOP && !hosted && <BrowserStrip />}
+		<Shell toggleShortcut="b" widthStorageKey="plannotator-inbox-sidebar-width" lead={!IN_DESKTOP && !hosted && <BrowserStrip />} {...props}>
 			{children}
 			{IN_DESKTOP ? <WindowStrip desktop /> : hosted && <BrowserStrip />}
 		</Shell>

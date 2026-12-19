@@ -58,8 +58,8 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* Stacking, bottom to top:
      the page, a review layer (20) | the strip (21; Desktop's 11) | the sidebar's edge (30)
      | a full-screen file (40): the strip goes (`data-ib-strip-covered`), so a host's drag band over it drags
-     | the peek (50) | the strip while peeking (51, `data-sidebar-peek`): over the panel's empty top row
+     | the peek (50) | the strip while peeking (51, `data-sidebar-peeking`): over the panel's empty top row
      | sheets, menus and tooltips (60 and up) and dialogs (the top layer).
    Last in the file: these win over the rules above that place the strip. */
-html[data-sidebar-peek] .ib-drail { z-index: 51; }
+html[data-sidebar-peeking] .ib-drail { z-index: 51; }
 html[data-ib-strip-covered] .ib-drail { visibility: hidden; }

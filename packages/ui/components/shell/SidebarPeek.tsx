@@ -88,7 +88,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 	}, [clearShow, clearHide]);
 
 	// The root says so, and the window strip rises over the panel (windowStrip.css) without a :has() on the page.
-	useLayoutEffect(() => (visible ? holdPageMark(document.documentElement, "data-sidebar-peek") : undefined), [visible]);
+	useLayoutEffect(() => (visible ? holdPageMark(document.documentElement, "data-sidebar-peeking") : undefined), [visible]);
 
 	// If the real sidebar opens, drop any pending peek state.
 	useEffect(() => {
