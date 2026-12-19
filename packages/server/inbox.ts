@@ -403,6 +403,7 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
+import { createCodexRollouts, createCodexTurnWords, type CodexRollouts } from "./inbox-codex-rollout";
 import { postTurnWords } from "./inbox-turn-words";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
@@ -697,7 +698,7 @@ const BRIDGE_WAKING_HOSTS: ReadonlySet<string> = new Set(INBOX_WAKING_HOSTS.filt
  * Orca's, for a chat whose plugin polls as it. Only a session that polls now is woken (`live.pollsNow`).
  */
 /** Whose connection sends a session's steps when asked, and in which host's words: Claude Code's plugin (also as the T3 Code thread it runs in), Pi's extension, OpenCode's plugin. */
-const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"]]);
+const OUTSIDE_STEP_HOSTS: ReadonlyMap<string, OutsideFeed> = new Map([["claude-code", "claude"], [INBOX_T3_HOST, "claude"], ["pi", "pi"], ["opencode", "opencode"], [INBOX_CODEX_HOST, "codex"]]);
 const stepsFeedOf = (host: string | null): OutsideFeed | null => (host !== null && OUTSIDE_STEP_HOSTS.get(host)) || null;
 const pollingWakeHost = (host: string): boolean => BRIDGE_WAKING_HOSTS.has(host) || host === INBOX_T3_HOST || host === "orca";
 
@@ -1034,6 +1035,8 @@ export interface InboxServerOptions {
    * never under the test sandbox), and how often to look for replies to queue.
    */
   codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number };
+  /** Tests: how often a hand-started Codex session's rollout is looked at for its turn's end, and how long it must be still. */
+  codexTurnWords?: { tickMs?: number; quietMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
   voice?: { chatgptUrl?: string; openaiUrl?: string; extraClis?: readonly string[] };
   /** Tests: the `claude` the Accounts read and Add run, how long a read waits, when a stuck run is killed, and how long an answer serves (inbox-claude-usage.ts). */
@@ -1748,21 +1751,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
-  /** The steps of the Claude Code, Pi and OpenCode sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
+  const outsideWatched = () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_")));
+  /** A thread's agent now that this Inbox did not start, that lives here and whose steps reach it, and its host's feed. */
+  const outsideAgentOf = (thread: string): { feed: OutsideFeed; session: string } | null => {
+    const agent = threadAgents.now(thread);
+    const feed = stepsFeedOf(agent?.host ?? null);
+    if (!agent || !feed || threadAgents.machineOf(thread, agent.session)) return null;
+    const session = live.continuedBy(agent.session) ?? agent.session;
+    // One the Inbox started has its steps from its launch.
+    if (feed !== "claude") return launch.launchedSessions().has(session) ? null : { feed, session };
+    return launch.claudeLaunchOf(session) === null ? { feed, session } : null;
+  };
+  /** The steps of the sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
   const outsideSteps: OutsideSteps = createOutsideSteps({
     steps: runSteps,
     feeds: createRunStepFeeds(runSteps),
-    watched: () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_"))),
-    agentOf: (thread) => {
-      const agent = threadAgents.now(thread);
-      const feed = stepsFeedOf(agent?.host ?? null);
-      if (!agent || !feed || threadAgents.machineOf(thread, agent.session)) return null;
-      const session = live.continuedBy(agent.session) ?? agent.session;
-      // One the Inbox started has its steps from its launch.
-      if (feed !== "claude") return launch.launchedSessions().has(session) ? null : session;
-      return launch.claudeLaunchOf(session) === null ? session : null;
-    },
+    watched: outsideWatched,
+    agentOf: (thread) => outsideAgentOf(thread)?.session ?? null,
     state: (session) => {
+      const rollout = codexRollouts.state(session);
+      if (rollout) return rollout;
       const state = live.runStateOf(session);
       if (!state) return null;
       // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
@@ -1776,6 +1784,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     quiet: quietIn,
     now: () => live.clock(),
+    onWatch: () => codexRollouts.sync(),
+    onTurnEnd: (_thread, session) => codexTurnWords.check(session),
+  });
+  /** A Codex session's turns and steps, from its own rollout file while a shown thread wants them (inbox-codex-rollout.ts). */
+  const codexRollouts: CodexRollouts = createCodexRollouts({
+    home: () => codexHome(agentEnvironment),
+    wanted: () => {
+      const sessions = new Set<string>();
+      for (const thread of outsideWatched()) {
+        const agent = outsideAgentOf(thread);
+        if (agent?.feed === "codex" && outsideSteps.wants(agent.session)) sessions.add(agent.session);
+      }
+      return sessions;
+    },
+    take: (session, events) => outsideSteps.take(session, events, "codex"),
+  });
+  /** A hand-started Codex session's last words of a turn an Inbox item began, shown or not (inbox-codex-rollout.ts). */
+  const codexTurnWords = createCodexTurnWords({
+    ...options.codexTurnWords,
+    home: () => codexHome(agentEnvironment),
+    post: (session, item, since, text) =>
+      void postTurnWords({ store, onChange: () => {} }, { item, since, author: { host: INBOX_CODEX_HOST, session, name: inboxHostName(INBOX_CODEX_HOST) }, text }, (line) => process.stderr.write(`${line}\n`)),
   });
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
@@ -6475,7 +6505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
-    wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
+    wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
@@ -6541,6 +6571,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
     deliver: (session, text, item, how) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item, how) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
+    queued: (session, item, at) => codexTurnWords.expect(session, item, at),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
     hold: offHold,
@@ -6891,7 +6922,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     if (deliveryListeners.size === 0) return;
-    syncSection("timer:delivery:outside-steps", () => outsideSteps.sync());
+    syncSection("timer:delivery:outside-steps", () => {
+      outsideSteps.sync();
+      codexRollouts.sync();
+    });
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.
     syncSection("timer:delivery:rex", () => rexWatch());
@@ -13058,6 +13092,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     snoozes.stop();
     clearInterval(restartWatch);
     clearInterval(deliveryWatch);
+    codexRollouts.stop();
+    codexTurnWords.stop();
     clearInterval(autoSendWatch);
     unsubscribeWaits();
     unsubscribeFarTags();
