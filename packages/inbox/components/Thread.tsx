@@ -84,6 +84,8 @@ import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
 import { RunLine, RunLineAfter } from './RunLine';
+import { WorkLog, workLogLook } from '../parts/WorkLog';
+import { useRunTurnAt } from '../data/runSteps';
 import { ChatAction } from './ChatAction';
 import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
@@ -4361,6 +4363,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     answeredSince: stepsAnswered,
     messages: thread.messages,
   };
+  // Proposal (WorkLog.tsx): the latest turn's work stands in the chat before the first message that came after it began.
+  const logLook = launched ? workLogLook() : null;
+  const logLive = shownRun?.state === 'working';
+  const logReply = logLive ? null : (feed.at(-1)?.id ?? null);
+  const logTurnAt = useRunTurnAt(logLook && launched ? launched.id : null, machine?.id ?? null, logLive, logReply);
+  const logAt = logTurnAt == null ? -2 : feed.findIndex((m) => Date.parse(m.created_at) >= logTurnAt);
+  const workLog = logLook && launched && logTurnAt != null
+    ? <WorkLog key="work-log" thread={thread.thread_id} launchId={launched.id} machine={machine?.id ?? null} live={logLive} reply={logReply} look={logLook} lists={stepLists} />
+    : null;
   const nextRecipient = pillActive && rcptPicked?.[0] && !isStartRow(rcptPicked[0]) ? rcptPicked[0] : null;
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
@@ -4762,6 +4773,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} stepsOnly={coordinatorChat} press={earlierPress} />);
           if (hiddenNow.has(message.id)) return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
+          if (index === logAt && workLog) before.push(workLog);
           const isAgent = message.author.kind === 'agent';
           // A named session's message keeps its agent's name and adds the session's after it, quieter (issue #2450,
           // owner's decision 2026-11-04): "Claude Code · Fix login redirect", the whole label on hover and to a
@@ -5002,7 +5014,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   </ul>
                 )}
                 {preview?.failed ? <FailedReply failure={preview.failed} /> : preview && !(message === feed.at(-1) && (chatSend || (coordinatorChat && footWork && !held))) && <SendStatus held={held} machine={machine} listed={!!preview.listed} earlier={queuedTail && message !== feed.at(-1)} />}
-                {message === feed.at(-1) && runInMessage && !runInCard && runLineEl}{message === feed.at(-1) && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
+                {message === feed.at(-1) && runInMessage && !runInCard && runLineEl}{message === feed.at(-1) && !shownRun && launched && !logLook && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
@@ -5079,7 +5091,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             </article>,
           );
           return before;
-        })())).concat(work.markersAt(feed.length) ?? [])}
+        })())).concat(work.markersAt(feed.length) ?? []).concat(logAt === -1 && workLog ? [workLog] : [])}
         </ChatHistory>
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}

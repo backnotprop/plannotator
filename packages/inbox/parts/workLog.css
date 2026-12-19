@@ -1,0 +1,59 @@
+/* Proposal: a turn's work in the chat (WorkLog.tsx). No frame and no rule: quiet words, rows that open, the arrow at the right end. */
+.pn-inbox .ib-wl {
+  --wl-quiet: color-mix(in oklab, var(--foreground) 58%, var(--card));
+  --wl-soft: color-mix(in oklab, var(--foreground) 5.5%, transparent);
+  --wl-hover: color-mix(in oklab, var(--foreground) 7%, transparent);
+  box-sizing: border-box; width: 100%; max-width: 760px; margin: 2px auto 10px; padding: 0 2px;
+  font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--foreground);
+}
+.pn-inbox .ib-wl :is(ul, li) { margin: 0; padding: 0; list-style: none; }
+.pn-inbox .ib-wl button { font: inherit; color: inherit; background: none; border: 0; text-align: start; cursor: pointer; }
+.pn-inbox .ib-wl button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-wl-head {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-inline-start: -8px; padding: 0 8px; border-radius: 8px;
+  color: var(--wl-quiet); font-variant-numeric: tabular-nums; transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.pn-inbox .ib-wl[data-open] .ib-wl-head { color: color-mix(in oklab, var(--foreground) 78%, var(--card)); }
+.ib-wl-chev { flex: none; opacity: .75; }
+.pn-inbox .ib-wl-body { padding: 2px 0 4px; }
+.pn-inbox .ib-wl-row {
+  box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 30px; margin: 0 -8px; padding: 4px 8px; border-radius: 8px;
+  color: color-mix(in oklab, var(--foreground) 84%, var(--card));
+}
+.ib-wl-words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-wl-end { flex: none; color: var(--wl-quiet); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; white-space: pre; }
+.pn-inbox .ib-wl [data-failed] > .ib-wl-row .ib-wl-words { color: var(--destructive); }
+.pn-inbox .ib-wl [data-current] > .ib-wl-row .ib-wl-words { color: var(--foreground); }
+.pn-inbox .ib-wl [data-quiet] > .ib-wl-row { color: var(--wl-quiet); }
+.pn-inbox .ib-wl-sub { padding-inline-start: 16px; }
+.pn-inbox .ib-wl-sub .ib-wl-row { color: var(--wl-quiet); }
+.pn-inbox .ib-wl-open { padding: 2px 0 8px; }
+.pn-inbox .ib-wl-sub > li > .ib-wl-open { padding-top: 0; }
+.ib-wl-earlier { min-height: 30px; display: flex; align-items: center; color: var(--wl-quiet); }
+.ib-wl-thought { margin: 0; padding: 0 0 4px; color: var(--wl-quiet); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ib-wl-code {
+  max-height: 320px; overflow: auto; overscroll-behavior: contain; padding: 10px 12px; border-radius: 10px; background: var(--wl-soft);
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-12-5, 12.5px); line-height: 19px;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; tab-size: 2;
+}
+.ib-wl-cmd { color: var(--foreground); }
+.ib-wl-cmd::before { content: '$ '; color: var(--wl-quiet); }
+.ib-wl-cmd + .ib-wl-output { margin-top: 8px; }
+.ib-wl-output { color: var(--wl-quiet); }
+.ib-wl-diff { padding-inline: 0; white-space: pre; overflow-wrap: normal; }
+.ib-wl-diff > div { padding: 0 12px; min-width: max-content; }
+.ib-wl-diff > div > span { display: inline-block; width: 1.4em; color: var(--wl-quiet); user-select: none; -webkit-user-select: none; }
+.ib-wl-diff > div[data-sign='+'] { background: color-mix(in oklab, var(--success, #3fb950) 16%, transparent); }
+.ib-wl-diff > div[data-sign='-'] { background: color-mix(in oklab, var(--destructive) 15%, transparent); }
+.ib-wl-list { padding: 0 0 6px; }
+.ib-wl-list > li { display: flex; align-items: flex-start; gap: 10px; padding: 3px 0; color: color-mix(in oklab, var(--foreground) 84%, var(--card)); }
+.ib-wl-list > li > svg { flex: none; margin-top: 4px; }
+.ib-wl-list > li[data-step-status='done'] { color: var(--wl-quiet); }
+@media (hover: hover) {
+  .pn-inbox .ib-wl-head:hover { background: var(--wl-hover); color: var(--foreground); }
+  .pn-inbox button.ib-wl-row:hover { background: var(--wl-hover); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ib-wl-open { animation: ib-wl-in 160ms ease-out; }
+  @keyframes ib-wl-in { from { opacity: 0; } }
+}

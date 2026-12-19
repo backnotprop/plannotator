@@ -5,6 +5,9 @@ export interface InboxRunStep {
   /** Short command title, and the original command or streamed reply for the open view. */
   description?: string;
   body?: string;
+  /** Proposal stand-in for feat/run-step-detail: what the step gave back (a command's output, a search's results) and an edit's text before and after. */
+  out?: string;
+  diff?: { old: string; new: string };
   /** When it began and, once it is over, ended (ms since the epoch). */
   at: number;
   end?: number;

@@ -271,13 +271,15 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
       const named = text(update.name) || text(meta.tool_name) || null;
       const diff = Array.isArray(update.content) ? update.content.map(obj).find((part) => part.type === "diff") : undefined;
       const detail = diff ? textChangeDetail(text(diff.oldText), text(diff.newText)) : undefined;
+      const change = diff ? { old: text(diff.oldText), new: text(diff.newText) } : undefined;
+      const out = Array.isArray(update.content) ? update.content.map(obj).filter((part) => part.type === "content").map((part) => text(obj(part.content).text)).filter(Boolean).join("\n") : "";
       if (kind === "tool_call" || update.title !== undefined || update.rawInput !== undefined) {
         const words = inboxToolStepWords({ name: named, kind: text(update.kind) || null, title: text(update.title) || null, path: text(location.path) || null, input: update.rawInput });
-        const step = { key, ...words, detail: detail ?? words.detail };
+        const step = { key, ...words, detail: detail ?? words.detail, diff: change };
         if (kind === "tool_call") steps.begin(launchId, step);
         else steps.update(launchId, key, step);
       }
-      if (update.status === "completed" || update.status === "failed") steps.finish(launchId, key, { detail, failed: update.status === "failed" });
+      if (update.status === "completed" || update.status === "failed") steps.finish(launchId, key, { detail, failed: update.status === "failed", out: out || undefined, diff: change });
     },
   };
 }
