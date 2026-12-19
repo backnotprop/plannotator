@@ -43,3 +43,17 @@ inbox-list-view-switch (2026-12-04): the bar shown only while a view is on, with
 ## Pictures
 .ops/keep/list-filters-always/final/v3b/ (after-*.png, after-clip5.webm, after-clip.gif) and, for before,
 .ops/keep/list-filters-always/final/before-*.png.
+
+## 2026-12-19: the row redone, not yet approved
+
+The owner on the row above: "Something doesn't feel elegant about this.", "look at the weird padding and the way the
+numbers are kinda far from each other. Also, do we need the numbers?" The same day they took every number out of the
+thread header ("just opt to show no numbers").
+
+- No number is drawn in the row. A view's tooltip leads with it ("2 threads waiting on you") and its name keeps it for a
+  screen reader. This replaces "with its count" and "a count for two digits" above.
+- Every item is one shape, the word alone; the one on has full ink and its bold, a hover lifts the ink part of the way,
+  and nothing has a ground. The row's left edge is the rows' own. This replaces "a soft ground" above.
+- Tooltips open under the row.
+- A second look, quiet chips with one ground for the one on, is behind `?views=b` (`packages/inbox/viewsLook.ts`) until
+  the owner picks; it is deleted before this merges.

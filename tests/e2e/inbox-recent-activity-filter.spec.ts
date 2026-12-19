@@ -549,7 +549,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   expect(world.errors).toEqual([]);
 });
 
-test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu and a count of two digits move no chip; tooltips; "Filter row" hides them', async () => {
+test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
   const { page, threads } = world;
   await page.addInitScript(() => {
     const seen = window as unknown as { chipsWithRows?: boolean };
@@ -574,9 +574,9 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await chip('notSeen').focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads with news you haven’t opened');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
   await page.keyboard.press('Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) waiting on you$/);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
@@ -606,19 +606,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     await expect(chip('sent')).toHaveCount(0);
     await expect(fresh).toBeFocused();
     expect(await xs(), 'Last sent off').toEqual(rest);
-    const counted = await page.evaluate(() => {
-      const n = document.querySelector<HTMLElement>('.ib-listcol [data-view-switch-to="needsYou"] .ib-vsw-n');
-      if (!n) return null;
-      const width = () => n.getBoundingClientRect().width;
-      const was = n.textContent;
-      n.textContent = '8';
-      const one = width();
-      n.textContent = '88';
-      const two = width();
-      n.textContent = was;
-      return [one, two];
-    });
-    if (counted) expect(counted[1], 'two digits in the room of one').toBe(counted[0]);
+    await expect(page.locator('.ib-listcol [data-view-bar] button')).toHaveText(['New', 'Recent', 'Not seen', 'Needs you']);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   // "Filter row" hides the chips, the list rising into their room, and shows them again.
@@ -642,7 +630,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
 });
 
 // Last: it writes a hundred threads the person has not seen.
-test('the narrowest phone, Not seen at "99+": the chips scrolled to their end, each inside the list', async () => {
+test('the narrowest phone, a hundred not seen: the row draws no number; scrolled to its end, each view inside the list', async () => {
   const { page, claude, billing } = world;
   for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
   await page.setViewportSize({ width: 320, height: 640 });
@@ -653,7 +641,8 @@ test('the narrowest phone, Not seen at "99+": the chips scrolled to their end, e
   await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
   const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
   await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
-  await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
+  await expect(notSeen).toHaveText('Not seen');
+  await expect(notSeen).toHaveAttribute('aria-label', /^Not seen, 1\d\d$/);
   await noOverflow(page);
   // Scrolled fully to the end: each button showing is itself at its right edge, inside the list.
   const ends = await page.evaluate(() => {

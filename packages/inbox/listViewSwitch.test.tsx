@@ -32,6 +32,7 @@ const { useListShown } = (hasDom ? await import('./app/useListView') : {}) as ty
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { viewTip } = (hasDom ? await import('./components/ViewSwitchBar') : {}) as typeof import('./components/ViewSwitchBar');
 const { PEEK_OPEN_MS, PEEK_CLOSE_MS, useViewPeek } = await import('./components/useViewPeek');
 const { listGroups } = await import('./held');
 const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
@@ -535,8 +536,8 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect([...row.querySelectorAll('button')].map((n) => [n.textContent, n.getAttribute('aria-pressed')])).toEqual([
       ['New', 'true'],
       ['Recent', 'false'],
-      ['Not seen2', 'false'],
-      ['Needs you2', 'false'],
+      ['Not seen', 'false'],
+      ['Needs you', 'false'],
     ]);
     expect(row.querySelector('[data-view-switch-new]')!.nextElementSibling).toBe(null);
     expect(row.querySelector('.ib-vsw-div')).not.toBeNull();
@@ -671,14 +672,16 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test('a long count draws "99+" on its button, its name keeping the exact count', async () => {
+  test('the row draws no number: a view\'s tooltip says how many, and its name keeps the exact count', async () => {
     const many = Array.from({ length: 120 }, (_, i) => row(`t-many-${i}`, 'harbor', 'waiting', { unread: true }));
     latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: many }] } as unknown as ListModel;
     draw();
-    await rest();
-    await click(peekRow('recent'));
-    expect(barButton('notSeen').querySelector('.ib-vsw-n')?.textContent).toBe('99+');
+    expect([...$('[data-view-bar]')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
+    expect(viewTip('notSeen', 120)).toBe('120 threads with news you haven’t opened');
+    expect(viewTip('needsYou', 1)).toBe('1 thread waiting on you');
+    expect(viewTip('needsYou', 0)).toBe('Threads waiting on you');
+    expect(viewTip('recent', null)).toBe('Threads you acted in, last 8 hours');
   });
 
   test("Not seen with nothing unseen: still a pick, no count on its button, the filter's own words in the list", async () => {
@@ -689,7 +692,6 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     await click(peekRow('notSeen'));
     expect(pressed()).toEqual(['notSeen']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen');
-    expect(barButton('notSeen').querySelector('.ib-vsw-n')).toBeNull();
     expect(rowIds()).toEqual([]);
     expect($('[data-list-filter-empty]')).not.toBeNull();
   });
