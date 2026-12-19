@@ -54,7 +54,7 @@ function WakeForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; on
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
-  const ready = !busy && url.trim() !== '' && key.trim() !== '';
+  const ready = !busy && url.trim() !== '' && (!!hint.noKey || key.trim() !== '');
   const save = () => {
     if (!ready) return;
     setBusy(true);
@@ -73,12 +73,12 @@ function WakeForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; on
       <p className="ib-cl-p">{hint.where}</p>
       <label className="ib-mfield">
         <span className="ib-l">{hint.label ?? 'Webhook address'}</span>
-        <input ref={first} type={hint.label ? 'text' : 'url'} className="ib-fbk-contact ib-mono" placeholder={hint.url} spellCheck={false} autoComplete="off" value={url} readOnly={busy} onChange={(event) => setUrl(event.target.value)} onKeyDown={noEnter} data-cloud-url="" />
+        <input ref={first} type={hint.label && !hint.noKey ? 'text' : 'url'} className="ib-fbk-contact ib-mono" placeholder={hint.url} spellCheck={false} autoComplete="off" value={url} readOnly={busy} onChange={(event) => setUrl(event.target.value)} onKeyDown={noEnter} data-cloud-url="" />
       </label>
-      <label className="ib-mfield">
+      {!hint.noKey && <label className="ib-mfield">
         <span className="ib-l">Key</span>
         <input type="password" className="ib-fbk-contact ib-mono" placeholder={hint.key} spellCheck={false} autoComplete="off" value={key} readOnly={busy} onChange={(event) => setKey(event.target.value)} onKeyDown={noEnter} data-cloud-key="" />
-      </label>
+      </label>}
       {error && (
         <div className="ib-callout ib-err" role="alert">
           <Icon name="xCircle" />
@@ -127,7 +127,7 @@ function TestLine({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnM
   return (
     <CloudLine k="Wake address" v={result}>
       <button type="button" className="ib-btn" disabled={state.busy} onClick={run} data-cloud-test="">
-        {state.busy ? 'Sending…' : 'Send a test'}
+        {agent.preset === 'copilot' ? (state.busy ? 'Checking…' : 'Check') : state.busy ? 'Sending…' : 'Send a test'}
       </button>
     </CloudLine>
   );

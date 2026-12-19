@@ -1,5 +1,6 @@
 
 import { INBOX_CLOUD_WAKE_TIMEOUT_MS, inboxCloudRequest, inboxCloudWakeHeaders, type InboxCloudPreset } from "@plannotator/core/inbox-cloud";
+import { postCopilotComment } from "./inbox-cloud-copilot";
 
 export type CloudPostResult =
   | { kind: "answered"; status: number; retryAfter: string | null; body: unknown }
@@ -9,10 +10,11 @@ export type CloudPostResult =
 const NEVER_CONNECTED = /ConnectionRefused|ECONNREFUSED|FailedToOpenSocket|ENOTFOUND|EAI_AGAIN|DNS|getaddrinfo|Unable to connect|UnknownHost/i;
 
 export async function postCloudWebhook(
-  agent: { preset: InboxCloudPreset; url: string; key: string },
+  agent: { preset: InboxCloudPreset; url: string; key: string | null },
   body: Record<string, unknown>,
   options: { fetch?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<CloudPostResult> {
+  if (agent.preset === "copilot") return postCopilotComment(agent.url, typeof body.text === "string" ? body.text : "", { timeoutMs: options.timeoutMs });
   const send = options.fetch ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? INBOX_CLOUD_WAKE_TIMEOUT_MS);
@@ -20,7 +22,7 @@ export async function postCloudWebhook(
     const request = inboxCloudRequest(agent.preset, agent.url, body);
     const response = await send(request.url, {
       method: "POST",
-      headers: inboxCloudWakeHeaders(agent.preset, agent.key),
+      headers: inboxCloudWakeHeaders(agent.preset, agent.key ?? ""),
       body: JSON.stringify(request.body),
       redirect: "manual",
       signal: controller.signal,

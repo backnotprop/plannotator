@@ -588,6 +588,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-devin": "Devin",
   "cloud-capy": "Capy",
   "cloud-manus": "Manus",
+  "cloud-copilot": "GitHub Copilot",
 };
 
 /**

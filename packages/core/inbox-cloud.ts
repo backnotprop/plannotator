@@ -16,6 +16,7 @@ export const INBOX_CLOUD_HOSTS = {
   devin: "cloud-devin",
   capy: "cloud-capy",
   manus: "cloud-manus",
+  copilot: "cloud-copilot",
   other: INBOX_CLOUD_HOST,
 } as const;
 
@@ -29,7 +30,7 @@ export const INBOX_CLOUD_WAKE_TIMEOUT_MS = 15_000;
 
 export const INBOX_CLOUD_TEXT_MAX = 60_000;
 
-export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "devin", "capy", "manus", "other"] as const;
+export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "devin", "capy", "manus", "copilot", "other"] as const;
 export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
@@ -42,6 +43,7 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
   devin: "Devin automation",
   capy: "Capy thread",
   manus: "Manus task",
+  copilot: "GitHub Copilot cloud agent",
   other: "Other",
 };
 
@@ -55,6 +57,7 @@ export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string
   devin: "Devin",
   capy: "Capy",
   manus: "Manus",
+  copilot: "GitHub Copilot",
   other: "Other",
 };
 
@@ -93,6 +96,24 @@ export function inboxCloudWakeAddress(preset: InboxCloudPreset, given: string): 
   if (preset === "capy") return `https://api.capy.ai/api/v1/threads/${id}/message`;
   if (preset === "manus") return `https://api.manus.ai/v2/task.sendMessage?task_id=${id}`;
   return given;
+}
+
+// GitHub Copilot's cloud agent is woken by an `@copilot` comment on one pull request, posted by the person's own gh
+// (server inbox-cloud-copilot.ts): its stored address is that pull request, nothing else.
+const GITHUB_PULL = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})\/?$/;
+
+export function inboxCopilotPull(given: string): { url: string; owner: string; repo: string; number: number } | null {
+  const match = GITHUB_PULL.exec(given.trim());
+  if (!match || match[2] === "." || match[2] === "..") return null;
+  return { url: `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}`, owner: match[1]!, repo: match[2]!, number: Number(match[3]) };
+}
+
+// The comment is public and in the person's name: one fixed line, never their words; the reply goes through the relay.
+// The hidden key names the replies it wakes for, so a retry finds a comment that landed instead of posting a second.
+export const INBOX_COPILOT_WAKE_LINE = "@copilot You have a reply in the Plannotator Inbox. Read it there and continue.";
+
+export function inboxCopilotWakeComment(key: string): string {
+  return `${INBOX_COPILOT_WAKE_LINE} <!-- ${key} -->`;
 }
 
 export function inboxCloudRequest(preset: InboxCloudPreset, address: string, body: Record<string, unknown>): { url: string; body: Record<string, unknown> } {
@@ -259,6 +280,7 @@ export function inboxCloudClientKey(input: Pick<InboxCloudWakeInput, "thread" | 
 
 export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWakeInput): Record<string, unknown> {
   if (preset === "manus") return { message: { content: inboxCloudWakeText(input, MANUS_TEXT_MAX) }, delivery_mode: "queue" };
+  if (preset === "copilot") return { text: inboxCopilotWakeComment(inboxCloudClientKey(input)) };
   const text = inboxCloudWakeText(input);
   if (preset === "claude-routine") return { text };
   if (preset === "capy") return { text, delivery: "queue", clientKey: inboxCloudClientKey(input) };
@@ -313,6 +335,8 @@ export function inboxCloudAnswer(preset: InboxCloudPreset, status: number, retry
     return typeof url === "string" && /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/.test(url) ? { kind: "started", run_url: url } : { kind: "started" };
   }
   if (status === 429) return { kind: "rate_limited", wait_ms: inboxRetryAfterMs(retryAfter, now) };
+  // GitHub Copilot has no key: gh's answers (server inbox-cloud-copilot.ts) are failures to show, never a refused key.
+  if (preset === "copilot") return status >= 500 ? { kind: "retry", status } : { kind: "failed", status };
   // Manus answers 403 for a task on the owner's own computer, never for a key (open.manus.ai/docs/v2/authentication.md), and
   // 400 failed_precondition while its queue is full or an earlier message awaits approval: that one goes later.
   if (preset === "manus" && status === 403) return { kind: "failed", status };
@@ -327,8 +351,19 @@ function manusErrorCode(body: unknown): unknown {
   return error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
 }
 
+/** gh could not be started on this computer (server inbox-cloud-copilot.ts): a shell's "command not found" status. */
+export const INBOX_COPILOT_GH_MISSING = 127;
+
 export function inboxCloudStatusWords(status: number | undefined, preset?: InboxCloudPreset | null): string {
   if (status === undefined) return "no answer";
+  if (preset === "copilot") {
+    if (status === INBOX_COPILOT_GH_MISSING) return "gh is not installed on this computer";
+    if (status === 401) return "gh is not signed in on this computer (run gh auth login)";
+    if (status === 403) return "your GitHub account cannot write to that repository, and Copilot answers only people who can";
+    if (status === 404) return "that pull request was not found, or your GitHub account cannot see it";
+    if (status === 410) return "that pull request is closed";
+    if (status === 423) return "that pull request's conversation is locked";
+  }
   if (preset === "manus" && status === 403) return "it refused the task (Manus refuses a task that runs on your own computer)";
   if (status === 400) return preset === "capy" || preset === "manus" ? "it refused the request" : "it refused the request (a paused routine answers this)";
   if (status === 404) return "it was not found";
@@ -351,6 +386,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "retrying":
       return `Could not reach ${name} (${inboxCloudStatusWords(wake.status, preset)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
+      if (preset === "copilot") return `GitHub is limiting requests. Wakes ${name} at ${time(wake.next_at ?? wake.at)}.`;
       return `${name} is at its hourly limit. Next wake at ${time(wake.next_at ?? wake.at)}.`;
     case "key_rejected":
       return `${name} refused its key. Nothing was started.`;
@@ -366,7 +402,8 @@ export const INBOX_CLOUD_MUSE_PAGE = "https://plannotator.ai/inbox/muse.md";
 
 export type InboxCloudSetup =
   | { kind: "message"; message: string }
-  | { kind: "claude-routine"; variable: string; domains: string; instructions: string };
+  | { kind: "claude-routine"; variable: string; domains: string; instructions: string }
+  | { kind: "copilot"; secret: string; domains: string; comment: string };
 
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
@@ -383,6 +420,15 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
       variable: `PLANNOTATOR_PAIRING=${pairing}`,
       domains: ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n"),
       instructions: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.`,
+    };
+  }
+  // The pairing goes in a repository secret, never in the comment: a pull request's comments are public.
+  if (preset === "copilot") {
+    return {
+      kind: "copilot",
+      secret: pairing,
+      domains: ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n"),
+      comment: `@copilot Connect to my Plannotator Inbox by following ${INBOX_CLOUD_SETUP_PAGE}. The pairing string is in the PLANNOTATOR_PAIRING secret.`,
     };
   }
   const page = preset === "muse" ? INBOX_CLOUD_MUSE_PAGE : INBOX_CLOUD_SETUP_PAGE;

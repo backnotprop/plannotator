@@ -431,6 +431,11 @@
       "text": "Manus",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-manus"
+    },
+    "host.cloud-copilot": {
+      "text": "GitHub Copilot",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-copilot"
     }
   }
 }

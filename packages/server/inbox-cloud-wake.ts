@@ -251,6 +251,12 @@ export function createInboxCloudWake(options: {
           for (const item of items) if (wakeOf(item)?.state !== "key_rejected") setWake(item, session, { state: "key_rejected", name: agent.name, preset: agent.preset, at: iso(now()) });
           continue;
         }
+        // Each @copilot comment starts a billed session: replies after one it has not read yet are read by that session.
+        const unread = agent.preset === "copilot" ? all.find((item) => item.thread_id === threadId && POSTED.has(wakeOf(item)?.state ?? "")) : undefined;
+        if (unread) {
+          for (const item of items) setWake(item, session, wakeOf(unread)!);
+          continue;
+        }
         const t = now();
         const retryAt = Math.max(0, ...items.map((item) => {
           const wake = wakeOf(item);

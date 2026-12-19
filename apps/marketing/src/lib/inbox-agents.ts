@@ -2240,6 +2240,106 @@ export const AGENTS: Agent[] = [
       'Ask Manus to send you a question with options and pick one in the Inbox.',
     ],
   },
+  // GitHub Copilot cloud agent, woken by an `@copilot` comment on one pull request (read 2026-12-19):
+  // https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (any PR, write
+  // access only, earlier sessions' context), .../customize-the-agent-firewall (custom allowlist), .../configure-secrets-and-variables
+  // (Agents secrets reach the agent as environment variables), .../customize-the-agent-environment (setup steps). Steps from docs, not run.
+  {
+    slug: 'copilot-cloud-agent',
+    name: 'GitHub Copilot cloud agent',
+    tier: 'cloud',
+    lede: 'GitHub Copilot’s cloud agent pairs with your Inbox for one pull request and answers in its threads. Your reply posts an `@copilot` comment on that pull request, which starts its next session.',
+    diff: 'Reply posts an `@copilot` comment in your name · each one starts a Copilot session',
+    inbox: {
+      tool: cloudTool('Copilot'),
+      reply: {
+        level: 'part',
+        label: 'With a comment',
+        detail: 'Your reply makes your own `gh` post one fixed `@copilot` line on the pull request you paired, at most once a minute per thread. Your words go through the relay, never in the comment.',
+        src: 'packages/server/inbox-cloud-copilot.ts; CL:17 (gap); docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (Mention @copilot)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      { ...installCloud, do: 'Install Plannotator on your computer, and sign in to the GitHub CLI there (`gh auth login`) with an account that can write to the repository.' },
+      {
+        do: 'Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick GitHub Copilot, give it a name and paste the address of the pull request Copilot works on.',
+        code: 'plannotator inbox',
+        see: 'Three things to copy. The pairing is shown only this once.',
+      },
+      {
+        do: 'In the repository on GitHub open Settings → Secrets and variables → Agents and add a secret named `PLANNOTATOR_PAIRING` with the pairing. Put it only there, never in a comment, an issue or a commit.',
+      },
+      {
+        do: 'In the repository open Settings → Copilot → Internet access and add the hosts Settings showed to the custom allowlist: `plannotator.ai` and the relay’s host. An organisation must allow repository rules first.',
+      },
+      {
+        do: 'Comment the line Settings showed on the pull request.',
+        file: 'Comment',
+        code: '@copilot Connect to my Plannotator Inbox by following https://plannotator.ai/inbox/cloud-agent.md. The pairing string is in the PLANNOTATOR_PAIRING secret.',
+        see: 'Copilot installs `plannotator`, checks the pairing and says it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'In Settings → Cloud agents press Check beside it.',
+        see: '`gh can wake it on that pull request. Nothing was posted.` Check posts nothing and starts no session.',
+      },
+    ],
+    other: [
+      {
+        title: 'Install before every session',
+        steps: [
+          {
+            do: 'Add a step to `.github/workflows/copilot-setup-steps.yml` on the default branch, in the job named `copilot-setup-steps`. Setup steps are not behind the agent’s firewall.',
+            file: 'Step',
+            code: '- run: curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive',
+          },
+        ],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. The pull request shows your `@copilot` comment and Copilot’s session, and Copilot answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Copilot'),
+      {
+        symptom: 'The thread says `Could not wake …: gh is not signed in on this computer`',
+        fix: 'The comment is posted by `gh` on the computer that holds the pairing. Run `gh auth login` there. Your next reply wakes it.',
+        src: 'packages/server/inbox-cloud-copilot.ts; packages/core/inbox-cloud.ts inboxCloudStatusWords',
+      },
+      {
+        symptom: 'The thread says `… cannot write to that repository`',
+        fix: 'Copilot answers only people with write access, so the Inbox posts nothing. Sign in to `gh` with an account that can write there.',
+        src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (write access); packages/server/inbox-cloud-copilot.ts (viewerPermission)',
+      },
+      {
+        symptom: 'The thread says `… that pull request is closed`',
+        fix: 'Remove it in Settings and pair again with an open pull request.',
+        src: 'packages/server/inbox-cloud-copilot.ts (state OPEN)',
+      },
+      { symptom: 'The thread says `… did not answer in time`', fix: '`gh` gave no answer in 15 seconds. The comment may have posted, so the Inbox doesn’t post it again.', src: 'CL:19; packages/server/inbox-cloud-copilot.ts' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Each wake is a comment on the pull request, in your name: anyone who can see the pull request sees it. It says only `@copilot You have a reply in the Plannotator Inbox. Read it there and continue.`', src: 'packages/core/inbox-cloud.ts INBOX_COPILOT_WAKE_LINE' },
+      { text: 'Each wake starts a Copilot session, which uses your Copilot allowance like any other. Check starts none.', src: 'docs.github.com/en/copilot/concepts/agents/cloud-agent/about-cloud-agent (billing)' },
+      { text: 'A thread wakes Copilot at most once a minute. Replies you send before it has read the last ones go to that session, with no new comment.', src: 'CL:17; packages/server/inbox-cloud-wake.ts' },
+      { text: 'Anyone who can write to the repository can direct Copilot, and Copilot can read the secret. Pair on a repository only you write to, or remove the pairing when you are done.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (write access); docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables' },
+      { text: 'The steps follow GitHub’s docs and have not been run against a real Copilot account.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github' },
+    ],
+    examples: [
+      'Write to Copilot from New message in the Inbox. Its next session on the pull request answers in the thread.',
+      'Ask Copilot to send you a question with options and pick one in the Inbox.',
+    ],
+  },
   {
     slug: 'muse',
     name: 'Muse by Meta',

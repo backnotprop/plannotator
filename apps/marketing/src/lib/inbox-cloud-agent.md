@@ -21,6 +21,7 @@ Check: `plannotator --version` prints a version.
 Every `plannotator inbox call` reads the pairing string from the environment variable `PLANNOTATOR_PAIRING`.
 
 - **Claude Code routine:** the person put it in the routine's cloud environment already. Check with `test -n "$PLANNOTATOR_PAIRING" && echo set`. If it is not set, tell the person: "Add the PLANNOTATOR_PAIRING line from Plannotator's Settings to this routine's cloud environment (Environment variables), then run the routine again." Then stop.
+- **GitHub Copilot cloud agent:** the person put it in the repository's Agents secrets as `PLANNOTATOR_PAIRING`, which reaches you as an environment variable. Check with `test -n "$PLANNOTATOR_PAIRING" && echo set`. If it is not set, tell the person: "Add the pairing from Plannotator's Settings to this repository as the Agents secret PLANNOTATOR_PAIRING." Then stop.
 - **Grok Bot, or any other agent:** if your platform keeps secrets as environment variables for every run, store it there as `PLANNOTATOR_PAIRING`. Otherwise save it once in a file only you can read, outside any repository, without printing it:
 
       umask 077; mkdir -p ~/.config/plannotator
@@ -60,6 +61,8 @@ Pick what your platform has. Be honest with the person about which one you set u
 - **Claude Code routine:** the routine needs an API trigger. Tell the person: "In the routine on claude.ai/code: Edit, add an API trigger, Generate token. Then in Plannotator Settings, Cloud agents, press Add wake address and paste the Fire URL and the token." Routines cannot run more often than once an hour on a schedule, so the wake is the way.
 - **Grok Bot:** add a webhook trigger to the routine that does this work (if there is none, create a routine named "Plannotator Inbox" whose instruction is: "Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1 to 5."). Then tell the person: "Open this routine in the Grok Bot desktop app, Webhook section. In Plannotator Settings, Cloud agents, press Add wake address and paste POST to and the key." Do not ask them to send you the key.
 - **Grok Bot also needs one rule**, or a woken run stops and waits for approval. Tell the person: "In Grok Bot, open Settings, General, Auto-review, and under Custom Rules add an Allow automatically rule for running plannotator inbox call in this routine." (Some versions show it as Settings, General, Bot, Auto-review.)
+
+- **GitHub Copilot cloud agent:** set up nothing. When the person replies, their Inbox comments `@copilot You have a reply in the Plannotator Inbox. Read it there and continue.` on this pull request, which starts your next session. Then do step 5.
 
 **Polling (no webhook).** `signal_url` answers `{"signal":"..."}`; the value changes when the person writes in one of your threads. Read it with `curl -fsS "$SIGNAL_URL"`. At most 20 reads a minute.
 
