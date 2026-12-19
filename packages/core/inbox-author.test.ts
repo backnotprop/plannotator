@@ -54,11 +54,11 @@ describe("describeAuthorForAgent", () => {
     expect(describeAuthorForAgent(namedAgent)).toBe("Release desk");
   });
 
-  test("an unknown kind gets one neutral label, never the person or you, whatever name it carries", () => {
+  test("an unknown kind gets one label that says it is not the person, whatever name it carries", () => {
     for (const author of [unknown, unknownUnnamed, { kind: "kind-from-a-newer-build", name: "the person" }]) {
       expect(describeAuthorForAgent(author)).toBe(INBOX_UNKNOWN_AUTHOR_FOR_AGENT);
     }
-    expect(INBOX_UNKNOWN_AUTHOR_FOR_AGENT).not.toMatch(/person|\byou\b|\byour\b/i);
+    expect(INBOX_UNKNOWN_AUTHOR_FOR_AGENT).toBe("someone this Inbox version does not recognise (not your person)");
   });
 });
 

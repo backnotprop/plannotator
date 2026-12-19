@@ -32,7 +32,7 @@ export function isAgentAuthor<A extends { kind?: string | null }>(author: A | nu
 }
 
 /** What an agent is told of an author it does not know; never the person. */
-export const INBOX_UNKNOWN_AUTHOR_FOR_AGENT = "an author this Inbox version does not recognise";
+export const INBOX_UNKNOWN_AUTHOR_FOR_AGENT = "someone this Inbox version does not recognise (not your person)";
 
 type NamedAuthor = { kind: string; host?: string | null; name?: string | null };
 

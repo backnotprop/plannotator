@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { threadOpenQuestions } from "@plannotator/core/inbox-open-questions";
 import type { InboxAuthor, InboxMessageWire } from "@plannotator/core/inbox-types";
+import { ownApprovals } from "./approvals";
+import { InboxError } from "./schema";
 import { InboxSearchIndex } from "./search";
 import { InboxStore } from "./store";
 
@@ -23,19 +25,20 @@ const UNKNOWN = { kind: "kind-from-a-newer-build", name: "Night build" };
 const block = (prompt: string) => [":::question", prompt, "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
 
 /** The agent asks; the person replies; then that reply's record is given `author` on disk and the store reopened. */
-function world(author: Record<string, unknown> | null, words = "Refunds are one cent off") {
+function world(author: Record<string, unknown> | null, words = "Refunds are one cent off", extra: Record<string, unknown> = {}, delivered = false) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-author-kinds-"));
   roots.push(dir);
   const first = InboxStore.open(dir);
   const project = first.ensureProject({ name: "harbor", root: "/work/harbor" });
   const root = first.sendMessage({ project_id: project.id, author: AGENT, wakes: true, body: `Ready to ship.\n\n${block("Ship harbor today?")}` }).message;
   const reply = first.sendReply(root.id, { words, idempotency_key: "k1" }).reply;
-  if (author) {
+  if (delivered) first.recordDelivery(reply.id, { host: "claude-code", session: "ses_a" });
+  if (author || Object.keys(extra).length > 0) {
     const projects = join(dir, "inbox", "projects");
     const file = join(projects, readdirSync(projects)[0]!, "messages.jsonl");
     const lines = readFileSync(file, "utf8").split("\n").filter(Boolean).map((text) => {
       const line = JSON.parse(text) as { record: { id?: string; author?: unknown } };
-      if (line.record.id === reply.id) line.record.author = author;
+      if (line.record.id === reply.id) Object.assign(line.record, author ? { author } : {}, extra);
       return JSON.stringify(line);
     });
     writeFileSync(file, `${lines.join("\n")}\n`);
@@ -75,5 +78,30 @@ describe("an author kind this build does not know", () => {
     const row = await rowOf(UNKNOWN);
     expect(row.author.kind).not.toBe("me");
     expect(row.author.name).toBe("Night build");
+  });
+
+  test("its words never answer the agent's question in reply; the person's do", () => {
+    const mark = (author: Record<string, unknown> | null) => {
+      const { store, root, reply } = world(author, "Yes, ship harbor today.", {}, true);
+      const ref = `${root.id}/${store.questionsOf(root.id)[0]!.key}`;
+      try {
+        store.sendMessage({ project_id: root.project_id, author: AGENT, reply_to: reply.id, body: "Noted.", answered_in_reply: [{ question: ref, quote: "ship harbor today" }] });
+      } catch (error) {
+        if (!(error instanceof InboxError)) throw error;
+      }
+      return store.questionsOf(root.id)[0]!.state;
+    };
+    expect(mark(null)).toBe("answered_in_reply");
+    expect(mark(UNKNOWN)).toBe("open");
+  });
+
+  test("a yes told on its record is listed as passed on, never as the person's own words", () => {
+    const told = { approvals: { "": { told: { at: "2026-12-19T10:00:00.000Z" } } } };
+    const entry = (author: Record<string, unknown> | null) => {
+      const { store, reply } = world(author, "Yes, ship harbor today.", told);
+      return ownApprovals(store).find((a) => a.subject === reply.id)!;
+    };
+    expect(entry(null)).toMatchObject({ how: "told", relayed: false, words: "Yes, ship harbor today." });
+    expect(entry(UNKNOWN)).toMatchObject({ how: "told", relayed: true, words: null });
   });
 });
