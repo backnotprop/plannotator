@@ -330,3 +330,147 @@ export function createCodexRollouts(deps: CodexRolloutsDeps) {
   return api;
 }
 export type CodexRollouts = ReturnType<typeof createCodexRollouts>;
+
+/** How much of a rollout's end one look for a turn's last words reads. */
+const TAIL_MAX = 1 << 20;
+/** The file unchanged this long after it grew: the turn may have ended, its end is looked for once. */
+const QUIET_MS = 3_000;
+const WORDS_TICK_MS = 2_000;
+/** An item whose turn never ended in this long is no longer waited for. */
+const EXPECT_MS = 24 * 60 * 60_000;
+
+interface Expecting {
+  items: { item: string; at: number }[];
+  file: string | null;
+  missedAt: number;
+  size: number;
+  changedAt: number;
+  /** The size its end was last looked at. */
+  looked: number;
+  looking: boolean;
+}
+
+/** The turns whose end is in the last TAIL_MAX of a rollout, oldest first: when each began (null: before that), ended, and its last words. */
+async function tailTurns(file: string, size: number): Promise<{ start: number | null; end: number; words: string | null }[]> {
+  const from = Math.max(0, size - TAIL_MAX);
+  const chunk = Buffer.alloc(size - from);
+  const handle = await open(file, "r");
+  try {
+    await handle.read(chunk, 0, chunk.length, from);
+  } finally {
+    await handle.close();
+  }
+  const lines = chunk.toString("utf8").split("\n");
+  if (from > 0) lines.shift();
+  const turns: { start: number | null; end: number; words: string | null }[] = [];
+  let start: number | null = null;
+  for (const text of lines) {
+    if (!text.includes('"event_msg"') || !/"(task_started|turn_started|task_complete|turn_complete|turn_aborted)"/.test(text.slice(0, 4096))) continue;
+    const rec = parse(text);
+    const kind = str(obj(rec.payload).type);
+    const at = Date.parse(str(rec.timestamp));
+    if (rec.type !== "event_msg" || !Number.isFinite(at)) continue;
+    if (TURN_START.has(kind)) start = at;
+    else if (TURN_END.has(kind)) {
+      turns.push({ start, end: at, words: kind === "turn_aborted" ? null : str(obj(rec.payload).last_agent_message) || null });
+      start = null;
+    }
+  }
+  return turns;
+}
+
+export interface CodexTurnWordsDeps {
+  home(): string;
+  /** A turn an item began ended well with these words (since: when it began). */
+  post(session: string, item: string, since: number, words: string): void;
+  now?(): number;
+  tickMs?: number;
+  quietMs?: number;
+}
+
+/**
+ * The last words of a hand-started Codex session's turn that an Inbox item began, whether or not a window shows its
+ * thread (docs/agent-guides/inbox-launch.md, "The turn's last words"). Only a session with an item `codex queue` took
+ * is looked at, until that item's turn ends: its rollout's size every few seconds, and once the file stops growing, one
+ * read of its last TAIL_MAX for the turn's `task_complete` (`turn_aborted`: no words). A session followed for a shown
+ * thread says its turn's end at once (`check`).
+ */
+export function createCodexTurnWords(deps: CodexTurnWordsDeps) {
+  const now = deps.now ?? Date.now;
+  const sessions = new Map<string, Expecting>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const look = async (session: string, e: Expecting, force: boolean): Promise<void> => {
+    if (!e.file) {
+      if (now() - e.missedAt < MISS_MS) return;
+      for await (const file of codexRolloutFiles(deps.home(), session)) {
+        e.file = file;
+        break;
+      }
+      if (!e.file) return void (e.missedAt = now());
+    }
+    let size: number;
+    try {
+      size = (await stat(e.file)).size;
+    } catch {
+      Object.assign(e, { file: null, missedAt: now() });
+      return;
+    }
+    if (size !== e.size) Object.assign(e, { size, changedAt: now() });
+    if (!force && (size === e.looked || now() - e.changedAt < (deps.quietMs ?? QUIET_MS))) return;
+    e.looked = size;
+    for (const turn of await tailTurns(e.file, size)) {
+      const next = e.items[0];
+      if (!next) break;
+      // Codex runs a queued message as a turn of its own, after the one under way: the first that begins after it.
+      if ((turn.start ?? turn.end) < next.at) continue;
+      e.items.shift();
+      if (turn.words) deps.post(session, next.item, turn.start ?? next.at, turn.words);
+    }
+  };
+
+  const tick = (force?: string): void => {
+    for (const [session, e] of sessions) {
+      e.items = e.items.filter((one) => now() - one.at < EXPECT_MS);
+      if (!e.items.length) sessions.delete(session);
+    }
+    if (sessions.size && !timer) {
+      timer = setInterval(() => tick(), deps.tickMs ?? WORDS_TICK_MS);
+      (timer as { unref?: () => void }).unref?.();
+    } else if (!sessions.size && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    for (const [session, e] of sessions) {
+      if (e.looking || (force !== undefined && force !== session)) continue;
+      e.looking = true;
+      void look(session, e, force === session)
+        .catch(() => {})
+        .finally(() => {
+          e.looking = false;
+          if (!e.items.length && sessions.get(session) === e) sessions.delete(session);
+        });
+    }
+  };
+
+  return {
+    /** `codex queue` took `item` for the session at `at`: the turn it begins is waited for. */
+    expect(session: string, item: string, at: number): void {
+      const e = sessions.get(session) ?? { items: [], file: null, missedAt: 0, size: -1, changedAt: 0, looked: -1, looking: false };
+      if (!e.items.some((one) => one.item === item)) e.items.push({ item, at });
+      e.items.sort((a, b) => a.at - b.at);
+      sessions.set(session, e);
+      tick();
+    },
+    /** The session's turn just ended (its rollout, followed for a shown thread, said so): its end is looked at now. */
+    check(session: string): void {
+      if (sessions.has(session)) tick(session);
+    },
+    waiting: (session: string): number => sessions.get(session)?.items.length ?? 0,
+    stop(): void {
+      sessions.clear();
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}

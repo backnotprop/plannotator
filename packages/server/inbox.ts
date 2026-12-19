@@ -402,7 +402,7 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
-import { createCodexRollouts, type CodexRollouts } from "./inbox-codex-rollout";
+import { createCodexRollouts, createCodexTurnWords, type CodexRollouts } from "./inbox-codex-rollout";
 import { postTurnWords } from "./inbox-turn-words";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
@@ -1034,6 +1034,8 @@ export interface InboxServerOptions {
    * never under the test sandbox), and how often to look for replies to queue.
    */
   codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number };
+  /** Tests: how often a hand-started Codex session's rollout is looked at for its turn's end, and how long it must be still. */
+  codexTurnWords?: { tickMs?: number; quietMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
   voice?: { chatgptUrl?: string; openaiUrl?: string; extraClis?: readonly string[] };
   /** Tests: the `claude` the Accounts read and Add run, how long a read waits, when a stuck run is killed, and how long an answer serves (inbox-claude-usage.ts). */
@@ -1782,6 +1784,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     quiet: quietIn,
     now: () => live.clock(),
     onWatch: () => codexRollouts.sync(),
+    onTurnEnd: (_thread, session) => codexTurnWords.check(session),
   });
   /** A Codex session's turns and steps, from its own rollout file while a shown thread wants them (inbox-codex-rollout.ts). */
   const codexRollouts: CodexRollouts = createCodexRollouts({
@@ -1795,6 +1798,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return sessions;
     },
     take: (session, events) => outsideSteps.take(session, events, "codex"),
+  });
+  /** A hand-started Codex session's last words of a turn an Inbox item began, shown or not (inbox-codex-rollout.ts). */
+  const codexTurnWords = createCodexTurnWords({
+    ...options.codexTurnWords,
+    home: () => codexHome(agentEnvironment),
+    post: (session, item, since, text) =>
+      void postTurnWords({ store, onChange: () => {} }, { item, since, author: { host: INBOX_CODEX_HOST, session, name: inboxHostName(INBOX_CODEX_HOST) }, text }, (line) => process.stderr.write(`${line}\n`)),
   });
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
@@ -6557,6 +6567,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
     deliver: (session, text, item, how) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item, how) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
+    queued: (session, item, at) => codexTurnWords.expect(session, item, at),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
     hold: offHold,
@@ -13078,6 +13089,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     clearInterval(restartWatch);
     clearInterval(deliveryWatch);
     codexRollouts.stop();
+    codexTurnWords.stop();
     clearInterval(autoSendWatch);
     unsubscribeWaits();
     unsubscribeFarTags();
