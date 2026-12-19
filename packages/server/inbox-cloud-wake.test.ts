@@ -158,11 +158,15 @@ describe("the cloud wake", () => {
     await until(() => hook.seen.length === 2);
     await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
     expect(hook.seen[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(hook.seen[0]!.body).toMatchObject({ delivery: "queue", clientKey: expect.any(String) });
-    expect(hook.seen[1]!.body.clientKey).toBe(hook.seen[0]!.body.clientKey);
+    const [first, retried] = hook.seen.map((seen) => seen.body.clientKey);
+    expect(Object.keys(hook.seen[0]!.body)).toEqual(["text", "delivery", "clientKey"]);
+    expect(hook.seen[0]!.body.delivery).toBe("queue");
+    expect(typeof first).toBe("string");
+    expect(retried).toBe(first);
     await w.reply(sent.message.id, "Also check signup.", "r1");
     await until(() => hook.seen.length === 3);
-    expect(hook.seen[2]!.body.clientKey).not.toBe(hook.seen[0]!.body.clientKey);
+    expect(typeof hook.seen[2]!.body.clientKey).toBe("string");
+    expect(hook.seen[2]!.body.clientKey).not.toBe(first);
   });
 
   test("Manus pairs as its own kind; its wake names the task in the body and sends the key as x-manus-api-key", async () => {
