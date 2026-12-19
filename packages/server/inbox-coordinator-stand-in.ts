@@ -17,7 +17,7 @@ import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
-import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInLetGoWords, standInMove, unknownStandsFor } from "@plannotator/shared/inbox/coordinator-stand-in";
+import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInMove, unknownStandsFor } from "@plannotator/shared/inbox/coordinator-stand-in";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_PERSON, type InboxReplyInput, type InboxStore } from "@plannotator/shared/inbox/store";
@@ -77,8 +77,6 @@ export interface StandInDeps {
   held: (key: string) => OutboxEntry | null;
   /** Take back a held write that never left. */
   cancel: (key: string) => void;
-  /** One line into the coordinator's inbox about a thread it holds, once per key; it wakes it. */
-  tell: (c: InboxCoordinator, threadId: string, key: string, detail: string) => void;
   log?: (line: string) => void;
   now?: () => number;
 }
@@ -344,16 +342,12 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     }
     const move = standInMove({ state: q.state, revision: q.revision, stand_in: standIn }, worker === null || worker === "gone" ? worker : worker.q);
     if (!move) return;
-    if (move.do === "let go") {
-      // Told first: a look after a stop finds it told, so it is never told twice and never lost.
-      deps.tell(c, entry.thread_id, `${question} let go by ${id}`, standInLetGoWords(move.why, entry.passed_up?.find((p) => p.id === question)?.prompt ?? q.prompt, id));
-      store.setStandIn(id, null);
-      coordinators.takeBack(c.id, entry.thread_id, [question]);
-      return;
-    }
     if (move.do === "reopen") return store.reopenStandIn(id);
     if (move.do === "seen") return store.setStandIn(id, { ...standIn, passed: { ...standIn.passed!, seen: true } });
-    if (worker === null || worker === "gone") return;
+    if (worker === null || worker === "gone") {
+      if (move.do === "settle") store.settleStandIn(id, { state: "closed", at: new Date(now()).toISOString() }, null, INBOX_PERSON);
+      return;
+    }
     if (move.do === "unskip") return unskip(id, standIn, worker);
     if (move.do === "pass") return void pass(id, q, standIn, worker, move.late);
     const by = isInboxCoordinatorPick(worker.q.picked_by) ? "coordinator" : "person";
@@ -418,8 +412,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     (timer as { unref?: () => void }).unref?.();
   };
   const unsubscribe = store.subscribe((line) => {
-    // A thread's root line is where it is archived.
-    if (line.kind === "question" || (line.kind === "message" && line.record.id === line.record.thread_id)) later();
+    if (line.kind === "question") later();
   });
   later();
 

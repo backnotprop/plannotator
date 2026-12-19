@@ -29,9 +29,9 @@ export const COORDINATOR_BATCH_CHARS = 1_500;
 const NAME = 50;
 const DETAIL = 120;
 
-const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "idle", "checks", "machine", "limit", "message", "back", "unlinked"]);
-/** An agent that cannot go on, or work that may be lost: an answer that now comes to the coordinator alone. */
-const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine", "unlinked"]);
+const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "idle", "checks", "machine", "limit", "message", "back"]);
+/** An agent that cannot go on, or work that may be lost. */
+const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine"]);
 
 /** Another coordinator's news waits for a batch that goes anyway; its question or answer makes one go. */
 export const causesBatch = (item: Pick<CoordinatorItem, "kind" | "letter">) => (item.kind === "coordinator" ? item.letter !== "news" : CAUSES.has(item.kind));

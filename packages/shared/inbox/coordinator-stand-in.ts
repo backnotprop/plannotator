@@ -63,10 +63,8 @@ export const QUESTIONS_ALIKE = 0.5;
 export type StandInMove =
   /** The person's answer goes to the worker's agent; `late`: its question closed meanwhile, so it goes in words. */
   | { do: "pass"; late: boolean }
-  /** The worker's question was answered, or the person set it aside there: the coordinator's card says so. */
-  | { do: "settle"; state: "answered" | "closed" }
-  /** The worker's question ended with no answer from the person: the coordinator's card stays open as its own. */
-  | { do: "let go"; why: StandInLetGo }
+  /** The worker's question ended elsewhere: the coordinator's card says so. */
+  | { do: "settle"; state: "answered" | "replaced" | "closed" }
   /** The worker's question is open again: the coordinator's card is too. */
   | { do: "reopen" }
   /** A skip that went is undone on the coordinator's card. */
@@ -74,32 +72,11 @@ export type StandInMove =
   /** The answer that went was seen there: from now on, open there means it was taken back. */
   | { do: "seen" };
 
-/** How the worker's side ended unanswered: its agent took it back or replaced it, its thread was archived, or it is gone. */
-export type StandInLetGo = { by: "taken back" } | { by: "replaced"; with: string } | { by: "archived" } | { by: "gone" };
-
-type WorkerSide = { state: InboxQuestionState; set_aside_at?: string | null; superseded_by?: { message_id: string; key: string | null } | null };
-
-const letGoOf = (worker: WorkerSide | "gone"): StandInLetGo =>
-  worker === "gone" ? { by: "gone" }
-    : worker.state !== "superseded" ? { by: "archived" }
-      : worker.superseded_by?.key ? { by: "replaced", with: `${worker.superseded_by.message_id}/${worker.superseded_by.key}` }
-        : { by: "taken back" };
-
-/** What the coordinator is told when its card lets go (DRAFT words: the owner approves them). */
-export function standInLetGoWords(why: StandInLetGo, prompt: string, as: string): string {
-  const asked = `"${prompt.replace(/\s+/g, " ").trim().slice(0, 60)}"`;
-  const what = why.by === "taken back" ? `its agent took back ${asked} unanswered`
-    : why.by === "replaced" ? `its agent replaced ${asked} with ${why.with} unanswered`
-      : why.by === "archived" ? `its thread was archived with ${asked} unanswered`
-        : `${asked} is gone from its thread unanswered`;
-  return `${what}; your question ${as} stays open, and its answer now comes to you, not to the agent`;
-}
-
 const waits = (state: InboxQuestionState) => state === "open" || state === "picked";
 const answered = (state: InboxQuestionState) => state === "sent" || state === "answered_in_reply";
 
 /** What brings the two level, or null. `worker` null: not known now (a linked computer not read yet); `gone`: its question is no more. */
-export function standInMove(chat: { state: InboxQuestionState; revision: number; stand_in: InboxStandIn }, worker: WorkerSide | "gone" | null): StandInMove | null {
+export function standInMove(chat: { state: InboxQuestionState; revision: number; stand_in: InboxStandIn }, worker: { state: InboxQuestionState } | "gone" | null): StandInMove | null {
   if (worker === null) return null;
   const { settled, passed } = chat.stand_in;
   const there = worker === "gone" ? "closed" : worker.state;
@@ -108,10 +85,7 @@ export function standInMove(chat: { state: InboxQuestionState; revision: number;
     if (waits(there)) return null;
     // Answered there by this card, which the person opened again: their next Send goes there too.
     if (passed && answered(there)) return passed.skip ? { do: "unskip" } : null;
-    if (answered(there)) return { do: "settle", state: "answered" };
-    // The person's own Mark read there is their answer; anything else unanswered leaves this card the only one asking.
-    if (worker !== "gone" && there === "closed" && worker.set_aside_at) return { do: "settle", state: "closed" };
-    return { do: "let go", why: letGoOf(worker) };
+    return { do: "settle", state: answered(there) ? "answered" : there === "superseded" ? "replaced" : "closed" };
   }
   if (chat.state !== "sent") return null;
   if (passed?.revision !== chat.revision) return { do: "pass", late: !waits(there) && !answered(there) };
