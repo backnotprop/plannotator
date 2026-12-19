@@ -245,6 +245,18 @@ test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked
   }
 });
 
+test.skipIf(!hasDom)("a coordinator's chat has no Artifacts button, here or on a linked computer; an ordinary thread keeps it", async () => {
+  const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  for (const machine of [null, far]) {
+    for (const coordinatorChat of [false, true]) {
+      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat });
+      expect(!!head().querySelector('[data-artifacts-button]')).toBe(!coordinatorChat);
+      act(() => root!.unmount());
+      host!.remove();
+    }
+  }
+});
+
 test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop and phone): the subject comes first, then Artifacts, Expand, ⋯ (and × off a phone)', async () => {
   for (const state of [OPENED, WAITING, MARKED]) {
     await render(state);
