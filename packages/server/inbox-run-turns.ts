@@ -1,6 +1,6 @@
 /**
  * A launch's finished turns, each as it ended (steps and their detail), kept in the launch's folder so the chat's work
- * log outlives a restart (handbook decision 0071). One file per turn, named by what its folded line needs
+ * log outlives a restart (handbook decision 0073). One file per turn, named by what its folded line needs
  * (`<turn_at>-<ended_at>-<count>.json`), so the list is a folder read and a turn's steps are read only when opened.
  * Not in the store's log: that is read whole into memory at start. Deleting the launch removes its folder, turns too.
  */

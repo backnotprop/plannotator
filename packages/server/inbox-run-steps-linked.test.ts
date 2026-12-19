@@ -17,7 +17,7 @@
  * Starts Inboxes: CI runs it.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -116,7 +116,7 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
     for (const [here, there] of both()) {
       await waitFor(`${here.name} has read ${there.name}'s list with the mark`, async () => {
         const view = ((await getJson(here, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === there.id);
-        return view?.state === "online" && (view.marks as string[]).includes("run-steps");
+        return view?.state === "online" && (view.marks as string[]).includes("run-steps") && (view.marks as string[]).includes("run-turns");
       });
       here.tokenThere = ((JSON.parse(readFileSync(join(here.data, "inbox", "machines.json"), "utf8")) as Json).links as Json[]).find((l) => l.id === there.id)!.token as string;
     }
@@ -216,6 +216,29 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
       }
     }
   }, 120_000);
+
+  test("a finished turn is kept where the agent runs, and read from the other machine: its line, then its steps with their detail", async () => {
+    for (const [here, there] of both()) {
+      const id = launchId();
+      mkdirSync(join(there.data, "inbox", "launch", id), { recursive: true });
+      const steps = there.server.runSteps;
+      steps.turnStart(id);
+      for (let i = 1; i <= 60; i++) steps.begin(id, { label: `Read f${i}.ts` });
+      steps.begin(id, { key: "c", label: "Ran bun test", command: "bun test", output: "ok\n".repeat(10) });
+      steps.finish(id, "c", { output: "all passed" });
+      steps.turnEnd(id);
+      const turnAt = steps.read(id)!.turn_at;
+      steps.turnStart(id);
+
+      const list = (await (await windowGet(here, `/api/inbox/m/${there.id}/launch/${id}/turns`)).json()) as Json;
+      expect(list.turns).toEqual([expect.objectContaining({ turn_at: turnAt, count: 61 })]);
+      const kept = (await (await windowGet(here, `/api/inbox/m/${there.id}/launch/${id}/steps?turn=${turnAt}&detail=1`)).json()) as Json;
+      expect((kept.steps.steps as Json[])[0]!.label).toBe("Read f1.ts");
+      expect((kept.steps.steps as Json[]).at(-1)!.output).toBe("all passed");
+      const lean = (await (await windowGet(here, `/api/inbox/m/${there.id}/launch/${id}/steps?turn=${turnAt}`)).json()) as Json;
+      expect((lean.steps.steps as Json[]).at(-1)!.output).toBeUndefined();
+    }
+  });
 
   test("a step that came and went between the window's read and the watch, and a turn over by then: both arrive", async () => {
     for (const [here, there] of both()) {
