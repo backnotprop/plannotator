@@ -145,9 +145,9 @@ test('a coordinator turn: quiet lines while it works, one line above the answer,
     await expect(log.locator('.ib-wl-body')).toBeVisible();
     await expect(log.locator('[data-wl-row="group"]').first()).toContainText('3 of 4 · Cut the tag once signing lands');
     await expect(log.locator('.ib-wl-earlier')).toHaveCount(0);
-    const reads = log.locator('[data-wl-row="group"]').filter({ hasText: /read 56 files/i });
+    const reads = log.locator('[data-wl-row="group"]').filter({ hasText: /^Read 56 files, ran 1 command/ });
     await reads.locator('> .ib-wl-row').click();
-    await expect(reads.getByText('Read site/notes/f1.md')).toBeVisible();
+    await expect(reads.getByText('Read f1.md', { exact: true })).toBeVisible();
     await reads.locator('> .ib-wl-row').click();
     if (picture) await page.screenshot({ path: join(shots!, picture) });
     const command = log.locator('[data-wl-row="step"]').filter({ hasText: 'changelog:check' }).first();

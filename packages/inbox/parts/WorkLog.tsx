@@ -58,13 +58,15 @@ function useDetail(launchId: string, machine: string | null, on: boolean, versio
   return held.byN;
 }
 
-type Kind = 'thought' | 'read' | 'search' | 'edit' | 'command' | 'agents' | 'words' | 'other';
+type Kind = 'thought' | 'read' | 'search' | 'edit' | 'command' | 'agents' | 'words' | 'plan' | 'other';
 const AGENT_VERB = /\bplannotator\s+inbox\s+coordinator\s+([a-z-]+)/;
 
 function kindOf(step: InboxRunStep): { kind: Kind; verb?: string } {
   const { label } = step;
   if (label === 'Thinking') return { kind: 'thought' };
   if (label === 'Writing') return { kind: 'words' };
+  // The checklist row says it: an update of it is no step of its own.
+  if (label === 'Updated its checklist' || label === 'Used steps') return { kind: 'plan' };
   if (label.startsWith('Ran ')) {
     const verb = AGENT_VERB.exec(step.body ?? label)?.[1];
     return verb ? { kind: 'agents', verb } : { kind: 'command' };
@@ -75,7 +77,7 @@ function kindOf(step: InboxRunStep): { kind: Kind; verb?: string } {
   return { kind: 'other' };
 }
 
-const ICON: Record<Kind, IconName> = { thought: 'comment', read: 'eye', search: 'search', edit: 'pen', command: 'terminal', agents: 'user', words: 'reply', other: 'puzzle' };
+const ICON: Record<Kind, IconName> = { plan: 'todo', thought: 'comment', read: 'eye', search: 'search', edit: 'pen', command: 'terminal', agents: 'user', words: 'reply', other: 'puzzle' };
 
 // The agent's own words for a step are an order ("Check the changelog"): said done, or under way.
 const IRREGULAR: Record<string, [string, string]> = {
@@ -132,6 +134,7 @@ function stretches(steps: InboxRunStep[]): Group[] {
   let open: Group | null = null;
   for (const step of steps) {
     const { kind } = kindOf(step);
+    if (kind === 'plan') continue;
     if (kind === 'words') { open = null; continue; }
     if (!open || (kind === 'thought' && open.steps.length)) out.push((open = { key: step.n, steps: [] }));
     open.steps.push(step);
@@ -415,7 +418,7 @@ function LiveLog({ thread, launchId, machine, lists }: { thread: string; launchI
   if (!open) {
     const thought = steps.findLast((s) => s.label === 'Thinking');
     const last = steps.at(-1)!;
-    const newest = last.label === 'Thinking' && last.end === undefined ? last : steps.findLast((s) => s.label !== 'Thinking') ?? last;
+    const newest = last.label === 'Thinking' && last.end === undefined ? last : steps.findLast((s) => s.label !== 'Thinking' && kindOf(s).kind !== 'plan') ?? last;
     const nk = kindOf(newest);
     const running = newest.end === undefined;
     const newestWords = stepWords(newest, nk.kind, nk.verb, running) ?? `${running ? 'Running' : 'Ran'} ${firstLine(newest.body ?? '')}`;
