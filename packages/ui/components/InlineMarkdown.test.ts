@@ -200,6 +200,43 @@ describe('bare URL autolinks keep underscores (Workspaces ids: ws_, doc_, prj_)'
   });
 });
 
+describe('a single asterisk next to a space is not italic', () => {
+  // As on GitHub: `*` opens only before a non-space and closes only after one,
+  // and a `*` inside a code span never closes it.
+  test('globs and products stay literal', () => {
+    expect(renderInline('files like *.log and *.tmp')).toBe('files like *.log and *.tmp');
+    expect(renderInline('rm -rf build/* dist/*')).toBe('rm -rf build/* dist/*');
+    expect(renderInline('run a * b then c * d')).toBe('run a * b then c * d');
+  });
+
+  test('a code span keeps its asterisks', () => {
+    const bare = (html: string) => html.replace(/<code[^>]*>/g, '<code>');
+    expect(bare(renderInline('Clean *.log and *.tmp, not `*.tar.gz`'))).toBe(
+      'Clean *.log and *.tmp, not <code>*.tar.gz</code>',
+    );
+    expect(bare(renderInline('*see `a*b` here*'))).toBe('<em>see <code>a*b</code> here</em>');
+  });
+
+  test('a space-led closer is skipped for a later one', () => {
+    expect(renderInline('*a * b*')).toBe('<em>a * b</em>');
+  });
+
+  test('a bold inside an italic stays bold', () => {
+    expect(renderInline('*a **b** c*')).toBe('<em>a <strong class="font-semibold">b</strong> c</em>');
+    expect(renderInline('*italic***bold**')).toBe('<em>italic</em><strong class="font-semibold">bold</strong>');
+  });
+
+  test('bold keeps its looser pairing, so a stray space stays bold', () => {
+    expect(renderInline('** Note:** read this')).toBe('<strong class="font-semibold"> Note:</strong> read this');
+    expect(renderInline('**Note:** text')).toBe('<strong class="font-semibold">Note:</strong> text');
+  });
+
+  test('ordinary italics are unchanged', () => {
+    expect(renderInline('*a* and **b**')).toBe('<em>a</em> and <strong class="font-semibold">b</strong>');
+    expect(renderInline('foo*bar*baz')).toBe('foo<em>bar</em>baz');
+  });
+});
+
 describe('InlineMarkdown math', () => {
   // KaTeX reaches InlineMath through the renderer slot now (utils/math.ts);
   // Plannotator's apps fill it by importing utils/math-eager. Register it
