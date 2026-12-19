@@ -11,7 +11,6 @@ import { Tip } from './Tip';
 import { formatCount } from '../format';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
 import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewChipsShown, useViewCounts, useViewsOn, type ListViewKey } from '../listViewSwitch';
-import { viewsLook } from '../viewsLook';
 import type { ListFilterSource } from './ListFilter';
 
 /** A name that keeps its bold width (recentView.css `.ib-vsw-t`): drawn twice, the bold copy hidden and flat. */
@@ -55,7 +54,7 @@ function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof u
     if (next === null && key === 'sent') set?.querySelector<HTMLElement>('[data-view-switch-new]')?.focus();
   };
   return (
-    <div className="ib-rview ib-vsw" data-look={viewsLook()} data-view-bar="" data-view-switch={plain ? undefined : ''}>
+    <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
       <div className="ib-vsw-set">
         <span className="ib-vsw-i">
           <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={(event) => !plain && pick(null, event.currentTarget)} data-view-switch-new="">
