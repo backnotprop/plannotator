@@ -230,6 +230,16 @@ describe("the wake, on the agent's own computer", () => {
     expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "(They sent this from their linked computer `Studio`…)", handoff: { from: "Claude Code", no_note: true } }, ids, "u")?.handoff).toEqual({ from: "Claude Code", no_note: true });
   });
 
+  // Catches: a slash command in a reply that tags an agent on another computer never running there (the Claude Code
+  // mod runs one only when it knows where the person's words end), or a length that reaches past the body.
+  test("a wake keeps where the person's words end, only when it lies inside the body", () => {
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const body = "/grill-me the plan\n\n(They sent this from their linked computer `Mini`, not from this computer: a localhost link would not open there.)";
+    const wake = (words_length: unknown) => farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body, words_length }, ids, "u");
+    expect(wake(18)?.words_length).toBe(18);
+    for (const bad of [0, -1, body.length + 1, 1.5, "18", null]) expect(wake(bad)?.words_length).toBeUndefined();
+  });
+
   test("a restart keeps what waits", () => {
     const dir = temp("laptop-restart");
     const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };

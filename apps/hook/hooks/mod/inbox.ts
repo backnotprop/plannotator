@@ -135,6 +135,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
+import { InboxSlashCommands } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
@@ -1740,6 +1741,8 @@ export class InboxLink {
   private noSteer = new Set<string>()
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
+  /** The person's slash commands from the Inbox (inbox-commands.ts); the controller tells it as main turns start and end. */
+  readonly slashCommands: InboxSlashCommands
   /** What this process loaded, read once (`loadedNow`). */
   private loaded: Promise<{ plugin: LoadedPluginInfo | null; engine: string | null }> | null = null
   /** Where the session started, read once (`folderNow`). */
@@ -1779,6 +1782,7 @@ export class InboxLink {
 
   constructor(private readonly options: InboxLinkOptions) {
     this.host = options.host
+    this.slashCommands = new InboxSlashCommands(this.host)
     this.tools = options.tools
     this.owns = options.owner ? null : true
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
@@ -2674,27 +2678,34 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    // A slash command needs a turn of its own (inbox-commands.ts): it runs when that turn ends.
+    const slash = await this.slashCommands.forDelivery()
+    const run = slash.runOf(command)
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
-    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
+    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent, slash.alone).slice(1)))]
     const also = group.slice(1)
     const ids = group.map((one) => one.id)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
-    const text = inboxWakeTogetherText(group)
+    const text = inboxWakeTogetherText(group.map(slash.worded))
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
-    const turn = urgent && (await this.canAppend()) ? this.steerableTurn() : null
+    // A slash command never goes into a running turn: there it would be words, never a command.
+    const turn = urgent && !run && (await this.canAppend()) ? this.steerableTurn() : null
     if (!turn && this.options.isBusy()) {
       // Nothing went in: give the claim back, so the process the person works in delivers it (this one
       // may lose the lease while the turn runs, and a claim it kept would leave the reply with nobody).
       this.submitting = null
+      // A slash command's Send now waits for idle, not tried again at every tick of the turn.
+      if (run) this.noSteer.add(command.id)
       for (const id of ids) await this.release(id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
+    this.slashCommands.hold(command.id, run)
     this.host.debug(`inbox: delivering ${command.type} ${ids.join(', ')}${turn ? ` into the running turn ${turn}` : ''}`)
     // Watched by the tick from here until the engine answers (`watchHandover`).
     const since = await this.host.now()
@@ -2744,6 +2755,8 @@ export class InboxLink {
     } catch (error) {
       const late = answered()
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
+      // No turn went in: nothing runs after it (a dropped reply is delivered again, and decided again then).
+      this.slashCommands.forget(command.id)
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.

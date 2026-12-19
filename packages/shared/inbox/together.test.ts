@@ -32,6 +32,17 @@ describe("which waiting messages share a turn", () => {
     expect(ids(inboxTogether(waiting.slice(3), waiting[3]!, true))).toEqual(["msg_C", "msg_D"]);
   });
 
+  // Catches: a host's "needs a turn of its own" message (the Claude Code mod's slash command, which runs when its own
+  // turn ends) folded into the turn of the plain words before it, or taking the plain ones after it along.
+  test("a message the host says goes alone ends the group before it, and is alone when it leads", () => {
+    const waiting = [reply("A"), reply("B"), reply("S", { body: "/grill-me" }), reply("C")];
+    const alone = (command: InboxReplyCommand) => command.body.startsWith("/");
+    expect(ids(inboxTogether(waiting, waiting[0]!, false, alone))).toEqual(["msg_A", "msg_B"]);
+    expect(ids(inboxTogether(waiting, waiting[2]!, false, alone))).toEqual(["msg_S"]);
+    expect(ids(inboxTogether(waiting, waiting[3]!, false, alone))).toEqual(["msg_C"]);
+    expect(ids(inboxTogether(waiting, waiting[0]!))).toEqual(["msg_A", "msg_B", "msg_S", "msg_C"]);
+  });
+
   test("a turn has a bound, so a flood or huge pastes go in over several", () => {
     const many = Array.from({ length: INBOX_TOGETHER_MAX + 5 }, (_, n) => reply(String(n)));
     expect(inboxTogether(many, many[0]!)).toHaveLength(INBOX_TOGETHER_MAX);

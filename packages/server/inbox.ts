@@ -272,6 +272,7 @@ import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
+import { withPersonWords } from "./inbox-person-words";
 import { ghostWakeOf } from "./inbox-swarm-wake";
 import { ghostRoute } from "./inbox-ghost-route";
 import { ghostWire, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
@@ -5913,7 +5914,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A coordinator's tell, answer or plan is itself a notice (moved). It too starts the worker's next turn.
     const body = receiver && !one && !wake.tidy && !wake.ack_of && !wake.handed_away && (!wake.moved || reply.coordinator_note) && agentStepsOn()
       ? store.withStepNotice(reply, receiver, wake.body) : wake.body;
-    const command = body === wake.body ? wake : { ...wake, body };
+    // Where the person's words end (inbox-person-words.ts): every line the Inbox adds goes under them, so decided here.
+    const command = withPersonWords(reply, body === wake.body ? wake : { ...wake, body });
     // A Tidy body is written when the run starts: with steps turned off since, it goes without its steps lines.
     if (command.tidy && !stepsOn()) return { ...command, body: inboxTidyBodyStepsOff(command.body) };
     // Never on a Tidy, a 👍, a hand-off notice or the note that questions moved: those are not about the thread's work.

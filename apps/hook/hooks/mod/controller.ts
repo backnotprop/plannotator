@@ -2102,6 +2102,7 @@ export class PlannotatorMod {
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
     this.inbox?.onMainTurnStart()
+    this.inbox?.slashCommands.turnStarted(turnId, text)
     this.autoReload?.onInputMoved()
     this.inputMoved()
     const drop = this.turns.onTurnStart(turnId, text)
@@ -2116,6 +2117,8 @@ export class PlannotatorMod {
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
     this.inbox?.onMainTurnComplete(turnId)
+    // The person's slash command its turn announced runs now (inbox-commands.ts), never after this session ended.
+    if (!this.disposed) this.inbox?.slashCommands.turnEnded(turnId, aborted)
     this.pushBridgeStatus()
     if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }
