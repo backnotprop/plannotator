@@ -10,7 +10,7 @@
  * Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, request as forward, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -108,7 +108,10 @@ test.beforeAll(async () => {
   const through = await towerProxy(base(tower));
   const offered = cli(tower, 'link', '--offer');
   expect(offered.status, offered.err).toBe(0);
-  const linked = cli(desk, 'link', offered.out.trim(), '--address', through, '--back', base(desk));
+  // Not spawnSync: the proxy runs in this process, so the link's dial through it needs the event loop free.
+  const linked = await new Promise<{ status: number; err: string }>((done) =>
+    execFile(binary, ['inbox', 'link', offered.out.trim(), '--address', through, '--back', base(desk)], { env: desk.env, cwd: desk.root, encoding: 'utf8', timeout: 60_000 },
+      (error, _out, err) => done({ status: error ? (typeof error.code === 'number' ? error.code : -1) : 0, err })));
   expect(linked.status, linked.err).toBe(0);
   const project = scratchProject(join(tower.root, 'code'), 'harbor');
   claude = await SimAgent.connect({ binary, env: tower.env, name: 'Claude Code', host: 'claude-code', cwd: tower.root });
