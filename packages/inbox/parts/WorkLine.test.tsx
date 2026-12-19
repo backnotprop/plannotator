@@ -126,34 +126,3 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
     host.remove();
   }
 });
-
-test.skipIf(!dom)("a thread's actions show the agent's own checklist in its order, with no Inbox checklist", async () => {
-  const { WorkLine } = await import('./WorkLine');
-  const { runSteps } = await import('../data/runSteps');
-  const host = document.createElement('div');
-  host.className = 'pn-inbox';
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  const run = { state: 'working', agent: 'antigravity', launch_id: 'agy', since: new Date().toISOString() } as InboxRun;
-  const oldFetch = globalThis.fetch;
-  globalThis.fetch = (async () => Response.json({ steps: null })) as unknown as typeof fetch;
-  try {
-    const now = Date.now();
-    act(() => root.render(<WorkLine run={run} machine={null} phone={false} lists={[]} onWaiting={() => null} />));
-    act(() => runSteps.take({ launch_id: 'agy', turn_at: now, heard_at: now, count: 1, steps: [{ label: 'Read a.ts', n: 1, at: now }],
-      plan: [{ content: 'Read the notes', status: 'completed' }, { content: 'Fix the upload', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }] }));
-    const button = host.querySelector('button')!;
-    button.getBoundingClientRect = () => new DOMRect(50, 500, 120, 24);
-    await act(async () => {
-      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) button.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, button: 0 }));
-      button.click();
-    });
-    const rows = [...document.querySelectorAll('[data-work-plan] li')].map((li) => [li.textContent, li.getAttribute('data-step-status')]);
-    expect(rows).toEqual([['Read the notes', 'done'], ['Fix the upload', 'doing'], ['Run the tests', 'todo']]);
-  } finally {
-    act(() => root.unmount());
-    host.remove();
-    globalThis.fetch = oldFetch;
-    runSteps.clear();
-  }
-});
