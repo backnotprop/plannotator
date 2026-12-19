@@ -2550,6 +2550,9 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/** The bridge event: `{ type: 'words', text }`, the session's last words of the turn that just ended (not one stopped). */
+export const INBOX_BRIDGE_WORDS_EVENT = 'words'
+
 export type InboxBridgeStep =
   | { kind: 'turn_start' }
   | { kind: 'turn_end' }
