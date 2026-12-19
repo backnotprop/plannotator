@@ -5,16 +5,18 @@
  * gain nothing (small ones, GIFs, SVGs). No Inbox is started: the store's own functions on a temp folder.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import { inboxBlobPath, recordInboxAttachments, removeUnusedInboxBlobs } from "@plannotator/shared/inbox/attachments";
 import { inboxBlobCopiesDir, inboxBlobCopyPath, onInboxImageBlobStored, removeOrphanInboxBlobCopies, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { imageQuarterTurned, jpegOrientation } from "@plannotator/shared/review-image";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
+import { inboxMessageImageRoute } from "./inbox-message-images";
 import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths } from "./inbox-image-copies";
 
 const hasImage = typeof (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image === "function";
@@ -85,19 +87,23 @@ describe("copies made when a picture is stored", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ sha256: attachment!.sent_sha256, size: attachment!.size, width: 2000, height: 1250 });
 
-    expect(await makeInboxImageCopies(dir, stored[0]!)).toBe(2);
+    expect(await makeInboxImageCopies(dir, stored[0]!)).toBe(4);
     const copy = readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 1600);
     expect(copy).toMatchObject({ contentType: "image/webp", width: 1600, height: 1000 });
     expect(readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 800)).toMatchObject({ width: 800, height: 500 });
+    // A tile's and a card's too: no first view scales.
+    expect(readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 320)).toMatchObject({ width: 320, height: 200 });
+    expect(readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 128)).toMatchObject({ width: 128, height: 80 });
     // Made once: a second pass finds them.
     expect(await makeInboxImageCopies(dir, stored[0]!)).toBe(0);
   });
 
   test("no copy for a picture too small to gain, a GIF, an SVG, or one past the pixel cap", () => {
     const blob = (width: number, height: number): StoredImageBlob => ({ sha256: "c".repeat(64), size: 500_000, width, height });
-    expect(storedCopyWidths(blob(2880, 1800), "image/png")).toEqual([1600, 800]);
-    expect(storedCopyWidths(blob(1200, 800), "image/jpeg")).toEqual([800]);
-    expect(storedCopyWidths(blob(700, 500), "image/png")).toEqual([]);
+    expect(storedCopyWidths(blob(2880, 1800), "image/png")).toEqual([1600, 800, 320, 128]);
+    expect(storedCopyWidths(blob(1200, 800), "image/jpeg")).toEqual([800, 320, 128]);
+    expect(storedCopyWidths(blob(700, 500), "image/png")).toEqual([320, 128]);
+    expect(storedCopyWidths(blob(120, 90), "image/png")).toEqual([]);
     expect(storedCopyWidths(blob(2880, 1800), "image/gif")).toEqual([]);
     expect(storedCopyWidths(blob(2880, 1800), "image/svg+xml")).toEqual([]);
     expect(storedCopyWidths(blob(10_000, 8_000), "image/png")).toEqual([]);
@@ -212,7 +218,7 @@ function routes(dir: string, records: InboxAttachment[]) {
 }
 
 describe("the image route's copies and their cache", () => {
-  test.skipIf(!hasImage)("every copy and the original are revalidated (a file emptied from the trash is never shown from a cache); an unchanged copy answers 304", async () => {
+  test.skipIf(!hasImage)("an address naming the bytes served is kept for good; another hash or none is revalidated as before", async () => {
     const { dir, work } = world({ "checkout.png": png(2000, 1250) });
     const [record] = await recordInboxAttachments(dir, ["checkout.png"], { base: work, at: "2026-12-08T10:00:00.000Z" });
     const get = routes(dir, [record!]);
@@ -221,18 +227,22 @@ describe("the image route's copies and their cache", () => {
     expect(named.status).toBe(200);
     expect(named.headers.get("content-type")).toBe("image/webp");
     expect(named.headers.get("x-image-width")).toBe("1600");
-    expect(named.headers.get("cache-control")).toBe("private, no-cache");
+    expect(named.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(named.headers.get("etag")).toBe(`"${sha}-w1600"`);
-    expect((await get(`?w=1600&h=${sha}`, record!.id, { "if-none-match": `"${sha}-w1600"` }))!.status).toBe(304);
-    // The file is no longer those bytes (or the window's hash is behind): never cached for good.
+    const again = (await get(`?w=1600&h=${sha}`, record!.id, { "if-none-match": `"${sha}-w1600"` }))!;
+    expect(again.status).toBe(304);
+    expect(again.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    // The file is no longer those bytes (or the window's hash is behind), or an older window: revalidated.
     expect((await get(`?w=1600&h=${"f".repeat(64)}`))!.headers.get("cache-control")).toBe("private, no-cache");
     expect((await get("?w=1600"))!.headers.get("cache-control")).toBe("private, no-cache");
     const original = (await get(`?h=${sha}`))!;
     expect(original.headers.get("content-type")).toBe("image/png");
-    expect(original.headers.get("cache-control")).toBe("private, no-cache");
+    expect(original.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    // The guards are the hash's: a file the route refuses is refused with a valid hash too.
+    await expect(get(`?h=${sha}`, "att_01K7M1NNNNNNNNNNNNNNNNNNNN")).rejects.toThrow();
   });
 
-  test.skipIf(!hasImage)("a picture that cannot be scaled is the original, revalidated, even asked for by its hash", async () => {
+  test.skipIf(!hasImage)("a picture that cannot be scaled is the original, kept for good when asked for by its hash", async () => {
     // A PNG header for 2000 x 1250 over pixel data that does not decode.
     const broken = png(2000, 1250);
     broken.fill(7, 60, broken.length - 12);
@@ -241,7 +251,7 @@ describe("the image route's copies and their cache", () => {
     const answer = (await routes(dir, [record!])(`?w=1600&h=${record!.sent_sha256}`))!;
     expect(answer.status).toBe(200);
     expect(answer.headers.get("content-type")).toBe("image/png");
-    expect(answer.headers.get("cache-control")).toBe("private, no-cache");
+    expect(answer.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(new Uint8Array(await answer.arrayBuffer())).toEqual(broken);
   });
 
@@ -262,5 +272,79 @@ describe("the image route's copies and their cache", () => {
     expect(existsSync(inboxBlobCopyPath(dir, sha, 800))).toBe(false);
     expect((await get(`?w=800&h=${sha}`))!.status).toBe(200);
     expect(readFileSync(inboxBlobCopyPath(dir, sha, 800)).byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe("a picture a message's text shows", () => {
+  test("is announced once its capture is committed (at send or on open), so its copies are made then, not on its first view", async () => {
+    const { dir, work } = world({ "shot.png": png(400, 300) });
+    const stored: StoredImageBlob[] = [];
+    onInboxImageBlobStored((_, blob) => stored.push(blob));
+    try {
+      const captured = await captureInboxInlineImages(dir, { body: "![shot](shot.png)", root: work, anywhere: true, sentAt: "2026-12-08T10:00:00.000Z", stage: true });
+      // Staged: a send the store may still refuse makes nothing.
+      expect(stored).toHaveLength(0);
+      await captured.commit();
+      expect(stored).toEqual([{ sha256: captured.images[0]!.sent_sha256, size: captured.images[0]!.size, width: 400, height: 300, media_type: "image/png" }]);
+    } finally {
+      onInboxImageBlobStored(null);
+    }
+  });
+
+  test.skipIf(!hasImage)("its route serves the copy kept on disk, kept for good by its hash, and revalidated once the file is other bytes", async () => {
+    const folder = realpathSync(mkdtempSync(join(root, "text-picture-")));
+    const store = InboxStore.open(join(folder, "data"));
+    const project = store.ensureProject({ name: "harbor", root: folder });
+    writeFileSync(join(folder, "shot.png"), png(1900, 1000));
+    const captured = await captureInboxInlineImages(store.dir, { body: "![shot](shot.png)", root: folder, anywhere: true, sentAt: new Date().toISOString() });
+    const image = captured.images[0]!;
+    const message = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: "Claude Code" }, body: "![shot](shot.png)" }).message;
+    store.addCapturedImages(message.id, [image], ["shot.png"]);
+    expect(await makeInboxImageCopies(store.dir, { sha256: image.sent_sha256, size: image.size, width: image.width, height: image.height, media_type: image.media_type })).toBe(4);
+    // A copy on disk that scaling would not make: served as it is, so no scale ran on the view.
+    const Image = (globalThis as unknown as { Bun: { Image: new (bytes: Uint8Array) => { webp(o?: { quality?: number }): { bytes(): Promise<Uint8Array> } } } }).Bun.Image;
+    const kept = await new Image(png(320, 170)).webp({ quality: 40 }).bytes();
+    writeFileSync(inboxBlobCopyPath(store.dir, image.sent_sha256, 320), kept);
+    const get = (query: string) => {
+      const url = new URL(`http://127.0.0.1/api/inbox/messages/${message.id}/image?path=shot.png${query}`);
+      return inboxMessageImageRoute(new Request(url), url, store);
+    };
+    const tile = (await get(`&w=320&h=${image.sent_sha256}`))!;
+    expect(new Uint8Array(await tile.arrayBuffer())).toEqual(new Uint8Array(kept));
+    expect(tile.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect((await get("&w=320"))!.headers.get("cache-control")).toBe("private, no-cache");
+    // The agent wrote other bytes at that path: the sent hash no longer names them.
+    writeFileSync(join(folder, "shot.png"), png(1900, 1001));
+    const changed = (await get(`&w=320&h=${image.sent_sha256}`))!;
+    expect(changed.headers.get("cache-control")).toBe("private, no-cache");
+    expect(new Uint8Array(await changed.arrayBuffer())).not.toEqual(new Uint8Array(kept));
+  });
+});
+
+describe("copies in Settings → Storage", () => {
+  test("count with their picture, go with it, and a Delete tells this browser to drop the pictures it kept (its cache only)", async () => {
+    const folder = realpathSync(mkdtempSync(join(root, "copies-storage-")));
+    const store = InboxStore.open(join(folder, "data"));
+    const project = store.ensureProject({ name: "harbor", root: folder });
+    writeFileSync(join(folder, "wide.png"), png(1000, 600));
+    const attachments = await recordInboxAttachments(store.dir, ["wide.png"], { base: folder, at: new Date().toISOString() });
+    const message = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: "Claude Code" }, body: "Wide", attachments }).message;
+    const before = store.diskUsage();
+    mkdirSync(inboxBlobCopiesDir(store.dir), { recursive: true });
+    const sha = attachments[0]!.sent_sha256;
+    writeFileSync(inboxBlobCopyPath(store.dir, sha, 320), new Uint8Array(3_000));
+    writeFileSync(inboxBlobCopyPath(store.dir, sha, 128), new Uint8Array(1_000));
+    const after = store.diskUsage();
+    expect(after.bytes - before.bytes).toBe(4_000);
+    expect(after.projects[0]!.bytes - before.projects[0]!.bytes).toBe(4_000);
+    expect(after.projects[0]!.threads[0]!.bytes - before.projects[0]!.threads[0]!.bytes).toBe(4_000);
+
+    const handle = createInboxAttachmentRoutes({ store, serverSession: "s", readBody: async (req) => (await req.json()) as Record<string, unknown> });
+    const req = new Request(`http://127.0.0.1:4100/api/inbox/threads/${message.thread_id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", origin: "http://127.0.0.1:4100", host: "127.0.0.1:4100" }, body: JSON.stringify({ serverSession: "s" }) });
+    const answer = (await handle(req, new URL(req.url)))!;
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("clear-site-data")).toBe('"cache"');
+    expect(existsSync(inboxBlobCopyPath(store.dir, sha, 320))).toBe(false);
+    expect(existsSync(inboxBlobCopyPath(store.dir, sha, 128))).toBe(false);
   });
 });

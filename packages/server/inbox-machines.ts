@@ -87,6 +87,7 @@ import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAK
 import { checkPlanDecisionsFar } from "./inbox-plan-decisions-far";
 import { gridNudgeHeld } from "./inbox-grid-nudge";
 import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE, LINK_THROUGH_OFFER_ROUTE, LINK_THROUGH_ROUTES, LINK_THROUGH_WINDOW_ONLY, linkThroughAsks } from "./inbox-link-through";
+import { CLEAR_PICTURE_CACHE } from "./inbox-image-scale";
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
@@ -616,6 +617,15 @@ export function passAnswer(response: Response, options: { also?: readonly string
   headers["x-content-type-options"] = "nosniff";
   if (options.head) void response.body?.cancel().catch(() => {});
   return new Response(options.head ? null : response.body, { status: response.status, headers });
+}
+
+/** A linked machine's Empty trash or Delete, taken or held: this browser drops the pictures it kept for good (inbox-image-scale.ts). */
+const CLEARS_PICTURES_ROUTE = /^(?:trash\/empty|threads\/[A-Za-z0-9_]+\/delete|projects\/prj_[A-Za-z0-9]+\/delete|settings\/storage\/old-archived\/delete)$/;
+function clearsPictures(req: Request, route: string, answer: Response): Response {
+  if (req.method !== "POST" || !answer.ok || !CLEARS_PICTURES_ROUTE.test(route)) return answer;
+  const headers = new Headers(answer.headers);
+  for (const [name, value] of Object.entries(CLEAR_PICTURE_CACHE)) headers.set(name, value);
+  return new Response(answer.body, { status: answer.status, headers });
 }
 
 function pick(headers: Headers, names: readonly string[]): Record<string, string> {
@@ -1942,7 +1952,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       return answer;
     }
     const forwarded = FORWARD.exec(path);
-    if (forwarded) return forward(req, url, forwarded[1]!, forwarded[2]!, via);
+    if (forwarded) return clearsPictures(req, forwarded[2]!, await forward(req, url, forwarded[1]!, forwarded[2]!, via));
     if (path === "/api/inbox/machines") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       const machines = machinesView();

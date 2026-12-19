@@ -7,7 +7,7 @@ import type { InboxInlineImage } from '@plannotator/core/inbox-types';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import type { HtmlEmbedHost } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import { agentName } from '../../format';
-import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl, namedImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
@@ -63,8 +63,8 @@ export function useBodyImages({
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click
   // still opens the original in the viewer.
-  const widthsKey = (message.inline_images ?? []).map((image) => `${image.width ?? ''}:${image.ref}`).join('\n');
-  const widths = useMemo(() => new Map((message.inline_images ?? []).map((image) => [image.ref, image.width] as const)), [widthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const widthsKey = (message.inline_images ?? []).map((image) => `${image.width ?? ''}:${image.sent_sha256}:${image.ref}`).join('\n');
+  const widths = useMemo(() => new Map((message.inline_images ?? []).map((image) => [image.ref, image] as const)), [widthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A cloud agent's message names media it did not send: nothing is read for it, so no `<img>` asks for it.
   const sentKey = (message.inline_images ?? []).map((image) => image.ref).join('\n');
   const notSent = useMemo(() => {
@@ -75,10 +75,11 @@ export function useBodyImages({
     (src) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return { kind: 'src', src };
       if (notSent(src)) return CLOUD_MEDIA_NOT_SENT;
-      const url = getImageSrc(src, imageBaseDir);
       const media = inboxInlineMediaKind(src);
-      if (media) return { kind: 'src', src: url, media };
-      const width = widths.get(src);
+      if (media) return { kind: 'src', src: getImageSrc(src, imageBaseDir), media };
+      const { width, sent_sha256, id } = widths.get(src) ?? {};
+      // The bytes it was sent with name its address (`namedImageUrl`): kept for good while the file is unchanged.
+      const url = namedImageUrl(getImageSrc(src, imageBaseDir), sent_sha256, id);
       const drawn = drawnImageUrl(url, width, MESSAGE_IMAGE_WIDTH);
       return drawn === url ? { kind: 'src', src: url } : { kind: 'src', src: drawn, width };
     },

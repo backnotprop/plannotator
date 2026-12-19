@@ -15,8 +15,9 @@
  * every answer carries nosniff, a sandbox CSP and a same-origin CORP, so
  * another site can neither embed nor read an image, and an SVG opened
  * directly never runs. A 200 carries an ETag (the SHA-256 of the bytes
- * served) and `Cache-Control: private, no-cache`; If-None-Match with that tag
- * answers 304 with the same headers. The phone door forwards here as is.
+ * served) and `Cache-Control: private, no-cache`, or, when the address's `h`
+ * names those bytes, `private, max-age=31536000, immutable`; If-None-Match
+ * with that tag answers 304 with the same headers. The phone door forwards here as is.
  */
 
 import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
@@ -38,7 +39,8 @@ import { inboxPersonTypedText } from "@plannotator/shared/inbox/person-pictures"
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
-import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { syncSection } from "./inbox-perf";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -89,7 +91,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const gone = src ? removedPicture(store, message, src) : null;
   if (gone) return refuse(410, "attachment_removed", `${gone.name} was removed from the trash.`);
   const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
-  if (fromContent) return inboxImageResponse(req, fromContent, inboxImageWidth(url));
+  if (fromContent) return inboxImageResponse(req, fromContent, url, store.dir);
 
   const input = {
     body: inboxMessagePictureBody(message),
@@ -115,7 +117,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   }
   const result = await readInboxMessageImageAsync(input);
   if (result.ok && input.path) shown?.(message.id, input.path);
-  return inboxImageResponse(req, result, inboxImageWidth(url));
+  return inboxImageResponse(req, result, url, store.dir);
 }
 
 /** A picture of the message whose artifact was removed from the trash: never served again, by any route. */
@@ -173,20 +175,21 @@ export function contentDisposition(type: "inline" | "attachment", name: string):
 }
 
 /**
- * Safe image bytes and cache validators shared by message bodies and Markdown attachments. `to`: the width the
- * window draws it at (`?w=`), served as a smaller copy when the picture is wider (inbox-image-scale.ts).
+ * Safe image bytes and cache validators shared by message bodies and Markdown attachments. `url`'s `w`: the width the
+ * window draws it at, served as a smaller copy when the picture is wider (inbox-image-scale.ts): the one kept on disk
+ * when these bytes are a stored blob (`storeDir`, inbox-image-copies.ts), else scaled now. `url`'s `h`: the hash the
+ * window knows; when it names the bytes served the answer is kept for good, else revalidated (`pictureCacheControl`).
  */
-export async function inboxImageResponse(req: Request, result: InboxMessageImageResult, to: number | null = null): Promise<Response> {
+export async function inboxImageResponse(req: Request, result: InboxMessageImageResult, url: URL | null = null, storeDir: string | null = null): Promise<Response> {
   if (!result.ok) return refuse(result.status, result.code, result.error);
-  // The validator is the SHA-256 of the bytes served (read once, at most the
-  // cap), so it changes whenever the file does. `no-cache`: the file lives on
-  // disk and can change, so a client (the window, a phone caching by message
-  // id + path) revalidates with If-None-Match and gets a 304 when unchanged.
-  const etag = `"${createHash("sha256").update(result.bytes).digest("hex")}"`;
+  // The validator is the SHA-256 of the bytes served (read once, at most the cap), so it changes whenever the file does.
+  const sha256 = createHash("sha256").update(result.bytes).digest("hex");
+  const etag = `"${sha256}"`;
+  const to = url ? inboxImageWidth(url) : null;
   const headers: Record<string, string> = {
     ...GUARD_HEADERS,
     "Content-Type": result.contentType,
-    "Cache-Control": "private, no-cache",
+    "Cache-Control": pictureCacheControl(url, sha256),
     // Shown in place, under the name the body gave it: a browser's Save Image As saves "empty-cart.png", not "image.png".
     "Content-Disposition": contentDisposition("inline", basename(result.named)),
     ETag: etag,
@@ -199,7 +202,9 @@ export async function inboxImageResponse(req: Request, result: InboxMessageImage
     const scaledTag = scaledEtag(etag, to);
     const scaledHeaders = { ...headers, ETag: scaledTag };
     if (ifNoneMatchHits(req.headers.get("if-none-match"), scaledTag)) return new Response(null, { status: 304, headers: scaledHeaders });
-    const scaled = await scaleInboxImage(new Uint8Array(result.bytes), result.contentType, to, etag);
+    const stored = storeDir ? readStoredInboxImageCopy(storeDir, etag, to) : null;
+    const scaled = stored ?? (await scaleInboxImage(new Uint8Array(result.bytes), result.contentType, to, etag));
+    if (scaled && !stored && storeDir) keepInboxImageCopy(storeDir, etag, to, scaled);
     if (scaled) {
       const sized = { ...scaledHeaders, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) };
       return new Response(req.method === "HEAD" ? null : scaled.bytes, { headers: { ...sized, "Content-Length": String(scaled.bytes.byteLength) } });
