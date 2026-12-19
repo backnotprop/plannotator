@@ -5,7 +5,8 @@
  * gain nothing (small ones, GIFs, SVGs). No Inbox is started: the store's own functions on a temp folder.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -272,6 +273,12 @@ describe("the image route's copies and their cache", () => {
     expect(existsSync(inboxBlobCopyPath(dir, sha, 800))).toBe(false);
     expect((await get(`?w=800&h=${sha}`))!.status).toBe(200);
     expect(readFileSync(inboxBlobCopyPath(dir, sha, 800)).byteLength).toBeGreaterThan(0);
+    // A hit opens nothing: with the file and its blob gone the copy is still served; without the hash the file is read.
+    unlinkSync(join(work, "kept.png"));
+    unlinkSync(inboxBlobPath(dir, sha));
+    const hit = (await get(`?w=1600&h=${sha}`))!;
+    expect(new Uint8Array(await hit.arrayBuffer())).toEqual(new Uint8Array(stored));
+    await expect(get("?w=1600")).rejects.toThrow();
   });
 });
 
@@ -313,11 +320,18 @@ describe("a picture a message's text shows", () => {
     expect(new Uint8Array(await tile.arrayBuffer())).toEqual(new Uint8Array(kept));
     expect(tile.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect((await get("&w=320"))!.headers.get("cache-control")).toBe("private, no-cache");
-    // The agent wrote other bytes at that path: the sent hash no longer names them.
-    writeFileSync(join(folder, "shot.png"), png(1900, 1001));
-    const changed = (await get(`&w=320&h=${image.sent_sha256}`))!;
-    expect(changed.headers.get("cache-control")).toBe("private, no-cache");
+    // The agent wrote other bytes at that path: the sent hash still names the sent bytes, served from their copy with no
+    // read of the file; the window names the file's hash now once its thread's files say it changed (fileNowSha).
+    const now = png(1900, 1001);
+    writeFileSync(join(folder, "shot.png"), now);
+    expect(new Uint8Array(await (await get(`&w=320&h=${image.sent_sha256}`))!.arrayBuffer())).toEqual(new Uint8Array(kept));
+    const changed = (await get(`&w=320&h=${createHash("sha256").update(now).digest("hex")}`))!;
+    expect(changed.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(new Uint8Array(await changed.arrayBuffer())).not.toEqual(new Uint8Array(kept));
+    // A hit opens nothing: with the file gone the copy is still served; with no copy for the width it is read, and is not there.
+    unlinkSync(join(folder, "shot.png"));
+    expect((await get(`&w=320&h=${image.sent_sha256}`))!.status).toBe(200);
+    expect((await get(`&w=320`))!.status).toBeGreaterThanOrEqual(400);
   });
 });
 

@@ -50,7 +50,7 @@ import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAs
 import { inboxVideoStill } from "./inbox-video-still";
 import { CLEAR_PICTURE_CACHE, inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
-import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
+import { contentDisposition, inboxImageResponse, storedCopyResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { sentCommentShown } from "@plannotator/shared/inbox/sent-comment-rows";
@@ -567,6 +567,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
+      const kept = route === "image" ? storedCopyResponse(req, url, store.dir, attachment) : null;
+      if (kept) return kept;
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {
         const check = await checkCurrentAsync(attachment);

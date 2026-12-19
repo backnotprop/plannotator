@@ -17,6 +17,7 @@ import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactA
 import { pageFilesOf } from '../../data/actions/pageFiles';
 import type { Block } from '@plannotator/ui/types';
 import { useViewsOn } from '../../views/viewsOn';
+import { fileNowSha, useFilesNowVersion } from '../../data/artifactMarks';
 import type { OpenFileRefRef } from './useFileRefs';
 import { mediaOpenTarget, syncMediaOpen } from './mediaOpen';
 
@@ -71,6 +72,7 @@ export function useBodyImages({
     const kept = { author: message.author, coordinator_note: message.coordinator_note, inline_images: message.inline_images };
     return (src: string) => cloudMediaNotSent(kept, src);
   }, [isCloudMediaSender(message), sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filesNow = useFilesNowVersion();
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return { kind: 'src', src };
@@ -78,12 +80,12 @@ export function useBodyImages({
       const media = inboxInlineMediaKind(src);
       if (media) return { kind: 'src', src: getImageSrc(src, imageBaseDir), media };
       const { width, sent_sha256, id } = widths.get(src) ?? {};
-      // The bytes it was sent with name its address (`namedImageUrl`): kept for good while the file is unchanged.
-      const url = namedImageUrl(getImageSrc(src, imageBaseDir), sent_sha256, id);
+      // The bytes it draws name its address (`namedImageUrl`): the sent ones, or the file's now once a read said it changed.
+      const url = namedImageUrl(getImageSrc(src, imageBaseDir), fileNowSha(id, sent_sha256), id);
       const drawn = drawnImageUrl(url, width, MESSAGE_IMAGE_WIDTH);
       return drawn === url ? { kind: 'src', src: url } : { kind: 'src', src: drawn, width };
     },
-    [imageBaseDir, widths, notSent],
+    [imageBaseDir, widths, notSent, filesNow], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // Images the body shows open in the thread's one viewer (approval "inbox-image-viewer"): a
   // click, or Enter / Space on one (every image the window loads from the message is a button).

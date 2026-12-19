@@ -9,6 +9,7 @@
  * route then keeps it here too). Removed with the blob (removeOrphanInboxBlobCopies).
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { inboxBlobCopiesDir, inboxBlobCopyPath, onInboxImageBlobStored, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
 import { MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
@@ -108,7 +109,7 @@ export async function makeInboxImageCopies(inboxDirPath: string, blob: StoredIma
     if (statSync(path).size !== blob.size) return 0;
     const head = readHead(path, HEAD_BYTES);
     if (!head || sniffImageContentType(head) !== contentType || imageQuarterTurned(head, contentType!)) return 0;
-    bytes = new Uint8Array(readFileSync(path));
+    bytes = new Uint8Array(await readFile(path));
   } catch {
     return 0;
   }
