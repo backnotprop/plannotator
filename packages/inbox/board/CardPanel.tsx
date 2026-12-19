@@ -3,6 +3,7 @@ import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
+  INBOX_CARD_TITLE_MAX,
   INBOX_SECTIONS,
   inboxAgentName,
   inboxCardLinkLabel,
@@ -69,6 +70,8 @@ export interface CardPanelProps {
   onStart: () => Promise<string | null>;
   onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
+  /** Rename the card's title; returns false if the save failed. */
+  onRename?: (title: string) => Promise<boolean>;
   onLink: (ref: string) => Promise<string | null>;
   /** Remove a link (by its URL) from the card: an error to say, or null. Absent: the links have no Remove. */
   onUnlink?: (url: string) => Promise<string | null>;
@@ -223,9 +226,14 @@ export function CardPanel(props: CardPanelProps) {
       </div>
       {refCard}
       <div className="ib-crdp-body" ref={body}>
-        <h2 id={headingId} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h">
-          {card.title}
-        </h2>
+        <CardTitleHeading
+          id={headingId}
+          headingRef={heading}
+          cardId={card.id}
+          title={card.title}
+          onRename={props.onRename}
+          onRenamed={(next) => setSaid(`Renamed card to “${next}”.`)}
+        />
         <div className="ib-crdp-who">
           {agent ? (
             <>
@@ -927,5 +935,126 @@ function LinkField({ ref, onLink, phone }: { ref?: Ref<HTMLInputElement>; onLink
         </p>
       )}
     </form>
+  );
+}
+
+/** Editable card title in the opened card panel: click to rename, Enter/blur to save, Escape to cancel. */
+function CardTitleHeading({
+  id,
+  headingRef,
+  cardId,
+  title,
+  onRename,
+  onRenamed,
+}: {
+  id: string;
+  headingRef: Ref<HTMLHeadingElement>;
+  cardId: string;
+  title: string;
+  onRename?: (title: string) => Promise<boolean>;
+  onRenamed: (title: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setEditing(false);
+    setDraft(title);
+    setError(null);
+  }, [cardId, title]);
+
+  useEffect(() => {
+    if (!editing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [editing]);
+
+  const cancel = () => {
+    setEditing(false);
+    setDraft(title);
+    setError(null);
+  };
+
+  const commit = async () => {
+    if (!onRename || busy) return;
+    const next = draft.replace(/\s+/g, ' ').trim();
+    if (!next) {
+      setError('Give the card a title.');
+      return;
+    }
+    if (next === title) {
+      setEditing(false);
+      setError(null);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const ok = await onRename(next);
+    setBusy(false);
+    if (ok) {
+      setEditing(false);
+      onRenamed(next);
+    } else {
+      setError('Could not rename the card. Try again.');
+    }
+  };
+
+  if (editing && onRename) {
+    return (
+      <div className="ib-crdp-rename">
+        <input
+          ref={inputRef}
+          type="text"
+          className="ib-crdp-h ib-ncd-title"
+          value={draft}
+          maxLength={INBOX_CARD_TITLE_MAX}
+          disabled={busy}
+          aria-label="Card title"
+          data-card-rename-input=""
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(event) => {
+            if (isImeCompositionKey(event)) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void commit();
+            } else if (event.key === 'Escape') {
+              if (holdsImeEscape(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              cancel();
+            }
+          }}
+        />
+        {error && (
+          <p className="ib-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <h2
+      id={id}
+      ref={headingRef}
+      tabIndex={-1}
+      dir="auto"
+      className="ib-crdp-h"
+      title={onRename ? 'Click to rename' : undefined}
+      style={onRename ? { cursor: 'text' } : undefined}
+      data-card-title=""
+      onClick={onRename ? () => {
+        setDraft(title);
+        setError(null);
+        setEditing(true);
+      } : undefined}
+    >
+      {title}
+    </h2>
   );
 }
