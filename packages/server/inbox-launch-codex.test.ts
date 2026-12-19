@@ -24,7 +24,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { CODEX_SIGNED_OUT, codexAlsoFolders, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { launchNoteText } from "./inbox-launch-host";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

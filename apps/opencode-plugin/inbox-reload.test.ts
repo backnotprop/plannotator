@@ -28,7 +28,8 @@ import {
   waitFor,
   type InboxWorld,
 } from "../../tests/helpers/inbox-world";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const packageVersion = (await Bun.file(path.join(import.meta.dir, "package.json")).json()).version as string;
 

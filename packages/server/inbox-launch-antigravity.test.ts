@@ -36,7 +36,8 @@ import { createInboxScheduled } from "./inbox-scheduled";
 import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

@@ -9,7 +9,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { readLastLaunchChoice, writeLastLaunchChoice } from "./inbox-launch-choice";
 import type { LaunchHost } from "./inbox-launch-host";
 import { lastStartedReviewAgent, pullRiskAutoAgent, pullRiskAutoSettled, pullRiskAutoStart } from "./inbox-pull-risk-auto-start";
-import "../../tests/helpers/real-process-timeout";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
