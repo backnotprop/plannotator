@@ -1593,7 +1593,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
         // Asked already, or a merge of a look the person approved: not posted; the agent gets the answer (inbox-asked-before.ts).
         const target = { ...message, ...placed, ...own };
-        if (context.askedBefore && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
+        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
           const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
           const before = await context.askedBefore(into, target.body, callerWorkingFolder(ctx) ?? (target.project_path && isAbsolute(target.project_path) ? target.project_path : project.root));
           if (before) return ok(before.text, { thread_id: into, posted: false, asked_before: before.questions, kind: before.kind });
