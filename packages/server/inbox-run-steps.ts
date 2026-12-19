@@ -10,7 +10,6 @@ export interface RunStepStart {
   detail?: string;
   /** The file the step changes (`InboxStepWords.file`): kept for `work`, never in a frame. */
   file?: string;
-  diff?: { old: string; new: string };
 }
 
 /** What an agent did with its own hands: a file it changed, or a stretch in which it only waited for a command. */
@@ -23,8 +22,6 @@ export interface RunStepEnd {
   label?: string;
   detail?: string;
   failed?: boolean;
-  out?: string;
-  diff?: { old: string; new: string };
 }
 
 export type RunStepWords = "Thinking" | "Writing";
@@ -64,7 +61,6 @@ const WORDS_MAX = 4000;
 const BODY_MAX = 65536;
 
 function describe(step: InboxRunStep, start: RunStepStart) {
-  if (start.diff) step.diff = { old: start.diff.old.slice(0, BODY_MAX), new: start.diff.new.slice(0, BODY_MAX) };
   if (!start.command) return;
   // Only the agent's own words for it: without them a reader names the kind of work, never the command.
   step.description = start.description ? inboxStepDetail(start.description) : undefined;
@@ -106,7 +102,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     if (!t.words?.pending) return;
     const step = t.turn.steps[t.turn.steps.length - 1]!;
     step.detail = wordsDetail(t.words.pending.slice(-WORDS_MAX));
-    step.body = t.words.pending;
+    if (t.words.kind === "Writing") step.body = t.words.pending;
     t.words.pending = undefined;
   };
   const snapshot = (t: Turn, steps = t.turn.steps): InboxRunSteps => {
@@ -233,8 +229,6 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       const detail = inboxStepDetail(end.detail);
       if (detail) step.detail = detail;
       if (end.failed) step.failed = true;
-      if (end.out) step.out = end.out.slice(-BODY_MAX);
-      if (end.diff) step.diff = { old: end.diff.old.slice(0, BODY_MAX), new: end.diff.new.slice(0, BODY_MAX) };
       t.changed.add(step);
       changed(t);
     },

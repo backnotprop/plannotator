@@ -107,7 +107,7 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
       break;
     case "command": {
       const command = pick(input, COMMAND_KEYS);
-      if (command) return { label: `Ran ${inboxStepCommand(command)}`, command, description: pick(input, ["description", "toolSummary"]) ?? undefined };
+      if (command) return { label: `Ran ${inboxStepCommand(command)}`, command, description: pick(input, ["description"]) ?? undefined };
       break;
     }
     case "search": {
