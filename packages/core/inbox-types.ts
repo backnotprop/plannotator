@@ -586,6 +586,8 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-openclaw": "OpenClaw server",
   "cloud-dot": "ChatGPT dot",
   "cloud-devin": "Devin",
+  "cloud-capy": "Capy",
+  "cloud-manus": "Manus",
 };
 
 /**
