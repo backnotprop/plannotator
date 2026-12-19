@@ -30,7 +30,7 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY ? resolve(process.env.PLANNOTATOR_E2E_OLDER_BINARY) : null;
 const CLOSED = 'http://127.0.0.1:9';
 const KEPT = 'private, max-age=31536000, immutable';
-const PICTURE = /\/api\/inbox\/(?:machines\/[^/]+\/)?(?:messages|attachments)\/[A-Za-z0-9_%]+\/image(?:\?|$)/;
+const PICTURE = /\/api\/inbox\/(?:m\/[^/]+\/)?(?:messages|attachments)\/[A-Za-z0-9_%]+\/image(?:\?|$)/;
 
 interface Machine { name: string; dataDir: string; root: string; env: Record<string, string>; binary: string; url: string }
 
