@@ -540,7 +540,7 @@ const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, COORDINATOR_FILE_
 /** How long telling a machine which of its launches the windows show may take; a failed tell is made again on reconnect. */
 const RUN_STEPS_TELL_MS = 10_000;
 /** The reads a linked machine's window makes of this mark (`linked-reads`): steps, a review's files, a hover, a file check. */
-const LINKED_READ_ROUTES: readonly RegExp[] = [/^threads\/[^/]+\/steps$/, /^launch\/[^/]+\/steps$/, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, /^open-in\/file(?:\/code)?$/];
+const LINKED_READ_ROUTES: readonly RegExp[] = [/^threads\/[^/]+\/steps$/, /^launch\/[^/]+\/steps$/, /^launch\/[^/]+\/turns$/, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, /^open-in\/file(?:\/code)?$/];
 /** A forwarded file read that is not a press in this Inbox's window. */
 export const INBOX_MACHINE_FILE_WINDOW_ONLY_BODY = { error: "A file on another machine opens from the Inbox window only.", code: "window_only" } as const;
 

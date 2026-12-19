@@ -1,6 +1,6 @@
 /**
  * A launch's finished turns on disk (inbox-run-turns.ts). What regresses: the chat's work log gone after the Inbox
- * restarts; a turn the agent never finished lost; a deleted launch's folder made again by a late turn; the folder
+ * restarts, or stops mid-turn; a turn the agent never finished lost; a deleted launch's folder made again by a late turn; the folder
  * growing without end.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -51,6 +51,18 @@ test("a finished turn outlives the Inbox, first steps and detail too; one left u
   expect(first.steps.at(-1)!.output!.endsWith("1\n")).toBe(true);
   expect(after.read(id, list[0]!.turn_at, false)!.steps.at(-1)!.output).toBeUndefined();
   expect(after.newest(id, false)!.steps.map((s) => s.label)).toEqual(["Edited a.ts"]);
+});
+
+test("the Inbox stopping mid-turn keeps that turn's steps", () => {
+  const { launchDir, open } = world();
+  const id = "lch_01JRTURNS0003ABCDEFGHJKMNP";
+  mkdirSync(launchDir(id), { recursive: true });
+  const before = open();
+  before.steps.turnStart(id);
+  before.steps.begin(id, { label: "Read a.ts" });
+  before.steps.begin(id, { label: "Edited a.ts" });
+  before.steps.saveLive();
+  expect(open().turns.newest(id, false)!.steps.map((s) => s.label)).toEqual(["Read a.ts", "Edited a.ts"]);
 });
 
 test("a deleted launch keeps nothing, and a launch keeps only its newest turns", () => {

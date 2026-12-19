@@ -32,10 +32,10 @@ const setOpen = (key: string, open: boolean) => {
 const useOpen = (key: string) => useSyncExternalStore(subscribe, () => opened.get(key) ?? false);
 
 /** Threads whose live log shows in the chat: there it stands for the line above the box (WorkLine.tsx). */
-const showing = new Set<string>();
-const setShowing = (thread: string, on: boolean) => {
-  if (showing.has(thread) === on) return;
-  if (on) showing.add(thread); else showing.delete(thread);
+const showing = new Map<string, number>();
+const addShowing = (thread: string, by: 1 | -1) => {
+  const n = (showing.get(thread) ?? 0) + by;
+  if (n > 0) showing.set(thread, n); else showing.delete(thread);
   for (const l of listeners) l();
 };
 export const useWorkLogShowing = (thread: string | undefined) => useSyncExternalStore(subscribe, () => !!thread && showing.has(thread));
@@ -43,18 +43,18 @@ export const useWorkLogShowing = (thread: string | undefined) => useSyncExternal
 type Detail = Pick<InboxRunStep, 'output' | 'diff' | 'text'>;
 
 /** Each step's detail stays out of frames: read with `?detail=1` only while the log is open, again when there is more. */
-function useDetail(launchId: string, machine: string | null, on: boolean, version: string): Map<number, Detail> {
+function useDetail(launchId: string, machine: string | null, turnAt: number, on: boolean, version: string): Map<number, Detail> {
   const [held, setHeld] = useState<{ version: string; byN: Map<number, Detail> }>({ version: '', byN: new Map() });
   useEffect(() => {
     if (!on || held.version === version) return;
     let live = true;
-    void apiGet<{ steps: unknown }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`, 'detail=1', machine)).then((answer) => {
+    void apiGet<{ steps: unknown }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`, `detail=1&turn=${turnAt}`, machine)).then((answer) => {
       const turn = readInboxRunSteps(answer.steps);
-      if (!live || !turn) return;
+      if (!live || turn?.turn_at !== turnAt) return;
       setHeld({ version, byN: new Map(turn.steps.map((step) => [step.n, { output: step.output, diff: step.diff, text: step.text }])) });
     }).catch(() => {});
     return () => { live = false; };
-  }, [launchId, machine, on, version, held.version]);
+  }, [launchId, machine, turnAt, on, version, held.version]);
   return held.byN;
 }
 
@@ -337,18 +337,14 @@ function useSweep(on: boolean) {
 
 const PACE_MS = 1150;
 
+/** A row someone opened or closed; otherwise a live log keeps its newest stretch open. */
 function useLogState(over: boolean) {
-  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const [pressed, setPressed] = useState<ReadonlyMap<string, boolean>>(new Map());
   return (steps: InboxRunStep[]) => {
     const lastGroup = `g${stretches(steps).at(-1)?.key}`;
-    const isOpen = (k: string) => shown.has(k) || (!over && k === lastGroup && !shown.has(`-${k}`));
-    const toggle = (k: string) => setShown((was) => {
-      const next = new Set(was);
-      const wasOpen = isOpen(k);
-      next.delete(k); next.delete(`-${k}`);
-      if (!wasOpen) next.add(k); else if (!over) next.add(`-${k}`);
-      return next;
-    });
+    const opens = (was: ReadonlyMap<string, boolean>, k: string) => was.get(k) ?? (!over && k === lastGroup);
+    const isOpen = (k: string) => opens(pressed, k);
+    const toggle = (k: string) => setPressed((was) => new Map(was).set(k, !opens(was, k)));
     return { isOpen, toggle };
   };
 }
@@ -401,14 +397,15 @@ function LiveLog({ thread, launchId, machine, lists }: { thread: string; launchI
   const { turn, now } = usePaced<{ turn: InboxRunSteps | null; now: number }>(paced, PACE_MS);
   const key = `${thread}:${turn?.turn_at ?? 0}:live`;
   const open = useOpen(key);
-  const detail = useDetail(launchId, machine, open && !!turn,
+  const detail = useDetail(launchId, machine, turn?.turn_at ?? 0, open && !!turn,
     turn ? `${turn.turn_at}:${turn.count}:${turn.steps.filter((s) => s.end !== undefined).length}` : '');
   const state = useLogState(false);
   const sweep = useSweep(!open);
   const shows = !!turn?.steps.length;
   useEffect(() => {
-    setShowing(thread, shows);
-    return () => setShowing(thread, false);
+    if (!shows) return;
+    addShowing(thread, 1);
+    return () => addShowing(thread, -1);
   }, [thread, shows]);
   if (!turn || !turn.steps.length) return null;
   const steps = detail.size ? turn.steps.map((step) => ({ ...step, ...detail.get(step.n) })) : turn.steps;
@@ -446,6 +443,8 @@ function LiveLog({ thread, launchId, machine, lists }: { thread: string; launchI
   );
 }
 
+const READS_AT_ONCE = 6;
+
 /** Finished turns at one place in the chat: one "Worked for" line, their steps read when it opens. */
 function DoneLog({ thread, launchId, machine, turns }: { thread: string; launchId: string; machine: string | null; turns: readonly InboxRunTurnSummary[] }) {
   const key = `${thread}:${turns[0]!.turn_at}:over`;
@@ -455,9 +454,14 @@ function DoneLog({ thread, launchId, machine, turns }: { thread: string; launchI
   useEffect(() => {
     if (!open || read?.at === want) return;
     let live = true;
-    void Promise.all(turns.map((t) => readRunTurn(launchId, machine, t.turn_at, true))).then((got) => {
-      if (live) setRead({ at: want, turns: got.filter((t): t is InboxRunSteps => !!t) });
-    });
+    void (async () => {
+      const got: InboxRunSteps[] = [];
+      for (let i = 0; i < turns.length && live; i += READS_AT_ONCE) {
+        const some = await Promise.all(turns.slice(i, i + READS_AT_ONCE).map((t) => readRunTurn(launchId, machine, t.turn_at, true)));
+        got.push(...some.filter((t): t is InboxRunSteps => !!t));
+      }
+      if (live) setRead({ at: want, turns: got });
+    })();
     return () => { live = false; };
   }, [open, want, launchId, machine]);
   const state = useLogState(true);
@@ -479,8 +483,8 @@ function DoneLog({ thread, launchId, machine, turns }: { thread: string; launchI
  * Where a launch's turns stand in its chat: each before the first message that came after it began, the turns between two
  * messages together. `live`: its run says it works now. The newest turn comes from the live steps until the Inbox lists it.
  */
-export function useWorkLogs({ thread, launchId, machine, live, feed, lists }: {
-  thread: string; launchId: string | null; machine: string | null; live: boolean; feed: readonly InboxMessageWire[]; lists?: readonly InboxStepsWire[];
+export function useWorkLogs({ thread, launchId, machine, live, feed, windowed, lists }: {
+  thread: string; launchId: string | null; machine: string | null; live: boolean; feed: readonly InboxMessageWire[]; windowed: boolean; lists?: readonly InboxStepsWire[];
 }): { at: (index: number) => ReactNode; end: ReactNode } {
   const now = useRunSteps(launchId, machine, live, live ? null : (feed.at(-1)?.id ?? null));
   const kept = useRunTurns(launchId, machine, `${now?.turn_at ?? ''}:${now?.ended_at ?? ''}`);
@@ -495,9 +499,11 @@ export function useWorkLogs({ thread, launchId, machine, live, feed, lists }: {
       const i = times.findIndex((t) => t >= at);
       return i < 0 ? feed.length : i;
     };
+    // The chat's earlier messages not read yet: their turns wait for them.
+    const from = windowed && feed.length > 1 ? times[1]! : -Infinity;
     const byPlace = new Map<number, InboxRunTurnSummary[]>();
     for (const t of turns.sort((a, b) => a.turn_at - b.turn_at)) {
-      if (underWay && t.turn_at >= underWay.turn_at) continue;
+      if ((underWay && t.turn_at >= underWay.turn_at) || t.turn_at < from) continue;
       const place = placeOf(t.turn_at);
       byPlace.set(place, [...(byPlace.get(place) ?? []), t]);
     }
@@ -511,5 +517,5 @@ export function useWorkLogs({ thread, launchId, machine, live, feed, lists }: {
       return parts.length ? parts : null;
     };
     return { at: (index) => (index < feed.length ? draw(index) : null), end: draw(feed.length) };
-  }, [launchId, machine, thread, kept, now?.turn_at, now?.ended_at, now?.count, feed, lists]);
+  }, [launchId, machine, thread, kept, now?.turn_at, now?.ended_at, now?.count, feed, windowed, lists]);
 }

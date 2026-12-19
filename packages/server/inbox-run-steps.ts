@@ -61,6 +61,8 @@ export interface RunSteps {
   read(launchId: string, detail?: boolean): InboxRunSteps | null;
   /** Its newest work of its own, over its last turns too, oldest first; a command left running while it went on is none. */
   work(launchId: string): readonly RunWork[];
+  /** At the stop: each turn under way is kept as it stands, so a restart loses none of its work. */
+  saveLive(): void;
   forget(launchId: string): void;
   subscribe(listener: (steps: InboxRunSteps) => void, wants?: (launchId: string) => boolean): () => void;
 }
@@ -242,6 +244,9 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number; 
   };
 
   return {
+    saveLive() {
+      for (const t of turns.values()) if (t.turn.ended_at === undefined && t.turn.count > 0) saveTurn(t);
+    },
     turnStart(launchId, at) {
       const t = turns.get(launchId);
       if (t && t.turn.ended_at === undefined && t.turn.count === 0) return;

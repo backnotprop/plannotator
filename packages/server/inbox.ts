@@ -13166,6 +13166,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     debugLog?.close();
     // Recent activity's notes waiting for their write go in now too (acted.ts).
     acted.flush();
+    runSteps.saveLive();
     clearInterval(dataCheck);
     windows.stop();
     liveSites.stop();
