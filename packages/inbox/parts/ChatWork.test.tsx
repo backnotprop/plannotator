@@ -34,7 +34,7 @@ async function opened(steps: ReturnType<typeof step>[], states: [string, InboxSt
   return { panel, take, press, close };
 }
 
-test.skipIf(!dom)('a press says in plain words what happens now; the command waits until its step is opened', async () => {
+test.skipIf(!dom)('a press says in plain words what happens now; what came before is one sentence per stretch, its command shown once opened', async () => {
   const said = 'The card now folds first. I am checking that your place is kept.';
   const { panel, take, press, close } = await opened([
     step(1, 'Ran ' + RAW, { description: 'Read the newest reports', body: RAW }),
@@ -45,39 +45,42 @@ test.skipIf(!dom)('a press says in plain words what happens now; the command wai
   try {
     const part = (name: string) => panel.querySelector(`[data-cw-${name}]`)!.textContent!;
     expect(part('now')).toContain(said);
-    expect(part('now')).toContain('Run the chat tests');
+    expect(part('now')).toContain('Running the chat tests');
     expect(part('before')).toContain('Read the newest reports');
     expect(part('before')).not.toContain('Thinking');
     expect(panel.textContent).not.toContain('sed -n');
     await press('Read the newest reports');
-    expect(panel.querySelector('[data-cw-raw]')?.textContent).toBe(RAW);
-    // Later steps push it past the few that show: one being read stays.
+    expect(panel.querySelector('[data-ss-cmd]')?.textContent).toBe(RAW);
     take([4, 5, 6, 7, 8, 9].map((n) => step(n, `Edited file${n}.ts`)));
-    // The panel takes new steps at the line's pace, all at once.
-    expect(panel.querySelectorAll('[data-cw-before] li')).toHaveLength(1);
+    // The panel takes new steps at the line's pace, all at once; the newest stretch comes first, and the open step stays open.
+    expect(part('before')).not.toContain('Edited');
     await beat();
-    expect(panel.querySelector('[data-cw-raw]')?.textContent).toBe(RAW);
-    expect(panel.querySelectorAll('[data-cw-before] li')).toHaveLength(4);
+    const rows = [...panel.querySelectorAll('[data-cw-before] .ib-wst > li > .ib-wst-row')].map((row) => row.textContent);
+    expect(rows[0]).toContain('Edited 5 files');
+    expect(rows.at(-1)).toContain('Read the newest reports');
+    expect(panel.querySelector('[data-ss-cmd]')?.textContent).toBe(RAW);
   } finally {
     close();
   }
 });
 
-test.skipIf(!dom)('while the agent writes, the slot keeps its last action; an open panel outlasts the turn as its summary', async () => {
+test.skipIf(!dom)('while the agent writes or updates its checklist, the slot keeps its last action; an open panel outlasts the turn as its summary', async () => {
   const told: boolean[] = [];
   const all = [
     step(1, 'Ran bun test', { description: 'Run the chat tests', body: 'bun test packages/inbox' }),
-    step(2, 'Writing', { body: 'The tests pass.', end: undefined }),
+    step(2, 'Writing', { body: 'The tests pass.' }),
+    step(3, 'Updated its checklist', { end: undefined }),
   ];
   const { panel, take, close } = await opened(all, [['Review', 'doing']], () => null, (open) => told.push(open));
   try {
     expect(told).toEqual([true]);
-    expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Run the chat tests');
+    expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('the chat tests');
+    expect(panel.querySelector('[data-cw-now]')!.textContent).not.toContain('checklist');
     take(all.map((one) => ({ ...one, end: one.end ?? now })), now);
     await beat();
     expect(panel.isConnected).toBe(true);
-    expect(panel.querySelector('[data-cw-now] h4')!.textContent).toBe('Worked for 10 min · 2 steps');
-    expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Run the chat tests');
+    expect(panel.querySelector('[data-cw-now] h4')!.textContent).toBe('Worked for 10 min · 3 steps');
+    expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Ran the chat tests');
   } finally {
     close();
   }
