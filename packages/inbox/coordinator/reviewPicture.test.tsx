@@ -68,7 +68,11 @@ test.skipIf(!hasDom)('a trashed picture reads In trash with Restore, a removed o
   expect(host.querySelector('button[aria-label="Enlarge After"]')).toBeNull();
   await act(async () => noteThreadMarks('thr_review', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
   expect(host.querySelector('.ib-look-view img')).toBeNull();
-  expect(host.querySelector('[data-file-away]')?.textContent).toBe('Removed Dec 18');
+  const removed = host.querySelector('[data-file-away="removed"] [data-removed-line]')!;
+  expect(removed.querySelector('.ib-nm')?.textContent).toBe('after.png');
+  expect(removed.querySelector('[data-file-mark]')?.textContent).toBe('Removed Dec 18');
+  expect(host.querySelector('[data-artifact-restore-line]')).toBeNull();
+  expect(host.querySelector('button[aria-label="Enlarge After"]')).toBeNull();
   await act(async () => noteThreadMarks('thr_review', { artifact_marks: [mark] }));
   expect(host.querySelector('[data-file-away]')).toBeNull();
 });
