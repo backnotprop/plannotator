@@ -259,6 +259,8 @@ describe("an Inbox restart during a Codex turn", () => {
     t.set({});
     await second.reply(cut.root.id, "More SLOW work.");
     const stuck = t.pidOf("More SLOW work.");
+    // Codex queues it behind the go-on: cut only once it runs.
+    await until("its turn on record", () => existsSync(cut.record) && !JSON.parse(readFileSync(cut.record, "utf8")).goOn);
     t.set({ exitMs: 600_000 });
     await second.exit(false);
     t.inbox();
