@@ -645,7 +645,11 @@ export function createInboxCodexWake(options: {
     let held = false;
     const queuedThere = () => {
       held = true;
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, launched: true })}\n`);
+      try {
+        writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, launched: true })}\n`);
+      } catch {
+        // Never thrown into the host's send: an Inbox that ends now leaves it uncertain, as a call cut short.
+      }
     };
     const own = options.deliver ? await options.deliver(session, text, id, { ...(handedAgain.has(key) ? { again: true } : {}), queued: queuedThere }).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
     // Held and not seen to start: it may have started as its app-server ended, so the next delivery asks `again`.

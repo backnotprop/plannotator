@@ -648,7 +648,6 @@ async function extension() {
       taken.add(command.id);
       queue = queue.then(() => work(command));
     }
-    if (commands.length === 0) firstRunBegan();
   }
 }
 void extension();
@@ -657,7 +656,8 @@ const startDialog = !terminal && config().dialogOnStart ? askDialog() : Promise.
 // Every `session_start` handler done (the dialog answered, the extension's poll under way, config `startMs` for other
 // extensions'): the frames held meanwhile are handled, in the order they came.
 if (held) {
-  void Promise.all([startDialog, pollFirst ? firstRun : extensionStart, sleep(config().startMs ?? 0)]).then(() => {
+  // `pollFirst`: until a run the extension's poll handed began (at most 5 s).
+  void Promise.all([startDialog, pollFirst ? Promise.race([firstRun, sleep(5_000)]) : extensionStart, sleep(config().startMs ?? 0)]).then(() => {
     const frames = held;
     held = null;
     for (const command of frames) handle(command);
