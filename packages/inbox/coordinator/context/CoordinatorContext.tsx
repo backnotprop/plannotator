@@ -22,16 +22,15 @@ if (typeof document !== 'undefined' && !document.getElementById('ib-context-styl
   document.head.appendChild(style);
 }
 
-/** The coordinator's own page holds its instructions and setup; this row opens it. */
+/** The coordinator's own page holds its instructions and setup; this card opens it (the owner's reference, 2026-12-19). */
 function Setup({ coordinator }: { coordinator: InboxCoordinator }) {
   const first = coordinator.instructions?.text.trim().split('\n')[0] ?? '';
   return (
     <button type="button" className="ib-cx-setup" onClick={() => openCoordinatorPage(coordinator.thread_id, 'context')} data-cx-setup={coordinator.thread_id}>
-      <span className="ib-cx-setup-w">
-        <span className="ib-cx-setup-t">Instructions and setup</span>
-        <span className="ib-cx-setup-d" dir="auto">{first || 'Tell me how to work, and which agents to start.'}</span>
+      <span className="ib-cx-sheet">
+        <span className="ib-cx-setup-t">Instructions</span>
+        <span className="ib-cx-setup-d" dir="auto">{first || 'Tell me how you want me to work.'}</span>
       </span>
-      <Icon name="chevR" size={14} />
     </button>
   );
 }
