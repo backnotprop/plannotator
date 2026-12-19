@@ -3,7 +3,7 @@
  * it, and its pictures. Drawn inside parts/MessageView.tsx, which draws it again only when what it draws from changed.
  * Its pieces are hooks beside it, called in the order its effects always ran.
  */
-import { useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
@@ -51,8 +51,7 @@ import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useFullOpeners, useLooksHost } from './looksHost';
 import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { RevealedTextContext } from './revealedText';
-import { routeOf } from '../../app/route';
-import { writeRoute } from '../../app/writeRoute';
+import { useBodyPresses } from './useBodyPresses';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -104,24 +103,9 @@ export function MessageBody({
   // The body's pictures are drawn whole in a box; a very long one shows its top with "Show all"
   // (images.ts fitMessageImage, inbox.css). A click on a picture still opens it in the viewer.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const pressSelected = useRef(false);
   // A sent tag's preview: hover or focus, or a first tap on a touch screen (InitiativePeek).
   const tagPeek = useInitiativePeek(bodyRef);
   const { tapOpens } = tagPeek;
-  const openHashtag = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      const target = event.target as Element | null;
-      // The preview is portaled: its own links are plain in-app links.
-      if (target?.closest?.('[data-tag-peek]')) return;
-      const link = target?.closest?.('a[href^="#board&initiative="], a[href^="#tag="]');
-      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (tapOpens(link)) return;
-      writeRoute(routeOf(link.getAttribute('href')!));
-    },
-    [tapOpens],
-  );
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
@@ -137,6 +121,7 @@ export function MessageBody({
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
+  const { openHashtag, openHighlight, readPress } = useBodyPresses({ tapOpens, commentsRef });
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
   const { sent, raw, toggleRaw, openRow } = useSentRows({ ownReply, replyParts, actionsSent, feedbackShown, sentAnswers, sentActions, sentComments, onOpenSentRow, onJumpQuestion });
 
@@ -151,22 +136,6 @@ export function MessageBody({
         onOpenSkill(name);
       }
     : undefined;
-
-  const openHighlight = (event: ReactMouseEvent<HTMLDivElement>) => {
-    const target = event.target as Element;
-    const mark = target.closest?.<HTMLElement>('[data-bind-id], [data-highlight-id]');
-    const id = mark?.getAttribute('data-bind-id') ?? mark?.getAttribute('data-highlight-id');
-    // A link in the highlight stays a link. A comment not sent yet (its draft mark) is the Viewer's: it opens the box.
-    if (!id || target.closest('a, button') || mark?.classList.contains('comment-draft')) return;
-    const option = target.closest('[data-question-option]');
-    if (option && !event.defaultPrevented && !option.querySelector('input:disabled')) return;
-    // A press that ended in a selection (a drag, a double or triple click) is the comment toolbar's.
-    commentsRef.current?.onOpen?.(pressSelected.current || event.detail > 1 ? null : id);
-  };
-  // Read on the way down: the highlighter takes the selection away at this mouseup, so the click finds none.
-  const readPress = () => {
-    pressSelected.current = window.getSelection()?.isCollapsed === false;
-  };
 
   return (
     <ImageResolverContext.Provider value={resolveImage}>

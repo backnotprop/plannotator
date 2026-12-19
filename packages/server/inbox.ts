@@ -2046,6 +2046,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
   const coordinatorItems = createCoordinatorItems(dataDir, (line) => process.stderr.write(`${line}\n`));
+  const describeHeld = (threadId: string) => {
+    const thread = store.windowThread(threadId) ?? linkedThreads.get(threadId)?.thread;
+    const owner = threadAgents.now(threadId);
+    return { name: thread?.thread_name || thread?.subject || threadId, project: thread?.project?.name ?? null, agent: owner ? threadAgents.nameOf(threadId, owner) : null };
+  };
   // What its agents write to a coordinator outside their threads goes to its inbox (inbox-coordinator-outside.ts).
   const coordinatorOutside = createCoordinatorOutside({
     on: () => coordinatorOn(),
@@ -2053,11 +2058,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     items: coordinatorItems,
     chatSession: (threadId) => store.threadOwner(threadId)?.session ?? null,
     agentSession: (threadId) => threadAgents.now(threadId)?.session ?? null,
-    describe: (threadId) => {
-      const thread = store.windowThread(threadId);
-      const owner = threadAgents.now(threadId);
-      return { name: thread?.thread_name || thread?.subject || threadId, project: thread?.project?.name ?? null, agent: owner ? threadAgents.nameOf(threadId, owner) : null };
-    },
+    describe: (threadId) => describeHeld(threadId),
     claudeDirs: () => claudeDirsHere(),
     changed: () => coordinatorWatch?.changed(),
     log: (line) => process.stderr.write(`${line}\n`),
@@ -8151,6 +8152,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: (machine, route, body, thread, files, waitMs = 0) => machines.holdWrite(machine, route, body, thread, waitMs, { ...(waitMs ? {} : { notify: true }), files })?.catch(() => null) ?? null,
     held: (key) => machines.heldWrite(key),
     cancel: (key) => void machines.cancelHeld(key),
+    tell: (c, thread, key, detail, said) => {
+      if (!coordinatorItems.has(c.id, thread, "closed", key)) coordinatorItems.add(c.id, [{ kind: "closed", at: Date.now(), thread, key, ...describeHeld(thread), detail, ...(said ? { said } : {}) }]);
+      coordinatorWatch?.changed();
+    },
   });
   coordinatorStandIn = standIns;
   store.heldAnswers = standIns.heldAnswers;
