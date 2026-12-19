@@ -334,6 +334,7 @@ import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLa
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
+import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
@@ -7622,6 +7623,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
+    files: { keep: (id, uploads) => keepCoordinatorFiles(store.dir, id, uploads), drop: (id, files) => dropCoordinatorFiles(store.dir, id, files) },
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
     onProjects: async (c, { before, folder, setup }) => {
       const folders = await settleCoordinatorFolders(c.id, before, folder);
@@ -7684,6 +7686,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       workers: selected ?? (c.welcome ? "all" : undefined),
       cloud: providers.length ? { providers: providers.filter((one) => !cloud || cloud.providers.includes(one)), rule: cloud?.rule ?? "" } : undefined,
       instructions: c.instructions?.text,
+      files: c.files,
     });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.

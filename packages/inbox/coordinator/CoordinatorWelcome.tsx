@@ -228,16 +228,16 @@ const FULL_NOTE = {
 
 /**
  * Settings → Agents' "Start new sessions with full permissions" on each computer this window can reach whose agents ask
- * first. Shown only while one does; once pressed it stays, so it can be pressed back.
+ * first. Shown only while one does; once pressed it stays, so it can be pressed back. `always`: the Context tab, where it stays.
  */
-function FullPermissions({ computers, machine }: { computers: Computers; machine: string | null }) {
+export function FullPermissions({ computers, machine, always }: { computers: Computers; machine: string | null; always?: boolean }) {
   const [sending, setSending] = useState<boolean | null>(null);
   const [pressed, setPressed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const linked = linkedMachineIds();
   const reachable = computers.filter((one) => typeof one.asksFirst === 'boolean' && !one.launchOff && !one.away && (one.self || linked.includes(one.machine)));
   const asking = reachable.filter((one) => one.asksFirst);
-  if (!reachable.length || (!asking.length && !pressed)) return null;
+  if (!reachable.length || (!asking.length && !pressed && !always)) return null;
   const on = sending ?? !asking.length;
   const noted = on && sending === null ? reachable.find((one) => one.fullNote) : undefined;
   const toggle = async () => {

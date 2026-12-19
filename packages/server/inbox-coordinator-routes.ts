@@ -15,6 +15,9 @@
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after?, workers?, cloud? }, instructions?, welcome?: "done" }` (an earlier window's `max_open` is ignored).
+ * - `POST /api/inbox/coordinators/:id/files` `{ add?: upl ids, remove?: att ids }`: its Context files. An upload is copied into
+ *   the Inbox's data (`coordinator-files/<id>/<att>/<name>`), so it is read whatever the coordinator's project; then it is told.
+ * - `GET /api/inbox/coordinators/:id/files/:att`: that file's bytes, for the window (sandboxed, never run as a page).
  * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | null }`: the Tot its face shows (coordinator-tot.ts); null: the automatic one.
  * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask, hidden }`: the person hides a thread or a goal in its
  *   panel, or shows it again (their view only).
@@ -31,7 +34,7 @@
  * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
  * agent's call is refused `403 window_only`.
  */
-import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorFile, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorLinked, coordinatorOpens, coordinatorWelcomeOf, coordinatorInstructionsOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
@@ -101,6 +104,8 @@ export interface InboxCoordinatorRoutesOptions {
   onMade?: (coordinator: InboxCoordinator, by: string | null) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
   onInstructions?: (coordinator: InboxCoordinator) => void;
+  /** Context files: uploads made into kept files on this computer, and the folders of removed ones taken away. Absent: refused. */
+  files?: { keep: (coordinator: string, uploads: readonly string[]) => Promise<InboxCoordinatorFile[]>; drop: (coordinator: string, files: readonly InboxCoordinatorFile[]) => void };
   /** One note for the answers saved together, including any change of scope. */
   onSetup?: (coordinator: InboxCoordinator) => void;
   /** After a Save that changed its projects (`before`: the ones open until then; null: only a folder was added): the Inbox opens their folders to the chat's agent and tells it. */
@@ -125,12 +130,15 @@ const STATUS: Record<string, number> = {
   session_not_live: 409,
   launch_off: 409,
   machine_offline: 503,
+  upload_not_found: 404,
+  upload_no_space: 507,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "hide", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "files", "tot", "clear", "hide", "restart", "switch"] as const;
 export type CoordinatorAction = (typeof ACTIONS)[number];
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|hide|restart|switch)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|clear|hide|restart|switch)$/;
+const FILE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/(att_[0-9A-HJKMNP-TV-Z]{26})$/;
 const ASKS_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/;
 
 /** As much of each ask's details as a window draws. */
@@ -329,6 +337,36 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         release();
       }
     }
+    if (action === "files") {
+      const ids = (value: unknown, field: string, prefix: string) => {
+        if (value === undefined) return [];
+        if (!Array.isArray(value) || !value.every((one) => typeof one === "string" && one.startsWith(prefix))) throw new InboxError("validation_error", `${field}: a list of ${prefix} ids.`, { field });
+        return value as string[];
+      };
+      const add = ids(body.add, "add", "upl_");
+      const remove = ids(body.remove, "remove", "att_");
+      if (!options.files) throw new InboxError("validation_error", "This Inbox keeps no coordinator files.");
+      const c = options.coordinators.get(id);
+      if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
+      const kept = await options.files.keep(id, add);
+      let saved: { coordinator: InboxCoordinator; removed: InboxCoordinatorFile[] };
+      try {
+        saved = options.coordinators.setFiles(id, { add: kept, remove });
+      } catch (error) {
+        options.files.drop(id, kept);
+        throw error;
+      }
+      options.files.drop(id, saved.removed);
+      if (kept.length || saved.removed.length) {
+        try {
+          options.onSetup?.(saved.coordinator);
+        } catch (error) {
+          process.stderr.write(`[coordinator] the files of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
+      return saved.coordinator;
+    }
     if (action === "switch") {
       if (!options.switching) throw new InboxError("validation_error", "This Inbox cannot switch a coordinator's agent.");
       await options.switching.press(id, body);
@@ -365,10 +403,28 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     }
     const one = ONE_RE.exec(path);
     const asks = ASKS_RE.exec(path);
-    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks) return null;
+    const file = FILE_RE.exec(path);
+    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks && !file) return null;
     if (!options.on()) return notFound();
     const machine = options.fromDeviceDoor(req) ? (options.machineDoor?.(req) ?? null) : undefined;
     if (machine === null || (machine && !one && req.method !== "GET")) return notFound();
+    if (file) {
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      const site = req.headers.get("sec-fetch-site");
+      if (!machine && site !== "same-origin" && site !== "none") return windowOnly();
+      const kept = options.coordinators.get(file[1]!)?.files?.find((one) => one.id === file[2]);
+      const bytes = kept && Bun.file(kept.path);
+      if (!kept || !bytes || !(await bytes.exists())) throw new InboxError("coordinator_not_found", "No such file.");
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": kept.media_type || bytes.type || "application/octet-stream",
+          "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(kept.name)}`,
+          "Content-Security-Policy": "sandbox",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
       if (machine) return json({ serverSession: options.serverSession, coordinators: options.coordinators.list().filter((c) => !c.ended_at).map(listed) } satisfies InboxCoordinatorsWire);
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
