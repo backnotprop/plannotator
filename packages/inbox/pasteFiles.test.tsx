@@ -485,11 +485,12 @@ async function sendHeldAfterItWent(el: HTMLElement): Promise<{ text: HTMLTextAre
 test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thread: the file goes as its own reply, the box closes, and no draft is left', async () => {
   const el = await renderApp(`#thread=${world.waiting}`);
   const { text, open } = await sendHeldAfterItWent(el);
+  let second = '';
   try {
     expect(paste(text, { files: [image()] })).toBe(true);
     // The first Send went and left the box holding only the file pasted since; it is still reading the thread.
     await until(() => tiles(replyBox(el) ?? document.createElement('div')).length === 1 && tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file') === 'done' && !button(el, 'Send').disabled, 'Send for the pasted file');
-    const second = tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!;
+    second = tiles(replyBox(el)!)[0]!.getAttribute('data-compose-file-name')!;
     act(() => button(el, 'Send').click());
     await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second reply');
     await until(() => el.querySelector('.ib-rbox') === null, 'the box closed');
@@ -499,6 +500,7 @@ test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thre
   await until(async () => (JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`)).text) as { thread: { messages: InboxMessage[] } }).thread.messages.filter((m) => m.author.kind === 'person').length === 2, 'both replies');
   const mine = (JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`)).text) as { thread: { messages: InboxMessage[] } }).thread.messages.filter((m) => m.author.kind === 'person');
   expect(mine.map((m) => (m.attachments ?? []).length)).toEqual([1, 1]);
+  expect(mine[1]!.attachments!.map((a) => a.name)).toEqual([second]);
   expect(mine[0]!.body.startsWith('First shot.')).toBe(true);
   // The Send before it has ended: the box stays closed, and nothing of either reply is a draft.
   for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
