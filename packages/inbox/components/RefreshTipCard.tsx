@@ -1,6 +1,7 @@
 /**
- * The Refresh tip's card (rules in app/refreshTip.ts): the Sidebar tip's card (`.ib-tour-coach.ib-ctip.ib-st`), one line
- * and Got it. Beside the docked sidebar, its arrow on the Inbox row; else under the list's title, its arrow up at
+ * The Refresh tip's card (rules in app/refreshTip.ts): the Sidebar tip's card (`.ib-tour-coach.ib-ctip.ib-st`) as one
+ * row sized to its words (refreshTipCard.css): the line, its keycaps, a quiet Got it. Beside the docked sidebar, level
+ * with the Inbox row and its arrow on the row's middle; else under the list's title, its arrow up at the middle of
  * "Inbox". It never takes focus and never blocks: any press closes it (as seen) without being taken from what it hit.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -11,11 +12,15 @@ import { REFRESH_TIP_TIMES, REFRESH_TIP_WORDS, refreshTipAnchor, useRefreshClose
 import { withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { REFRESH_TIP_BARE } from '../app/refreshTipLook';
+import './refreshTipCard.css';
 
 const GAP = 8;
 const EDGE = 8;
-/** A phone's card spans the window less this on each side (inbox.css `.ib-ctip[data-phone]`). */
+/** A phone's card keeps this from the window's sides. */
 const PHONE_EDGE = 12;
+/** The arrow's middle keeps this from the card's ends (its 12 px corner). */
+const ARROW_INSET = 16;
 
 type Place = { side: 'right' | 'below'; top: number; left: number; arrow: number };
 
@@ -70,15 +75,22 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
       if (anchor.side === 'right') {
         const sidebar = anchor.el.closest('aside.ib-side')?.getBoundingClientRect();
         const beside = sidebar && sidebarTipPlace({ viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, sidebar, row: box, cardHeight: card.offsetHeight });
-        if (beside) next = { side: 'right', ...beside };
+        if (beside) {
+          const aim = box.top + box.height / 2;
+          const height = card.offsetHeight;
+          const top = Math.round(Math.max(EDGE, Math.min(aim - height / 2, window.innerHeight - height - EDGE)));
+          next = { side: 'right', top, left: beside.left, arrow: Math.round(Math.max(ARROW_INSET, Math.min(aim - top, height - ARROW_INSET))) };
+        }
       }
       if (!next) {
         const title = anchor.side === 'below' ? anchor.el : refreshTipAnchor(false)?.el;
         if (!title) return setLeaving(true);
         const name = (title.querySelector('.ib-lhead-tt') ?? title).getBoundingClientRect();
         const width = card.offsetWidth;
-        const left = latest.current.phone ? PHONE_EDGE : Math.round(Math.max(EDGE, Math.min(name.left - 14, window.innerWidth - EDGE - width)));
-        next = { side: 'below', top: Math.round(title.getBoundingClientRect().bottom + GAP), left, arrow: Math.round(name.left + Math.min(name.width / 2, 24) - left - 5) };
+        const edge = latest.current.phone ? PHONE_EDGE : EDGE;
+        const left = Math.round(Math.max(edge, Math.min(name.left - 14, window.innerWidth - edge - width)));
+        const aim = Math.max(ARROW_INSET, Math.min(name.left + name.width / 2 - left, width - ARROW_INSET));
+        next = { side: 'below', top: Math.round(title.getBoundingClientRect().bottom + GAP), left, arrow: Math.round(aim - 5) };
       }
       setPlace((current) => (current && current.side === next.side && current.top === next.top && current.left === next.left && current.arrow === next.arrow ? current : next));
     };
@@ -112,7 +124,7 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
   const card = (
     <div
       ref={cardRef}
-      className="ib-tour-coach ib-ctip ib-st"
+      className="ib-tour-coach ib-ctip ib-st ib-rt"
       role="group"
       aria-labelledby={textId}
       aria-hidden={leaving || undefined}
@@ -128,11 +140,10 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
         <span className="ib-ctip-arrow" data-side="up" style={place ? { left: place.arrow } : undefined} aria-hidden="true" />
       )}
       <p id={textId}>{props.phone ? line : withShortcut(line, { scope: inboxAppShortcuts, action: 'refresh' })}</p>
-      <div className="ib-tc-acts">
-        <span className="ib-sp" />
+      {!REFRESH_TIP_BARE && (
         <button
           type="button"
-          className="ib-tc-next"
+          className="ib-rt-ok"
           data-refresh-tip-ok=""
           tabIndex={leaving ? -1 : undefined}
           onPointerDown={(event) => event.preventDefault()}
@@ -141,7 +152,7 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
         >
           {REFRESH_TIP_WORDS.ok}
         </button>
-      </div>
+      )}
     </div>
   );
   return createPortal(card, cardRef.current?.closest('.pn-inbox') ?? document.querySelector('.pn-inbox') ?? document.body);
