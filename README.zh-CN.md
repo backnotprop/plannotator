@@ -87,8 +87,8 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="桌面端和手机上的 Plannotator Inbox：多个智能体的对话按所需处理事项分组，列表旁打开了一个带图片选项的问题，手机上显示一个附带图表的问题" width="720" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-hero-dark.webp" />
+      <img src=".github/assets/inbox-hero-light.webp" alt="Plannotator Inbox：来自三个项目中多个智能体的完整对话列表，手机上的同一个 Inbox 显示一个阻塞三项工作的问题，前方有两张问题卡片：一个改版前后的图片选择，以及一个智能体停下等待的问题，每个问题都带有推荐答案" width="1000" />
     </picture>
   </a>
 </p>

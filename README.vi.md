@@ -87,8 +87,8 @@ Với một thay đổi lớn, hãy bắt đầu bằng [guided review](https://
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox trên máy tính và điện thoại: các thread từ nhiều agent được nhóm theo nhu cầu của từng agent, một câu hỏi với các lựa chọn bằng hình ảnh mở cạnh danh sách, và một câu hỏi kèm biểu đồ trên điện thoại" width="720" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-hero-dark.webp" />
+      <img src=".github/assets/inbox-hero-light.webp" alt="Plannotator Inbox: danh sách đầy đủ các thread từ nhiều agent trên ba dự án, cùng Inbox đó trên điện thoại với một câu hỏi đang giữ ba việc, và hai thẻ câu hỏi phía trước: một lựa chọn bằng hình ảnh trước và sau, và một câu hỏi mà agent đã dừng lại để chờ, mỗi câu có một câu trả lời được đề xuất" width="1000" />
     </picture>
   </a>
 </p>

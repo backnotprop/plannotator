@@ -84,8 +84,8 @@ For a big change, start a [guided review](https://plannotator.ai/code-review#gui
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox on a desktop and a phone: threads from several agents grouped by what each needs, a question with picture choices open beside the list, and a question with an attached chart on the phone" width="720" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-hero-dark.webp" />
+      <img src=".github/assets/inbox-hero-light.webp" alt="Plannotator Inbox: a full list of threads from several agents across three projects, the same Inbox on a phone with a question that holds up three things, and two question cards in front: a before and after picture choice and a question an agent stopped on, each with a recommended answer" width="1000" />
     </picture>
   </a>
 </p>
