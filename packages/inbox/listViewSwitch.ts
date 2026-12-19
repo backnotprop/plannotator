@@ -4,8 +4,8 @@
  * before) and Last sent (listSentView.ts; both still end at a reload). Turning one on turns the other two off; picking
  * the one that is on goes back to the whole list.
  *
- * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
- * bar above the list while one is on (components/ViewSwitchBar.tsx) and the filter menu's rows (ListFilter.tsx).
+ * Switched from two places, both through `switchListView`: the chips above the list (components/ViewSwitchBar.tsx)
+ * and the filter menu's rows (ListFilter.tsx).
  */
 import { useSyncExternalStore } from 'react';
 import type { ListFilterSource } from './components/ListFilter';
@@ -20,7 +20,7 @@ import { useSuperOn } from './super/superOn';
 export type ListViewKey = 'recent' | 'notSeen' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
-/** The views' names and marks, in the order the hover list and the bar read them; `short`: beside a thread, a phone. */
+/** The views' names and marks, in the order the bar reads them; `short`: beside a thread, a phone. */
 export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'send' }[] = [
   { key: 'recent', label: 'Recent activity', short: 'Recent', icon: 'clickHere' },
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },

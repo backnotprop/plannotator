@@ -7,7 +7,7 @@
  *  - A new Inbox: Simple list, "You're on Simple list" once; Not now keeps Simple list; no second dialog that sitting,
  *    none after a reload or in a second browser of the same Inbox.
  *  - Already here: Smart groups stays; "Try Simple list?" once; Use Simple list holds after a reload; the dialog's
- *    filters carry the funnel's names and icons.
+ *    filters carry the chips' names and icons.
  *  - 130 threads on Smart groups: "A lot of threads?", the same choice; pointing at Not seen shows only unseen rows in
  *    Simple list's picture and turns nothing on; Use Simple list is Simple list with no filter, after a reload too.
  *  - A 390 px phone: the dialog as a sheet; a tap on a filter shows it; the main button keeps Simple list.
@@ -201,7 +201,7 @@ test('a new Inbox: Simple list and its dialog once; Not now keeps it; no dialog 
   await other.context().close();
 });
 
-test('already here: Smart groups stays; "Try Simple list?" once; its filters are the funnel\'s; Use Simple list holds after a reload', async ({ browser }) => {
+test('already here: Smart groups stays; "Try Simple list?" once; its filters are the chips\'; Use Simple list holds after a reload', async ({ browser }) => {
   test.setTimeout(300_000);
   const w = await world('new', 'grouped');
   const page = await open(browser, w.url);
@@ -214,11 +214,9 @@ test('already here: Smart groups stays; "Try Simple list?" once; its filters are
   await page.locator(`${FIRST} [data-simple-intro="main"]`).click();
   await expect(page.locator(FIRST)).toHaveCount(0);
   await expect(flat(page)).toBeVisible();
-  // The funnel's hover list: the same names and icons, in the same order.
-  await page.locator('button[aria-label="Filter"]').first().hover();
-  await expect(page.locator('[data-view-peek]')).toBeVisible();
-  const funnel = await page.locator('[data-view-peek] [data-view-peek-to]:not([data-view-peek-to="all"])').evaluateAll((els) => els.map((el) => [el.getAttribute('data-view-peek-to'), el.querySelector('.ib-pmi-l')!.textContent, el.querySelector('svg')!.innerHTML]));
-  expect(dialogFilters).toEqual(funnel);
+  // The chips above the list: the same names and icons, in the same order.
+  const chips = await page.locator('.ib-listcol [data-view-bar] [data-view-switch-to]').evaluateAll((els) => els.map((el) => [el.getAttribute('data-view-switch-to'), el.querySelector('.ib-vsw-l')!.textContent, el.querySelector('svg')!.innerHTML]));
+  expect(dialogFilters).toEqual(chips);
   await page.mouse.move(900, 600);
   await noSecond(page);
   await page.reload();

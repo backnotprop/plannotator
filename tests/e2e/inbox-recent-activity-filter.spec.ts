@@ -80,7 +80,7 @@ const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
 /** The views' bar above the list with Recent activity the one on (shown while a view is on). */
 const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
-const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
+const onButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-to][aria-pressed="true"]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -316,9 +316,14 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await expect(bands(page)).toHaveCount(0);
   await timesReadDown(page, seeded);
   await noOverflow(page);
-  // Done is a thumb's target on a phone.
-  const done = await doneButton(page).boundingBox();
-  expect(done!.height).toBeGreaterThanOrEqual(44);
+  // The view's button is a thumb's target on a phone: 44 px of it takes the touch.
+  const reach = await onButton(page).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => button.contains(document.elementFromPoint(x, at)));
+  });
+  expect(reach).toEqual([true, true]);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
   // The narrowest phone, 320 wide: the same, and nothing wider than the screen.
@@ -331,8 +336,8 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await shot(page, '12-phone-320-light.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
-  // Done leaves it for what follows.
-  await doneButton(page).click();
+  // Its button again leaves it for what follows.
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
@@ -503,49 +508,60 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   expect(world.errors).toEqual([]);
 });
 
-test("the funnel's hover list leaves a reply being typed alone: a click on its row switches the view, the box keeps focus, words and caret, never blurred", async () => {
+test('the chips: in the first paint with the rows; a pick, its x and a count of two digits move no chip, full width and beside a thread', async () => {
   const { page, threads } = world;
-  const pane = page.locator('section.ib-pane');
-  await rowButton(page, threads.untouched).click();
-  await expect(pane.locator('[aria-label="Close the thread"]')).toBeVisible();
-  await pane.locator('[data-reply-button]').click();
-  const reply = pane.locator('.ib-rbox textarea');
-  await reply.click();
-  await page.keyboard.type('Ship the copy today');
-  // The caret after "Ship the copy", before " today".
-  for (let i = 0; i < ' today'.length; i += 1) await page.keyboard.press('ArrowLeft');
-  // Its blurs, counted (a blur saves the draft and fires the box's own handlers).
-  await reply.evaluate((el) => {
-    const counted = window as unknown as { replyBlurs: number };
-    counted.replyBlurs = 0;
-    el.addEventListener('blur', () => void (counted.replyBlurs += 1));
+  await page.addInitScript(() => {
+    const seen = window as unknown as { chipsWithRows?: boolean };
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.ib-lbody [data-thread-id]')) return;
+      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to]');
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
   });
-  const box = () => reply.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd, (window as unknown as { replyBlurs: number }).replyBlurs]);
-  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
-  // The mouse rests on the funnel: the short list opens; a click on Recent activity switches the view and closes it.
-  await listFilter(page).hover();
-  const peekList = page.locator('[data-view-peek]');
-  await expect(peekList).toBeVisible();
-  await peekList.locator('[data-view-peek-to="recent"]').click();
-  await expect(peekList).toHaveCount(0);
-  await expect(recentBar(page)).toBeVisible();
-  // The same box still has focus, its words and caret as they were, and it was never blurred.
-  await expect(reply).toBeFocused();
-  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
-  // Typing goes on at the caret.
-  await page.keyboard.type(' now');
-  await expect(reply).toHaveValue('Ship the copy now today');
-  // Left as found: the view off, the box empty, the thread closed.
-  await doneButton(page).click();
-  await expect(recentBar(page)).toHaveCount(0);
-  await reply.fill('');
-  await pane.locator('[aria-label="Close the thread"]').click();
-  await expect(pane.locator('[aria-label="Close the thread"]')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { chipsWithRows?: boolean }).chipsWithRows)).toBe(true);
+  const chip = (key: string) => page.locator(`.ib-listcol [data-view-switch-to="${key}"]`);
+  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  for (const beside of [false, true]) {
+    if (beside) {
+      await rowButton(page, threads.untouched).click();
+      await expect(page.locator('.ib-listcol.ib-narrow')).toHaveCount(1);
+    }
+    const rest = await xs();
+    for (const key of ['recent', 'notSeen', 'sent']) {
+      await chip(key).click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
+      expect(await xs(), `${key} on`).toEqual(rest);
+      await page.locator('.ib-listcol [data-view-switch-clear]').click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
+      await expect(chip(key)).toBeFocused();
+      expect(await xs(), `${key} cleared`).toEqual(rest);
+      await chip(key).click();
+      await chip(key).click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
+      expect(await xs(), `${key} pressed again`).toEqual(rest);
+    }
+    const counted = await page.evaluate(() => {
+      const n = document.querySelector<HTMLElement>('.ib-listcol [data-view-switch-to="notSeen"] .ib-vsw-n');
+      if (!n) return null;
+      const width = () => n.getBoundingClientRect().width;
+      const was = n.textContent;
+      n.textContent = '8';
+      const one = width();
+      n.textContent = '88';
+      const two = width();
+      n.textContent = was;
+      return [one, two];
+    });
+    if (counted) expect(counted[1], 'two digits in the room of one').toBe(counted[0]);
+  }
+  await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   expect(world.errors).toEqual([]);
 });
 
 // Last: it writes a hundred threads the person has not seen.
-test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its end, no button under Done', async () => {
+test('the narrowest phone, Not seen at "99+": the chips scrolled to their end, each inside the list', async () => {
   const { page, claude, billing } = world;
   for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
   await page.setViewportSize({ width: 320, height: 640 });
@@ -558,11 +574,11 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
   await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
   await noOverflow(page);
-  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  // Scrolled fully to the end: each button showing is itself at its right edge, inside the list.
   const ends = await page.evaluate(() => {
     const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
     set.scrollLeft = set.scrollWidth;
-    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const done = { left: document.querySelector('.ib-listcol')!.getBoundingClientRect().right };
     const shownFrom = set.getBoundingClientRect().left;
     return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
       .map((button) => ({ button, box: button.getBoundingClientRect() }))
@@ -575,7 +591,7 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   });
   expect(ends.map((end) => end.key)).toContain('sent');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
-  await doneButton(page).click();
+  await onButton(page).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

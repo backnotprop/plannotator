@@ -1,15 +1,14 @@
 /**
- * The views' bar (approval "inbox-list-view-switch", 2026-12-04; listViewSwitch.ts): while Recent activity, Not seen or
- * Last sent is on, a slim line directly above the list holds the three as one-click buttons (`aria-pressed`; the one
- * on in the sidebar's current-page look), Not seen with its count, and Done at its end, which goes back to the whole
- * list (a 44 px target on a phone). Picking the one on goes back to the whole list too, and focus then goes to the
- * funnel, as Done's does. Beside a thread and on a phone the buttons take their short names (Recent, Not seen, Sent).
- * One row, never wrapping; each name keeps room for its bold, so a button turning on moves none of the others. Hidden
- * while picking rows, whose bar takes the header's place. Its words reach a screen reader through ListViewSaid.tsx.
+ * The views' bar (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): a slim row of quiet chips
+ * directly above the list, always there: Recent activity, Not seen (its count) and Last sent (`aria-pressed`). The one
+ * on has a soft ground and an x at its right end; the x, or the chip pressed again, gives back the whole list with focus
+ * on the chip. Every chip keeps its width on and off (recentView.css), so nothing to its right moves. Beside a thread
+ * and on a phone the chips take their short names. Hidden while picking rows. Its words reach a screen reader through
+ * ListViewSaid.tsx. `data-view-switch` is on it only while a view is on.
  */
 import { Icon } from '../icons';
 import { formatCount } from '../format';
-import { LIST_VIEWS, anyViewOn, switchListView, useNotSeenCount, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, anyViewOn, switchListView, useNotSeenCount, useViewsOn } from '../listViewSwitch';
 import { shownCount } from './RowBadge';
 import type { ListFilterSource } from './ListFilter';
 
@@ -22,54 +21,51 @@ const Name = ({ text, className }: { text: string; className: string }) => (
 
 export function ViewSwitchBar({ source, picking }: { source: ListFilterSource; picking: boolean }) {
   const on = useViewsOn(source);
-  const shown = anyViewOn(on) && !picking;
-  if (!shown) return null;
+  if (picking) return null;
   return <Bar source={source} on={on} />;
 }
 
 function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> }) {
   const unseen = useNotSeenCount(source);
-  const current = LIST_VIEWS.find((v) => on[v.key]);
-  const go = (key: ListViewKey | null, button: HTMLElement) => {
-    const column = button.closest('.ib-listcol');
-    if (switchListView(key, source, on) === null) column?.querySelector<HTMLElement>('[data-list-filter]')?.focus();
-  };
   return (
-    <div className="ib-rview ib-vsw" data-view-switch="">
-      <div className="ib-rview-in">
-        <div className="ib-rview-row">
-          <div className="ib-vsw-set">
-            {LIST_VIEWS.map((v) => (
+    <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={anyViewOn(on) ? '' : undefined}>
+      <div className="ib-vsw-set" onClickCapture={(event) => event.currentTarget.toggleAttribute('data-keys', event.detail === 0)}>
+        {LIST_VIEWS.map((v) => (
+          <span key={v.key} className="ib-vsw-i" data-on={on[v.key] ? '' : undefined}>
+            <button
+              type="button"
+              className="ib-vsw-b"
+              aria-pressed={on[v.key]}
+              aria-label={v.key === 'notSeen' && unseen > 0 ? `${v.label}, ${formatCount(unseen)}` : v.label}
+              onClick={() => switchListView(v.key, source, on)}
+              data-view-switch-to={v.key}
+            >
+              <Icon name={v.icon} />
+              <Name text={v.label} className="ib-vsw-l" />
+              <Name text={v.short} className="ib-vsw-s" />
+              {v.key === 'notSeen' && unseen > 0 && (
+                <span className="ib-vsw-n" aria-hidden="true">
+                  {shownCount(unseen)}
+                </span>
+              )}
+            </button>
+            {on[v.key] && (
               <button
-                key={v.key}
                 type="button"
-                className="ib-vsw-b"
-                aria-pressed={on[v.key]}
-                aria-label={v.key === 'notSeen' && unseen > 0 ? `${v.label}, ${formatCount(unseen)}` : v.label}
-                onClick={(event) => go(v.key, event.currentTarget)}
-                data-view-switch-to={v.key}
+                className="ib-vsw-x"
+                aria-label="All threads"
+                onClick={(event) => {
+                  const chip = event.currentTarget.previousElementSibling as HTMLElement | null;
+                  switchListView(null, source, on);
+                  chip?.focus();
+                }}
+                data-view-switch-clear=""
               >
-                <Icon name={v.icon} />
-                <Name text={v.label} className="ib-vsw-l" />
-                <Name text={v.short} className="ib-vsw-s" />
-                {v.key === 'notSeen' && unseen > 0 && (
-                  <span className="ib-vsw-n" aria-hidden="true">
-                    {shownCount(unseen)}
-                  </span>
-                )}
+                <Icon name="x" />
               </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="ib-pick-btn ib-pick-end ib-rview-done"
-            aria-label={`Done, leave ${current?.label ?? ''}`}
-            onClick={(event) => go(null, event.currentTarget)}
-            data-view-switch-done=""
-          >
-            Done
-          </button>
-        </div>
+            )}
+          </span>
+        ))}
       </div>
     </div>
   );
