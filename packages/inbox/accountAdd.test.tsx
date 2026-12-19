@@ -418,3 +418,24 @@ test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and a
     else Reflect.deleteProperty(navigator, 'clipboard');
   }
 });
+
+test.skipIf(!hasDom)('each account says who it is signed in as, and which computer it is on once a linked one is listed', async () => {
+  const signedIn = (email: string) => ({ ...account(1, 'Main'), email });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.startsWith('/api/inbox/machines')) return Response.json({ machines: [{ id: 'ibx_self', name: 'Studio', self: true }, { id: 'ibx_mini', name: 'Mac mini', self: false }] });
+    if (path.startsWith('/api/inbox/accounts/ibx_mini/')) return Response.json({ state: 'accounts', accounts: [] });
+    if (path.startsWith('/api/inbox/accounts/ibx_mini')) return Response.json({ state: 'accounts', accounts: [signedIn('mira@example.test')] });
+    if (path === '/api/inbox/accounts/codex') return Response.json({ state: 'accounts', accounts: [] });
+    if (path.startsWith('/api/inbox/accounts')) return Response.json({ state: 'accounts', accounts: [signedIn('jo@example.test')] });
+    return Response.json({ usage: { state: 'missing' } });
+  }) as typeof fetch;
+  const el = await page(false);
+  const meta = (key: string) => el.querySelector(`[data-ov-row="${key}"] .ib-u-id strong + span`)?.textContent ?? null;
+  await until(() => meta('claude-code:ibx_mini:1') !== null, 'the Mac mini row');
+  expect(meta('claude-code:self:1')).toStartWith('jo@example.test · Max · on this computer');
+  expect(meta('claude-code:ibx_mini:1')).toStartWith('mira@example.test · Max · on Mac mini');
+  // Add is offered under the accounts, not as the page's first action.
+  expect(el.querySelector('.ib-u-header [data-ov-add-open]')).toBeNull();
+  expect(el.querySelector('.ib-u-list + [data-ov-add-open]')?.textContent).toBe('Add another account');
+}, 20_000);

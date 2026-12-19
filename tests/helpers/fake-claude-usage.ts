@@ -20,7 +20,7 @@ export interface FakeClaudeWindow {
 }
 
 export type FakeClaudeAnswer =
-  | { signedIn: { plan?: string; fiveHour?: FakeClaudeWindow | null; sevenDay?: FakeClaudeWindow | null; opus?: FakeClaudeWindow | null; sonnet?: FakeClaudeWindow | null }; delay?: number }
+  | { signedIn: { plan?: string; email?: string; fiveHour?: FakeClaudeWindow | null; sevenDay?: FakeClaudeWindow | null; opus?: FakeClaudeWindow | null; sonnet?: FakeClaudeWindow | null }; delay?: number }
   /** No saved login in that folder. */
   | { signedOut: true; delay?: number }
   /** Billed per token: an `ANTHROPIC_API_KEY`. */
@@ -46,9 +46,9 @@ const limit = (window: FakeClaudeWindow | null | undefined) => (window ? { utili
 export function fakeClaudeStdout(answer: Exclude<FakeClaudeAnswer, { hang: true }>): string {
   if ('stdout' in answer) return answer.stdout;
   if ('signedIn' in answer) {
-    const { plan = 'max', fiveHour = null, sevenDay = null, opus = null, sonnet = null } = answer.signedIn;
+    const { plan = 'max', email, fiveHour = null, sevenDay = null, opus = null, sonnet = null } = answer.signedIn;
     return [
-      line('init', { account: { tokenSource: 'claude.ai' } }),
+      line('init', { account: { tokenSource: 'claude.ai', ...(email ? { email } : {}) } }),
       line('usage', { subscription_type: plan, rate_limits_available: true, rate_limits: { five_hour: limit(fiveHour), seven_day: limit(sevenDay), seven_day_opus: limit(opus), seven_day_sonnet: limit(sonnet) } }),
     ].join('\n');
   }
