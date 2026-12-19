@@ -8,6 +8,8 @@
  *  2. Edit and Delete there change the one rules list, on both computers.
  *  3. Laptop's coordinator, from Studio's window: the same, and Laptop's own list follows.
  *  4. On a phone's window: nothing past an edge, and Edit and Delete take a 44 px touch.
+ *  5. The Context tab's row opens this page, for either computer's coordinator from either window; Back to chat is
+ *     Context again, focus on the row.
  *
  * Pictures: PLANNOTATOR_COORDINATOR_RULES_SHOTS or .local/test-results/coordinator-rules/. Made-up projects and people
  * only. Build the binary first (see inbox.spec.ts).
@@ -272,6 +274,23 @@ test('4. On a phone: nothing past an edge, 44 px touches, and Edit and Delete wo
     await expect(rules()).toHaveCount(2);
   } finally {
     await small.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test("5. The Context tab's row opens this page, either computer's coordinator from either window; Back to chat is Context again", async () => {
+  for (const [window, chat] of [[studio, chats.studio], [studio, chats.laptop], [laptop, chats.studio]] as const) {
+    await page.goto('about:blank');
+    await page.goto(`${window.url}#thread=${chat}`);
+    await page.getByRole('tab', { name: 'Context' }).click({ timeout: 30_000 });
+    const row = page.locator(`[data-cx-setup="${chat}"]`);
+    if (window === studio && chat === chats.studio) await page.screenshot({ path: join(shots, '06-context-row.png') });
+    await row.click();
+    await expect(page.locator(`[data-coordinator-page="${chat}"]`)).toBeVisible();
+    await expect(page.locator('#ib-co-runs-h')).toBeVisible();
+    await page.locator('[data-co-back]').click();
+    await expect(row).toBeFocused();
+    await expect(page.getByRole('tab', { name: 'Context' })).toHaveAttribute('aria-selected', 'true');
   }
   expect(errors).toEqual([]);
 });

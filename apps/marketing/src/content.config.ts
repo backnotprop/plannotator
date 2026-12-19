@@ -13,6 +13,7 @@ const docs = defineCollection({
       order: z.number(),
     }),
     section: z.string().optional(),
+    ogImage: z.string().optional(),
   }),
 });
 

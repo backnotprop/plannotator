@@ -618,6 +618,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }
 .ib-co-switching > .ib-run { margin-top: 0; }
 .ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
+.ib-co-full-note { margin: -4px 0 10px; padding-left: 21px; }
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
 

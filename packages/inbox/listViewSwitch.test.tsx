@@ -1,17 +1,18 @@
 /**
  * The list's three views as one choice (listViewSwitch.ts): the funnel's hover list (components/ViewPeekMenu.tsx,
- * components/useViewPeek.ts), the bar above the list (components/ViewSwitchBar.tsx) and the filter menu's rows
+ * components/useViewPeek.ts), the chips above the list (components/ViewSwitchBar.tsx) and the filter menu's rows
  * (components/ListFilter.tsx), through the window's own wiring: app/useListView.ts `useListShown`, drawn by the real
  * InboxList with its real filter button.
  *
- * What this catches: two views on at once, from any of the three places; picking the view that is on not going back to
- * the whole list; a pointer only passing over the funnel opening the hover list, a touch opening it, or the list taking
- * focus, a click on its rows moving focus (to a focused message's first button) or blurring a reply; the list showing
- * with the funnel's tooltip, or again after the phone layout with no new rest; Escape or "More filters…" not doing their part; the bar missing while a view is on (Not seen read back from
- * the cookie included: it is the way out), its buttons not pressed as the view is, Done not giving back every thread
- * and focus to the funnel; Not seen not remembered across a reload, or Recent activity and Last sent remembered; the
- * bar's full names kept beside a thread; nothing said to a screen reader as Not seen turns on, or something said for a
- * Not seen read back on load; Not seen with nothing unseen not selectable, or showing no words.
+ * What this catches: two views on at once, from any of the three places; picking the view that is on, or its x, not
+ * going back to the whole list, or focus leaving the chips; a pointer only passing over the funnel opening the hover
+ * list, a touch opening it, or the list taking focus, a click on its rows moving focus or blurring a reply; the list
+ * showing with the funnel's tooltip, or again after the phone layout with no new rest; Escape or "More filters…" not
+ * doing their part; the chips missing from the first draw, Last sent's chip shown while it is off or missing while it
+ * is on; "Filter row" not hiding or showing the chips, or not remembered; Not seen not remembered across a reload, or
+ * Recent activity and Last sent remembered; the full names kept beside a thread; nothing said to a screen reader as
+ * Not seen turns on, or something said for a Not seen read back on load; Not seen with nothing unseen not selectable,
+ * or showing no words.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: nothing is fetched.
  */
@@ -31,11 +32,13 @@ const { useListShown } = (hasDom ? await import('./app/useListView') : {}) as ty
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { viewTip } = (hasDom ? await import('./components/ViewSwitchBar') : {}) as typeof import('./components/ViewSwitchBar');
 const { PEEK_OPEN_MS, PEEK_CLOSE_MS, useViewPeek } = await import('./components/useViewPeek');
 const { listGroups } = await import('./held');
 const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
 const { resetSentViewForTests } = await import('./listSentView');
+const { VIEW_CHIPS_COOKIE, resetViewChipsForTests } = await import('./listViewSwitch');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
 const { resetScheduledForTests } = await import('./scheduled/store');
@@ -97,6 +100,7 @@ function freshPage() {
   resetListFilterForTests();
   resetRecentViewForTests();
   resetSentViewForTests();
+  resetViewChipsForTests();
   resetScheduledForTests();
   resetActedHereForTests();
   resetRecentActsForTests();
@@ -485,15 +489,15 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
 });
 
 describe.skipIf(!hasDom)('the bar above the list', () => {
-  test('the three as buttons, one pressed; a click switches; the one pressed, or Done, gives back every thread with focus on the funnel', async () => {
+  test('the three as buttons, one pressed; a click switches; the one pressed gives back every thread, the bar and its focus staying', async () => {
     draw();
     await rest();
     await click(peekRow('recent'));
     const buttons = [...bar()!.querySelectorAll<HTMLButtonElement>('[data-view-switch-to]')];
     expect(buttons.map((b) => [b.getAttribute('aria-label'), b.type, b.tabIndex])).toEqual([
-      ['Recent activity', 'button', 0],
+      ['Recent', 'button', 0],
       ['Not seen, 2', 'button', 0],
-      ['Last sent', 'button', 0],
+      ['Needs you, 2', 'button', 0],
     ]);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
     await click(barButton('notSeen'));
@@ -501,29 +505,112 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(cookieNotSeen()).toBe(true);
     // The funnel's name says which view is on (its accent colour shows it), with no count for it.
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Not seen on');
-    await click(barButton('sent'));
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
     expect(pressed()).toEqual(['sent']);
     expect(cookieNotSeen()).toBe(false);
     await click(barButton('recent'));
+    expect($('[data-view-switch-to="sent"]')).toBeNull();
     expect(pressed()).toEqual(['recent']);
+    barButton('recent').focus();
     await click(barButton('recent'));
-    expect(bar()).toBeNull();
-    expectFocusOn(funnel(), 'the filter funnel');
+    expect(pressed()).toEqual([]);
+    expect($('[data-view-bar]')).not.toBeNull();
+    expect($('[data-view-switch-done]')).toBeNull();
+    expectFocusOn(barButton('recent'), 'the button pressed');
     expect(funnel().getAttribute('aria-label')).toBe('Filter');
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
-    // Done, from Not seen (the funnel blurred first: happy-dom counts any focus as the keyboard's, whose tooltip keeps
-    // the list shut; a browser does not, after a click).
-    await act(async () => funnel().blur());
-    await rest();
-    await click(peekRow('notSeen'));
-    expect($('[data-view-switch-done]')!.getAttribute('aria-label')).toBe('Done, leave Not seen');
-    await click($('[data-view-switch-done]')!);
-    expect(bar()).toBeNull();
+    // From Not seen, the picked button again: the plain list, and the cookie forgets it.
+    await click(barButton('notSeen'));
+    expect(pressed()).toEqual(['notSeen']);
+    expect(rowIds().length).toBeLessThan(4);
+    await click(barButton('notSeen'));
+    expect(pressed()).toEqual([]);
     expect(cookieNotSeen()).toBe(false);
-    expectFocusOn(funnel(), 'the filter funnel');
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test("beside a thread the buttons take their short names; at full width their full ones", async () => {
+  test('the chips are in the first draw: New lit, then Recent, Not seen and Needs you, none pressed, no Last sent', () => {
+    draw();
+    const row = $('[data-view-bar]')!;
+    expect([...row.querySelectorAll('button')].map((n) => [n.textContent, n.getAttribute('aria-pressed')])).toEqual([
+      ['New', 'true'],
+      ['Recent', 'false'],
+      ['Not seen', 'false'],
+      ['Needs you', 'false'],
+    ]);
+    expect(row.querySelector('[data-view-switch-new]')!.nextElementSibling).toBe(null);
+    expect(row.querySelector('.ib-vsw-div')).not.toBeNull();
+    expect(bar()).toBeNull();
+  });
+
+  test('New gives back the plain list from any view, and is not lit while one is on; the view again does the same', async () => {
+    draw();
+    const lit = () => $('[data-view-switch-new]')!.getAttribute('aria-pressed');
+    await click(barButton('notSeen'));
+    expect(lit()).toBe('false');
+    await click($('[data-view-switch-new]')!);
+    expect(pressed()).toEqual([]);
+    expect(lit()).toBe('true');
+    expect(cookieNotSeen()).toBe(false);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    await click(barButton('recent'));
+    barButton('recent').focus();
+    await click(barButton('recent'));
+    expect(lit()).toBe('true');
+    expectFocusOn(barButton('recent'), 'the chip pressed');
+  });
+
+  test('Needs you: its count is the waiting groups\' rows; picking it keeps exactly those; a thread whose question is answered leaves at once', async () => {
+    draw();
+    expect(barButton('needsYou').getAttribute('aria-label')).toBe('Needs you, 2');
+    await click(barButton('needsYou'));
+    expect(pressed()).toEqual(['needsYou']);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(funnel().getAttribute('aria-label')).toBe('Filter, Needs you on');
+    latest = { ...LIST, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
+    draw();
+    await settle();
+    expect(rowIds()).toEqual(['t-fern']);
+    expect(barButton('needsYou').getAttribute('aria-label')).toBe('Needs you, 1');
+  });
+
+  test('Last sent picked from the menu joins the chips at the end while on, New unlit; pressed again it leaves, focus on New', async () => {
+    draw();
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
+    const keys = () => [...$('[data-view-bar]')!.querySelectorAll('[data-view-switch-to]')].map((n) => n.getAttribute('data-view-switch-to'));
+    expect(keys()).toEqual(['recent', 'notSeen', 'needsYou', 'sent']);
+    expect($('[data-view-switch-new]')!.getAttribute('aria-pressed')).toBe('false');
+    await click(barButton('sent'));
+    expect(keys()).toEqual(['recent', 'notSeen', 'needsYou']);
+    expectFocusOn($('[data-view-switch-new]')!, 'New');
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+  });
+
+  test('"Filter row" in the menu hides the chips and shows them again, remembered across a reload; a view still works from the menu', async () => {
+    draw();
+    await press(funnel());
+    const row = () => $('[data-list-filter-menu] [data-list-filter-chips]')!;
+    expect(row().textContent).toContain('Filter row');
+    expect(row().getAttribute('aria-checked')).toBe('true');
+    await press(row());
+    expect($('[data-view-bar]')).toBeNull();
+    expect(stored.get(VIEW_CHIPS_COOKIE)).toBe('hidden');
+    await press($('[data-list-filter-menu] [data-list-filter-not-seen]')!);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(funnel().getAttribute('data-set')).toBe('');
+    reload();
+    await settle();
+    expect($('[data-view-bar]')).toBeNull();
+    await press(funnel());
+    expect(row().getAttribute('aria-checked')).toBe('false');
+    await press(row());
+    expect($('[data-view-bar]')).not.toBeNull();
+    expect(pressed()).toEqual(['notSeen']);
+  });
+
+  test("the same short names at full width and beside a thread", async () => {
     sheet = document.createElement('style');
     sheet.textContent = readFileSync(join(import.meta.dir, 'recentView.css'), 'utf8');
     document.head.append(sheet);
@@ -531,14 +618,14 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await rest();
     await click(peekRow('recent'));
     const shown = () =>
-      [...bar()!.querySelectorAll('[data-view-switch-to] .ib-vsw-t')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent);
-    expect(shown()).toEqual(['Recent activity', 'Not seen', 'Last sent']);
+      [...$('[data-view-bar]')!.querySelectorAll('.ib-vsw-t')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent);
+    expect(shown()).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
     // A thread opened beside it (drawn anew: happy-dom keeps an element's computed style when only an ancestor changes).
     act(() => root!.unmount());
     root = null;
     host?.remove();
     draw({ ...INBOX, thread: 't-fern' });
-    expect(shown()).toEqual(['Recent', 'Not seen', 'Sent']);
+    expect(shown()).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
   });
 
   test('the whole menu switches the same way: its view rows ticked while on, a pick closes it', async () => {
@@ -585,14 +672,16 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test('a long count draws "99+" on its button, its name keeping the exact count', async () => {
+  test('the row draws no number: a view\'s tooltip says how many, and its name keeps the exact count', async () => {
     const many = Array.from({ length: 120 }, (_, i) => row(`t-many-${i}`, 'harbor', 'waiting', { unread: true }));
     latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: many }] } as unknown as ListModel;
     draw();
-    await rest();
-    await click(peekRow('recent'));
-    expect(barButton('notSeen').querySelector('.ib-vsw-n')?.textContent).toBe('99+');
+    expect([...$('[data-view-bar]')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
+    expect(viewTip('notSeen', 120)).toBe('120 threads with news you haven’t opened');
+    expect(viewTip('needsYou', 1)).toBe('1 thread waiting on you');
+    expect(viewTip('needsYou', 0)).toBe('Threads waiting on you');
+    expect(viewTip('recent', null)).toBe('Threads you acted in, last 8 hours');
   });
 
   test("Not seen with nothing unseen: still a pick, no count on its button, the filter's own words in the list", async () => {
@@ -603,7 +692,6 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     await click(peekRow('notSeen'));
     expect(pressed()).toEqual(['notSeen']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen');
-    expect(barButton('notSeen').querySelector('.ib-vsw-n')).toBeNull();
     expect(rowIds()).toEqual([]);
     expect($('[data-list-filter-empty]')).not.toBeNull();
   });

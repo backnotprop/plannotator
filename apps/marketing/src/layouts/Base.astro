@@ -12,7 +12,7 @@ interface Props {
 
 const {
   title,
-  description = 'Interactive Plan Review: Mark up and refine coding-agent plans in a browser UI, share with your team, and integrate with Claude Code, Codex, OpenCode, and more.',
+  description = 'Free, open-source review tooling for Claude Code, OpenCode, Codex, Pi, and Droid. The Plannotator Inbox is a decision inbox for your coding agents. Review agent plans before they execute, annotate agent-written code, and send structured feedback back locally.',
   ogImage = 'https://plannotator.ai/assets/plannotator-generic-og-v1.jpg',
   canonicalUrl,
   noindex = false,
@@ -20,6 +20,19 @@ const {
 } = Astro.props;
 
 const canonical = canonicalUrl || Astro.url.href;
+
+// What each share image shows, for og:image:alt and twitter:image:alt.
+const ogImageAlts: Record<string, string> = {
+  'https://plannotator.ai/assets/plannotator-generic-og-v1.jpg':
+    'Plannotator: review plans, documents, and code with people and agents. A markdown plan next to a diff.',
+  'https://plannotator.ai/assets/inbox/inbox-og.jpg':
+    'Plannotator Inbox: an inbox to stay on top of your agents, with the Inbox list below',
+  'https://plannotator.ai/assets/inbox/inbox-review-og.jpg':
+    'Plannotator Inbox: an inbox to stay on top of code review, with a guided review and the Reviews list',
+  'https://plannotator.ai/assets/code-review-og.jpg':
+    'A guided code review in Plannotator: a section summary next to its diff',
+};
+const ogImageAlt = ogImageAlts[ogImage];
 
 import '../styles/global.css';
 ---
@@ -35,15 +48,18 @@ import '../styles/global.css';
     <meta name="description" content={description} />
 
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Plannotator" />
     <meta property="og:url" content={canonical} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={ogImage} />
+    {ogImageAlt && <meta property="og:image:alt" content={ogImageAlt} />}
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
+    {ogImageAlt && <meta name="twitter:image:alt" content={ogImageAlt} />}
 
     <meta name="robots" content={noindex ? 'noindex, follow' : 'index, follow'} />
     <link rel="canonical" href={canonical} />
