@@ -143,8 +143,11 @@ test.skipIf(!dom)("a thread's actions show the agent's own checklist in its orde
     act(() => runSteps.take({ launch_id: 'agy', turn_at: now, heard_at: now, count: 1, steps: [{ label: 'Read a.ts', n: 1, at: now }],
       plan: [{ content: 'Read the notes', status: 'completed' }, { content: 'Fix the upload', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }] }));
     const button = host.querySelector('button')!;
-    button.getBoundingClientRect = () => new DOMRect(50, 50, 120, 24);
-    await act(async () => { button.click(); });
+    button.getBoundingClientRect = () => new DOMRect(50, 500, 120, 24);
+    await act(async () => {
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) button.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, button: 0 }));
+      button.click();
+    });
     const rows = [...document.querySelectorAll('[data-work-plan] li')].map((li) => [li.textContent, li.getAttribute('data-step-status')]);
     expect(rows).toEqual([['Read the notes', 'done'], ['Fix the upload', 'doing'], ['Run the tests', 'todo']]);
   } finally {
