@@ -274,7 +274,7 @@ export function personGuardsRemovals(settings: unknown): boolean {
  * the hooks the mod's answer would keep from running; a PreToolUse hook has
  * run by then (its ask is on the call's verdict).
  */
-function hooksSelectBash(hooks: unknown): boolean {
+export function hooksSelectBash(hooks: unknown): boolean {
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return true
   const entries = (hooks as Record<string, unknown>).PermissionRequest
   if (entries === undefined) return false

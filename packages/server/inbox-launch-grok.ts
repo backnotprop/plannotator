@@ -6,16 +6,16 @@
  * launched session, in its folder, with the person's own login env through the launch filter (their own sign-in,
  * settings and MCP servers). `initialize`, `authenticate` (as xAI's ACP example does), `session/new { cwd, mcpServers:
  * [the Inbox's own MCP server] }`; the root and every reply go in as `session/prompt` through the wake
- * (inbox-vibe-wake.ts, Grok's claim folder); Stop is `session/cancel`, then stdin closes; a reply after it ended (or
- * after an Inbox restart) starts a new `grok agent stdio` that `session/load`s it, only when `initialize` advertises
- * `loadSession` (xAI's docs do not say it does): otherwise that reply fails with GROK_CANNOT_LOAD on the run line.
+ * (inbox-vibe-wake.ts, Grok's claim folder); Stop is `session/cancel`, `session/close` when `initialize` advertises
+ * it, then stdin closes; a reply after it ended (or after an Inbox restart) starts a new `grok agent stdio` that
+ * `session/load`s it, when `initialize` advertises `loadSession` (2.0.25 does): otherwise GROK_CANNOT_LOAD.
  *
  * Identity: the session's identity goes in the passed entry's env (INBOX_GROK_LAUNCH_SESSION_ENV and the data dir)
  * and in the process env, as Muse's. A Grok Build session the person started has no marker: it is not woken.
  *
- * Read from xAI's docs (docs.grok.com/build: cli/reference, cli/headless-scripting, features/sessions, 2026-12-19),
- * never from a real `grok agent stdio` run. Each thing a real run must settle is one named function or constant below,
- * marked ASSUMPTION, and listed in docs/agent-guides/inbox-launch.md ("Grok Build").
+ * From xAI's docs (docs.grok.com/build, 2026-12-19) and a real `grok agent stdio` 2.0.25 run signed out (command,
+ * `initialize`, the signed-out refusal). What only a signed-in run can settle is marked ASSUMPTION below and listed in
+ * docs/agent-guides/inbox-launch.md ("Grok Build").
  */
 
 import { isAbsolute, resolve } from "node:path";
@@ -38,26 +38,42 @@ export const GROK_STOPPED_NOTE = "The Inbox restarted, which ended it. Your repl
 
 // ── The assumptions, one name each ──
 
+/** Grok's browser sign-in: never sent, it would open a browser. */
+const GROK_BROWSER_SIGN_IN = "grok.com";
+
 /**
- * ASSUMPTION: xAI's ACP example: `xai.api_key` when XAI_API_KEY is set and offered, else `cached_token` when offered,
- * else "Run grok login first". Only whether XAI_API_KEY is set is read, never its value. No `authMethods`: skipped.
+ * ASSUMPTION (signed in): `initialize`'s `_meta.defaultAuthMethodId` (null signed out); else xAI's ACP example:
+ * `xai.api_key` when XAI_API_KEY is set and offered, else `cached_token` when offered. Only whether XAI_API_KEY is set
+ * is read, never its value. None of them: skipped, so a signed-out Grok refuses `session/new` (GROK_SIGNED_OUT).
  */
-export function grokAuthenticate(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | string | null {
+export function grokAuthenticate(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | null {
+  const preferred = initialized._meta?.defaultAuthMethodId;
+  if (typeof preferred === "string" && preferred && preferred !== GROK_BROWSER_SIGN_IN) return { methodId: preferred, _meta: { headless: true } };
   const offered = Array.isArray(initialized.authMethods) ? initialized.authMethods.map((m: AcpRpc) => m?.id).filter((id: unknown) => typeof id === "string") : [];
-  if (offered.length === 0) return null;
   if (env.XAI_API_KEY && offered.includes("xai.api_key")) return { methodId: "xai.api_key", _meta: { headless: true } };
   if (offered.includes("cached_token")) return { methodId: "cached_token", _meta: { headless: true } };
-  return GROK_SIGNED_OUT;
+  return null;
 }
 
-/** ASSUMPTION: a signed-out Grok answers `authenticate` or `session/new` with -32000 and words about signing in or a key. */
+/** Signed out, 2.0.25 answers `session/new` -32000 "Authentication required" (data "no auth method id provided"). */
 export function grokSignedOut(code: number | null, message: string): boolean {
   return code === -32000 && /auth|credential|sign.?in|log.?in|api.?key|token/i.test(message);
 }
 
-/** ASSUMPTION: a `grok` without `agent stdio` (older, or another CLI named grok) says the command is unknown and exits. */
+/**
+ * Ended before `initialize`: Grok takes words it does not know as a prompt, so a `grok` that does not know
+ * `agent stdio` runs it as one, and signed out says "Error: Not signed in." and exits 1. Another CLI named grok may
+ * say the command is unknown.
+ */
 export function grokExitedEarly(stderr: string): string | null {
+  if (/\bNot signed in\b/i.test(stderr)) return GROK_SIGNED_OUT;
   return stderr.split(/\r?\n/).some((line) => /\b(?:agent|stdio)\b/i.test(line) && /unknown|unrecognized|unexpected|no such|invalid (?:sub)?command/i.test(line)) ? GROK_TOO_OLD : null;
+}
+
+/** A start step's error: signed out; or no answer to `initialize` in time, a `grok` running `agent stdio` as a prompt. */
+export function grokStartFailure(code: number | null, message: string): string | null {
+  if (grokSignedOut(code, message)) return GROK_SIGNED_OUT;
+  return code === null && /did not answer initialize within/.test(message) ? GROK_TOO_OLD : null;
 }
 
 /** ASSUMPTION: the id ACP answers is the one `grok --resume <id>` takes ("Sessions work the same … over ACP"). */
@@ -69,13 +85,13 @@ export function grokResumeArgs(sessionId: string): string[] {
 export const GROK_INBOX_TOOL_NAMES: AcpInboxToolNames = "grok";
 
 /**
- * ASSUMPTION: `--always-approve` is documented for the CLI, not for `agent stdio`, so full permissions are answered
- * `allow_once` by the host, as Muse's. A passed `plannotator-inbox` entry replaces the person's own for the session.
+ * Full permissions are answered `allow_once` by the host, as Muse's and Vibe's (2.0.25 also takes
+ * `grok agent --always-approve stdio`). A passed `plannotator-inbox` entry replaces the person's own for the session.
  */
 export const grokArgv = (path: string, _full: boolean): string[] => [path, "agent", "stdio"];
 
-/** ASSUMPTION: no `session/close` in xAI's docs; Stop closes stdin. */
-export const GROK_CLOSE_SESSION = false;
+/** Stop sends `session/close` when `initialize` advertises `sessionCapabilities.close` (2.0.25 does). */
+export const grokClosesSession = (initialized: AcpRpc): boolean => !!initialized.agentCapabilities?.sessionCapabilities?.close;
 
 // ── Pure helpers ──
 
@@ -157,8 +173,8 @@ export function createGrokLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     mcpServer: grokInboxMcpServer,
     authenticate: grokAuthenticate,
     cannotLoad: GROK_CANNOT_LOAD,
-    startFailure: (code, message) => (grokSignedOut(code, message) ? GROK_SIGNED_OUT : null),
-    closeSession: GROK_CLOSE_SESSION,
+    startFailure: grokStartFailure,
+    closeSession: grokClosesSession,
     stopNote: grokStopNote,
     attachCommand: grokAttachCommand,
     handoffCommand: grokHandoffCommand,

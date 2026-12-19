@@ -369,6 +369,33 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
 
+  test("model and thinking: agy's own lists from a session it makes and never prompts; a pick is set on the session before its first prompt, and again on a load that lost it", async () => {
+    const configOptions = [
+      { id: "model", name: "Model", category: "model", type: "select" as const, currentValue: "gemini-4-neon-high", options: [{ value: "gemini-4-neon-high", name: "Gemini Neon (High)" }, { value: "gemini-4-neon-low", name: "Gemini Neon (Low)" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] },
+      { id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select" as const, currentValue: "high", options: ["low", "medium", "high"].map((value) => ({ value, name: value })) },
+    ];
+    const t = setup({ state: { configOptions } });
+    const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "antigravity")?.choices);
+    expect(choices).toMatchObject({ models: ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-carbon"], efforts: ["low", "medium", "high"], effort_word: "Thinking" });
+    const [read] = t.fake.listReads();
+    expect(read!.filter((c) => c.event === "call").map((c) => (c as { method: string }).method)).toEqual(["initialize", "session/new"]);
+    expect(t.fake.starts()).toHaveLength(0);
+
+    const target = t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, model: "gemini-4-carbon", effort: "low" } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "A SLOW job.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "A SLOW job.", to: prepared.to, idempotency_key: "send-pick", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the first prompt", () => t.fake.rpc("session/prompt")[0]);
+    const order = t.fake.rpc().filter((c) => c.method !== "initialize").map((c) => [c.method, c.params.configId ?? null, c.params.value ?? null]);
+    expect(order.slice(0, 4)).toEqual([["session/new", null, null], ["session/set_config_option", "model", "gemini-4-carbon"], ["session/set_config_option", "thought_level", "low"], ["session/prompt", null, null]]);
+
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    t.store.sendReply(root.id, { words: "Go on.", idempotency_key: "reply-pick" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    await until("its prompt", () => t.fake.rpc("session/prompt").find((c) => c.pid === again.pid));
+    expect(t.fake.rpc("session/set_config_option").filter((c) => c.pid === again.pid).map((c) => [c.params.configId, c.params.value])).toEqual([["model", "gemini-4-carbon"], ["thought_level", "low"]]);
+  }, 30_000);
+
   test("a reply during a turn waits; Stop cancels then closes stdin; the next reply loads the session again with the same identity", async () => {
     const t = setup();
     const root = await t.send("First SLOW job.");

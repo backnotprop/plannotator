@@ -1,8 +1,8 @@
 /**
  * The coordinator's Context tab (context/CoordinatorContext.tsx), rendered on its own over a fake network. What this
  * catches: a drop that writes the coordinator once per file (a setup note each) or never, a failed upload that stops
- * the rest or vanishes unsaid, a linked computer's coordinator whose files go to this computer, and unsaved
- * instructions lost on a tab switch.
+ * the rest or vanishes unsaid, a linked computer's coordinator whose files go to this computer, and a row to
+ * Instructions and setup that opens another chat's page or leaves focus lost on Back to chat.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -135,19 +135,23 @@ test.skipIf(!hasDom)("a linked computer's coordinator: the file uploads there an
   expect(writes[0]!.path).toBe(`/api/inbox/m/${STUDIO}/coordinators/${ID}/files`);
 });
 
-test.skipIf(!hasDom)('unsaved instructions are there again after the tab is left and opened; Save writes them once', async () => {
-  const { draw } = await open(record());
-  const area = () => host!.querySelector<HTMLTextAreaElement>('[data-cx-instructions] textarea')!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-  act(() => {
-    setter.call(area(), 'Merge small fixes without asking.');
-    area().dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  act(() => root!.unmount());
-  root = createRoot(host!);
-  draw(record());
-  expect(area().value).toBe('Merge small fixes without asking.');
-  act(() => host!.querySelector<HTMLButtonElement>('[data-cx-save]')!.click());
-  await until(() => writes.length === 1, 'the save');
-  expect(writes[0]).toMatchObject({ path: `/api/inbox/coordinators/${ID}/instructions`, body: { instructions: 'Merge small fixes without asking.' } });
+test.skipIf(!hasDom)("the row opens this chat's Instructions and setup, and Back to chat finds the row again", async () => {
+  const pages = await import('../coordinatorPageOpen');
+  await open({ ...record(), instructions: { text: 'Merge small fixes without asking.\nUse German in chat.', at } });
+  const row = host!.querySelector<HTMLButtonElement>('[data-cx-setup="msg_chat"]')!;
+  expect(row.textContent).toContain('Merge small fixes without asking.');
+  expect(row.textContent).not.toContain('German');
+  let shown = false;
+  function Probe() {
+    shown = pages.useCoordinatorPageOpen('msg_chat');
+    return null;
+  }
+  const probe = createRoot(document.createElement('div'));
+  act(() => probe.render(<Probe />));
+  act(() => row.click());
+  expect(shown).toBe(true);
+  act(() => pages.closeCoordinatorPage('msg_chat'));
+  pages.focusChatMore('msg_chat');
+  await until(() => document.activeElement === row, 'focus on the row');
+  act(() => probe.unmount());
 });

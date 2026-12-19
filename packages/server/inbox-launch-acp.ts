@@ -126,6 +126,8 @@ export interface AcpProcess extends AcpTarget {
   ending: AcpEnding | null;
   /** The session is loaded on this process (made or loaded): turns may go in. */
   ready: boolean;
+  /** Stop sends `session/close` on this process (`closeSession`, read at `initialize`). */
+  closes?: boolean;
   /**
    * The turn running now (or held for the caller `takeTurn` just woke: no prompt yet), since when (ms); its prompts not
    * answered yet, and the newest one, whose answer is the turn's.
@@ -187,6 +189,11 @@ export interface AcpAgentSpec {
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
    */
   spawnEnv(login: Readonly<LaunchEnv>, model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv;
+  /**
+   * For an agent that takes the pick on the session (Antigravity): once `session/new` or `session/load` answered, set
+   * the launch's model and effort through `set` (`session/set_config_option`). Its answer is the start log's line.
+   */
+  choose?(answer: AcpRpc, launch: Pick<InboxLaunchRecord, "model" | "effort">, set: (configId: string, value: string) => Promise<AcpRpc>): Promise<string | null>;
   /** The Inbox MCP server a session runs, named for `session`. */
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
@@ -207,8 +214,8 @@ export interface AcpAgentSpec {
   promptFailure?(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
   steers?: boolean;
-  /** Whether Stop sends `session/close` (once the session is ready). */
-  closeSession: boolean;
+  /** Whether Stop sends `session/close` (once the session is ready); a function: by `initialize`'s answer. */
+  closeSession: boolean | ((initialized: AcpRpc) => boolean);
   /** A turn's stop reason the person should hear about, or null. */
   stopNote(stopReason: unknown): string | null;
   /** A notification for the session that is not a tool call (a title it gave itself). */
@@ -584,6 +591,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     try {
       const hello = await request(p, "initialize", ACP_INITIALIZE, readyMs);
       answered = true;
+      p.closes = typeof spec.closeSession === "function" ? spec.closeSession(hello) : spec.closeSession;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
       const auth = spec.authenticate?.(hello, env) ?? null;
@@ -594,21 +602,23 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
       const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
       let id: string;
+      let answer: AcpRpc;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
-        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        answer = await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         // The replayed history's tool calls are over: none of their input may be merged into a new call.
         p.toolCalls.clear();
         id = ref;
       } else {
-        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
-        if (typeof made.sessionId !== "string" || !made.sessionId) return await fail(`${name} answered session/new without a session`);
-        id = made.sessionId;
+        answer = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        if (typeof answer.sessionId !== "string" || !answer.sessionId) return await fail(`${name} answered session/new without a session`);
+        id = answer.sessionId;
         p.ref = id;
         procs.set(id, p);
       }
+      const chose = spec.choose ? await spec.choose(answer ?? {}, launch, (configId, value) => request(p, "session/set_config_option", { sessionId: id, configId, value }, readyMs)) : null;
       p.ready = true;
-      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}`);
+      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}${chose ? `\n${chose}` : ""}`);
       return { ok: true, ref: id };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -648,7 +658,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       await Promise.race([turnOver, Bun.sleep(interruptMs)]);
     }
     // The agent's lock on the session goes with it, so a Terminal can open the session at once.
-    if (spec.closeSession && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
+    if (p.closes && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
