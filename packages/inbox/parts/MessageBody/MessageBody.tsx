@@ -14,6 +14,8 @@ import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { ImageRowsContext } from '@plannotator/ui/components/imageRow';
+import { LinkCardContext } from '@plannotator/ui/components/linkCard';
+import { renderLinkCard } from '../../linkCards';
 import { useRefRepo } from '../../links';
 import { OpenInCodeSpans } from '../../components/OpenIn';
 import { readsServedFor, useLinkedReadsRev } from '../../linkedReads';
@@ -171,6 +173,7 @@ export function MessageBody({
     <PictureRetry bodyRef={bodyRef} message={message} retries={(src) => refOf(src) !== null}>
     {/* The body fits its pictures itself (images.ts, `.ib-body img[data-ib-fit]`): no image rows from ui. */}
     <ImageRowsContext.Provider value={false}>
+    <LinkCardContext.Provider value={renderLinkCard}>
     <SoftLineBreaksContext.Provider value={ownReply}>
     {/* An agent's links to threads come to the link resolver too (threadRefs/). */}
     <LocalLinkMatchContext.Provider value={refMatch}>
@@ -288,6 +291,7 @@ export function MessageBody({
     </OpenInCodeSpans>
     </LocalLinkMatchContext.Provider>
     </SoftLineBreaksContext.Provider>
+    </LinkCardContext.Provider>
     </ImageRowsContext.Provider>
     </PictureRetry>
     </ImageResolverContext.Provider>

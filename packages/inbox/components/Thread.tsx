@@ -246,7 +246,7 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import type { StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
 import { useThreadWork } from '../parts/ThreadWork';
-import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser';
+import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser'; import { OpenBesideContext } from '../linkCards';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
 import { sentCommentWordsOf, useSentReplies } from '../thread/useSentReplies';
@@ -4618,6 +4618,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   );
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
+    <OpenBesideContext.Provider value={browser.openAt}>
     <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
     <section
       ref={sectionRef}
@@ -5327,6 +5328,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       <ReferencedFilePane threadId={thread.thread_id} fileRef={namedFile} skillMessage={namedFile.skill ? thread.messages.find((m) => m.id === namedFile.messageId) : undefined} agent={asker} phone={phone} full={phone || fileStacked || !!namedFile.full} onOpen={(ref) => onOpenNamedFile?.(ref)} onClose={() => onOpenNamedFile?.(null)} onAttached={openAttachedRef} />
     )}</>)}
     </OwnStartMark></AuthorNamesProvider></HeldScopeContext.Provider></ReuseContext.Provider>
+    </OpenBesideContext.Provider>
     </CommentPictures>
   );
 }

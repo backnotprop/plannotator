@@ -3,6 +3,7 @@ import type { Block } from "../types";
 import { InlineMarkdown, SourceLikeInlineContext } from "./InlineMarkdown";
 import { ListItemBody } from "./ListItemBody";
 import { imageRowProps, ImageRowsContext } from "./imageRow";
+import { LinkCardContext, loneLinksOf } from "./linkCard";
 import { inlineHtmlDrawsNothing, opensDroppedHtmlTag } from "../utils/inlineHtmlTags";
 import { CodeBlock } from "./blocks/CodeBlock";
 import { HtmlBlock } from "./blocks/HtmlBlock";
@@ -91,6 +92,7 @@ const BlockRendererBody: React.FC<{
 }> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, questionPictureSize, questionAcceptBehavior, questionLayout, questionCompact }) => {
   const imageRows = React.useContext(ImageRowsContext);
   const sourceLike = React.useContext(SourceLikeInlineContext);
+  const linkCard = React.useContext(LinkCardContext);
   switch (block.type) {
     case 'heading': {
       const Tag = `h${block.level || 1}` as React.ElementType;
@@ -286,6 +288,16 @@ const BlockRendererBody: React.FC<{
   }
 
   function paragraph() {
+    const cards = linkCard && block.type === "paragraph" ? loneLinksOf(block.content)?.map((link) => linkCard(link)) : null;
+    if (cards && cards.every(Boolean)) {
+      return (
+        <div className="relative mb-4 flex flex-col gap-2" data-block-id={block.id} data-link-cards={cards.length} {...sourceLineAttrs(block)}>
+          {cards.map((card, i) => (
+            <React.Fragment key={i}>{card}</React.Fragment>
+          ))}
+        </div>
+      );
+    }
     // Images only: one row of equal height, or one image capped in height (imageRow.tsx).
     const imageRow = imageRowProps(block.content, imageRows);
     return (
