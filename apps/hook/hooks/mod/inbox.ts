@@ -138,6 +138,7 @@ import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
+import { INBOX_TAKEN_NO_TURN_MS, takenWakeOf, type TakenWake } from './inbox-taken-wake'
 
 /**
  * The first Claude Code whose published hooks-module API documents
@@ -1623,6 +1624,11 @@ export interface InboxLinkOptions {
   /** The session's turns, which a question from Ask AI runs in. Absent: the connection never offers to answer one. */
   turns?: TurnTracker
   /**
+   * The host tells `onMainTurnStart` each main-loop turn's words and whether it is the mod's own: a wake is delivered
+   * only once its turn starts (inbox-taken-wake.ts). Absent: delivered as soon as `$.prompt.submit` resolves.
+   */
+  turnStarts?: boolean
+  /**
    * Plannotator reloads itself after an update (auto-reload.ts): the poll says
    * so (`auto_reload`), each answered poll hands over the Inbox's word
    * (`reload`, or null) and is noted, and each tick lets it look. Absent: the
@@ -1766,6 +1772,8 @@ export class InboxLink {
    * once if it does. The oldest is said on the poll (`handover_unsettled`) until the engine answers it.
    */
   private readonly stuckHandovers = new Map<string, number>()
+  /** Wakes Claude Code took whose turn has not started, oldest first (inbox-taken-wake.ts). Their claims stay held. */
+  private readonly taken: TakenWake[] = []
   /** The reply that keeps failing before its claim (`notDelivering`), said on the poll once past its bound. */
   private readonly failing = new RepeatedFailure()
   /** The always-on breadcrumbs (inbox-handover-watch.ts). */
@@ -2137,6 +2145,7 @@ export class InboxLink {
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
     await this.watchHandover(busy, now)
+    await this.watchTaken(busy, now)
     if (!this.leader) return
     if (!this.polling && now >= this.retryAt) void this.poll()
     // Auto reload looks at the same idle state, outside any hook (this is a $.clock timer). Not awaited:
@@ -2175,6 +2184,9 @@ export class InboxLink {
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
       (this.steerableTurn() !== null || !this.options.isBusy())
     if (!urgent && (this.idleTicks < 2 || this.options.isBusy())) return
+    // A wake taken and not started yet goes first, as an unsettled hand-over does: the next one waits for its turn,
+    // or until it is said not started (`watchTaken`). Send now into a running turn still goes.
+    if (this.taken.some((one) => !one.flagged && !one.submitting) && !(urgent && this.steerableTurn() !== null)) return
     this.delivering = true
     const run = ++this.deliveryRun
     void this.deliverNext(urgent).finally(() => {
@@ -2208,6 +2220,46 @@ export class InboxLink {
     this.delivering = false
     this.host.debug(`inbox: ${handover.id} was handed to Claude Code ${now - handover.since} ms ago and not taken yet; the next reply may go`)
     void this.breadcrumbs.write('handover_stuck', { id: handover.id, session: this.agent.session, waited_ms: now - handover.since })
+  }
+
+  /**
+   * A wake Claude Code took whose turn has not started after INBOX_TAKEN_NO_TURN_MS of idle (inbox-taken-wake.ts),
+   * idle counted as `watchHandover` counts it, a compaction counted as busy: the poll says `taken_no_turn` and the next
+   * reply may go. Its claim stays held (the submit may still run), and it is never submitted again here.
+   */
+  private async watchTaken(busy: boolean, now: number): Promise<void> {
+    const quiet = !busy && !this.compacting(now)
+    for (const wake of this.taken) {
+      if (wake.submitting || wake.flagged) continue
+      const step = idleStepOf(now - wake.seenAt)
+      wake.seenAt = now
+      wake.idleMs = quiet ? wake.idleMs + step : 0
+      if (wake.idleMs < INBOX_TAKEN_NO_TURN_MS) continue
+      wake.flagged = true
+      const id = wake.group[0]!.id
+      this.host.debug(`inbox: ${id} was taken by Claude Code ${now - wake.since} ms ago and started no turn; its claim is kept`)
+      void this.breadcrumbs.write('taken_no_turn', { id, session: this.agent.session, waited_ms: now - wake.since })
+    }
+  }
+
+  /** A taken wake no longer waited for here (its turn started, or the Inbox took it back): the next reply may go. */
+  private dropTaken(wake: TakenWake): void {
+    const at = this.taken.indexOf(wake)
+    if (at >= 0) this.taken.splice(at, 1)
+  }
+
+  /**
+   * Every one is marked before the Inbox is told of any: a quit in between leaves none to go in twice. A group that
+   * went in as one turn is one unit.
+   */
+  private async markDelivered(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      await this.host.writeFile(`${this.claimDir(id)}/delivered`, String(await this.host.now())).catch(() => undefined)
+      this.settle(id)
+      this.unacked.add(id)
+      if (ids.length > 1) this.wentTogether.set(id, ids.length)
+    }
+    for (const id of ids) await this.acknowledge(id)
   }
 
   private steerableTurn(): string | null {
@@ -2253,10 +2305,22 @@ export class InboxLink {
     return this.loaded
   }
 
-  /** A main-loop turn started: whatever held this session's input has let go. */
-  onMainTurnStart(): void {
+  /**
+   * A main-loop turn started: whatever held this session's input has let go. With `start` (`turnStarts`): a turn of
+   * the mod's own (`ours`) is the turn of the taken wake it matches (inbox-taken-wake.ts), delivered once.
+   */
+  onMainTurnStart(start?: { text: string; ours: boolean }): void {
     this.hold = null
     this.personStopped = false
+    if (!start?.ours || !this.options.turnStarts) return
+    const wake = takenWakeOf(this.taken, start.text)
+    if (!wake) return
+    wake.started = true
+    // Still submitting: `deliverNext` marks it once the submit answers.
+    if (wake.submitting) return
+    this.dropTaken(wake)
+    if (wake.flagged) this.host.debug(`inbox: ${wake.group[0]!.id} started its turn after all; delivered`)
+    void this.markDelivered(wake.group.map((one) => one.id))
   }
 
   /** The person stopped a main turn: a refusal from now until their input waits for it, whatever its reason. */
@@ -2575,6 +2639,13 @@ export class InboxLink {
       // while a poll is held, so no answer without it cleared it first. It is new here. (This process wins its own
       // claim again, so a claim that still stands keeps it settled.)
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
+      // A taken wake the Inbox no longer hands out, or whose claim it removed (Try again: `store.sendAgain`), is not
+      // waited for here: handed out again, it is new.
+      for (const wake of [...this.taken]) {
+        if (wake.submitting || wake.group.every((one) => handedOut.has(one.id) && (this.settled.has(one.id) || !wake.claimed))) continue
+        this.dropTaken(wake)
+        for (const one of wake.group) if (!this.settled.has(one.id)) this.held.delete(one.id)
+      }
       for (const command of commands) {
         if (this.settled.has(command.id) || this.elsewhere.has(command.id)) continue
         // Handed to Claude Code and not answered yet: never submitted again, even if a poll left it out meanwhile.
@@ -2598,7 +2669,9 @@ export class InboxLink {
     const failing = this.failing.current()
     if (failing) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: failing }
     const stuck = this.stuckHandovers.entries().next().value as [string, number] | undefined
-    return stuck ? { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: stuck[0], reason: 'handover_unsettled', since: stuck[1] } } : {}
+    if (stuck) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: stuck[0], reason: 'handover_unsettled', since: stuck[1] } }
+    const noTurn = this.taken.find((one) => one.flagged)
+    return noTurn ? { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: noTurn.group[0]!.id, reason: 'taken_no_turn', since: noTurn.since } } : {}
   }
 
   private settle(id: string): void {
@@ -2674,6 +2747,8 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    // Its claim seen on disk: one gone later was removed by the Inbox (Try again), so a taken wake is not waited for.
+    const claimed = this.options.turnStarts ? await this.host.exists(dir) : false
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
     const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
     const also = group.slice(1)
@@ -2688,6 +2763,8 @@ export class InboxLink {
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
     const turn = urgent && (await this.canAppend()) ? this.steerableTurn() : null
+    // As a turn of its own, where the host tells turn starts: delivered once that turn starts (inbox-taken-wake.ts).
+    let taken: TakenWake | null = null
     if (!turn && this.options.isBusy()) {
       // Nothing went in: give the claim back, so the process the person works in delivers it (this one
       // may lose the lease while the turn runs, and a claim it kept would leave the reply with nobody).
@@ -2736,14 +2813,21 @@ export class InboxLink {
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
           .catch(() => undefined)
       } else {
-        // Resolves once Claude is idle and took the turn.
+        if (this.options.turnStarts) {
+          taken = { text: wake, group, since, seenAt: since, idleMs: 0, submitting: true, started: false, flagged: false, claimed }
+          this.taken.push(taken)
+        }
+        // Resolves once Claude is idle and took the turn; the turn itself starts just after (or just before).
         await this.host.submit(wake)
       }
       await reminder?.entered().catch(() => undefined)
       await owed?.entered().catch(() => undefined)
     } catch (error) {
+      if (taken) this.dropTaken(taken)
       const late = answered()
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
+      // Its turn started before the engine answered: it went in, whatever the answer says.
+      if (taken?.started) return this.markDelivered(ids)
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
@@ -2781,14 +2865,20 @@ export class InboxLink {
     if (this.hold?.kind === 'retry') this.hold = null
     // Landed after the tick gave up on it: it went in once, and is recorded as delivered once, as on time.
     if (answered()) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: 'taken' })
-    // Every one is marked here before the Inbox is told of any: a quit in between leaves none to go in twice.
-    for (const id of ids) {
-      await this.host.writeFile(`${this.claimDir(id)}/delivered`, String(await this.host.now())).catch(() => undefined)
-      this.settle(id)
-      this.unacked.add(id)
-      if (ids.length > 1) this.wentTogether.set(id, ids.length)
+    if (taken) {
+      // Answered only now, with nothing awaited after this: a turn start from here on delivers it (`onMainTurnStart`).
+      taken.submitting = false
+      if (!taken.started) {
+        // Taken, its turn not started yet: watched by the tick until it starts (`watchTaken`). The claims stay held.
+        for (const id of ids) {
+          this.pending.delete(id)
+          this.settled.add(id)
+        }
+        return
+      }
+      this.dropTaken(taken)
     }
-    for (const id of ids) await this.acknowledge(id)
+    await this.markDelivered(ids)
   }
 
   /** A reply for one subagent, handed to it and not to the session; one it could not be handed to goes to the session. */
