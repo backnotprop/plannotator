@@ -269,6 +269,7 @@ test("a Pi or an OpenCode session opened by hand is asked the same way and sends
       await waitFor(`${host} on ${there.name}: its turn's end`, async () => (await window.turn(thread))?.ended_at !== undefined);
       await state(there, false, {}, as);
       window.close();
+      await waitFor("it is told to stop once no window shows it", async () => !(INBOX_STEPS_WANTED_FIELD in (await poll(there, false, 0, as))));
     }
   }
 }, 120_000);
