@@ -23,12 +23,18 @@ four designed takes.
 - "I've never really used this scent [Sent] filter. So if I'm not using it, why would users, you know?": the row
   holds Recent activity and Not seen; Last sent stays in the menu and joins the row at its end only while it is on.
 
+- "It should be new and then pipe, recent and not seen as the buttons. And new is just the newest sorting. But for
+  recent and not seen, they should have tooltip hovers": the row is New | Recent · Not seen, New lit while no view
+  is on, no x; each view has a one-line tooltip.
+- "we could do is like sort by what needs you… It'd be recent, not seen, and needs you. But I'll leave that up to
+  you": added as Needs you, the rows that wait on the person (the sidebar's and Decide's rule), with its count.
+
 ## Decided while building (2026-12-18)
-- Every chip keeps the x's room at rest, and a count keeps room for two digits ("99+" past 99), so a pick, a clear or
-  a count change moves no chip.
+- Names keep room for their bold and a count for two digits ("99+" past 99), so a pick or a count change moves no
+  chip. Short words at every width, no icons (with icons the four do not fit a list beside a thread).
 - Only the ground fades (opacity, 160 ms); none for a pick by keys or with reduced motion. Focus stays on the chip
-  after the x or a second press.
-- The x is named "All threads"; on a phone it and each chip are 44 px targets.
+  after a second press.
+- On a phone each chip is a 44 px target.
 - The funnel's hover list stays as it was: with the chips hidden it is the quick way to a view.
 
 ## Replaces

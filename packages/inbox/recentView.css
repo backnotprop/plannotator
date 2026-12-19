@@ -35,3 +35,6 @@
   .ib-vsw-b::before { content: ""; position: absolute; inset: -5px 0; }
   .ib-vsw-n { font-size: var(--ib-fs-13, 13px); }
 }
+/* The funnel's hover list (components/ViewPeekMenu.tsx) highlights a row under the mouse without focusing it (Base UI's
+   hover highlight is off there: it would take focus from a reply being typed). */
+@media (hover: hover) { .ib-vpeek .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); } }

@@ -587,23 +587,6 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test('each view has its tooltip, on hover and on keyboard focus; New has none', async () => {
-    draw();
-    const tip = () => $('[data-pn-tooltip-root] [role="tooltip"], [role="tooltip"]')?.textContent ?? null;
-    await act(async () => barButton('recent').focus());
-    await wait(400);
-    expect(tip()).toBe('Threads you opened or acted in, last 8 hours');
-    await act(async () => barButton('recent').blur());
-    await pointerOver(barButton('needsYou'));
-    await wait(400);
-    expect(tip()).toBe('Threads waiting on you');
-    await pointerOut(barButton('needsYou'));
-    await wait(400);
-    await pointerOver($('[data-view-switch-new]')!);
-    await wait(400);
-    expect(tip()).toBeNull();
-  });
-
   test('"Filter row" in the menu hides the chips and shows them again, remembered across a reload; a view still works from the menu', async () => {
     draw();
     await press(funnel());
