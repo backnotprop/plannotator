@@ -55,6 +55,11 @@ async function setSidebar(page: Page, want: Sidebar): Promise<void> {
 async function go(page: Page, hash: string): Promise<void> {
   await page.evaluate((h) => { location.hash = h; }, hash);
   await page.waitForTimeout(700);
+  // A page's first-visit intro (the Board's) is a dialog over everything: put it away.
+  if (await page.locator('dialog[open][aria-modal="true"]').count()) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open][aria-modal="true"]')).toHaveCount(0);
+  }
 }
 
 /** The strip's buttons, the sidebar's width, the lead of the heads on the heads' line, and any other visible toggle. */

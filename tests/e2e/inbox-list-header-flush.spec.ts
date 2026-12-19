@@ -98,6 +98,7 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   // Sidebar closed: Search and New message join the header; the last icon is still the ⋮ and still lines up.
   await page.locator('[data-window-strip] [data-sidebar="trigger"]').click();
   await expect(page.locator('.ib-lhead [data-open-compose]')).toBeVisible();
+  await expect.poll(async () => Math.round((await edges(page)).title)).toBe(112);
   const closed = await edges(page);
   expect(closed.label).toBe('More');
   expect(Math.abs(closed.ink - closed.date)).toBeLessThanOrEqual(0.5);

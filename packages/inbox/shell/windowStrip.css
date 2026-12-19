@@ -35,6 +35,8 @@
   /* A layer over the column (a review) starts at the window's top too: its bar clears the strip like a head. */
   html:not([data-desktop]) .ib-wlayer { --ib-controls-left: inherit; }
   html:not([data-desktop]) .ib-wlayer > .ib-vhead { padding-left: max(16px, var(--ib-controls-left, 0px)); }
+  /* Settings' centred column, once the window is too narrow to centre it clear of the strip: its "‹ Inbox" on the edge. */
+  html:not([data-desktop]) .ib-sframe-in { padding-left: max(40px, calc(var(--ib-controls-left, 0px) + 10px - max(0px, (100% - 1000px) / 2))); }
 }
 
 /* Desktop is the window-controls host (inbox-window.md "Window controls"), set here so the first paint is right: on a Mac
