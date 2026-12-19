@@ -13,6 +13,7 @@ import { GhostTo } from './GhostTo';
 import type { SwarmRead } from './swarmApi';
 import { swarmGhostApi, type GhostPaneApi } from './ghostApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
  * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, or the one of any
@@ -43,6 +44,7 @@ export function GhostPane({
   full: boolean;
   onClose: () => void;
 }) {
+  useCoversStrip(full);
   const [read, setRead] = useState<SwarmRead | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);

@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SidebarTrigger } from '@plannotator/ui/components/shell';
 import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
+import { holdPageMark } from '@plannotator/ui/utils/pageMarks';
 
 /** The page is in Plannotator Desktop's window: its user agent carries `PlannotatorDesktop/<version>`. */
 export const IN_DESKTOP = typeof navigator !== 'undefined' && /\bPlannotatorDesktop\//.test(navigator.userAgent);
@@ -67,6 +68,11 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
       {desktop ? forward : <Tip content="Forward">{forward}</Tip>}
     </div>
   );
+}
+
+/** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). */
+export function useCoversStrip(on: boolean): void {
+  useLayoutEffect(() => (on ? holdPageMark(document.documentElement, 'data-ib-strip-covered') : undefined), [on]);
 }
 
 /** Below this much room between a header's padding, its Search and New message move into its ⋯ menu. */

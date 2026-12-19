@@ -23,6 +23,7 @@ import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } fro
 import { attachmentSequence, stepIndexOf } from '../stepping';
 import { CommentRowShell } from './commentRowShell';
 import { useFileFootVar } from './fileFootVar';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
  * The record of a file this thread's messages carry (attached, or an image their text shows), before the thread's
@@ -133,6 +134,7 @@ export interface FilePanePendingProps {
  */
 export function FilePanePending(props: FilePanePendingProps) {
   const { full, phone, locked, messages, fileId } = props;
+  useCoversStrip(full);
   // Reserve exactly the room the loaded viewer will give comments.
   const [sectionRef, narrow] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   const tabSlot = useFileTools(full, locked);

@@ -18,7 +18,6 @@
 :root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  /* Over a layer that covers the column (a review, z-index 20), under the peek (50). */
   html:not([data-desktop]) .ib-drail { display: flex; z-index: 21; }
   /* Closed, the column against the window's edge clears the strip: 10 px, three buttons and their gaps, 8 px (past a
      host's window buttons, `--pn-window-controls-width`). Every head's lead then starts 4 px after it (112), and 26 px
@@ -31,7 +30,6 @@
   html:not([data-desktop]) .ib-brand .ib-tater { zoom: 0.6; }
   /* Peeking, the panel's edge starts under the strip, and the strip stays put over the panel's empty top row. */
   html:not([data-desktop]) .ib-peek-strip { top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
-  html:not([data-desktop]) .ib-drail:has(~ .ib-peek[data-visible], ~ * .ib-peek[data-visible]) { z-index: 51; }
   /* A layer over the column (a review) starts at the window's top too: its bar clears the strip like a head. */
   html:not([data-desktop]) .ib-wlayer { --ib-controls-left: inherit; }
   html:not([data-desktop]) .ib-wlayer > .ib-vhead { padding-left: max(16px, var(--ib-controls-left, 0px)); }
@@ -56,3 +54,12 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: clamp(12px, calc((100cqi - 31px) / 9.85), var(--ib-fs-15, 15px));
 }
+
+/* Stacking, bottom to top:
+     the page, a review layer (20) | the strip (21; Desktop's 11) | the sidebar's edge (30)
+     | a full-screen file (40): the strip goes (`data-ib-strip-covered`), so a host's drag band over it drags
+     | the peek (50) | the strip while peeking (51, `data-sidebar-peek`): over the panel's empty top row
+     | sheets, menus and tooltips (60 and up) and dialogs (the top layer).
+   Last in the file: these win over the rules above that place the strip. */
+html[data-sidebar-peek] .ib-drail { z-index: 51; }
+html[data-ib-strip-covered] .ib-drail { visibility: hidden; }

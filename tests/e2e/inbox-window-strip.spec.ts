@@ -6,7 +6,7 @@
  *    peeking, 10, 42, 72;
  *  - every page's head leads on one edge, two values only: 26 px into the pane open, 112 closed, at five widths;
  *  - Back and Forward are the browser's own history, dimmed at its ends, and agree with the browser's back;
- *  - Tab reaches the strip first; ⌘/Ctrl+B still toggles;
+ *  - Tab from a fresh load: Skip to the list, the strip (a dimmed arrow skipped), then the page; ⌘/Ctrl+B still toggles;
  *  - a phone keeps the button in its list head and draws no strip.
  *
  * Build the binary first (see inbox.spec.ts).
@@ -15,7 +15,7 @@ import { expect, test, type BrowserContext, type Page } from './inbox-test';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeInboxScratch } from './inbox-scratch';
-import { seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
+import { openFullScreenFile, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -93,6 +93,50 @@ const PAGES = [
   ["What's new", '#whats-new='],
 ] as const;
 
+/** Whether a press at the centre of the strip's sidebar button reaches it. */
+const toggleTakesPress = (page: Page) =>
+  page.locator('[data-window-strip] .ib-sb-trigger').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
+
+test('stacking (windowStrip.css): a dialog, a menu and a full-screen file cover the strip; the strip covers no list head control', async () => {
+  const page = await ctx.newPage();
+  // First, in this context: the Board's first-visit intro is a modal dialog.
+  await page.goto(`${world.url}#board`);
+  await page.locator('.pn-inbox .ib-main').waitFor();
+  await expect(page.locator('dialog[open][aria-modal="true"]')).toHaveCount(1);
+  expect(await toggleTakesPress(page)).toBe(false);
+  await page.keyboard.press('Escape');
+  await page.goto(world.url);
+  await page.locator('.ib-listcol [data-thread-id]').first().waitFor();
+  for (const sidebar of ['expanded', 'collapsed'] as const) {
+    await setSidebar(page, sidebar);
+    const covered = await page.locator('.ib-lhead').evaluate((head) =>
+      [...head.querySelectorAll<HTMLElement>('button, a[href], [role="button"], [role="tab"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return false;
+        return !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }).map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()));
+    expect(covered, sidebar).toEqual([]);
+  }
+  // A row's menu opened at the window's corner draws over the strip.
+  await page.locator('.ib-listcol [data-thread-id]').first().dispatchEvent('contextmenu', { button: 2, clientX: 20, clientY: 20 });
+  await expect(page.locator('[role="menu"]').first()).toBeVisible();
+  expect(await toggleTakesPress(page)).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[role="menu"]')).toHaveCount(0);
+  expect(await toggleTakesPress(page)).toBe(true);
+  // A full-screen file covers the window: the strip goes with it, and comes back when the file closes.
+  await openFullScreenFile(page, world, world.picture);
+  await expect(page.locator('[data-window-strip]')).toHaveCSS('visibility', 'hidden');
+  expect(await toggleTakesPress(page)).toBe(false);
+  await page.goto(world.url);
+  await page.locator('.pn-inbox .ib-main').waitFor();
+  await expect(page.locator('[data-window-strip]')).toHaveCSS('visibility', 'visible');
+  await page.close();
+});
+
 test('every page: the toggle only in the strip, the strip fixed, the heads on one edge open and closed, at five widths', async () => {
   test.setTimeout(900_000);
   const page = await ctx.newPage();
@@ -138,12 +182,17 @@ test('peeking moves nothing, and the strip stays clear of the panel\'s heading',
   const brand = await page.locator('.ib-peek .ib-brand').first().evaluate((el) => el.getBoundingClientRect().top);
   const strip = await page.locator('[data-window-strip]').evaluate((el) => el.getBoundingClientRect().bottom);
   expect(brand).toBeGreaterThanOrEqual(strip);
-  // The strip is above the panel: its toggle takes the click.
-  const hit = await page.locator('[data-window-strip] .ib-sb-trigger').evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-  });
-  expect(hit).toBe(true);
+  // The strip is above the panel: its toggle takes the press. The pointer on the strip keeps the panel out, and a real
+  // press there opens the sidebar.
+  expect(await toggleTakesPress(page)).toBe(true);
+  const box = (await page.locator('[data-window-strip] .ib-sb-trigger').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
+  await page.waitForTimeout(400);
+  await expect(page.locator('.ib-peek[data-visible]')).toHaveCount(1);
+  expect(await toggleTakesPress(page)).toBe(true);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => state(page)).toBe('expanded');
   await page.close();
 });
 
@@ -184,22 +233,39 @@ test('Back and Forward: the browser\'s own history, dimmed at its ends', async (
   await page.close();
 });
 
-test('Tab reaches the strip first; a dimmed arrow is skipped; ⌘/Ctrl+B still toggles', async () => {
+test('Tab, from a fresh load: Skip to the list, then the strip, a dimmed arrow skipped, then the page; ⌘/Ctrl+B still toggles', async () => {
+  const stops = async (on: Page, count: number) => {
+    const out: { label: string; inStrip: boolean }[] = [];
+    for (let i = 0; i < count; i++) {
+      await on.keyboard.press('Tab');
+      out.push(await on.evaluate(() => {
+        const el = document.activeElement;
+        return { label: el?.getAttribute('aria-label') ?? el?.textContent?.trim().slice(0, 30) ?? '', inStrip: !!el?.closest('[data-window-strip]') };
+      }));
+    }
+    return out;
+  };
+  // Cold: nothing behind or ahead, so both arrows are dimmed and Tab passes them.
+  const cold = await ctx.newPage();
+  await cold.goto(world.url);
+  await cold.locator('.pn-inbox .ib-main').waitFor();
+  const first = await stops(cold, 3);
+  expect(first[0]!.label).toBe('Skip to the list');
+  expect(first[1]!.label).toMatch(/^Toggle Sidebar/);
+  expect(first[2]!.inStrip).toBe(false);
+  await cold.close();
+  // Reloaded with a page behind it: Back takes its stop, Forward (dimmed) does not.
   const page = await ctx.newPage();
-  await page.goto(world.url);
+  await page.goto(`${world.url}#settings`);
   await page.locator('.pn-inbox .ib-main').waitFor();
-  await page.locator('.ib-listcol [data-thread-id]').first().click();
-  await expect(page).toHaveURL(/thread=/);
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.locator('body').focus();
-  const names: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    await page.keyboard.press('Tab');
-    names.push(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim().slice(0, 20) ?? ''));
-  }
-  expect(names[0]).toMatch(/^Toggle Sidebar/);
-  expect(names[1]).toBe('Back');
-  expect(names[2]).not.toBe('Forward');
+  await page.evaluate(() => { location.hash = ''; });
+  await page.reload();
+  await page.locator('.pn-inbox .ib-main').waitFor();
+  await expect(page.locator('[data-window-strip] [data-history-back]')).toBeEnabled();
+  await expect(page.locator('[data-window-strip] [data-history-forward]')).toBeDisabled();
+  const names = await stops(page, 4);
+  expect(names.map(({ label }) => label).slice(0, 3)).toEqual(['Skip to the list', expect.stringMatching(/^Toggle Sidebar/), 'Back']);
+  expect(names[3]!.inStrip).toBe(false);
   await page.mouse.move(900, 600);
   const before = await state(page);
   await page.keyboard.press('ControlOrMeta+b');
