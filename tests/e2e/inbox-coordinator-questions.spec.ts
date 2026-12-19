@@ -601,7 +601,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
   for (const page of pages) {
     await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
-    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+    await expect(mineCard(page, tax.mine)).toContainText('Closed by ', { timeout: 20_000 });
   }
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   await shot(w.here, '7-answered-there');
