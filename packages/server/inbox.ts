@@ -9584,7 +9584,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json({ ok: true, stopping: true, tailscale_run_only: tailscaleRunOnly });
       }
-      // `plannotator inbox --tailscale` while this Inbox runs: publish for this run.
       // A Claude Code session's Bash prompt (the hooks module's remembered-permission.ts): covered by an Always allow line
       // for the repo of that folder, by this Inbox's own name for it.
       if (path === "/api/inbox/control/permission-covered") {
@@ -9595,6 +9594,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const repo = named ? (store.projectByRoot(named.root)?.name ?? null) : null;
         return json({ covered: !!repo && permissionCovered(asked.command, repo, rememberedLines()) });
       }
+      // `plannotator inbox --tailscale` while this Inbox runs: publish for this run.
       if (path === "/api/inbox/control/tailscale") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ tailscale: await tailscale.enableForRun() });
