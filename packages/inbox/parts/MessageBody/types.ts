@@ -1,3 +1,4 @@
+import type { LightboxPictures } from '../../choicePictures';
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import type { Annotation } from '@plannotator/ui/types';
@@ -84,6 +85,8 @@ export interface MessageBodyProps {
    * Absent: the plain lightbox over the page.
    */
   onOpenUncapturedImage?: (src: string, alt: string) => void;
+  /** A host whose own lightbox shows the body's pictures (decision mode's, inside its modal dialog). Absent: the body's. */
+  onOpenPictures?: (set: LightboxPictures) => void;
   readOnly: boolean;
   /** The thread's questions moved to another thread (its root's `moved_to`): a card the archive closed reads "Closed". */
   movedThread?: boolean;
