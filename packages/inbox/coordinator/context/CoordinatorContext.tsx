@@ -137,7 +137,14 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
 
 let next = 0;
 
-export function CoordinatorContext({ coordinator, visible }: { coordinator: InboxCoordinator; thread: InboxThread; visible: boolean; phone: boolean }) {
+export interface CoordinatorContextProps {
+  coordinator: InboxCoordinator;
+  thread: InboxThread;
+  visible: boolean;
+  phone: boolean;
+}
+
+export function CoordinatorContext({ coordinator, visible }: CoordinatorContextProps) {
   const machine = coordinator.machine ?? null;
   const computers = useCoordinatorComputers(visible, machine);
   const [error, setError] = useState<string | null>(null);

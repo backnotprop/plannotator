@@ -1,1 +1,1 @@
-export const hasContext = true;
+export { CoordinatorContext, type CoordinatorContextProps } from './CoordinatorContext';
