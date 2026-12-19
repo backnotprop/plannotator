@@ -18,6 +18,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-artifact-marks.ts',
   'packages/core/inbox-assistant-fence.ts',
   'packages/core/inbox-attachments.ts',
+  'packages/core/inbox-author.ts',
   'packages/core/inbox-board-columns.ts',
   'packages/core/inbox-branch-reports.ts',
   'packages/core/inbox-capability-switches.ts',

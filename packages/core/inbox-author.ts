@@ -9,7 +9,7 @@ export type InboxAuthorKind = InboxAuthor["kind"];
  * kind added later). The record keeps the kind it arrived with; only this reading of it is "unknown". Unknown is never
  * the person and never an agent.
  */
-export function authorKind(author: { kind: string } | null | undefined): InboxAuthorKind | "unknown" {
+export function authorKind(author: { kind?: string | null } | null | undefined): InboxAuthorKind | "unknown" {
   const kind = author?.kind as InboxAuthorKind;
   switch (kind) {
     case "person":
@@ -23,11 +23,11 @@ export function authorKind(author: { kind: string } | null | undefined): InboxAu
   }
 }
 
-export function isPersonAuthor<A extends { kind: string }>(author: A | null | undefined): author is A & { kind: "person" } {
+export function isPersonAuthor<A extends { kind?: string | null }>(author: A | null | undefined): author is A & { kind: "person" } {
   return authorKind(author) === "person";
 }
 
-export function isAgentAuthor<A extends { kind: string }>(author: A | null | undefined): author is A & { kind: "agent" } {
+export function isAgentAuthor<A extends { kind?: string | null }>(author: A | null | undefined): author is A & { kind: "agent" } {
   return authorKind(author) === "agent";
 }
 
