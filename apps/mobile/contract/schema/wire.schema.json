@@ -3275,11 +3275,13 @@
         "preset": {
           "type": "string",
           "enum": [
+            "capy",
             "chatgpt-dot",
             "claude-routine",
             "devin",
             "grok-bot",
             "hermes",
+            "manus",
             "muse",
             "openclaw",
             "other"
