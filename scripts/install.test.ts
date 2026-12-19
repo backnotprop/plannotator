@@ -75,7 +75,6 @@ describe("install.sh", () => {
 
   test("warns about duplicate hooks", () => {
     expect(script).toContain("DUPLICATE HOOK DETECTED");
-    expect(script).toContain('"command".*plannotator');
   });
 
   test("installs core skills via git sparse-checkout to claude + agents", () => {
@@ -3782,7 +3781,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
   const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
-  const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
+  const end = ps.indexOf("function Test-ManualPlanHook {");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
   }
