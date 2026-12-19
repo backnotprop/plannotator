@@ -19,6 +19,7 @@ import { swarmNoticeOf } from "./inbox-swarm-wake";
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
+const COPILOT_PICKUP_MS = 60 * 60_000;
 
 /**
  * A coordinator's start, send, tell, answer or plan (experimental `coordinator`): the notice a local agent's wake leads with
@@ -60,6 +61,7 @@ export function createInboxCloudWake(options: {
   log?: (line: string) => void;
   /** The person's rules after their lead for a cloud session, or "": on every wake, as each run starts fresh (inbox-rules-told.ts). */
   rules?: (session: string) => string;
+  copilotPickupMs?: number;
 }): InboxCloudWaker {
   const { store, agents } = options;
   const now = options.now ?? Date.now;
@@ -220,6 +222,20 @@ export function createInboxCloudWake(options: {
     }
   };
 
+  // Each @copilot comment starts a billed session. Until the agent calls in after the last one (its device seen), a new
+  // reply posts nothing: that session reads it. After an hour unseen the session is taken as gone and the reply posts.
+  const copilotUnread = (agent: InboxCloudWakeAgent, threadId: string, t: number): InboxCloudWake | null => {
+    let last: InboxCloudWake | null = null;
+    for (const message of store.thread(threadId)?.messages ?? []) {
+      const wake = store.cloudWakeOf(message, agent.session);
+      if (wake && POSTED.has(wake.state) && (!last || wake.at > last.at)) last = wake;
+    }
+    if (!last) return null;
+    const posted = Date.parse(last.at) || 0;
+    const seen = Date.parse(agents.view(agent).link.last_seen_at ?? "") || 0;
+    return seen < posted && t - posted < (options.copilotPickupMs ?? COPILOT_PICKUP_MS) ? last : null;
+  };
+
   const sweepOnce = async (): Promise<void> => {
     const list = agents.list();
     const sessions = new Set(list.map((agent) => agent.session));
@@ -251,13 +267,12 @@ export function createInboxCloudWake(options: {
           for (const item of items) if (wakeOf(item)?.state !== "key_rejected") setWake(item, session, { state: "key_rejected", name: agent.name, preset: agent.preset, at: iso(now()) });
           continue;
         }
-        // Each @copilot comment starts a billed session: replies after one it has not read yet are read by that session.
-        const unread = agent.preset === "copilot" ? all.find((item) => item.thread_id === threadId && POSTED.has(wakeOf(item)?.state ?? "")) : undefined;
+        const t = now();
+        const unread = agent.preset === "copilot" ? copilotUnread(agent, threadId, t) : null;
         if (unread) {
-          for (const item of items) setWake(item, session, wakeOf(unread)!);
+          for (const item of items) setWake(item, session, unread);
           continue;
         }
-        const t = now();
         const retryAt = Math.max(0, ...items.map((item) => {
           const wake = wakeOf(item);
           return wake?.state === "retrying" || wake?.state === "rate_limited" ? Date.parse(wake.next_at ?? "") || 0 : 0;

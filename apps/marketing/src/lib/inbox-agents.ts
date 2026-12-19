@@ -2331,7 +2331,7 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'Each wake is a comment on the pull request, in your name: anyone who can see the pull request sees it. It says only `@copilot You have a reply in the Plannotator Inbox. Read it there and continue.`', src: 'packages/core/inbox-cloud.ts INBOX_COPILOT_WAKE_LINE' },
       { text: 'Each wake starts a Copilot session, which uses your Copilot allowance like any other. Check starts none.', src: 'docs.github.com/en/copilot/concepts/agents/cloud-agent/about-cloud-agent (billing)' },
-      { text: 'A thread wakes Copilot at most once a minute. Replies you send before it has read the last ones go to that session, with no new comment.', src: 'CL:17; packages/server/inbox-cloud-wake.ts' },
+      { text: 'A thread wakes Copilot at most once a minute. Replies you send before Copilot calls in after its last comment go to that session, with no new comment. After an hour without a call, the next reply comments again.', src: 'CL:17; packages/server/inbox-cloud-wake.ts' },
       { text: 'Anyone who can write to the repository can direct Copilot, and Copilot can read the secret. Pair on a repository only you write to, or remove the pairing when you are done.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github (write access); docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables' },
       { text: 'The steps follow GitHub’s docs and have not been run against a real Copilot account.', src: 'docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github' },
     ],

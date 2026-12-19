@@ -1048,7 +1048,7 @@ export interface InboxServerOptions {
   t3Wake?: { connect?: T3Connect; now?: () => number; log?: (line: string) => void; lookupTimeoutMs?: number; grantCheckMs?: number };
   /** The Orca wake (inbox-orca-chat-wake.ts): a test's clock, log and send limit. */
   orcaWake?: { now?: () => number; log?: (line: string) => void; sendTimeoutMs?: number };
-  cloudWake?: { now?: () => number; gapMs?: number; timeoutMs?: number; retryMs?: number; log?: (line: string) => void };
+  cloudWake?: { now?: () => number; gapMs?: number; timeoutMs?: number; retryMs?: number; copilotPickupMs?: number; log?: (line: string) => void };
   /** The Antigravity wake (inbox-antigravity-wake.ts): tests shorten its time limits and log. */
   /** Tests: the processes, terminals and apps a coordinator's `close` acts on, in place of this computer's. */
   agentClose?: Partial<InboxAgentCloseDeps>;

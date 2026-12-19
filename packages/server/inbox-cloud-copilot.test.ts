@@ -128,7 +128,7 @@ async function world() {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "widgets");
   mkdirSync(project, { recursive: true });
-  const server = await startInboxServer({ dataDir: join(root, "data"), debug: true, cloudWake: { gapMs: 50, timeoutMs: 2_000, log: () => {} } });
+  const server = await startInboxServer({ dataDir: join(root, "data"), debug: true, cloudWake: { gapMs: 50, timeoutMs: 2_000, copilotPickupMs: 1_500, log: () => {} } });
   cleanups.push(() => server.stop());
   const client = new Client({ name: "copilot-wake-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -155,7 +155,7 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 5_000) => {
 };
 
 describe("a paired GitHub Copilot", () => {
-  test("pairs on a pull request only; a reply it has not read yet posts no second comment; once read, the next reply does", async () => {
+  test("pairs on a pull request only; a reply before it calls in posts no second comment; after the pickup window unseen, the next one does", async () => {
     const gh = fakeGh();
     const w = await world();
     for (const url of ["https://github.com/acme/widgets/issues/42", "https://evil.example/acme/widgets/pull/42", "http://127.0.0.1:1/pull/1"]) {
@@ -180,10 +180,8 @@ describe("a paired GitHub Copilot", () => {
     await Bun.sleep(200);
     expect(gh.posted).toHaveLength(1);
 
-    for (const id of [sent.message.id, second]) {
-      const message = w.server.store.message(id)!;
-      w.server.store.recordDelivery(w.server.store.deliveryIdOf(message, agent.session), { host: "cloud-copilot", session: agent.session });
-    }
+    // Never seen after its comment: once the pickup window passes, the session is taken as gone and a reply posts again.
+    await Bun.sleep(1_500);
     const third = ((await w.call(`/api/inbox/messages/${sent.message.id}/reply`, { words: "And the logout page.", idempotency_key: "r2" })).json.reply as { id: string }).id;
     await until(async () => (await w.wakeOf(sent.thread_id, third))?.state === "started");
     expect(gh.posted).toHaveLength(2);
