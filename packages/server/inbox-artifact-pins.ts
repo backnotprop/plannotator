@@ -22,6 +22,7 @@ import {
   INBOX_ARTIFACT_TYPES,
   INBOX_ARTIFACTS_PAGE,
   INBOX_ARTIFACTS_PAGE_MAX,
+  INBOX_ARTIFACTS_THREADS_MAX,
   inboxArtifactTypeOf,
   type InboxArtifactPin,
   type InboxArtifactRef,
@@ -31,7 +32,7 @@ import {
 } from "@plannotator/core/inbox-artifact-pins";
 import { INBOX_ARTIFACTS_VIEWS, inboxRowMark, type InboxArtifactMark, type InboxArtifactsView } from "@plannotator/core/inbox-artifact-marks";
 import type { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
-import { displayInboxSubject, inboxRowArchived, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { displayInboxSubject, inboxRowArchived, isInboxId, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxAttachmentState } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -82,11 +83,11 @@ function whole(url: URL, name: string, min: number, max: number): number | null 
  * a message, its own order (the thread grid's order, artifacts.ts
  * `artifactsNewestFirst`). Archived threads only with `archived`.
  */
-export function inboxWallEntries(store: InboxStore, includeArchived: boolean, marks?: InboxArtifactMarkBook): WallEntry[] {
+export function inboxWallEntries(store: InboxStore, includeArchived: boolean, marks?: InboxArtifactMarkBook, only?: ReadonlySet<string> | null): WallEntry[] {
   const pinned = new Map(store.artifactPins().map((pin) => [pin.key, pin.pinned_at]));
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
-  for (const threadId of store.threadIds()) {
+  for (const threadId of only ?? store.threadIds()) {
     const row = store.listRow(threadId);
     if (!row) continue;
     const archived = inboxRowArchived(row);
@@ -101,7 +102,18 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean, ma
   return out.map((x) => x.entry);
 }
 
-/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `cursor=`, `limit=`). */
+/** `?threads=` a comma list of thread ids: only their artifacts (a coordinator's strip). Null when absent. */
+function threadsOf(url: URL): Set<string> | null {
+  const value = url.searchParams.get("threads");
+  if (value === null || value === "") return null;
+  const ids = value.split(",");
+  if (ids.length > INBOX_ARTIFACTS_THREADS_MAX || !ids.every((id) => isInboxId("msg", id))) {
+    throw new InboxError("validation_error", `threads: up to ${INBOX_ARTIFACTS_THREADS_MAX} thread ids (msg_), comma separated.`, { field: "threads" });
+  }
+  return new Set(ids);
+}
+
+/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `threads=`, `cursor=`, `limit=`). */
 export async function inboxArtifactsPage(store: InboxStore, url: URL, marks?: InboxArtifactMarkBook): Promise<InboxArtifactsPage> {
   const pinnedOnly = (() => {
     const value = url.searchParams.get("pinned");
@@ -115,7 +127,7 @@ export async function inboxArtifactsPage(store: InboxStore, url: URL, marks?: In
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
   const view = marks ? oneOf(url, "view", INBOX_ARTIFACTS_VIEWS) : null;
   // A trashed or archived file of an archived thread is still in Trash and Archived; the newest trashed first.
-  const entries = inboxWallEntries(store, archived === "include" || view === "trash" || view === "archived", marks);
+  const entries = inboxWallEntries(store, archived === "include" || view === "trash" || view === "archived", marks, threadsOf(url));
   if (view === "trash") entries.sort((a, b) => (b.mark?.trashed?.at ?? "").localeCompare(a.mark?.trashed?.at ?? ""));
   const counted = view === "key" || view === "all" ? null : view;
   const now = Date.now();
