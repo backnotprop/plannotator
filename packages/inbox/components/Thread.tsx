@@ -1399,7 +1399,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const found = optionOf(optionSet, attachmentId, at === null ? null : (optionSet.choices[at]?.choice ?? null));
     return found ? optionSetAddress(optionSet, found.choice.choice) : null;
   };
-  const openOptionSet = optionSetOpener(thread.messages, steps, (image, set) => openFromMessage(image, null, undefined, set));
+  const openOptionSet = optionSetOpener(coordinatorChat || coordinatorWorker, thread.messages, steps, (image, set) => openFromMessage(image, null, undefined, set));
   /** The Artifacts view swaps the thread's body for the grid (the messages never change). */
   const artifactsOn = artifactsRoute;
   // The thread's web links (threadLinks.ts). With none, nothing here changes: the same button, the same view.
@@ -4265,6 +4265,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       side: !!onSide, openFile: file && /shows\s*:/i.test(message.body ?? '') ? file.id : null,
       farMachine: machine?.name ?? null,
       fileRefs: !!onOpenNamedFile && fileRefsHere,
+      lightbox: coordinatorChat || coordinatorWorker,
       acts, ...(only ? { only } : {}),
     };
   };

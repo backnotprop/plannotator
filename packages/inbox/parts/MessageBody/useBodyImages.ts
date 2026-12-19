@@ -11,7 +11,7 @@ import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessa
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
-import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
+import { attachmentPictureUrl, cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
 import { pageFilesOf } from '../../data/actions/pageFiles';
@@ -32,8 +32,9 @@ export function useBodyImages({
   onOpenOptionSet,
   onOpenChoiceFile,
   onOpenUncapturedImage,
+  picturesInLightbox,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage' | 'picturesInLightbox'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -87,7 +88,7 @@ export function useBodyImages({
   // Images the body shows open in the thread's one viewer (approval "inbox-image-viewer"): a
   // click, or Enter / Space on one (every image the window loads from the message is a button).
   // Until the store has captured it (a later read of the thread does, in the background), the
-  // plain lightbox shows it, so a click always opens something.
+  // plain lightbox shows it, so a click always opens something. A coordinator's chat shows its pictures in the lightbox.
   const inlineRef = useRef<readonly InboxInlineImage[]>(message.inline_images ?? []);
   inlineRef.current = message.inline_images ?? [];
   const openImageRef = useRef(onOpenInlineImage);
@@ -117,13 +118,14 @@ export function useBodyImages({
         return true;
       }
       const image = imageOf(src);
-      if (image && openImageRef.current) openImageRef.current(image);
+      if (image && picturesInLightbox && !inboxInlineMediaKind(image.ref)) setFallback({ src: attachmentPictureUrl(image.id), alt });
+      else if (image && openImageRef.current) openImageRef.current(image);
       // Not captured: the host's own viewer where it has one (a modal dialog's, which the page's lightbox would sit behind).
       else if (uncapturedRef.current) uncapturedRef.current(src, alt);
       else setFallback({ src, alt });
       return true;
     },
-    [imageOf, refOf],
+    [imageOf, refOf, picturesInLightbox],
   );
   /** A picture choice's size, recorded when the message was sent, so its card is laid out before the picture loads. */
   const pictureSizeOf = useCallback((src: string) => {
@@ -223,9 +225,6 @@ export function useBodyImages({
   const onZoomChoice = useCallback(
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
-      // A card's one picture (a place, a Now or After alone) is a captured file: the viewer. A Now and After pair compares in the lightbox.
-      const single = card && !card.steps[card.index]?.before ? imageOf(card.steps[card.index]!.url) : null;
-      if (single && openImageRef.current) return openImageRef.current(single);
       if (openSetRef.current) return openSetRef.current(key, index, card);
       if (card) return setZoomed(cardPictures(card));
       // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.

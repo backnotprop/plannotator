@@ -33,7 +33,7 @@ import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { proseParts, questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
-import type { LightboxPicture } from '../choicePictures';
+import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -211,7 +211,7 @@ export function DecisionCard(props: DecisionCardProps) {
         attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
       }
       onOpenFileRef={props.onOpenFileRef}
-      onOpenInlineImage={(image) => props.onPicture(image.id)}
+      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
       // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
       onOpenOptionSet={props.onOptionSet}
@@ -297,7 +297,7 @@ export function DecisionCard(props: DecisionCardProps) {
                         attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
                       }
                       onOpenFileRef={props.onOpenFileRef}
-                      onOpenInlineImage={(image) => props.onPicture(image.id)}
+                      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
                       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                     />
                   </Part>

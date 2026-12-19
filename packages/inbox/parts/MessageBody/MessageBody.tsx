@@ -67,6 +67,7 @@ export function MessageBody({
   onOpenInlineImage,
   onOpenOptionSet, onOpenChoiceFile,
   onOpenUncapturedImage,
+  picturesInLightbox,
   readOnly,
   movedThread,
   answers,
@@ -125,7 +126,7 @@ export function MessageBody({
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage, ...useFullOpeners(onOpenAttachment, openFileRefRef, refsOn) });
-  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, openFileRefRef });
+  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, picturesInLightbox, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();

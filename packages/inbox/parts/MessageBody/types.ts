@@ -84,6 +84,8 @@ export interface MessageBodyProps {
    * Absent: the plain lightbox over the page.
    */
   onOpenUncapturedImage?: (src: string, alt: string) => void;
+  /** The body's pictures open in the lightbox, not the thread's file viewer (a coordinator's chat). Sound and film still open the viewer. */
+  picturesInLightbox?: boolean;
   readOnly: boolean;
   /** The thread's questions moved to another thread (its root's `moved_to`): a card the archive closed reads "Closed". */
   movedThread?: boolean;

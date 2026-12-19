@@ -26,8 +26,6 @@ export interface PassedUpWiring {
   /** `view`: the file opens in this view, not the person's choice (a card's Based on: full). */
   openFile?: (file: { id: string; name: string }, view?: FileView | null) => void;
   tryPrototype: (key: string) => void;
-  /** A picture choice's zoom: the worker's own viewer over the question's choices, with Pick. */
-  openChoice?: NonNullable<MessageActs['openOptionSet']>;
   /** Opens the worker's thread (on the question). */
   openThread: () => void;
   comments: NonNullable<MessageBodyProps['comments']>;
@@ -40,7 +38,8 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     jumpTo: () => wire.openThread(),
     noteChips: () => ({}),
     openFromMessage: (file, view) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }, view),
-    openOptionSet: wire.openChoice ?? null,
+    // A passed-up card's picture choices open the lightbox.
+    openOptionSet: null,
     setPageStart: nothing,
     pick: (_messageId, key, answer) => wire.change(key, answer),
     markAction: async () => false,
@@ -106,6 +105,7 @@ export function passedUpBodyData({ thread, message, answerOf, readOnly, name, co
     farMachine: null,
     fileRefs: false,
     acts,
+    lightbox: true,
     ...(only ? { only } : {}),
   };
 }

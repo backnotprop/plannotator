@@ -74,6 +74,8 @@ export type MessageBodyData = {
   acts: MessageActsRef;
   /** Only this question's card (the thread's questions view, thread/QuestionsOnly.tsx): nothing else of the message. */
   only?: string;
+  /** Pictures open in the lightbox (a coordinator's chat, its agents' tabs and passed-up cards). */
+  lightbox?: boolean;
 };
 
 /** A message's action items as its checklist card (the body's, and the questions view's). */
@@ -121,6 +123,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
+        picturesInLightbox={d.lightbox}
         onOpenChoiceFile={acts.current.openOptionSet ? (key, image, choice) => acts.current.openOptionSet?.(id, key, image, choice) : undefined}
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}

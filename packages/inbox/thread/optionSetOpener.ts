@@ -5,12 +5,12 @@ import { optionOf, optionSetAddress, optionSetId, optionSetOf, type OptionSet } 
 import type { AttachmentStep } from '../stepping';
 
 /**
- * A picture choice's zoom, in every thread and in a coordinator's chat and its agents' tabs: the full screen viewer
- * over its question's choices, on the choice zoomed, with its comments and pen (one picture alone is no set: the
- * thread's files).
+ * A picture choice's zoom in an ordinary thread: the full screen viewer over its question's choices, on the choice
+ * zoomed, with its comments and pen (one picture alone is no set: the thread's files). A coordinator's chat and its
+ * agents' tabs have none (`off`): their zoom opens the lightbox (choicePictures.tsx).
  */
-export function optionSetOpener(messages: readonly InboxMessageWire[], steps: readonly AttachmentStep[], open: (image: InboxInlineImage, set: string | null) => void) {
-  return (messageId: string, key: string, image: InboxInlineImage, choice: number) => {
+export function optionSetOpener(off: boolean, messages: readonly InboxMessageWire[], steps: readonly AttachmentStep[], open: (image: InboxInlineImage, set: string | null) => void) {
+  return off ? null : (messageId: string, key: string, image: InboxInlineImage, choice: number) => {
     const set = optionSetOf(messages, steps, optionSetId(messageId, key));
     const shown = set ? optionOf(set, image.id, choice) : null;
     open(image, set && shown ? optionSetAddress(set, shown.choice.choice) : null);
