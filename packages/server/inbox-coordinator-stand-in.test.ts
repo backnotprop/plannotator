@@ -39,6 +39,7 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
   const c = coordinators.make({ thread_id: chat.thread_id, name: "Release week" });
   coordinators.add(c.id, { thread_id: asked.thread_id, how: "adopted", from_message_id: null, ...(far ? { machine: far.machine } : {}) });
   const lines: string[] = [];
+  const told: { thread: string; key: string; detail: string }[] = [];
   let onCopy: (() => void) | null = null;
   const standIn = createCoordinatorStandIn({
     store,
@@ -51,6 +52,7 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
     hold: far?.hold ?? (() => null),
     held: far?.held ?? (() => null),
     cancel: () => {},
+    tell: (_c, thread, key, detail) => void told.push({ thread, key, detail }),
     now: () => {
       // An answer's record is dated just before its files are copied: run then, once the copy has begun.
       const run = onCopy;
@@ -80,7 +82,7 @@ function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordina
     `In plain words.\n\n:::question\nWhen a refund ends in half a cent, which way?\n\nFor: ${id(asked.id)}\n\n- [ ] Always up\n  For: Half up\n- [ ] To the nearest even cent\n  For: Half even\n- [ ] Ask the bank first\n${extra}:::`;
   const repliesTo = (messageId: string) => store.threadMessageIds(store.message(messageId)!.thread_id).map((m) => store.message(m)!).filter((m) => m.author.kind === "person");
   const entry = () => coordinators.get(c.id)!.managed[0]!;
-  return { store, send, asked, chat, coordinators, c, standIn, q, id, ask, answer, plain, repliesTo, entry, lines, copying: (run: () => void) => void (onCopy = run) };
+  return { store, send, asked, chat, coordinators, c, standIn, q, id, ask, answer, plain, repliesTo, entry, lines, told, copying: (run: () => void) => void (onCopy = run) };
 }
 
 describe("the person's answer", () => {
@@ -149,14 +151,6 @@ describe("both sides in step", () => {
     expect(w.repliesTo(w.asked.id)).toHaveLength(1);
   });
 
-  test("the worker replaces its question: the coordinator's card is no longer asked", async () => {
-    const w = setup();
-    const mine = w.ask(w.plain());
-    w.send("A better one.\n\n:::question\nRound at all?\n\n- [ ] Yes\n- [ ] No\n:::", WORKER, w.asked.id, [w.asked.id]);
-    await settled();
-    expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: "replaced" } } });
-  });
-
   test("taken back in the coordinator's chat, both are open again and the agent is told nothing; sent again, it goes again", async () => {
     const w = setup();
     const mine = w.ask(w.plain());
@@ -208,6 +202,106 @@ describe("both sides in step", () => {
     expect(w.entry().passed_up ?? []).toEqual([]);
     expect(w.q(w.asked.id).state).toBe("open");
   });
+});
+
+/**
+ * The worker's side ends with no answer (its agent takes it back or replaces it, its thread is archived or deleted): the
+ * coordinator's card stays open as its own, with the person's pick, and the coordinator is told once. Here and with the
+ * worker's thread on a linked computer, read the way the Inbox reads one.
+ */
+describe("the pair lets go, never closes a card nobody answered", () => {
+  const sides = ["here", "linked"] as const;
+  const pair = async (where: (typeof sides)[number]) => {
+    const held = new Map<string, OutboxEntry>();
+    let reading: InboxThread | null = null;
+    const w: ReturnType<typeof setup> = setup(where === "here" ? undefined : {
+      machine: "ibx_mini",
+      linked: () => reading,
+      held: (key) => held.get(key) ?? null,
+      hold: async (_machine, route, body) => {
+        const key = body.idempotency_key as string;
+        const [, id] = route.split("/") as [string, string];
+        held.set(key, { key, state: "delivered", left: true, answer: w.store.sendReply(id, body as never) } as unknown as OutboxEntry);
+        return held.get(key)!;
+      },
+    });
+    const look = async () => {
+      if (where === "linked") reading = w.store.message(w.asked.thread_id) ? structuredClone(w.store.windowThread(w.asked.thread_id)!) : { ...reading!, messages: [] };
+      w.standIn.changed();
+      await settled();
+    };
+    await look();
+    const mine = w.ask(w.plain());
+    await look();
+    expect(w.entry().passed_up).toMatchObject([{ id: w.id(w.asked.id), as: w.id(mine.id) }]);
+    return { w, mine, look, worker: w.id(w.asked.id), as: w.id(mine.id) };
+  };
+  const ends = {
+    "takes back": (w: ReturnType<typeof setup>) => void w.send("Not needed after all.", WORKER, w.asked.id, [w.asked.id]),
+    replaces: (w: ReturnType<typeof setup>) => w.send("Better asked.\n\n:::question\nRound at all?\n\n- [ ] Yes\n- [ ] No\n:::", WORKER, w.asked.id, [w.asked.id]),
+    "is archived": (w: ReturnType<typeof setup>) => void w.store.resolveThread(w.asked.thread_id, true, "person"),
+    "is deleted": (w: ReturnType<typeof setup>) => void w.store.deleteThread(w.asked.thread_id),
+  };
+  for (const where of sides) {
+    for (const [how, end] of Object.entries(ends)) {
+      test(`${where}: the worker's question ${how}, with a pick on the coordinator's card`, async () => {
+        const { w, mine, look, worker, as } = await pair(where);
+        const x = w.q(mine.id);
+        w.store.savePicks(mine.id, [{ key: x.key, revision: x.revision, answer: { v: 1, key: x.key, kind: x.kind, prompt: x.prompt, selected: ["Always up"] } as never }]);
+        const made = end(w);
+        await look();
+        await look();
+        expect(w.q(mine.id)).toMatchObject({ state: "picked", answer: { selected: ["Always up"] } });
+        expect(w.q(mine.id).stand_in ?? null).toBeNull();
+        expect(w.entry().passed_up ?? []).toEqual([]);
+        const words = how === "replaces" ? `its agent replaced "Round half up or half even?" with ${w.id(made!.id)} unanswered`
+          : how === "takes back" ? `its agent took back "Round half up or half even?" unanswered`
+            : how === "is archived" ? `its thread was archived with "Round half up or half even?" unanswered`
+              : `"Round half up or half even?" is gone from its thread unanswered`;
+        expect(w.told).toEqual([{ thread: w.asked.thread_id, key: `${worker} let go by ${as}`, detail: `${words}; your question ${as} stays open, and its answer now comes to you, not to the agent` }]);
+        // Answered now, it is the coordinator's own: it wakes it, and nothing goes to the worker's agent.
+        const reply = await w.answer(mine.id, { selected: ["To the nearest even cent"] });
+        await look();
+        expect(w.store.message(reply.id)!.passed_on).toBeUndefined();
+        expect(w.store.pendingReplies("ses_coord").map((m) => m.id)).toEqual([reply.id]);
+        expect(w.store.pendingReplies("ses_w")).toEqual([]);
+        expect(w.told).toHaveLength(1);
+        expect(w.lines).toEqual([]);
+      });
+    }
+
+    test(`${where}: the coordinator takes its question back: the worker's stands open by itself, nobody is told`, async () => {
+      const { w, mine, look } = await pair(where);
+      w.send("Not needed.", COORD, w.chat.id, [mine.id]);
+      await look();
+      expect([w.q(mine.id).state, w.q(w.asked.id).state]).toEqual(["superseded", "open"]);
+      expect(w.entry().passed_up ?? []).toEqual([]);
+      expect(w.told).toEqual([]);
+      expect(w.store.pendingReplies("ses_w")).toEqual([]);
+    });
+
+    test(`${where}: answered on the coordinator's card, the worker's agent gets it once and the card stays answered`, async () => {
+      const { w, mine, look } = await pair(where);
+      await w.answer(mine.id, { selected: ["To the nearest even cent"] });
+      await look();
+      await look();
+      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half even"] } });
+      expect(w.q(mine.id).state).toBe("sent");
+      expect(w.store.pendingReplies("ses_w")).toHaveLength(1);
+      expect(w.store.pendingReplies("ses_coord")).toEqual([]);
+      expect(w.told).toEqual([]);
+    });
+
+    test(`${where}: answered on the worker's own card, the coordinator's reads answered and nobody is told`, async () => {
+      const { w, mine, look } = await pair(where);
+      await w.answer(w.asked.id, { selected: ["Half up"] });
+      await look();
+      expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
+      expect(w.repliesTo(w.asked.id)).toHaveLength(1);
+      expect(w.store.pendingReplies("ses_coord")).toEqual([]);
+      expect(w.told).toEqual([]);
+    });
+  }
 });
 
 test("taken back on a linked computer that answers too late: both are open once it has, and the next Send goes", async () => {
