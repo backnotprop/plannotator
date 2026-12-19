@@ -9916,6 +9916,12 @@
                 },
                 "at": {
                   "type": "string"
+                },
+                "closed_by": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -10132,6 +10138,9 @@
               "type": "null"
             }
           ]
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "required": [

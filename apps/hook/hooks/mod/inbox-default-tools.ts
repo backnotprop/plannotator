@@ -42,6 +42,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
             "type": "string"
           }
         },
+        "reason": {
+          "description": "With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card.",
+          "type": "string"
+        },
         "done": {
           "description": "Your own action items (`:::action` blocks) in this thread that you saw done yourself, e.g. the deployment you were watching is Ready: \"<message id>/<key>\" for one (the key starts with a-; read_thread gives it) or \"<message id>\" for every open action item of that message. The card then says you saw it done, and nothing is sent to the person. Only your own action items that are still open, or that the person marked in a reply draft they have not sent, in the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_done, lists the thread's open action items. Never mark done what you did not see happen.",
           "type": "array",
@@ -544,6 +548,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "items": {
             "type": "string"
           }
+        },
+        "reason": {
+          "description": "With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card.",
+          "type": "string"
         },
         "done": {
           "description": "Your own action items (`:::action` blocks) in this thread that you saw done yourself, e.g. the deployment you were watching is Ready: \"<message id>/<key>\" for one (the key starts with a-; read_thread gives it) or \"<message id>\" for every open action item of that message. The card then says you saw it done, and nothing is sent to the person. Only your own action items that are still open, or that the person marked in a reply draft they have not sent, in the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_done, lists the thread's open action items. Never mark done what you did not see happen.",

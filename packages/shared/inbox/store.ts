@@ -153,7 +153,7 @@ import {
   type InboxQuestionState,
   type InboxRowDelivery,
 } from "@plannotator/core/inbox-types";
-import { INBOX_COMMENT_PICTURES_MAX, inboxCommentPicture, inboxCommentPictureUploads, inboxRuntimeNamed, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_COMMENT_PICTURES_MAX, inboxCommentPicture, inboxCommentPictureUploads, inboxRuntimeNamed, inboxTakeBackReason, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxRunNote } from "@plannotator/core/inbox-run-note";
 import { inboxListSections, inboxRowShownOnly, inboxRowUnread, inboxSectionOf } from "./list";
 import { inboxProjectLabels } from "./project-name";
@@ -374,6 +374,8 @@ export interface InboxSendInput {
    * left as it is (`InboxSendResult.skipped`).
    */
   supersedes?: readonly string[] | null;
+  /** Why, in a few words: kept on each question this message supersedes (`InboxSupersededBy.reason`). */
+  reason?: string | null;
   /** The agent's word on the pictures it shows (send_message's `look`, read by `readInboxLook`). */
   look?: InboxLookMark | null;
   /**
@@ -6123,9 +6125,10 @@ export class InboxStore {
     }
     // The superseded questions last, so whoever reads them finds the message
     // that superseded them. A pick saved on one stays on it, never sent.
+    const reason = inboxTakeBackReason(input.reason);
     for (const [questionId, by] of superseding) {
       const record = this.questions.get(questionId)!;
-      this.appendQuestion({ ...record, superseded_by: by }, at);
+      this.appendQuestion({ ...record, superseded_by: reason ? { ...by, reason } : by }, at);
     }
     for (const [questionId, answer] of answering.marks) this.appendQuestion({ ...this.questions.get(questionId)!, answered_in_reply: answer }, at);
     if (answering.skipped.length > 0) {

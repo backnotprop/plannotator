@@ -536,7 +536,7 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
     picked_at: record.picked_at,
     sent_reply_id: record.sent_reply_id,
     message_id: record.message_id,
-    superseded_by: record.superseded_by ? { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null } : null,
+    superseded_by: record.superseded_by ? { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null, ...(record.superseded_by.reason ? { reason: record.superseded_by.reason } : {}) } : null,
     set_aside_at: record.set_aside?.at ?? null,
     ...(record.answered_in_reply ? { answered_in_reply: { ...record.answered_in_reply } } : {}),
     ...wireContract(record.parsed),
