@@ -19,7 +19,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
 import type { Decide } from './WaitingCard';
 import { PassedUpView, byItemMessage } from './PassedUp';
@@ -98,7 +98,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
   const pending = coordinator.says_now ? waiting : (shownLines(lines.groups.find((g) => g.group === 'needs_you')?.lines ?? [], coordinator.hidden).length);
   return (
     <>
-      {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
+      {sidebar && <PhoneSidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
       {review?.enabled && <ReviewSwitch review={review} />}
       {compact && (

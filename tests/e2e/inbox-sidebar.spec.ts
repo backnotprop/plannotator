@@ -150,7 +150,7 @@ test('the toggle closes and opens the sidebar on the spring, and the list takes 
   await expect.poll(() => list.evaluate((el) => el.getBoundingClientRect().left)).toBe(WIDTH + GUTTER);
   await shot('open');
 
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   const closing = await sampleWidth(page, () => trigger.click());
   curves.close = closing;
   expect(closing[0]?.[1]).toBe(WIDTH);
@@ -315,7 +315,7 @@ test('the edge: a click collapses, a drag resizes, past half the minimum it clos
 
 test('reduced motion: the toggle lands without travel', async () => {
   const { page } = world;
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const closing = await sampleWidth(page, () => trigger.click(), 400);
   expect(closing.at(-1)?.[1]).toBe(0);
@@ -332,7 +332,7 @@ test('a phone width: the sidebar is a sheet the toggle opens, a pick and Escape 
   await expect(page.locator('.ib-sb')).toHaveCount(0);
   await expect(side(page)).toHaveCount(0);
   expect(await page.locator('.ib-listcol').evaluate((el) => el.getBoundingClientRect().left)).toBe(0);
-  await page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' }).click();
   const sheet = page.getByRole('dialog');
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('complementary', { name: 'Inbox navigation' })).toBeVisible();
@@ -387,7 +387,7 @@ test('Pinned and Projects close like folders: the count, the project on screen k
 
   // A phone: the sheet's headers are 44 px, the chevron always shows, and a tap opens a section without closing the sheet.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' }).click();
   const sheet = page.getByRole('dialog');
   const phoneHeader = sheet.locator('[data-sidebar-section="pinned"]');
   await expect(phoneHeader).toBeVisible();

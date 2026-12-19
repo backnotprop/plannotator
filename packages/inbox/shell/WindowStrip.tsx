@@ -1,9 +1,11 @@
-// Plannotator Desktop's top strip (approval: the person, 2026-12-14, "the Codex way"): beside the window's buttons,
-// the sidebar toggle, then Back and Forward at the sidebar's right edge. It follows the sidebar's animated width, so it
-// moves with the sidebar; closed, the three sit together and the headers clear them (inbox.css "Desktop").
+// The window's top-left strip on a computer: the sidebar button, then Back and Forward at the sidebar's right edge. It
+// follows the sidebar's animated width, so it moves with the sidebar; closed, the three sit together and the headers
+// clear them (windowStrip.css). In a browser it is the only sidebar button on a computer (a phone keeps the headers'
+// own, PhoneSidebarTrigger); in Plannotator Desktop it sits beside the window's buttons (the person, 2026-12-14).
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SidebarTrigger } from '@plannotator/ui/components/shell';
+import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
 
 /** The page is in Plannotator Desktop's window: its user agent carries `PlannotatorDesktop/<version>`. */
 export const IN_DESKTOP = typeof navigator !== 'undefined' && /\bPlannotatorDesktop\//.test(navigator.userAgent);
@@ -32,7 +34,8 @@ const chevron = (d: string) => (
   </svg>
 );
 
-export function DesktopRail() {
+/** `desktop`: drawn after the page (Blink reads app regions in layout order, so its buttons win over a header), no tips. */
+export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
   const rail = useRef<HTMLDivElement>(null);
   const edges = useHistoryEdges();
   // The sidebar's allocated width (`.ib-sb-gap`, animated); 0 while closed.
@@ -46,16 +49,22 @@ export function DesktopRail() {
     watch.observe(gap);
     return () => watch.disconnect();
   }, []);
+  const back = (
+    <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()} data-history-back="">
+      {chevron('m15 18-6-6 6-6')}
+    </button>
+  );
+  const forward = (
+    <button type="button" className="ib-drail-btn" aria-label="Forward" disabled={!edges.forward} onClick={() => history.forward()} data-history-forward="">
+      {chevron('m9 18 6-6-6-6')}
+    </button>
+  );
   return (
-    <div ref={rail} className="ib-drail" data-desktop-rail="">
+    <div ref={rail} className="ib-drail" data-window-strip="" data-desktop-rail={desktop ? '' : undefined}>
       <SidebarTrigger />
       <span className="ib-drail-sp" />
-      <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()}>
-        {chevron('m15 18-6-6 6-6')}
-      </button>
-      <button type="button" className="ib-drail-btn" aria-label="Forward" disabled={!edges.forward} onClick={() => history.forward()}>
-        {chevron('m9 18 6-6-6-6')}
-      </button>
+      {desktop ? back : <Tip content="Back">{back}</Tip>}
+      {desktop ? forward : <Tip content="Forward">{forward}</Tip>}
     </div>
   );
 }

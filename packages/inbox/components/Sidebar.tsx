@@ -39,7 +39,7 @@ import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
 import { TaterMark } from './TaterMark';
-import { IN_DESKTOP } from '../shell/DesktopRail';
+import { IN_DESKTOP } from '../shell/WindowStrip';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';

@@ -264,8 +264,9 @@ test('the sidebar collapsed: the header at the left edge clears the width and it
   expect(dragging).toEqual([]);
   await shot(page, 'sidebar-collapsed');
 
-  // A real press on the toggle, where the buttons would have covered it without the hook.
-  const toggle = page.locator('.ib-lhead .ib-sb-trigger');
+  // A real press on the window strip's toggle, past the buttons.
+  const toggle = page.locator('[data-window-strip] .ib-sb-trigger');
+  expect((await toggle.boundingBox())!.x).toBeGreaterThanOrEqual(W);
   const box = (await toggle.boundingBox())!;
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('.ib-sb-trigger') !== null, [box.x + box.width / 2, box.y + box.height / 2]);
   expect(hit).toBe(true);
@@ -382,21 +383,22 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     // The head's 1 px rule can take half a pixel off its content, as below.
-    expect(Math.abs((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
     // The sidebar's first row starts where the buttons' room ends.
     if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H);
   }
-  // A page whose head is its own comes up to the same line, and its toggle clears the buttons.
+  // A page whose head is its own comes up to the same line, and its lead clears the strip.
   for (const [hash, head] of [['#board', '.ib-bhead'], ['#whats-new=', '.ib-wn-bar'], ['#drafts', '.ib-dh']] as const) {
     await openRoute(page, world, hash, 'collapsed');
     await setControls(page);
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, head)).centre, hash).toBe(line);
     // A head's 1 px rule can take half a pixel off its content, as it does the thread toolbar's buttons.
-    expect(Math.abs((await boxOf(page, `${head} .ib-sb-trigger`)).centre - line), hash).toBeLessThanOrEqual(0.5);
-    expect(await page.locator(`${head} .ib-sb-trigger`).evaluate((el) => el.getBoundingClientRect().left), hash).toBeGreaterThanOrEqual(W);
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), hash).toBeLessThanOrEqual(0.5);
+    expect(await page.locator('[data-window-strip] [aria-label="Forward"]').evaluate((el) => el.getBoundingClientRect().right), hash).toBeLessThanOrEqual(await firstContentLeft(page, head));
+    expect(await page.locator(`${head} .ib-sb-trigger`).count(), hash).toBe(0);
   }
 });
 

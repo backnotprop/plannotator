@@ -966,7 +966,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
   --ib-wn-sel: color-mix(in oklab, var(--primary) 10%, var(--card));
   --ib-wn-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
-.ib-wn-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; height: var(--ib-wn-bar-h); box-sizing: border-box; padding: 0 16px 0 max(12px, var(--ib-controls-left, 0px)); background: color-mix(in oklch, var(--card) 92%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-bottom: 1px solid var(--ib-wn-hair); }
+.ib-wn-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; height: var(--ib-wn-bar-h); box-sizing: border-box; padding: 0 16px 0 max(22px, var(--ib-controls-left, 0px)); background: color-mix(in oklch, var(--card) 92%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-bottom: 1px solid var(--ib-wn-hair); }
 .ib-wn-bar .ib-pback { max-width: none; flex: none; }
 .ib-wn-div { width: 1px; height: 16px; background: var(--ib-wn-hair); flex: none; }
 .ib-wn-title { font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -1645,7 +1645,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 /* A full-screen file covers the window: no card of its own. */
 .ib-main > .ib-view.ib-full, :where(.ib-main > .ib-panehost) > .ib-panedock > .ib-view.ib-full { border-radius: 0; box-shadow: none; }
 /* No line under the bar, as the list's has none (a phone keeps its line: its block below). */
-.ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(14px, var(--ib-controls-left, 0px)); }
+.ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(var(--ib-phead-lead, 14px), var(--ib-controls-left, 0px)); }
 .ib-phead .ib-sp { flex: 1; }
 .ib-pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
 .ib-subject { font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; line-height: 1.3; }
@@ -12294,7 +12294,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-main { --ib-controls-left: var(--pn-window-controls-width, 0px); }
 .ib-sb[data-state="expanded"] ~ .ib-main, .ib-main > :where(:not(:first-child)) { --ib-controls-left: 0px; }
 /* A column hidden under a stacked window or full screen hands the edge to the next one. */
-.pn-inbox[data-stack~="thread"][data-view="thread"] .ib-listcol + *, .pn-inbox[data-thread-full] .ib-listcol + * { --ib-controls-left: inherit; }
+.pn-inbox[data-stack~="thread"][data-view="thread"] .ib-listcol + *, .pn-inbox[data-thread-full] .ib-listcol + * { --ib-controls-left: inherit; --ib-phead-lead: 22px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox[data-view="thread"] .ib-listcol + * { --ib-controls-left: inherit; }
 }
@@ -13524,7 +13524,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 
 /* The Artifacts wall: a dense wall by day, the name on hover. */
 .ib-wall { padding-bottom: 120px; }
-.ib-wall-h { margin-bottom: 14px; }
+.ib-wall-h { margin-bottom: 14px; margin-left: min(0px, var(--ib-controls-left, 0px) - 22px); }
 .ib-wall-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 20px; }
 /* The count's slot has its width before the count comes (up to "9,999"), so the type chips beside never move. */
 .ib-wall-n { min-width: 5ch; margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -13654,7 +13654,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-art .ib-art-grid.ib-art-pinned { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .ib-wall { padding: 0 0 120px; }
-  .ib-wall-h { margin-bottom: 6px; }
+  .ib-wall-h { margin-bottom: 6px; margin-left: 0; }
   .ib-wall-bar { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px; margin-bottom: 12px; }
   .ib-wall-bar::-webkit-scrollbar { display: none; }
   .ib-wall-bar > * { flex: none; }
@@ -14239,40 +14239,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sub-sent span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-sub-sent i { flex: none; font-style: normal; opacity: .75; }
 .pn-inbox :is(.ib-sub-sum, .ib-sub-receipt, .ib-sub-close, .ib-sub-asked, .ib-sub-sent):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-
-/* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
-   The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and
-   Forward, on the line the window controls name; the sidebar's heading "Plannotator Desktop" below it. Only with
-   `data-desktop` on the root (its user agent): a browser draws nothing of this. */
-.ib-drail { display: none; }
-/* Desktop is the window-controls host (inbox-window.md "Window controls"), set here so the first paint is right: on a Mac
-   the traffic lights at 16,16 take 84 px; elsewhere the system's frame is above the page. Full screen hides the lights
-   (Desktop sets `data-fullscreen`). */
-html[data-desktop] { --pn-window-controls-width: 0px; --pn-window-controls-height: var(--ib-host-head-h, 46px); }
-html[data-desktop="mac"]:not([data-fullscreen]) { --pn-window-controls-width: 84px; }
-html[data-desktop] .ib-drail {
-  position: fixed; z-index: 11; top: 0; left: 0; display: flex; align-items: center; gap: 2px; box-sizing: border-box;
-  width: var(--ib-drail-w, 0px); min-width: max-content; height: var(--ib-host-head-h, 46px);
-  padding: 0 8px 0 max(8px, var(--pn-window-controls-width, 0px));
-}
-html[data-desktop] .ib-drail-sp { flex: 1 1 0; min-width: 0; }
-/* The header buttons' own look (the sidebar trigger's), a size down to sit beside the window's buttons. */
-html[data-desktop] .ib-drail :is(.ib-drail-btn, .ib-sb-trigger) {
-  position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;
-}
-html[data-desktop] .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
-html[data-desktop] .ib-drail .ib-drail-btn:disabled { opacity: 0.4; cursor: default; }
-/* The toggle lives in the strip; the headers' own copies go. */
-html[data-desktop] .ib-sb-trigger:not(.ib-drail > *) { display: none; }
-/* Closed, the column against the window's edge clears the strip too (its three buttons and their gaps). */
-html[data-desktop] .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 96px); }
-/* The heading: the sprite at the line's height, "Plannotator Desktop" on one line, easing down to the narrowest sidebar. */
-html[data-desktop] .ib-brand { min-height: 40px; padding-bottom: 6px; gap: 8px; container-type: inline-size; }
-html[data-desktop] .ib-brand .ib-tater { zoom: 0.6; }
-html[data-desktop] .ib-brand .ib-brand-desk {
-  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: clamp(12px, calc((100cqi - 31px) / 9.85), var(--ib-fs-15, 15px));
-}
 
 /* ── Place badge (@plannotator/ui components/inbox-thread/PlaceBadge.tsx; Paper "Agent mark · status and place").
    Over its icon's box: the place's disc on the corner, 62.5% of the icon and a quarter past its edge. With a status

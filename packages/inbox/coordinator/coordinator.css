@@ -234,6 +234,8 @@
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .ib-co-head { align-items: baseline; }
   .ib-co-head > .ib-co-face { align-self: center; }
+  /* A chat's head leads with the face on the headers' shared edge (windowStrip.css). */
+  .ib-phead > .ib-co-head { padding-left: calc(12px - min(8px, var(--ib-controls-left, 0px))); }
   .ib-co-head-name { font-size: var(--ib-fs-20, 20px); line-height: 26px; font-weight: 650; letter-spacing: -0.01em; }
 }
 /* The title stays in the page, hidden to the eye only (the .ib-sr technique): it is the pane's h2 and the focus target
