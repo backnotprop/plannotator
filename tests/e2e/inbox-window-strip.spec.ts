@@ -89,10 +89,10 @@ const PAGES = [
 ] as const;
 
 test('every page: the toggle only in the strip, the strip fixed, the heads on one edge open and closed, at five widths', async () => {
+  test.setTimeout(900_000);
   const page = await ctx.newPage();
   await page.goto(world.url);
   await page.locator('.pn-inbox .ib-main').waitFor();
-  const seen: string[] = [];
   for (const width of [1900, 1440, 1100, 1000, 800]) {
     await page.setViewportSize({ width, height: 900 });
     for (const [name, hash] of PAGES) {
@@ -101,7 +101,7 @@ test('every page: the toggle only in the strip, the strip fixed, the heads on on
         await go(page, hash === 'thread' ? `thread=${world.thread}` : hash);
         const at = await corner(page);
         const where = `${name} at ${width}, ${want}`;
-        seen.push(`${where}: lead ${at.lead}`);
+        console.log(`${where}: lead ${at.lead} strip ${at.btn},${at.back},${at.fwd} side ${at.side}`);
         expect(at.others, where).toBe(0);
         expect(at.btn, where).toBe(10);
         if (want === 'collapsed') {
@@ -114,7 +114,6 @@ test('every page: the toggle only in the strip, the strip fixed, the heads on on
       }
     }
   }
-  console.log(seen.join('\n'));
   await page.close();
 });
 

@@ -268,7 +268,7 @@ test("a phone: the sheet always shows it, a 44 px target between the heading's f
   await page.context().clearCookies({ name: SORT_COOKIE });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(studio.url);
-  await page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' }).click();
   const sheet = page.getByRole('dialog');
   // Away from the row, as a finger is: nothing hovers on a phone.
   const away = () => page.mouse.move(100, 800);

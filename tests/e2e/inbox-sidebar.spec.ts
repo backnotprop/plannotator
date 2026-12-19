@@ -332,7 +332,7 @@ test('a phone width: the sidebar is a sheet the toggle opens, a pick and Escape 
   await expect(page.locator('.ib-sb')).toHaveCount(0);
   await expect(side(page)).toHaveCount(0);
   expect(await page.locator('.ib-listcol').evaluate((el) => el.getBoundingClientRect().left)).toBe(0);
-  await page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' }).click();
   const sheet = page.getByRole('dialog');
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('complementary', { name: 'Inbox navigation' })).toBeVisible();
@@ -387,7 +387,7 @@ test('Pinned and Projects close like folders: the count, the project on screen k
 
   // A phone: the sheet's headers are 44 px, the chevron always shows, and a tap opens a section without closing the sheet.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' }).click();
   const sheet = page.getByRole('dialog');
   const phoneHeader = sheet.locator('[data-sidebar-section="pinned"]');
   await expect(phoneHeader).toBeVisible();

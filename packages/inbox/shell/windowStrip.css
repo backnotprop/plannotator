@@ -18,7 +18,8 @@
 :root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  html:not([data-desktop]) .ib-drail { display: flex; }
+  /* Over a layer that covers the column (a review, z-index 20), under the peek (50). */
+  html:not([data-desktop]) .ib-drail { display: flex; z-index: 21; }
   /* Closed, the column against the window's edge clears the strip: 10 px, three buttons and their gaps, 8 px (past a
      host's window buttons, `--pn-window-controls-width`). Every head's lead then starts 4 px after it (112), and 26 px
      into the pane while the sidebar is open. */

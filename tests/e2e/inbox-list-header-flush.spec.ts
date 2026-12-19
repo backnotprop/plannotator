@@ -93,7 +93,7 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   expect(Math.abs(wide.ink - wide.date)).toBeLessThanOrEqual(0.5);
   expect(wide.box).toBeLessThan(wide.colRight);
   expect(wide.headToggles).toBe(0);
-  expect(Math.round(wide.title - wide.colLeft)).toBe(26);
+  expect(Math.round(wide.title - wide.colLeft)).toBe(22);
 
   // Sidebar closed: Search and New message join the header; the last icon is still the ⋮ and still lines up.
   await page.locator('[data-window-strip] [data-sidebar="trigger"]').click();

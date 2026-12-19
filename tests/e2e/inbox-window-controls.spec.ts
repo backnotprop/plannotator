@@ -208,17 +208,18 @@ test('unset: nothing moves and nothing drags', async () => {
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
-  expect(await top(page, '.ib-brand')).toBe(14);
+  // The sidebar's heading sits under the window strip.
+  expect(await top(page, '.ib-brand')).toBe(46);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
-  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
-  expect(await contentInset(page, '.ib-lhead')).toBe(13);
+  // No toggle in the head (the window strip has it): the title leads 22 px in.
+  expect(await contentInset(page, '.ib-lhead')).toBe(22);
 
   await openRoute(page, world, '', 'collapsed');
-  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
-  expect(await contentInset(page, '.ib-lhead')).toBe(13);
-  expect(await top(page, '.ib-peek-strip')).toBe(0);
+  // Closed, the title leads after the strip, on the heads' shared edge; the peek's hover strip starts under it.
+  expect(await firstContentLeft(page, '.ib-lhead')).toBe(112);
+  expect(await top(page, '.ib-peek-strip')).toBe(46);
   await nothingDrags(page);
 
   await openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`);
