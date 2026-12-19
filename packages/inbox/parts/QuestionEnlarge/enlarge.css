@@ -32,7 +32,7 @@
 }
 .ib-qx-list [data-question-seen-list] > li { flex: none; max-width: 280px; }
 .ib-qx-list [data-question-seen-pick] > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-.ib-qx-list [data-question-seen-pick] > span > span + span { -webkit-line-clamp: 2; }
+.ib-qx-list [data-question-seen-pick] > span > span:nth-child(2) { -webkit-line-clamp: 2; }
 /* The card: a column as tall as the dialog. The question stays at its top and the foot at its bottom; the rest scrolls between them. */
 .ib-qx-side { --qx-x: 36px; --qx-top: 26px; isolation: isolate; display: flex; flex: none; flex-direction: column; width: clamp(380px, 30%, 500px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 24px 0 28px; }
 .ib-qx-left:has(> .ib-qx-stage:empty) + .ib-qx-side { flex: 1; width: auto; padding-inline: 32px; }
