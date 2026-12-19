@@ -402,6 +402,7 @@ import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps"
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
 import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
+import { antigravityPidAlive } from "@plannotator/shared/inbox/antigravity-links";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -1745,6 +1746,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
+  /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
+  const antigravityAgents = new Set<string>();
   /** The steps of the Claude Code sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
   const outsideSteps: OutsideSteps = createOutsideSteps({
     steps: runSteps,
@@ -1754,7 +1757,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const agent = threadAgents.now(thread);
       if (!agent || threadAgents.machineOf(thread, agent.session)) return null;
       // One New message started has its steps from its own `agy acp`.
-      if (agent.host === INBOX_ANTIGRAVITY_HOST) return launchedAntigravity().has(agent.session) ? null : agent.session;
+      if (agent.host === INBOX_ANTIGRAVITY_HOST) {
+        if (launchedAntigravity().has(agent.session)) return null;
+        antigravityAgents.add(agent.session);
+        return agent.session;
+      }
       if (!sendsClaudeSteps(agent.host)) return null;
       const session = live.continuedBy(agent.session) ?? agent.session;
       return launch.claudeLaunchOf(session) === null ? session : null;
@@ -1775,12 +1782,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     quiet: quietIn,
     now: () => live.clock(),
   });
-  const isAntigravityAgent = (session: string): boolean => live.hostOf(session) === INBOX_ANTIGRAVITY_HOST;
+  const isAntigravityAgent = (session: string): boolean => antigravityAgents.has(session);
   /** What an Antigravity conversation's hooks say, while a window wants it (inbox-antigravity-steps.ts). */
   const antigravitySteps = createAntigravitySteps({
     dir: join(inboxDir(dataDir), ...INBOX_ANTIGRAVITY_STEPS_FOLDER),
     now: () => live.clock(),
     live: (conversation) => live.isSessionLive(conversation),
+    running: (pid) => antigravityPidAlive(pid),
     moved: () => outsideSteps.sync(),
     take: (conversation, events) => outsideSteps.take(conversation, events),
   });

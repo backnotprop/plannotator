@@ -64,7 +64,7 @@ test.skipIf(process.platform === "win32")("the shell gate starts Plannotator onl
   const dataDir = join(root, "data with 'quote");
   const bin = join(root, "fake plannotator");
   // Stands in for Plannotator: says what it was given.
-  writeFileSync(bin, `#!/bin/sh\nprintf 'ran %s %s %s|' "$1" "$2" "$3"; cat\n`);
+  writeFileSync(bin, `#!/bin/sh\nprintf 'ran %s %s %s %s|' "$1" "$2" "$3" "$4"; cat\n`);
   chmodSync(bin, 0o755);
   const run = (event: "PreToolUse" | "Stop", env: Record<string, string>) => {
     const ran = Bun.spawnSync(["/bin/sh", "-c", antigravityHookCommand(event, [bin], dataDir, "darwin")], { stdin: new TextEncoder().encode('{"conversationId":"x"}'), env: { PATH: "/usr/bin:/bin", ...env } });
@@ -74,8 +74,8 @@ test.skipIf(process.platform === "win32")("the shell gate starts Plannotator onl
   expect(run("PreToolUse", { ANTIGRAVITY_CONVERSATION_ID: CONV })).toBe("");
   expect(run("Stop", { ANTIGRAVITY_CONVERSATION_ID: CONV })).toBe('{"decision":""}\n');
   // No variable: Plannotator reads the conversation from stdin itself.
-  expect(run("Stop", {})).toBe('ran inbox antigravity-hook Stop|{"conversationId":"x"}');
+  expect(run("Stop", {})).toBe(`ran inbox antigravity-hook Stop ${dataDir}|{"conversationId":"x"}`);
   mkdirSync(join(dataDir, "inbox", "antigravity", "steps"), { recursive: true });
   writeFileSync(join(dataDir, "inbox", "antigravity", "steps", CONV), "");
-  expect(run("PreToolUse", { ANTIGRAVITY_CONVERSATION_ID: CONV })).toBe('ran inbox antigravity-hook PreToolUse|{"conversationId":"x"}');
+  expect(run("PreToolUse", { ANTIGRAVITY_CONVERSATION_ID: CONV })).toBe(`ran inbox antigravity-hook PreToolUse ${dataDir}|{"conversationId":"x"}`);
 });

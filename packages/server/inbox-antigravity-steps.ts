@@ -20,8 +20,10 @@ export interface AntigravityStepsDeps {
   /** `inbox/antigravity/steps`. */
   dir: string;
   now(): number;
-  /** The conversation is live here (inbox-sessions.ts): one that is not has no turn. */
+  /** The conversation is live here (inbox-sessions.ts). */
   live(conversation: string): boolean;
+  /** Whether the agy process a hook named still runs. */
+  running(pid: number): boolean;
   /** Its turn moved: the line looks again. */
   moved(): void;
   /** Its steps, in the Claude Code plugin's shape (`InboxBridgeStep`). */
@@ -30,7 +32,7 @@ export interface AntigravityStepsDeps {
 
 export function createAntigravitySteps(deps: AntigravityStepsDeps) {
   /** The conversations asked for their steps now, each with its turn as its hooks said it. */
-  const wanted = new Map<string, { busySince: number | null; idleSince: number | null }>();
+  const wanted = new Map<string, { busySince: number | null; idleSince: number | null; pid?: number }>();
   const write = (conversation: string, on: boolean): void => {
     try {
       if (!on) return rmSync(join(deps.dir, conversation), { force: true });
@@ -60,16 +62,21 @@ export function createAntigravitySteps(deps: AntigravityStepsDeps) {
         write(conversation, true);
       }
     },
-    /** Its turn for the line; null when nothing was heard since it was wanted, or it is not live. */
+    /**
+     * Its turn for the line; null when nothing was heard since it was wanted, or it is gone: neither live here nor in
+     * the agy its hooks named (an agy CLI conversation that never handed over is live only that way).
+     */
     state(conversation: string): OutsideState | null {
       const turn = wanted.get(conversation);
-      if (!turn || (turn.busySince === null && turn.idleSince === null) || !deps.live(conversation)) return null;
+      if (!turn || (turn.busySince === null && turn.idleSince === null)) return null;
+      if (!deps.live(conversation) && !(turn.pid && deps.running(turn.pid))) return null;
       return { busy: turn.busySince !== null, busySince: turn.busySince, idleSince: turn.idleSince };
     },
     /** One hook's run. */
     take(fact: InboxAntigravityHookFact): void {
       const turn = wanted.get(fact.conversation);
       if (!turn) return;
+      if (fact.pid) turn.pid = fact.pid;
       if (fact.event === "Stop") {
         if (!fact.idle || turn.busySince === null) return;
         Object.assign(turn, { busySince: null, idleSince: deps.now() });
@@ -99,5 +106,6 @@ export function readAntigravityHookFact(body: unknown): InboxAntigravityHookFact
     ...(value.failed === true ? { failed: true } : {}),
     ...(typeof value.detail === "string" ? { detail: value.detail } : {}),
     ...(value.event === "Stop" ? { idle: value.idle !== false } : {}),
+    ...(typeof value.pid === "number" && Number.isInteger(value.pid) && value.pid > 1 ? { pid: value.pid } : {}),
   };
 }

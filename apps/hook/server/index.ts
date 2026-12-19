@@ -472,7 +472,7 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
   const args = rawArgs;
   if (args[0] === "inbox" && args[1] === "antigravity-hook") {
     const { antigravityHook } = await import("./inbox-antigravity-hook");
-    await antigravityHook(args[2] ?? "", { stdin: () => new Response(Bun.stdin.stream()).text(), env: process.env, dataDir: getPlannotatorDataDir(), print: (text) => process.stdout.write(text) });
+    await antigravityHook(args[2] ?? "", { stdin: () => new Response(Bun.stdin.stream()).text(), env: process.env, dataDir: args[3] || getPlannotatorDataDir(), print: (text) => process.stdout.write(text) });
     process.exit(0);
   }
 }

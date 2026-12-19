@@ -27,9 +27,9 @@ export function antigravityHooksPath(homeDir: string): string {
 const sh = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
 const cmd = (word: string): string => (/[\s"&|<>^()]/.test(word) ? `"${word}"` : word);
 
-/** The command one event runs. */
+/** The command one event runs. It names this Inbox's data folder: agy's own environment may name another, or none. */
 export function antigravityHookCommand(event: InboxAntigravityHookEvent, self: readonly string[], dataDir: string, platform: NodeJS.Platform): string {
-  const argv = [...self, "inbox", HOOK_ARG, event];
+  const argv = [...self, "inbox", HOOK_ARG, event, dataDir];
   if (platform === "win32") return argv.map(cmd).join(" ");
   const dir = join(inboxDir(dataDir), ...INBOX_ANTIGRAVITY_STEPS_FOLDER);
   const reply = INBOX_ANTIGRAVITY_HOOK_EVENTS[event];

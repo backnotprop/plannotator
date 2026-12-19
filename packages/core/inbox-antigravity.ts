@@ -168,6 +168,8 @@ export interface InboxAntigravityHookFact {
   detail?: string;
   /** Stop: nothing of the conversation runs any more (`fullyIdle`). */
   idle?: boolean;
+  /** PreInvocation: the agy process it runs in, found above the hook (none on Windows): its turn lasts no longer. */
+  pid?: number;
 }
 
 const HOOK_TEXT_MAX = 500;

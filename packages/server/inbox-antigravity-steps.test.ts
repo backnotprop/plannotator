@@ -5,7 +5,8 @@
  *  - a hook from a conversation no window wants opening a turn, or one heard while unwanted counting later;
  *  - the line not opening on its hooks, its tool not in it, or a turn left working after Stop said nothing runs;
  *  - a turn still running past Stop when a subagent or background work goes on (`fullyIdle: false`) ending early;
- *  - a subagent's hook taken as its root's.
+ *  - a subagent's hook taken as its root's;
+ *  - an agy CLI conversation that never handed over showing no line, or one whose agy is gone still working.
  */
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
@@ -27,7 +28,7 @@ afterEach(() => {
 function world() {
   const dir = join(mkdtempSync(join(tmpdir(), "agy-steps-")), "steps");
   dirs.push(dir);
-  const w = { clock: 1_000, watched: [] as string[], live: true };
+  const w = { clock: 1_000, watched: [] as string[], live: true, running: false };
   const steps = createRunSteps({ now: () => w.clock, frameMs: 0 });
   const outside = createOutsideSteps({
     steps,
@@ -40,15 +41,15 @@ function world() {
     quiet: () => false,
     now: () => w.clock,
   });
-  const agy = createAntigravitySteps({ dir, now: () => w.clock, live: () => w.live, moved: () => outside.sync(), take: (c, events) => outside.take(c, events) });
+  const agy = createAntigravitySteps({ dir, now: () => w.clock, live: () => w.live, running: () => w.running, moved: () => outside.sync(), take: (c, events) => outside.take(c, events) });
   const look = () => {
     agy.want(outside.wantedSessions());
     outside.watchChanged();
   };
-  const hook = (event: InboxAntigravityHookEvent, payload: object) => {
+  const hook = (event: InboxAntigravityHookEvent, payload: object, pid?: number) => {
     w.clock += 100;
     const fact = antigravityHookFact(event, { conversationId: CONV, ...payload });
-    if (fact) agy.take(fact);
+    if (fact) agy.take(pid ? { ...fact, pid } : fact);
   };
   return { w, dir, look, hook, read: () => steps.read(CHAT) };
 }
@@ -93,12 +94,29 @@ test("the chat's line opens on its hooks only while a window shows it, shows its
   expect(read()!.steps.map((step) => step.label)).toEqual(["Read retry.ts"]);
 });
 
+test("an agy conversation the Inbox cannot reach (no hand-over) has its line while the agy its hooks named runs", () => {
+  const { w, look, hook, read } = world();
+  w.live = false;
+  w.watched = [CHAT];
+  look();
+  hook("PreToolUse", { toolCall: { id: "c", name: "view_file", args: { AbsolutePath: "/w/a.ts" } } });
+  expect(read()).toBeNull();
+  w.running = true;
+  hook("PreInvocation", {}, 4242);
+  hook("PreToolUse", { toolCall: { id: "d", name: "view_file", args: { AbsolutePath: "/w/b.ts" } } });
+  expect(read()!.steps.map((step) => step.label)).toEqual(["Read b.ts"]);
+  // Its agy is gone without a Stop: the line ends at the next look.
+  w.running = false;
+  look();
+  expect(read()!.ended_at).toBeDefined();
+});
+
 test("a conversation that is no longer live has no turn, and files an Inbox before this one left are cleared", () => {
   const root = mkdtempSync(join(tmpdir(), "agy-steps-"));
   dirs.push(root);
   mkdirSync(join(root, "steps"));
   writeFileSync(join(root, "steps", CONV), "");
-  const agy = createAntigravitySteps({ dir: join(root, "steps"), now: () => 1, live: () => false, moved: () => {}, take: () => {} });
+  const agy = createAntigravitySteps({ dir: join(root, "steps"), now: () => 1, live: () => false, running: () => false, moved: () => {}, take: () => {} });
   expect(existsSync(join(root, "steps", CONV))).toBe(false);
   agy.want([CONV]);
   agy.take({ event: "PreInvocation", conversation: CONV });

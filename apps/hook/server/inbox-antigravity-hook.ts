@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { antigravityHookFact, INBOX_ANTIGRAVITY_HOOK_EVENTS, INBOX_ANTIGRAVITY_STEPS_FOLDER, INBOX_ANTIGRAVITY_STEPS_ROUTE, isAntigravityConversationId, isAntigravityHookEvent } from "@plannotator/core/inbox-types";
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
+import { agyPidOf, walkAgyAncestors } from "./inbox-antigravity-command";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 
 const POST_TIMEOUT_MS = 1_000;
@@ -18,7 +19,11 @@ export interface AntigravityHookDeps {
   dataDir: string;
   print: (text: string) => void;
   fetch?: typeof fetch;
+  /** The agy process above this hook, or null. */
+  agyPid?: () => number | null;
 }
+
+const agyAbove = (): number | null => (process.platform === "win32" ? null : agyPidOf(walkAgyAncestors(process.ppid).ancestors));
 
 export async function antigravityHook(event: string, deps: AntigravityHookDeps): Promise<void> {
   if (!isAntigravityHookEvent(event)) return;
@@ -37,6 +42,11 @@ export async function antigravityHook(event: string, deps: AntigravityHookDeps):
   }
   const fact = antigravityHookFact(event, payload, envConversation);
   if (!fact || !asked(fact.conversation)) return;
+  // Once per model call: what tells a conversation the Inbox cannot reach yet (never ran the hand-over) from a gone one.
+  if (event === "PreInvocation") {
+    const pid = (deps.agyPid ?? agyAbove)();
+    if (pid) fact.pid = pid;
+  }
   const entry = readInboxRegistry(deps.dataDir);
   if (!entry) return;
   try {
