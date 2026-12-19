@@ -356,6 +356,26 @@ describe("the lease", () => {
     });
   });
 
+  // The launch sweep and the run line ask this for every launch every second: in a long thread (a coordinator's chat
+  // of 1,466 messages, many launches in it) a walk of the whole thread each time kept an idle Inbox at a full core.
+  test("the open question is found without reading the rest of a long thread", async () => {
+    const { store, root, clock, call } = setup();
+    const { body } = await call({ key: KEY, request_id: "req-00000031", event: EVENT });
+    const asked = Date.parse(store.message(body.message_id!)!.created_at);
+    for (let i = 0; i < 1500; i++) {
+      clock.now += 1_000;
+      store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: "claude-code", session: SESSION, name: null }, body: `Step ${i}.`, reply_to: root.id });
+    }
+    const read = store.message.bind(store);
+    let visited = 0;
+    store.message = (id: string) => {
+      visited++;
+      return read(id);
+    };
+    expect(openPermissionSince(store, read(root.id)!)).toBe(asked);
+    expect(visited).toBeLessThan(10);
+  });
+
   test("the hook is gone and the host says the session went on: withdrawn after the grace, without waiting out the lease", async () => {
     const { store, clock, host, permissions, call } = setup();
     const { body } = await call({ key: KEY, request_id: "req-00000011", event: EVENT });
