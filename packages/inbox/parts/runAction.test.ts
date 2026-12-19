@@ -30,5 +30,6 @@ test('a coordinator’s Inbox commands read as what they do, never their words',
   expect(chatAction({ label: 'Ran ~/.local/bin/plannotator inbox coordinator --of "Release desk" wake' })).toBe('Waking a coordinator');
   expect(chatAction({ label: `Ran plannotator inbox call read_thread '{"thread_id":"msg_01F"}'` })).toBe('Reading a thread');
   expect(chatAction({ label: 'Ran plannotator inbox coordinator frobnicate' })).toBe('Using the Inbox');
+  expect(chatAction({ label: `Ran /bin/zsh -lc 'plannotator inbox coordinator tell msg_01DOCS "Rerun"'` })).toBe('Telling a worker');
   expect(chatAction({ label: 'Ran plannotator inbox coordinator tell msg_01Q "x"', description: 'Ask the reviewer' })).toBe('Ask the reviewer');
 });

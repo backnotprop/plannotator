@@ -27,7 +27,7 @@ const inboxTools: Record<string, string> = { send_message: 'Sending a message', 
 
 /** `plannotator inbox coordinator <verb>` and `plannotator inbox call <tool>`, wherever they sit in the line (after a pipe, by path). */
 function inboxCommand(cmd: string): string | null {
-  const m = /(?:^|[\s/|;&(])plannotator inbox (coordinator|call)\s+(?:--of\s+(?:"[^"]*"|'[^']*'|\S+)\s+)?([a-z_-]+)/.exec(cmd);
+  const m = /(?:^|[\s/|;&('"])plannotator inbox (coordinator|call)\s+(?:--of\s+(?:"[^"]*"|'[^']*'|\S+)\s+)?([a-z_-]+)/.exec(cmd);
   if (!m) return null;
   return (m[1] === 'call' ? inboxTools[m[2]!] : coordinatorVerbs[m[2]!]) ?? 'Using the Inbox';
 }
