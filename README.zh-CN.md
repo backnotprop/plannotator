@@ -255,7 +255,7 @@ curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal
 
 | 智能体 | 安装程序运行后的操作 | 详情 |
 |---|---|---|
-| **Amp** | 将 [`plannotator.ts`](apps/amp-plugin/plannotator.ts) 复制到 `~/.config/amp/plugins/`，然后执行 `plugins: reload`。工作流位于命令面板中。 | [README](apps/amp-plugin/README.md) |
+| **Amp** | 将 [`plannotator.ts`](apps/amp-plugin/plannotator.ts) 复制到 `~/.config/amp/plugins/`，然后执行 `thread: reload configuration`。工作流位于命令面板中。 | [README](apps/amp-plugin/README.md) |
 | **Claude Code** | 执行 `/plugin marketplace add backnotprop/plannotator`，然后执行 `/plugin install plannotator@plannotator`。重启 Claude Code。 | [README](apps/hook/README.md) |
 | **Codex** | 无需额外操作。计划审阅通过 Codex 的实验性 `Stop` 钩子自动启用（macOS/Linux/WSL；在原生 Windows 上，Codex 钩子属于实验性功能，安装程序会打印手动设置步骤）。包含 `$plannotator-review`、`$plannotator-annotate` 和 `$plannotator-last` 技能。 | [README](apps/codex/README.md) |
 | **Copilot CLI** | 执行 `/plugin marketplace add backnotprop/plannotator`，然后执行 `/plugin install plannotator-copilot@plannotator`。重启。计划审阅在计划模式（`Shift+Tab`）中激活。 | [README](apps/copilot/README.md) |

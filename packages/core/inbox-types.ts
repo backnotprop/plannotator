@@ -14,6 +14,7 @@
  * Browser-safe and dependency-free apart from core's own question model.
  */
 
+import type { InboxAcpTableAgent } from "./inbox-acp-agents";
 import type { InboxApprovalLinks } from "./inbox-approvals";
 import type { InboxLooked, InboxLookSeen, InboxLookMark } from "./inbox-looks";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
@@ -53,6 +54,8 @@ export * from "./inbox-delivery";
 export * from "./inbox-codex";
 export * from "./inbox-qwen";
 export * from "./inbox-muse";
+export * from "./inbox-grok";
+export * from "./inbox-acp-agents";
 export * from "./inbox-vibe";
 export * from "./inbox-t3";
 export * from "./inbox-conductor";
@@ -576,6 +579,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "mistral-vibe": "Vibe",
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
+  amp: "Amp",
   orca: "Orca",
   conductor: "Conductor",
   cloud: "Cloud agent",
@@ -586,6 +590,12 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-openclaw": "OpenClaw server",
   "cloud-dot": "ChatGPT dot",
   "cloud-devin": "Devin",
+  "cloud-capy": "Capy",
+  "cloud-manus": "Manus",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
+  devin: "Devin CLI",
+  droid: "Droid",
 };
 
 /**
@@ -639,7 +649,7 @@ export function inboxRuntimeAgentName(host: unknown, name: unknown, runtime: Inb
  * `agentapi send-message` (packages/server/inbox-antigravity-wake.ts).
  * The one list: wording that names which agents a reply wakes reads it.
  */
-export const INBOX_WAKING_HOSTS = ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes", "codex", "qwen", "t3", "antigravity"] as const;
+export const INBOX_WAKING_HOSTS = ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes", "amp", "codex", "qwen", "t3", "antigravity"] as const;
 
 /** Of INBOX_WAKING_HOSTS, the ones an MCP connection alone wakes (no Plannotator plugin): Codex, Qwen Code, T3 Code and Antigravity. */
 export const INBOX_MCP_WAKING_HOSTS: readonly string[] = ["codex", "qwen", "t3", "antigravity"];
@@ -1648,7 +1658,9 @@ export interface InboxAddressee {
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
  * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
- * Linux). Each but Oh My Pi, Mistral Vibe, Antigravity and Muse Code can also start in
+ * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin CLI and Droid
+ * (inbox-acp-agents.ts, each owned by the Inbox over ACP; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
+ * Antigravity, Muse Code, Grok Build and the ACP table's can also start in
  * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
@@ -1660,6 +1672,8 @@ export type InboxLaunchAgent =
   | "mistral-vibe"
   | "antigravity"
   | "muse"
+  | "grok"
+  | InboxAcpTableAgent
   | "conductor";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
@@ -4259,7 +4273,7 @@ export interface InboxAgentsModel {
 }
 
 /** The hosts that connect through Plannotator's own plugin or extension. */
-export type InboxToolHostId = "claude-code" | "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes";
+export type InboxToolHostId = "claude-code" | "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes" | "amp";
 
 /**
  * The runtime a polling session runs in, as the window names its fix: Claude
@@ -4351,7 +4365,7 @@ export interface InboxHostSessions {
 }
 
 /** The hosts whose every request carries the `plannotator_inbox` tool in full once it is on (Claude Code defers it behind tool search). */
-export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes";
+export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes" | "amp";
 
 /**
  * What turning the Inbox tool on adds to every request on Pi and OpenCode 2,
@@ -4615,6 +4629,7 @@ export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number
   cline: INBOX_TOOL_COST_NOW,
   openclaw: INBOX_TOOL_COST_NOW,
   hermes: INBOX_TOOL_COST_NOW,
+  amp: INBOX_TOOL_COST_NOW,
 };
 
 /** "about 9 KB, roughly 2,500 tokens" for a host's measured cost. */
