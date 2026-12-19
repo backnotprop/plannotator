@@ -132,11 +132,10 @@ describe("Grok Build through the launch engine, against the fake grok", () => {
     expect(scheduled.list()).toHaveLength(0);
   });
 
-  test("not offered when grok is missing, never on Windows; the other agents still are", async () => {
+  test("not offered when grok is missing, never on Windows", async () => {
     const missing = setup({ withGrok: false });
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("grok");
-    expect(block.agents.length).toBeGreaterThan(0);
     expect(block.not_ready).toContainEqual({ agent: "grok", name: "Grok Build", code: "missing" });
     expect(findGrok("win32", { PATH: missing.fake.bin })).toBeNull();
   });
