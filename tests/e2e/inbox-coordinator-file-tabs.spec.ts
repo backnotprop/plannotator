@@ -718,7 +718,7 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await visit();
     await expect(picker).toHaveText('9');
     await picker.click();
-    await expect(page.locator('[data-co-option]')).toHaveCount(10);
+    await expect(page.locator('[data-co-option]')).toHaveCount(11);
     await page.screenshot({ path: join(shots, 'tabs-on-return.png') });
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-co-option]')).toHaveCount(0);

@@ -437,7 +437,7 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
   expect(list.getAttribute('aria-selected')).toBe('true');
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {
