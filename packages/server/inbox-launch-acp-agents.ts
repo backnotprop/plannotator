@@ -5,7 +5,7 @@
  * (inbox-launch-acp.ts): one ACP process per launched session, in its folder, with the person's own login env through
  * the launch filter; `initialize`, `session/new { cwd, mcpServers: [the Inbox's own MCP server] }`; the root and every
  * reply go in as `session/prompt` through the wake (inbox-vibe-wake.ts, the host's claim folder); Stop is
- * `session/cancel` (then `session/close` for Devin CLI), then stdin closes; a reply after it ended (or after an Inbox
+ * `session/cancel` (then `session/close` when `initialize` offers it, as Devin CLI's does), then stdin closes; a reply after it ended (or after an Inbox
  * restart) starts a new process that
  * `session/load`s it, only when `initialize` advertises `loadSession`: otherwise that reply fails with the row's
  * `cannotLoad` words on the run line. A session the person started has no marker: it is not woken.
@@ -29,6 +29,7 @@ import {
 import { envPathOf, pathFoldersOf } from "./env-path";
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
+import { grokClosesSession } from "./inbox-launch-grok";
 import { ANTIGRAVITY_PERMISSION_TERMS, antigravityDecision, antigravityPermissionEvent } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -50,8 +51,6 @@ interface AcpTableRow {
   fresh: readonly string[];
   /** The MCP entry's name: the Inbox's own unless the agent drops a passed entry whose name the person's config has. */
   mcpName?: string;
-  /** It advertises `sessionCapabilities.close` (seen on a real run): Stop sends `session/close`. */
-  closes?: boolean;
   /** `session/new` succeeds signed out (seen on a real run): the first turn's auth error is the signed-out line. */
   signedOutAtPrompt?: boolean;
 }
@@ -87,7 +86,6 @@ const ROWS: Record<InboxAcpTableAgent, AcpTableRow> = {
     resume: (ref) => ["--resume", ref],
     fresh: [],
     mcpName: `${INBOX_MCP_SERVER_NAME}-session`,
-    closes: true,
     signedOutAtPrompt: true,
   },
   // ASSUMPTION: an older droid prints this line for `acp` as it does for any unknown word.
@@ -167,7 +165,7 @@ export function acpTableSpec(agent: InboxAcpTableAgent): AcpAgentSpec {
     startFailure: (code, message) => (acpTableSignedOut(code, message) ? words.signedOut : null),
     // ASSUMPTION: the auth error of Devin's first turn signed out is -32000 about signing in, as its `session/new` would be.
     ...(row.signedOutAtPrompt ? { promptFailure: (code: number | null, message: string) => (acpTableSignedOut(code, message) ? words.signedOut : null) } : {}),
-    closeSession: row.closes === true,
+    closeSession: grokClosesSession,
     stopNote: (stopReason) => {
       if (stopReason === "refusal") return launchTurnErrorNote(name, "the model refused to answer");
       if (stopReason === "max_tokens") return launchTurnErrorNote(name, "it reached its token limit");
