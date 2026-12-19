@@ -1015,3 +1015,32 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (min-width: 370px) and (max-width: 403px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }
+
+/* The bar's right end (the person, 2026-12-18): Full screen, which reads "Show chat" while the panel fills the window,
+   then Hide panel. The chat's header has Show panel at its end while the panel is hidden. */
+.pn-inbox .ib-co-tabs .ib-co-wide:has(.ib-co-wide-l) { width: auto; gap: 6px; padding: 0 10px; }
+.ib-co-wide-l { font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn { order: 99; color: var(--muted-foreground); }
+.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn:hover { color: var(--foreground); }
+
+/* Full screen is the Inbox's own look: the list beside the open thread. */
+.ib-co-dock[data-co-beside] { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.ib-co-dock[data-co-beside] > .ib-co-tabs { grid-column: 1 / -1; }
+.ib-co-dock[data-co-beside] > .ib-co-panel[data-co-list] { grid-column: 1; grid-row: 2; border-inline-end: 1px solid var(--ib-hair); }
+.ib-co-dock[data-co-beside] > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
+.ib-co-dock[data-co-beside] .ib-co-row[data-selected] { background: var(--co-step); }
+
+/* Key artifacts at the top of Threads (ArtifactStrip.tsx): one row of small pictures, the name under each. */
+.ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 16px 10px; scroll-padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
+.ib-co-strip ul::-webkit-scrollbar { display: none; }
+.ib-co-strip li { flex: none; scroll-snap-align: start; }
+.pn-inbox .ib-co-strip-tile { display: flex; flex-direction: column; gap: 6px; width: 124px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ib-co-strip-tile .ib-co-strip-stage { border-radius: 8px; }
+.ib-co-strip-tile:hover .ib-co-strip-stage { background: color-mix(in oklch, var(--foreground) 8%, var(--card)); }
+.ib-co-strip-tile:focus-visible { outline: none; }
+.ib-co-strip-tile:focus-visible .ib-co-strip-stage { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-co-strip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-co-strip-tile:hover .ib-co-strip-name { color: var(--foreground); }
+@media (pointer: coarse) {
+  .pn-inbox .ib-co-strip-tile { width: 136px; }
+}
