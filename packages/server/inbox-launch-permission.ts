@@ -77,7 +77,7 @@ export async function fileTarget(path: string, ms = FILE_CHECK_MS, fs: FileCheck
 
 export type PermissionAnswer =
   | { status: "waiting"; message_id: string }
-  | { status: "decided"; message_id: string; choice: InboxPermissionChoice; reason: string | null }
+  | { status: "decided"; message_id: string | null; choice: InboxPermissionChoice; reason: string | null }
   | { status: "withdrawn"; message_id: string | null };
 
 /**

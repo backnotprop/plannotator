@@ -200,6 +200,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
+import { inboxRulesModel } from "./inbox-rules";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
@@ -7161,6 +7162,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machineName: () => phones?.machineDoor.computerName() ?? null,
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
+    // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
+    rememberedPermissions: { lines: () => (inboxRulesModel(loadConfig(), promptWakes()).shared ?? "").split("\n"), remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,
     lookAgain: () => {
