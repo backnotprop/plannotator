@@ -448,7 +448,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^devices$/, window: () => "/api/inbox/devices/phones", machineOnly: true },
   { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|clear|hide|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
   // A Context file's bytes, for that window's Context tab.
-  { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/(att_[0-9A-HJKMNP-TV-Z]{26})$/, window: (m) => `/api/inbox/coordinators/${m[1]}/files/${m[2]}`, machineOnly: true },
+  { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/([^/]+)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/files/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
   // too): the window's own routes, so the phone gets the same dotenv refusal,

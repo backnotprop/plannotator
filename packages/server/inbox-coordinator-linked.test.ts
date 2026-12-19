@@ -386,12 +386,12 @@ describe("a coordinator's agents on a linked computer", () => {
       });
       expect(sent.status, await sent.clone().text()).toBe(200);
       const upload = ((await sent.json()) as Json).upload.upload_id as string;
-      const added = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload] }, true);
+      const added = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true);
       expect(added.status, await added.clone().text()).toBe(200);
       const [file] = ((await added.json()) as Json).coordinator.files as Json[];
       expect(file).toMatchObject({ name: "brief.html", path: expect.stringContaining(join(realpathSync(there.w.dataDir), "inbox", "coordinator-files", there.coordinator)) });
       // A second add of the same upload is refused: it became the file.
-      expect((await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload] }, true)).status).toBe(404);
+      expect((await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, add: [upload], idempotency_key: crypto.randomUUID() }, true)).status).toBe(404);
       expect(readFileSync(file!.path, "utf8")).toBe(`<h1>Brief from ${here.name}</h1>`);
       const bytes = await fetch(`${base(here)}${far}/coordinators/${there.coordinator}/files/${file!.id}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
       // A page never runs as the Inbox's own.
@@ -403,7 +403,7 @@ describe("a coordinator's agents on a linked computer", () => {
       const told = await command(there, { verb: "instructions" });
       expect(told.json.files).toEqual([{ name: "brief.html", path: file!.path, size: file!.size }]);
       expect(told.text).toContain(`- brief.html: ${file!.path}`);
-      const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id] }, true);
+      const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id], idempotency_key: crypto.randomUUID() }, true);
       expect(((await removed.json()) as Json).coordinator.files).toBeUndefined();
       expect(existsSync(file!.path)).toBe(false);
       expect((await command(there, { verb: "instructions" })).json.files).toEqual([]);
