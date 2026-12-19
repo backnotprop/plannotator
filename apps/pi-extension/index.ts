@@ -34,6 +34,7 @@ import {
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
+import { resolvePlanAutoApprove } from "./generated/config.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
@@ -238,6 +239,9 @@ Plannotator plan mode has ended. Disregard all earlier Plannotator planning or e
 function getPlanReviewAvailabilityWarning(options: { hasUI: boolean; hasPlanHtml: boolean }): string | null {
 	const { hasUI, hasPlanHtml } = options;
 	if (hasUI && hasPlanHtml) return null;
+	if (!resolvePlanAutoApprove(loadConfig(), process.env)) {
+		return "Plannotator: interactive plan review is unavailable. Plans cannot be approved in this session.";
+	}
 	if (!hasUI && !hasPlanHtml) {
 		return "Plannotator: interactive plan review is unavailable in this session (no UI support and missing built assets). Plans will auto-approve on exit_plan_mode.";
 	}
@@ -2022,11 +2026,20 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				};
 			}
 
+			const canReviewPlan = ctx.hasUI && planBrowserHtmlAvailable();
+			if (!canReviewPlan && !resolvePlanAutoApprove(loadConfig(), process.env)) {
+				return {
+					content: [{ type: "text", text: "Plannotator could not open plan review in this session (no interactive UI or missing review assets). The plan is NOT approved. Stay in plan mode and ask the user to review it from an interactive session." }],
+					details: { approved: false },
+					terminate: true,
+				};
+			}
+
 			lastSubmittedPath = inputPath;
 			checklistItems = parseChecklist(planContent);
 
 			// Non-interactive or no HTML: auto-approve
-			if (!ctx.hasUI || !planBrowserHtmlAvailable()) {
+			if (!canReviewPlan) {
 				if (resolveExecutionMode(plannotatorConfig) === "external") {
 					await handoffApprovedPlan(ctx, inputPath, planContent);
 					return {
