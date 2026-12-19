@@ -414,17 +414,29 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   await more.click();
   await page.getByRole('menuitem', { name: 'Change Tot' }).click();
   const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
-  await expect(picker.getByRole('radio')).toHaveCount(35);
+  await expect(picker.locator('[data-tot]')).toHaveCount(35);
   await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', 'claude-code');
   await picker.locator('[data-tot="codex"]').click();
   await expect(picker).toHaveCount(0);
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'codex');
-  await expect
-    .poll(async () => {
-      const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
-      return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
-    }, { timeout: 20_000 })
-    .toBe('codex');
+  const kept = async () => {
+    const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+    return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
+  };
+  await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
+  // Its agent's plain icon, from the same picker: kept on Laptop's record, drawn here in place of the Tot.
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await expect(picker.locator('[data-face-choice="own"]')).toHaveCount(0);
+  await picker.locator('[data-face-choice="agent"]').click();
+  await expect.poll(kept, { timeout: 20_000 }).toBe('agent');
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).not.toHaveAttribute('data-co-tot', /./);
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await picker.locator('[data-tot="codex"]').click();
+  await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
   // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
   // over the name it was made with; the reply box says it too.
   await chatPane.locator('[data-thread-more]').first().click();

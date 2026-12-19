@@ -11,7 +11,7 @@ import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { useAgentFace } from '../agents/agentFaces';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
 import { CoordinatorBoundary, TotMarkPart } from './coordinatorLazy';
 import { useCoordinators } from './coordinatorStore';
 
@@ -36,11 +36,11 @@ export function chatAgentHost(coordinator: { chat_agent?: { host: string | null 
   return coordinator.chat_agent?.host ?? root?.launch?.agent ?? null;
 }
 
-/** A picked Tot wins even over a face the person gave the agent. That face takes precedence over automatic art. */
+/** A picked Tot wins even over a face the person gave the agent. That face, or its agent's icon picked, takes precedence over automatic art. */
 export function useCoordinatorTot(chat: string, coordinator: InboxCoordinator | null | undefined, agent: InboxAgent | null, host: string | null) {
   const face = useAgentFace(agent?.id);
   const own = pickedTot(coordinator);
-  if (own || face !== 'agent') return own;
+  if (own || face !== 'agent' || coordinator?.tot === AGENT_FACE_PICK) return own;
   return automaticTot(chat, inboxMarkHost(agent?.host ?? coordinator?.chat_agent?.host ?? host, agent?.runtime));
 }
 

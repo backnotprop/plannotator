@@ -5,14 +5,18 @@
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
 import { AgentPlaceBadge, agentPlaceOf } from '../agents/placeMark';
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { AgentIconDialog, type AgentIconPlace } from '../agents/AgentIconDialog';
+import { useShownAgentFace } from '../agents/projectFace';
+import { AGENT_FACE_PICK } from '../../shared/inbox/coordinator-tot';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { useCoveredMarks, watchRing } from '../agents/motion';
 import { TotRig } from './TotRig';
 import { totMood } from './totMood';
-import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { coordinatorName, coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
 import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
@@ -38,7 +42,20 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
   const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
   const tot = useCoordinatorTot(chat, coordinator, agent, host);
-  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} touch={touch} finger={picking.finger} /> : null;
+  // "Your own…" and "Sets" open the agents' icon dialog; an icon kept there is the one the coordinator shows.
+  const [icons, setIcons] = useState<AgentIconPlace | null>(null);
+  const shownFace = useShownAgentFace(agent?.id ?? null);
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={agent} host={host} onIcons={setIcons} touch={touch} finger={picking.finger} /> : null;
+  // Portaled out of the entry's or header's button; React still hands its events up the tree, so they stop here.
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const dialog = icons && agent && coordinator && face.current ? createPortal(
+    <span onClick={stop} onPointerDown={stop} onKeyDown={stop}>
+      <AgentIconDialog place={icons} agent={agent} host={agent.host ?? host} name={name} face={shownFace} shared={!!coordinator.machine} onUsed={() => {
+        if (coordinator.tot !== AGENT_FACE_PICK) void coordinatorWrites.tot(coordinator.id, AGENT_FACE_PICK).catch(() => {});
+      }} onClose={() => setIcons(null)} />
+    </span>,
+    face.current.closest<HTMLElement>('.pn-inbox') ?? document.body,
+  ) : null;
   const badge = agentPlaceOf(agent);
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
@@ -52,6 +69,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
       )}
       <AgentPlaceBadge place={badge}>{state}</AgentPlaceBadge>
       {picker}
+      {dialog}
     </span>
   );
 }
