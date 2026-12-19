@@ -1595,11 +1595,163 @@ export const AGENTS: Agent[] = [
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
+  // The Claude app (Claude Desktop) runs local stdio MCP servers from claude_desktop_config.json:
+  // https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers (Settings… → Developer → Edit Config,
+  // the paths per OS, quit and restart, Connectors → Manage connectors, the logs). claude.ai's connectors reach a server
+  // from Anthropic's cloud, never this computer: https://support.claude.com/en/articles/11175166.
+  {
+    slug: 'claude-app',
+    name: 'Claude app',
+    tier: 'mcp',
+    lede: 'The Claude app on your computer reaches the Inbox through MCP. Claude sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · connected for you',
+    inbox: {
+      tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `claude_desktop_config.json` for you. Restart the Claude app to use it.', 'IB:85; AG (claude-app)'),
+      reply: notWoken('WAKE (claude-app not in it); IB:353'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('the Claude app has no plan mode Plannotator hooks'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command in the Claude app. You can run `plannotator review` in a terminal.', src: 'no integration in apps/' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command in the Claude app. You can run `plannotator annotate` in a terminal.', src: 'no integration in apps/' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The terminal says `Connected Claude app … to the Inbox` and `Restart the Claude app to use it there.`'),
+      {
+        do: 'Quit Claude completely and open it again.',
+        see: 'In the chat box, Add files, connectors, and more → Connectors → Manage connectors lists `plannotator-inbox`.',
+      },
+    ],
+    other: [
+      {
+        title: 'By hand',
+        steps: [
+          {
+            do: 'In the Claude menu open Settings…, then Developer → Edit Config. Merge this into `mcpServers`, save, then quit Claude and open it again.',
+            file: '~/Library/Application Support/Claude/claude_desktop_config.json',
+            code: MCP_JSON,
+          },
+        ],
+      },
+      {
+        title: 'On Windows',
+        steps: [
+          { do: 'Install Plannotator from PowerShell. The other steps are the same.', code: INSTALL_WIN },
+          { do: 'By hand, the config is `%APPDATA%\\Claude\\claude_desktop_config.json`. On Linux it is `~/.config/Claude/claude_desktop_config.json`.' },
+        ],
+      },
+    ],
+    check: readCheck('Claude'),
+    trouble: [
+      { symptom: 'Settings → Agents says `Not found on this computer`', fix: 'The Inbox looks for the Claude app’s settings folder. Open Claude once or add the server by hand.', src: 'IB:85; AG (claude-app detect: claudeAppDir)' },
+      dockPath,
+      {
+        symptom: 'Manage connectors doesn’t list `plannotator-inbox`',
+        fix: 'Quit Claude completely and open it again. If it is still missing, `mcp-server-plannotator-inbox.log` in `~/Library/Logs/Claude` says why.',
+        src: 'modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers (Troubleshooting, Getting logs from Claude Desktop)',
+      },
+      {
+        symptom: 'The server never starts on a work account',
+        fix: 'Your organization turned off Allow local MCP servers. Then local servers you add don’t start.',
+        src: 'support.claude.com/en/articles/12622667 (Enterprise configuration for Claude Desktop)',
+      },
+      { symptom: 'claude.ai in a browser can’t reach the Inbox', fix: 'Its connectors reach servers from Anthropic’s cloud, not from this computer. Use the Claude app on this computer.', src: 'HAR:183; support.claude.com/en/articles/11175166' },
+      neverWoken('Claude'),
+    ],
+    limits: [
+      { text: 'A chat on claude.ai or on your phone can’t reach the Inbox. Only the Claude app on the computer that runs the Inbox can.', src: 'support.claude.com/en/articles/11175166 (local servers aren’t available in claude.ai); HAR:183' },
+      { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to the Claude app.', src: 'apps/hook/server/cli.ts' },
+    ],
+    examples: ['Ask Claude to send you a question when it needs a decision. Answer it in the Inbox, then tell Claude you answered.'],
+  },
+  // VS Code's Copilot agent. MCP setup: https://code.visualstudio.com/docs/copilot/customization/mcp-servers (MCP: Add
+  // Server → Command (stdio) → a server ID → Global → Copilot Global) and
+  // https://code.visualstudio.com/docs/agents/reference/mcp-configuration (~/.copilot/mcp-config.json with mcpServers;
+  // `code --add-mcp` writes the profile's own format, which Copilot sessions reuse by forwarding). Not in AG: the Inbox
+  // never changes an editor's settings.
+  {
+    slug: 'vscode',
+    name: 'VS Code',
+    tier: 'mcp',
+    lede: 'Copilot in VS Code reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · you add it in VS Code',
+    inbox: {
+      tool: {
+        level: 'part',
+        label: 'MCP by hand',
+        detail: 'Add the Inbox with MCP: Add Server in VS Code. The Inbox doesn’t connect VS Code for you.',
+        src: 'HAR (vscode); AG has no entry for it; code.visualstudio.com/docs/copilot/customization/mcp-servers',
+      },
+      reply: notWoken('WAKE (vscode not in it)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no hook for Copilot’s plans in VS Code'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Copilot in VS Code. You can run `plannotator review` in VS Code’s terminal.', src: 'apps/ has no Copilot-in-VS-Code integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Copilot in VS Code. You can run `plannotator annotate` in VS Code’s terminal.', src: 'apps/ has no Copilot-in-VS-Code integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The Inbox opens in your browser.'),
+      {
+        do: 'In VS Code run MCP: Add Server from the Command Palette. Choose Command (stdio) and enter this command. Enter `plannotator-inbox` as the server ID, then select Global, then Copilot Global.',
+        code: 'plannotator inbox mcp',
+        see: 'VS Code adds the server to `~/.copilot/mcp-config.json`.',
+        prompt: 'after',
+      },
+    ],
+    other: [
+      {
+        title: 'By hand',
+        steps: [
+          {
+            do: 'Merge this into Copilot’s MCP file. Chat: Open Customizations → MCP Servers opens it.',
+            file: '~/.copilot/mcp-config.json',
+            code: '{ "mcpServers": { "plannotator-inbox": { "type": "stdio", "command": "plannotator", "args": ["inbox", "mcp"] } } }',
+          },
+        ],
+      },
+      {
+        title: 'From a terminal',
+        steps: [
+          {
+            do: 'This adds it to your VS Code profile in VS Code’s own format, which Copilot sessions reuse. Settings → Agents in the Inbox has an Install in VS Code link too.',
+            code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'',
+          },
+        ],
+      },
+      onWindows,
+    ],
+    check: {
+      do: 'Pick Copilot under Session Target and paste this into the chat.',
+      code: TEST,
+      see: 'A question arrives in the Inbox. Answer it and press Send. Tell Copilot you sent it and it reads your answer.',
+    },
+    trouble: [
+      {
+        symptom: 'Copilot answers without using the Inbox',
+        fix: 'Expand the tool call in the chat. An answer with no tool call means the server wasn’t used. Check that Copilot is picked under Session Target.',
+        src: 'code.visualstudio.com/docs/copilot/customization/mcp-servers (a plausible answer without a tool call doesn’t verify the connection)',
+      },
+      dockPath,
+      neverWoken('Copilot in VS Code'),
+    ],
+    limits: [
+      { text: 'You can run `plannotator review` or `plannotator annotate` in VS Code’s terminal.', src: 'apps/hook/server/cli.ts' },
+      { text: 'The Plannotator extension for VS Code opens the reviews of agents in its terminal, such as Claude Code, in VS Code tabs.', src: 'apps/vscode-extension/README.md' },
+    ],
+    examples: ['Ask Copilot to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
   {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'Zed and Goose and JetBrains reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
       tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (claude-app)'),
@@ -1615,13 +1767,11 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('The Claude app is connected if it finds it. Editors are never changed for you.'),
+      openInbox('Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
-      { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
-      { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },
       { title: 'Goose', steps: [{ do: 'Use Add to Goose in Settings → Agents, or Extensions → Add custom extension → Standard IO with this command.', code: 'plannotator inbox mcp' }] },
     ],
@@ -1982,7 +2132,7 @@ export const AGENTS: Agent[] = [
     name: 'ChatGPT dot',
     tier: 'cloud',
     lede: 'Your dot pairs with your Inbox from Settings as your assistant. When it writes in a thread one of your agents owns, the Inbox passes its words on to that agent and wakes it, as your own reply would.',
-    diff: 'Passes your words on to a thread’s agent and wakes it',
+    diff: 'Passes its words on to a thread’s agent and wakes that agent · your reply wakes the dot through a webhook',
     inbox: {
       tool: cloudTool('Your dot'),
       reply: {

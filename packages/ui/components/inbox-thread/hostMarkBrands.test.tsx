@@ -2,12 +2,22 @@
 // files as the site's, inbox-launch.test.ts), never the drawn outlines.
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AuthorMark, HostMark } from './icons';
+import { AuthorMark, HostMark, TabGlyph } from './icons';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
 import { CLINE_BOT_PATHS } from '../icons/clineMark';
 
 describe('vendor marks in the Inbox', () => {
+  // Codex, Devin, DeepSeek Harness and Grok Build draw their makers' marks, the same in a row and in the connect picker.
+  test('Codex, Devin, DeepSeek Harness and Grok Build show their makers\' marks, never a drawn letter', () => {
+    for (const [host, pick, mark] of [['codex', 'codex', 'codex'], ['cloud-devin', 'windsurf', 'devin'], ['dsh', 'dsh', 'dsh'], ['grok', 'grok', 'grok']]) {
+      const row = renderToStaticMarkup(<HostMark host={host} />);
+      expect(row, host).toContain(`data-mark="${mark}"`);
+      expect(row, host).not.toContain('ib-glyph');
+      expect(renderToStaticMarkup(<TabGlyph harness={pick} />), pick).toContain(`data-mark="${mark}"`);
+    }
+  });
+
   test('an OpenClaw agent, on this computer or in the cloud, shows the OpenClaw mascot', () => {
     for (const host of ['openclaw', 'cloud-openclaw']) {
       const html = renderToStaticMarkup(<HostMark host={host} />);

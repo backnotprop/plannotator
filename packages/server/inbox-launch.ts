@@ -48,7 +48,7 @@
  *
  * Window routes (same origin and `serverSession`; never over the tailnet for
  * the settings):
- *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only
+ *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only; `?detail=1` adds each step's output, patch and thought
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
  *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
  *                                        another computer's window or a phone, only `claude attach` to a running session
@@ -2711,7 +2711,7 @@ ${result.text}`);
     const stepsOf = /^\/api\/inbox\/launch\/((?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
     if (stepsOf && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      return json({ steps: runSteps.read(stepsOf[1]!) });
+      return json({ steps: runSteps.read(stepsOf[1]!, new URL(req.url).searchParams.get("detail") === "1") });
     }
     const match = /^\/api\/inbox\/launch\/(settings|lch_[0-9A-HJKMNP-TV-Z]{26})(?:\/(stop|open|delete|retry|trust))?$/.exec(path);
     if (!match) return null;
@@ -2798,6 +2798,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
+      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
+      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });
@@ -3913,7 +3915,10 @@ ${result.text}`);
       for (const [agent, name] of connected) {
         if (!offeredHost(agent)) workers.push({ agent, name, notStartable: true });
       }
-      return { workers, ...(pending ? { workersPending: true } : {}) };
+      const full = claude.settingsState();
+      const on = full.full_permissions && !full.follows;
+      const note = on && (full.bypass_off ? "bypass_off" : full.needs_consent ? "needs_consent" : null);
+      return { workers, ...(pending ? { workersPending: true } : {}), asksFirst: !on, ...(note ? { fullNote: note } : {}) };
     },
 
     /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */

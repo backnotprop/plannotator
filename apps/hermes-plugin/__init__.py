@@ -36,6 +36,7 @@ class InboxPlugin:
         self.opened: dict = {}
         self.keys: dict = {}
         self.routes: dict = {}
+        self.words: dict = {}
         self.told: set = set()
         self.lock = threading.Lock()
         self.hooked = False
@@ -115,6 +116,7 @@ class InboxPlugin:
         if not self.hooked:
             self.hooked = True
             self.ctx.register_hook("pre_llm_call", self.turn_started)
+            self.ctx.register_hook("post_llm_call", self.turn_answered)
             self.ctx.register_hook("on_session_end", self.turn_ended)
             self.ctx.register_hook("on_session_finalize", self.session_closed)
 
@@ -162,10 +164,17 @@ class InboxPlugin:
         link.send({"type": "state", "session": self.inbox_session(key), "busy": True})
         return None
 
-    def turn_ended(self, session_id=None, **kwargs):
+    def turn_answered(self, session_id=None, assistant_response=None, **kwargs):
+        if session_id and isinstance(assistant_response, str) and assistant_response.strip():
+            self.words[session_id] = assistant_response
+
+    def turn_ended(self, session_id=None, completed=False, **kwargs):
         key = self.keys.get(session_id) or hermes.session_key()
+        words = self.words.pop(session_id, None)
         link = self.link
         if link is not None and key in self.opened:
+            if completed is True and words:
+                link.send({"type": "words", "session": self.inbox_session(key), "text": words})
             link.send({"type": "state", "session": self.inbox_session(key), "busy": False})
 
     def session_closed(self, session_id=None, **kwargs):
