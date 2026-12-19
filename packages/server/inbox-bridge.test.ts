@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import type { InboxThread } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_STEPS_EVENT, INBOX_STEPS_WANTED_FIELD, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_STEPS_EVENT, INBOX_BRIDGE_WORDS_EVENT, INBOX_STEPS_WANTED_FIELD, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -339,5 +339,42 @@ describe("steps from a launched Claude Code session", () => {
 
     expect((await event(session, host, [{ kind: "turn_start" }, { kind: "tool", id: "toolu_1", name: "Read", input: { file_path: "/w/sync.ts" } }])).status).toBe(200);
     await until(async () => (await steps(launchId))?.steps.map((step) => step.label).join() === "Read sync.ts");
+  });
+});
+
+// The turn's last words: the agent's message when an Inbox item began the turn and it said nothing in that thread.
+describe("an agent's last words of a turn", () => {
+  test("become its message once; never when it wrote in the thread that turn, nor for a turn the Inbox did not begin", async () => {
+    const { server, client, project } = await setup();
+    const session = "session-words";
+    const say = (body: Record<string, unknown>) => bridge(server, INBOX_BRIDGE_EVENT_PATH, { session, host: "claude-code", ...body });
+    const words = async (text: string) => ((await (await say({ type: INBOX_BRIDGE_WORDS_EVENT, text })).json()) as { posted: boolean }).posted;
+    const take = async (id: string) => {
+      const handed = parseInboxBridgeCommands(await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session, host: "claude-code", project_path: project, waitMs: 0 })).text());
+      expect(handed.map((c) => c.id)).toContain(id);
+      expect((await say({ type: "delivered", id })).status).toBe(200);
+      expect((await say({ type: "state", busy: true })).status).toBe(200);
+    };
+    const idle = () => say({ type: "state", busy: false, idle_since: Date.now() });
+    const bodies = async (threadId: string) => (await thread(server, threadId)).messages.map((m) => m.body);
+
+    const asked = await agentSends(client, project, session, "Which retry delay?");
+    await take(await personReplies(server, asked.message_id, "Try 500 ms."));
+    expect(await words("Set it to 500 ms and pushed.")).toBe(true);
+    expect(await words("Set it to 500 ms and pushed.")).toBe(false);
+    const after = await thread(server, asked.thread_id);
+    expect(after.messages.map((m) => m.body)).toEqual(["Which retry delay?", "Try 500 ms.", "Set it to 500 ms and pushed."]);
+    expect(after.messages.at(-1)!.author).toMatchObject({ kind: "agent", host: "claude-code", session, name: "Claude Code" });
+
+    await idle();
+    const second = await personReplies(server, after.messages.at(-1)!.id, "And the cap?");
+    await take(second);
+    await agentSends(client, project, session, "Capped at 30 s.", second);
+    expect(await words("Done: capped at 30 s, and I told the thread.")).toBe(false);
+
+    await idle();
+    expect((await say({ type: "state", busy: true })).status).toBe(200);
+    expect(await words("Words from a turn the person began in the terminal.")).toBe(false);
+    expect(await bodies(asked.thread_id)).toEqual(["Which retry delay?", "Try 500 ms.", "Set it to 500 ms and pushed.", "And the cap?", "Capped at 30 s."]);
   });
 });

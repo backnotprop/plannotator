@@ -200,6 +200,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
+import { askedBefore, forgeChangedSince } from "./inbox-asked-before";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
@@ -211,6 +212,7 @@ import {
   INBOX_ASK_BRIDGE_PREFIX,
   INBOX_ASK_WAITS_FIELD,
   INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_MESSAGES_WANTED_FIELD,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
@@ -403,6 +405,7 @@ import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
 import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
 import { antigravityPidAlive } from "@plannotator/shared/inbox/antigravity-links";
+import { postTurnWords } from "./inbox-turn-words";
 import { createSharedSessions } from "./inbox-shared-session";
 import { reloadsOnlyWhenWritten } from "./inbox-reload-hold";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -5304,6 +5307,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   mcpContext.dontAsk = dontAsk;
+  // A question already answered, or a merge of a look the person approved, is not posted (inbox-asked-before.ts).
+  const changedSince = forgeChangedSince(options.refRunner ?? refCliRunner);
+  mcpContext.askedBefore = (threadId, body, base) => askedBefore({ store, changedSince }, threadId, body, base);
   mcpContext.rulesTold = rulesTold;
 
   /**
@@ -6283,6 +6289,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_MESSAGE_EVENT) return json({ ok: true, kept: host === "claude-code" && coordinatorOutside.claudeMessage(session, body.text) });
+    if (body.type === INBOX_BRIDGE_WORDS_EVENT) {
+      const turn = live.runStateOf(session);
+      const posted = typeof body.text === "string" && !!turn?.turnItem && postTurnWords({ store, onChange: () => {} }, { item: turn.turnItem, since: turn.turnAt ?? 0, author: { host, session }, text: body.text }, (line) => process.stderr.write(`${line}\n`));
+      return json({ ok: true, posted });
+    }
     // An item this session took for a session its conversation continues is recorded for that one, the session
     // the thread knows (`continues`, inbox-continuations.ts).
     // The acknowledgement names those ids again (`continues`), so it lands even after the stand-in changed.
