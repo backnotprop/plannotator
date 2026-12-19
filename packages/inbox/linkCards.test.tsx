@@ -8,7 +8,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { loneLinksOf } from '@plannotator/ui/components/linkCard';
+import { linkLinesOf } from '@plannotator/ui/components/linkCard';
 
 const hasDom = typeof document !== 'undefined';
 const ui = (hasDom ? await import('@plannotator/ui/components/BlockRenderer') : {}) as typeof import('@plannotator/ui/components/BlockRenderer');
@@ -28,15 +28,17 @@ afterEach(() => {
   undo = null;
 });
 
-test('only a paragraph made of links becomes cards', () => {
-  expect(loneLinksOf('https://harbor.example/notes')).toEqual([{ href: 'https://harbor.example/notes', label: null }]);
-  expect(loneLinksOf('[Release notes](https://harbor.example/notes)\n<https://cdn.example/a>')).toEqual([
+test('a line that is only a link becomes a card; a link in a sentence stays text', () => {
+  expect(linkLinesOf('https://harbor.example/notes')).toEqual([{ href: 'https://harbor.example/notes', label: null }]);
+  expect(linkLinesOf('Add these:\n[Release notes](https://harbor.example/notes)\n<https://cdn.example/a>\nThanks')).toEqual([
+    'Add these:',
     { href: 'https://harbor.example/notes', label: 'Release notes' },
     { href: 'https://cdn.example/a', label: null },
+    'Thanks',
   ]);
-  expect(loneLinksOf('See https://harbor.example/notes for more')).toBeNull();
-  expect(loneLinksOf('[![shot](a.png)](https://harbor.example/)')).toBeNull();
-  expect(loneLinksOf('just words')).toBeNull();
+  expect(linkLinesOf('See https://harbor.example/notes for more')).toBeNull();
+  expect(linkLinesOf('[![shot](a.png)](https://harbor.example/)')).toBeNull();
+  expect(linkLinesOf('just words')).toBeNull();
 });
 
 test.skipIf(!hasDom)('draws lone public links as cards, asks once each, and keeps the domain when the preview fails', async () => {
@@ -49,7 +51,7 @@ test.skipIf(!hasDom)('draws lone public links as cards, asks once each, and keep
   });
   const saved = globalThis.IntersectionObserver;
   (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
-  const markdown = 'https://harbor.example/notes\n\nSee https://harbor.example/notes in a sentence.\n\nhttps://gone.example/page\n\nhttps://localhost:3000/\n\nhttps://box.tail1234.ts.net/x\n\nhttps://10.0.0.4/';
+  const markdown = 'https://harbor.example/notes\n\nSee https://harbor.example/notes in a sentence.\n\nAdd this one too:\nhttps://gone.example/page\n\nhttps://localhost:3000/\n\nhttps://box.tail1234.ts.net/x\n\nhttps://10.0.0.4/';
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -78,6 +80,7 @@ test.skipIf(!hasDom)('draws lone public links as cards, asks once each, and keep
     ['gone.example', '/page'],
   ]);
   expect(asked.map((url) => decodeURIComponent(url.split('url=')[1]!))).toEqual(['https://harbor.example/notes', 'https://gone.example/page']);
-  // The sentence and the private links stay text.
+  // The words above a card, the sentence and the private links stay text.
+  expect(host.querySelector('[data-link-cards] > p')?.textContent).toBe('Add this one too:');
   expect(host.querySelectorAll('p a[href]').length).toBe(4);
 });

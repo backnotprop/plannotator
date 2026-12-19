@@ -3,7 +3,7 @@ import type { Block } from "../types";
 import { InlineMarkdown, SourceLikeInlineContext } from "./InlineMarkdown";
 import { ListItemBody } from "./ListItemBody";
 import { imageRowProps, ImageRowsContext } from "./imageRow";
-import { LinkCardContext, loneLinksOf } from "./linkCard";
+import { LinkCardContext, linkLinesOf } from "./linkCard";
 import { inlineHtmlDrawsNothing, opensDroppedHtmlTag } from "../utils/inlineHtmlTags";
 import { CodeBlock } from "./blocks/CodeBlock";
 import { HtmlBlock } from "./blocks/HtmlBlock";
@@ -288,13 +288,26 @@ const BlockRendererBody: React.FC<{
   }
 
   function paragraph() {
-    const cards = linkCard && block.type === "paragraph" ? loneLinksOf(block.content)?.map((link) => linkCard(link)) : null;
-    if (cards && cards.every(Boolean)) {
+    // A line that is only a link draws as the host's card (linkCard.tsx); the lines around it stay text.
+    const parts: (string | React.ReactNode)[] = [];
+    for (const part of (linkCard && block.type === "paragraph" && linkLinesOf(block.content)) || []) {
+      const drawn = typeof part === "string" ? part : linkCard!(part) ?? (part.label ? `[${part.label}](${part.href})` : part.href);
+      const last = parts.length - 1;
+      if (typeof drawn === "string" && typeof parts[last] === "string") parts[last] = `${parts[last]}\n${drawn}`;
+      else parts.push(drawn);
+    }
+    if (parts.some((part) => typeof part !== "string")) {
       return (
-        <div className="relative mb-4 flex flex-col gap-2" data-block-id={block.id} data-link-cards={cards.length} {...sourceLineAttrs(block)}>
-          {cards.map((card, i) => (
-            <React.Fragment key={i}>{card}</React.Fragment>
-          ))}
+        <div className="relative mb-4 flex flex-col gap-2" data-block-id={block.id} data-link-cards="" dir="auto" {...sourceLineAttrs(block)}>
+          {parts.map((part, i) =>
+            typeof part === "string" ? (
+              <p key={i} className="leading-relaxed text-foreground/90 text-[15px] [overflow-wrap:anywhere]" dir="auto">
+                <InlineMarkdown imageBaseDir={imageBaseDir} onImageClick={onImageClick} text={part as string} onOpenLinkedDoc={onOpenLinkedDoc} onOpenCodeFile={onOpenCodeFile} githubRepo={githubRepo} repoHost={repoHost} onNavigateAnchor={onNavigateAnchor} />
+              </p>
+            ) : (
+              <React.Fragment key={i}>{part}</React.Fragment>
+            ),
+          )}
         </div>
       );
     }

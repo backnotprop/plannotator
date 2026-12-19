@@ -1,5 +1,5 @@
 /**
- * A host's preview card for a paragraph that is only links: each line one `https://…`, `<https://…>` or
+ * A host's preview card for each line of a paragraph that is only a link: `https://…`, `<https://…>` or
  * `[words](https://…)`. A link inside a sentence stays text. With no provider (the default) nothing changes; the
  * Plannotator Inbox provides one for message bodies.
  */
@@ -28,16 +28,18 @@ function loneLinkOfLine(line: string): LoneLink | null {
   return { href: bare[1]!.replace(/[.,;:!?]+$/, ''), label: null };
 }
 
-/** The links of a paragraph made only of links, one per line; null otherwise. */
-export function loneLinksOf(text: string): LoneLink[] | null {
+/** The paragraph cut at the lines that are only a link: text runs and links in order; null when no line is one. */
+export function linkLinesOf(text: string): (LoneLink | string)[] | null {
   if (!/https?:\/\//i.test(text)) return null;
-  const lines = text.split('\n').filter((line) => line.trim() !== '');
-  if (lines.length === 0) return null;
-  const links: LoneLink[] = [];
-  for (const line of lines) {
+  const parts: (LoneLink | string)[] = [];
+  let found = false;
+  for (const line of text.split('\n')) {
     const link = loneLinkOfLine(line);
-    if (!link || !URL.canParse(link.href)) return null;
-    links.push(link);
+    if (link && URL.canParse(link.href)) {
+      parts.push(link);
+      found = true;
+    } else if (typeof parts[parts.length - 1] === 'string') parts[parts.length - 1] += `\n${line}`;
+    else parts.push(line);
   }
-  return links;
+  return found ? parts.filter((part) => typeof part !== 'string' || part.trim() !== '') : null;
 }
