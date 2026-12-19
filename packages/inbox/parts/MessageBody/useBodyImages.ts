@@ -11,7 +11,7 @@ import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessa
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
-import { cardPictures, choicePictures, type LightboxPicture, type LightboxPictures } from '../../choicePictures';
+import { attachmentPictureUrl, cardPictures, choicePictures, type LightboxPicture, type LightboxPictures } from '../../choicePictures';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
@@ -126,11 +126,12 @@ export function useBodyImages({
         const kept = imageOf(at);
         if (kept && inboxInlineMediaKind(kept.ref)) continue;
         if (index < 0 && at === src) index = pictures.length;
-        pictures.push({ name: img.alt || kept?.name || 'Picture', alt: img.alt, src: at, open: viewOf(kept) });
+        // The kept file, not the text's copy (a wide picture shows a smaller one there).
+        pictures.push({ name: img.alt || kept?.name || 'Picture', alt: img.alt, src: kept ? attachmentPictureUrl(kept.id) : at, open: viewOf(kept) });
       }
       if (index >= 0) return { pictures, index };
       const kept = imageOf(src);
-      return { pictures: [{ name: alt || kept?.name || 'Picture', alt, src, open: viewOf(kept) }], index: 0 };
+      return { pictures: [{ name: alt || kept?.name || 'Picture', alt, src: kept ? attachmentPictureUrl(kept.id) : src, open: viewOf(kept) }], index: 0 };
     },
     [imageOf, refOf, viewOf],
   );

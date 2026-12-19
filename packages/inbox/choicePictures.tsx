@@ -85,7 +85,8 @@ export function PicturesLightbox({ pictures, index, onClose }: LightboxPictures 
         data-lightbox-open-viewer=""
         onClick={() => {
           onClose();
-          p.open!();
+          // After the lightbox is gone: its unmount gives focus back to what opened it, which would take it from the viewer.
+          requestAnimationFrame(() => p.open!());
         }}
       >
         Open in viewer
