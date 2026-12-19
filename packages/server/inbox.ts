@@ -6427,6 +6427,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const t3Turns = createT3Turns({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
+    // Claude Code took a reply and started no turn for it: the thread says Not delivered, with Try again.
+    noTurn: { has: (session, itemId) => noteUndeliverable.noTurn(session, itemId), forget: (session) => noteUndeliverable.forget(session) },
     reloadsOnlyWhenWritten: (session) =>
       reloadsOnlyWhenWritten([session, ...live.continuesOf(session)], {
         on: coordinatorOn,
@@ -6838,6 +6840,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
+    // Taken by Claude Code with no turn started (inbox-undeliverable.ts): not delivered, with Try again.
+    noTurn: (session, itemId) => noteUndeliverable.noTurn(session, itemId),
     autoSendAfterMs: live.autoSendAfterMs,
     waitOf: live.waitOf,
     // A reply to a T3 thread or a cloud agent waits for it, against other agents' reads, until that wake knows it gone.

@@ -57,7 +57,8 @@ export type InboxDeliveryState = "delivered" | "undelivered" | "saved" | "queued
  * Which case of the rule decided the state, so a client words it exactly as
  * the thread does: `delivered`, `undelivered` (the addressed session stopped
  * before it took it), `stuck` (not delivered: its session's connection took
- * it and stopped mid-delivery, so that session never gets it), `ended` (saved: the session that asked has ended),
+ * it and stopped mid-delivery, so that session never gets it), `no_turn` (not delivered: Claude Code took it and
+ * started no turn for it; Try again sends it again), `ended` (saved: the session that asked has ended),
  * `reads` (saved: an agent that reads the thread), `sending_now` (Send now
  * pressed), `working` (queued: its session is in a turn), `idle` (sending:
  * the session is idle, the turn goes now), `away` (queued: its session does
@@ -72,6 +73,7 @@ export type InboxDeliveryReason =
   | "delivered"
   | "undelivered"
   | "stuck"
+  | "no_turn"
   | "ended"
   | "reads"
   | "sending_now"
@@ -106,6 +108,8 @@ export interface InboxDeliveryInput {
   undelivered: boolean;
   /** Its session's connection took it and stopped while delivering it: that session never gets it. Absent: no. */
   stuck?: boolean;
+  /** Claude Code took it and started no turn for it (the sessions route's `asker.no_turn`). Absent: no. */
+  noTurn?: boolean;
   handed?: boolean;
   /**
    * The T3 wake found no way in for it now and said why (`t3_wait`): it waits on T3, whatever the session's last
@@ -184,6 +188,7 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   const auto = marked && input.intoTurn !== false ? { autoAfterMin: wholeMinutes(input.waitingSince!, input.nowAt!) } : {};
   if (input.delivered) return { state: "delivered", reason: "delivered", ...no, ...auto, ...(marked && input.intoTurn === false ? { turnEnded: true } : {}) };
   if (input.stuck) return { state: "undelivered", reason: "stuck", ...no };
+  if (input.noTurn) return { state: "undelivered", reason: "no_turn", ...no };
   if (input.undelivered) return { state: "undelivered", reason: "undelivered", ...no };
   if (input.handed) return { state: "queued", reason: "handed", ...no };
   // Queued, never "Sending": the thread's line and the row then say it waits on T3 (approval "inbox-t3-reply-waiting-line").

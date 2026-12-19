@@ -39,6 +39,12 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
     <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
       <DeliveryLineText line={delivered} icon>
         {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+        {/* Claude Code took it and started no turn: the same press sends it to that session again (store.sendAgain). */}
+        {delivered.noTurn && (
+          <button type="button" className="ib-sendnow" data-try-again="" disabled={sendingNow} onClick={() => void sendNow()}>
+            Try again
+          </button>
+        )}
         {delivered.sendNow && (
           <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
             <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
