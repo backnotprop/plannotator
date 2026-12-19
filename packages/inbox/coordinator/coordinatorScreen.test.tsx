@@ -76,13 +76,14 @@ const coordinator = (over: Partial<InboxCoordinator> = {}): InboxCoordinator => 
   managed: LINES.map((l) => l.entry), ...over,
 });
 
-/** The window's writes, answered as the route answers: the coordinator after the change. */
+/** The coordinator's writes, answered as the route answers: the coordinator after the change. An earlier test's window
+ *  traffic (a run line's steps watch) can land here, and is not a coordinator write. */
 function answerWrites(after: (body: Record<string, unknown>, path: string) => InboxCoordinator) {
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    if (init?.method === 'POST') sent.push({ path, body });
+    if (init?.method === 'POST' && path.startsWith('/api/inbox/coordinators/')) sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
