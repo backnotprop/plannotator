@@ -1523,7 +1523,7 @@ export const AGENTS: Agent[] = [
     ],
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Cursor.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Cursor to send you a question when it needs a decision. Answer it in the Inbox.'],
-    shot: { name: 'first-run-2026-12', alt: 'The first run screen: the Inbox works beside your agents, with a tour and a button to connect them' },
+    shot: { name: 'first-run-2026-12', alt: 'The first run screen where the Inbox works beside your agents with a tour and a button to connect them' },
   },
   {
     slug: 'devin-desktop',
