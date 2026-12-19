@@ -252,6 +252,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const onFile = chatOpen || !!(id && onWorkerFile);
   const [onContext, setOnContext] = useState(false);
+  // Opening a thread or file leaves Context; closing it comes back to Threads.
+  if (onContext && (id || chatOpen)) setOnContext(false);
   const context = !!CoordinatorContext && onContext && !id && !chatOpen;
   const listBeside = wide && !onFile && !context;
   const listShown = viewing && !chatOpen && !context && (!id || listBeside);
