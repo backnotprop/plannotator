@@ -4,11 +4,11 @@
  * Every proof runs both ways. The coordinator's commands are posted to its own Inbox as its agent's shell posts them.
  */
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
-import { createInboxWorld, destroyInboxWorld, personSends, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { createInboxWorld, destroyInboxWorld, personSends, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, thread as readThread, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { COORDINATOR_LINKED_WAIT_MS, createLinkedCoordinatorDoor, createLinkedReadings, LINKED_LOOK_MS, type LinkedDoorDeps, type LinkedReadingsDeps } from "./inbox-coordinator-linked";
 
@@ -441,6 +441,31 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(closed!.json.computer).toBe(there.name);
     }
   }, 180_000);
+
+  test("after an update, the agent there is left alone until written to, and that computer's own session is not", async () => {
+    const [here, there] = all as [Machine, Machine];
+    const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Quiet there", body: "Go." })).json as { thread: string };
+    await waitFor("its answer, read here", async () => String((await command(here, { verb: "show", thread })).json.last_activity?.words).startsWith("Done: "));
+    const plugins = join(there.w.dataDir, "agents-home", ".claude", "plugins");
+    const cache = join(plugins, "cache", "plannotator", "plannotator");
+    for (const version of ["1.0.0", "999.0.0"]) mkdirSync(join(cache, version), { recursive: true });
+    writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "plannotator@plannotator": [{ scope: "user", version: "999.0.0", installPath: join(cache, "999.0.0") }] } }));
+    const told = async (session: string) => {
+      const res = await fetch(`${base(there)}/api/inbox/bridge/poll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${registry(there.w).token}` },
+        body: JSON.stringify({ session, host: "claude-code", waitMs: 0, auto_reload: true, plugin: { version: "1.0.0", root: join(cache, "1.0.0"), loaded_at: Date.now() } }),
+      });
+      return ((await res.json()) as { reload?: { installed: string } }).reload?.installed ?? null;
+    };
+    const worker = (await readThread(there.w, thread)).messages.find((m) => m.author.kind === "agent")!.author.session!;
+    // The control first: that Inbox reads the registry again within seconds, and only then does "not told" mean anything.
+    await waitFor("that computer to see the update", async () => (await told(`ses-${there.name}-one`)) === "999.0.0");
+    expect(await told(worker)).toBeNull();
+    // The later tests count the agents there.
+    await command(here, { verb: "close", thread });
+    rmSync(plugins, { recursive: true, force: true });
+  }, 60_000);
 
   test("an agent there that failed is stuck here, in the commands, the counts and what the window reads alike; in Quiet it counts nowhere", async () => {
     for (const [here, there] of pairs()) {

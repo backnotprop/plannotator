@@ -23,6 +23,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FOLDER_ID, listAccount, newAccountId, readAccountList, unlistAccount } from "./inbox-account-folders";
+import { claudeBeyondPath } from "./inbox-claude-cli";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
 import { accountIdIn, claudeAccountDir, mainAccountFile, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
@@ -67,11 +68,14 @@ export interface ClaudeAccountsOptions {
   signInLimitMs?: number;
   linkWaitMs?: number;
   hardLimitMs?: number;
+  /** Where `claude` is also looked for, as the usage read does (inbox-claude-cli.ts). */
+  alsoIn?: () => readonly string[];
 }
 
 type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean; afterCode: ReturnType<typeof setTimeout> | null };
 
-export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
+export function createClaudeAccounts({ sweepAtStart = true, environment: given, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, alsoIn }: ClaudeAccountsOptions) {
+  const environment = alsoIn ? claudeBeyondPath(given, alsoIn) : given;
   const signIns = new Map<string, SignIn>();
 
   const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });

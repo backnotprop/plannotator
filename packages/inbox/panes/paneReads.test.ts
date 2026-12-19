@@ -7,6 +7,8 @@
  * the person deleted in this window kept.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { setCoordinatorsForTest, resetCoordinatorsForTest } from '../coordinator/coordinatorStore';
+import type { Route } from '../app/route';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, type ThreadModel } from '../api';
@@ -39,13 +41,15 @@ function threadOf(id: string, seqs: number[]): InboxThread {
 
 /** Reads the test answers by hand: each call waits until the test resolves or rejects it. */
 interface Pending {
+  newest?: number;
+  gap?: string;
   threadId: string;
   signal: AbortSignal | undefined;
   answer: (thread: InboxThread) => void;
   fail: (cause: unknown) => void;
 }
 
-function harness(start: PaneSet) {
+function harness(start: PaneSet, route?: Route) {
   let panes = start;
   const pending: Pending[] = [];
   const drawn: ReadonlyMap<string, PaneOpenView>[] = [];
@@ -54,9 +58,15 @@ function harness(start: PaneSet) {
   const reads = createPaneReads({
     client,
     panes: () => panes,
-    read: (threadId, _ms, signal) =>
+    route: route && { current: route },
+    read: (threadId, _ms, signal, options) =>
       new Promise<ThreadModel>((resolve, reject) => {
-        pending.push({ threadId, signal, answer: (thread) => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject });
+        pending.push({
+          threadId, signal,
+          newest: options && 'newest' in options ? options.newest : undefined,
+          gap: options && 'refresh' in options ? options.refresh.gap : undefined,
+          answer: thread => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject,
+        });
       }),
     drawReady: async () => {},
     latest: () => null,
@@ -261,5 +271,87 @@ describe('a thread on screen stays on screen', () => {
     await settle();
     expect(h.reads.view('main').load?.state).toBe('failed');
     expect(h.reads.view('p2').load?.state).toBe('missing');
+  });
+});
+
+describe('first coordinator read', () => {
+  const id = 'thr_a';
+  const route = { page: 'inbox', project: null, thread: id } as const;
+  const full = threadOf(id, Array.from({ length: 48 }, (_, i) => i + 1));
+  const part = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 24, total: 48 } };
+  const start = (where: Route) => {
+    setCoordinatorsForTest(true, [{ id: 'desk', thread_id: id, name: 'Desk', created_at: '2026-10-12T17:00:00.000Z', managed: [] }]);
+    const h = harness(singlePane(id), where);
+    stop = h.stopAll;
+    h.show(singlePane(id));
+    return h;
+  };
+  afterEach(resetCoordinatorsForTest);
+
+  test('history becomes part of the opening but an actual arrival stays new', async () => {
+    const h = start(route);
+    const first = h.take(id);
+    expect(first.newest).toBe(24);
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(25);
+    const refresh = h.reads.refreshThread(id);
+    const request = h.take(id);
+    expect(request.newest).toBeUndefined();
+    request.answer(threadOf(id, Array.from({ length: 49 }, (_, i) => i + 1)));
+    await refresh;
+    expect(h.reads.view('main').openedWith?.ids).toEqual(new Set(full.messages.map(m => m.id)));
+  });
+
+  test('a history press upgrades a queued refresh even when another refresh is still in flight', async () => {
+    const h = start(route);
+    const slice = { ...part, message_window: { ...part.message_window, gap: 'same-prefix' } };
+    h.take(id).answer(slice);
+    await settle();
+    const running = h.reads.refreshThread(id);
+    const refresh = h.take(id);
+    expect(refresh.gap).toBe('same-prefix');
+    expect(refresh.newest).toBeUndefined();
+    const queued = h.reads.refreshThread(id);
+    const history = h.reads.refreshThread(id, undefined, 'history');
+    refresh.answer(slice);
+    await running;
+    const next = h.take(id);
+    expect(next.gap).toBeUndefined();
+    expect(next.newest).toBeUndefined();
+    next.answer(full);
+    await Promise.all([queued, history]);
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.pending).toHaveLength(0);
+  });
+
+  test('a late slice cannot truncate a full answer delivered by a send', async () => {
+    const h = start(route);
+    const first = h.take(id);
+    await h.reads.refreshThread(id, { serverSession: 's', cursor: 2, thread: full });
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.reads.view('main').openedWith?.ids.size).toBe(48);
+  });
+
+  test('a jump made during an opening read waits for the omitted target', async () => {
+    const where: Route = { ...route };
+    const h = start(where);
+    const first = h.take(id);
+    where.msg = full.messages[5]!.id;
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded).toBeNull();
+    const history = h.take(id);
+    expect(history.newest).toBeUndefined();
+    history.answer(full);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages[5]?.id).toBe(where.msg);
+  });
+
+  test('a link to an earlier message reads full history immediately', () => {
+    const h = start({ ...route, msg: full.messages[5]!.id });
+    expect(h.take(id).newest).toBeUndefined();
   });
 });

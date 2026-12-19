@@ -175,6 +175,13 @@ test("closing a finished agent whose host could not stop it says so, and the lau
   expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
 });
 
+test("closing an agent its host ended answers with the agent's own exit code (143 on SIGTERM): closed, never close_failed", async () => {
+  const { fake, launch, thread } = await started({ reportsEnd: true });
+  fake.faults.stopExit = 143;
+  expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
+  expect(launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped" });
+});
+
 test("the person's own Stop still reads as theirs, a coordinator's stop after it too; Try again refuses a launch that did not fail", async () => {
   const { launch, thread, personStop } = await started();
   await personStop();

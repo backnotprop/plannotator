@@ -44,8 +44,9 @@
 
   /* Air under the head's line: the list's first section row (or first row) starts as far below it as its box is in
      from the column's sides, so its rounded box sits framed, not on the line. The coordinator's Threads the same.
-     A row that sticks while the list scrolls stays where it rests, the gap above it the list's ground. */
+     The held-news bar still sticks right under the line, as before (a sticky box counts the scroll box's padding, so
+     it takes the air back): no gap above it for rows to show through, and rows that ↑ ↓ bring in stop just below it. */
   html:root .pn-inbox .ib-main { --ib-head-air: 10px; }
   html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody, html:root .pn-inbox .ib-main .ib-co-scroll { padding-top: var(--ib-head-air); }
-  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody :is(.ib-notice-stick, .ib-rvr-gl) { top: var(--ib-head-air); box-shadow: 0 calc(-1 * var(--ib-head-air)) 0 var(--card); }
+  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody > .ib-notice-stick { top: calc(-1 * var(--ib-head-air)); }
 }

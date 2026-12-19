@@ -5643,6 +5643,10 @@
         "super": {
           "$ref": "#/$defs/InboxListRowSuper"
         },
+        "swarm": {
+          "type": "boolean",
+          "const": true
+        },
         "combining": {
           "type": "boolean",
           "const": true
@@ -5704,6 +5708,9 @@
           "items": {
             "$ref": "#/$defs/InboxRowWait"
           }
+        },
+        "later": {
+          "$ref": "#/$defs/InboxListRowLater"
         },
         "thread_id": {
           "type": "string"
@@ -5779,6 +5786,57 @@
         "resolved_at",
         "questions",
         "waiting_on_person"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxListRowLater": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "send_at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "failed",
+            "sending",
+            "waiting"
+          ],
+          "x-open": true
+        },
+        "failed": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "code",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "needs_ok": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "id",
+        "send_at",
+        "state"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -8170,6 +8228,7 @@
       "type": "string",
       "enum": [
         "annotation",
+        "artifact_mark",
         "card",
         "initiative",
         "message",
@@ -10614,6 +10673,25 @@
           "required": [
             "at",
             "by"
+          ],
+          "additionalProperties": true
+        },
+        "message_window": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "gap": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "total"
           ],
           "additionalProperties": true
         },

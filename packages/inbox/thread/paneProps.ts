@@ -147,6 +147,7 @@ export interface ThreadPaneProps {
   decide?: OpenQuestionsDecide | null;
   run?: InboxRun | null;
   attachCommand?: string | null;
+  loadHistory?: () => Promise<unknown>;
   onRunChanged?: () => void;
   openedWith?: ReadonlySet<string> | null;
 }

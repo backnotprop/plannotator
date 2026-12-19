@@ -65,6 +65,7 @@ import {
   PI_UPDATE_COMMAND,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
   parseStableVersion,
   patchUpdateState,
   releaseCheckFailing,
@@ -499,8 +500,11 @@ export function reapDeadUpdateLock(dataDir?: string): boolean {
   return true;
 }
 
-/** Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it. */
-export function acquireUpdateLock(lockPath: string): boolean {
+/**
+ * Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it.
+ * `holder` is what the lock says (a holder line lets the next taker tell a dead holder at once); the bare pid by default.
+ */
+export function acquireUpdateLock(lockPath: string, holder: string = String(process.pid)): boolean {
   try {
     const lock = readLock(lockPath);
     if (lock) {
@@ -509,7 +513,7 @@ export function acquireUpdateLock(lockPath: string): boolean {
       if (!removeJudgedLock(lockPath, lock)) return false;
     }
     const fd = openSync(lockPath, "wx");
-    writeFileSync(fd, String(process.pid));
+    writeFileSync(fd, holder);
     closeSync(fd);
     return true;
   } catch {
@@ -592,7 +596,7 @@ function releaseFetcher(deps: Pick<AutoUpdateDeps, "fetchRelease" | "fetchLatest
 
 export async function runAutoUpdateCheck(deps: AutoUpdateDeps): Promise<AutoUpdateOutcome> {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return "dev-build";
+  if (!current || !isUpdatableVersion(current)) return "dev-build";
   if (!deps.enabled()) return "disabled";
   if (deps.checksEnabled && !deps.checksEnabled()) return "checks-off";
   if (!deps.isManaged()) return "unmanaged";
@@ -743,7 +747,7 @@ export type ManualUpdateBegin =
  */
 export function beginManualUpdate(deps: ManualUpdateDeps): ManualUpdateBegin {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return { outcome: "dev-build" };
+  if (!current || !isUpdatableVersion(current)) return { outcome: "dev-build" };
   if (!deps.isManaged()) return { outcome: "unmanaged" };
   const latest = knownLatestRelease(readAutoUpdateState(deps.dataDir));
   if (!latest) return { outcome: "no-release" };
@@ -1332,7 +1336,7 @@ export function scheduleAutoUpdateCheck(currentVersion: string | undefined): voi
   if (scheduled) return;
   scheduled = true;
   // No check at all in dev/source runs.
-  if (!currentVersion || !parseStableVersion(currentVersion)) return;
+  if (!currentVersion || !isUpdatableVersion(currentVersion)) return;
   const timer = setTimeout(() => {
     const dataDir = getPlannotatorDataDir();
     void (async () => {

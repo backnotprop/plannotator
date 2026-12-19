@@ -98,7 +98,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await tool({ reply_to: chat, body: 'The editor, its layout and the outline.', agent_host: 'pi', agent_session: PI, attachments: ['design/editor.webm', 'design/layout.ts', 'design/outline.md'] });
   await tool({ reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, and the page itself if you want to click around.', agent_host: 'pi', agent_session: PI, attachments: ['design/landing.png', 'design/landing.html'] });
   writeFileSync(join(folder, 'design', 'notes.md'), '# Landing page\n\n- The hero is shorter.\n- Three cards under it.\n');
-  await tool({ reply_to: worker, body: 'My notes on the new hero.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
+  writeFileSync(join(folder, 'design', 'brief.md'), '# Hero brief\n\nOne headline, one button.\n');
+  // One message: an older one folds once read, and its files are then out of reach.
+  await tool({ reply_to: worker, body: 'My notes on the new hero. The brief I worked from is `design/brief.md`.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
 });
 test.afterAll(async () => {
   try {
@@ -224,6 +226,37 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
     await page.keyboard.press('Delete');
     await expect(fileTab(page, worker)).toHaveCount(0);
     await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a file a worker\'s message names opens as its file tab, never as the worker\'s thread in place of the chat', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    const panel = dock(page).locator('.ib-co-worker:not([hidden])');
+    await panel.locator('[data-file-ref="design/brief.md"]').click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await expect(fileTab(page, worker)).toHaveText('brief.md');
+    const file = panel.locator('.ib-view');
+    await expect(file).toContainText('One headline, one button.');
+    expect(await inside(file, panel)).toBe(true);
+    await expect(chatPane(page)).toBeVisible();
+    expect(route(page)).toContain(`thread=${chat}`);
+    expect(route(page)).not.toContain('ref=');
+    await shots2(page, '3-worker-named-file-tab');
+
+    await threadTab(page, worker).click();
+    await expect(file).toHaveCount(0);
+    await fileTab(page, worker).click();
+    await expect(panel.locator('.ib-view')).toContainText('One headline, one button.');
+    await closeOf(fileTab(page, worker)).click();
+    await expect(fileTab(page, worker)).toHaveCount(0);
+    await expect(panel.locator('section.ib-pane')).toBeVisible();
   } finally {
     await context.close();
   }

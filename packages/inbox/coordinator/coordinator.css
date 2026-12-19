@@ -1,6 +1,7 @@
 @import "./reviewItem.css";
 @import "./goalPage.css";
 @import "./chatBox.css";
+@import "./chatBoxAnswers.css";
 @import "./reviewWall.css";
 @import "./reviewWindow.css";
 /*
@@ -66,6 +67,31 @@
 .ib-co-asks .ib-co-gh { padding: 0; display: flex; align-items: center; }
 .ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
 .ib-co-asks .ib-co-fold:hover { background: none; }
+/* Filter (CoordinatorAsks.tsx), with the caret right after the heading's words, over room the heading keeps; its field
+   eases open under the heading, pushing the rows down by its own height only. */
+.ib-co-asks .ib-co-gh { position: relative; }
+.ib-co-asks .ib-co-gh:is(:hover, :has(:focus-visible)) .ib-co-fold-ic { opacity: 1; }
+.ib-co-findslot { display: inline-block; width: 28px; height: 1px; vertical-align: middle; anchor-name: --co-find; }
+.ib-co-findbtn {
+  position: absolute; top: calc(50% + 2px); right: 4px; translate: 0 -50%; display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground);
+  cursor: pointer; opacity: 0;
+}
+@supports (anchor-name: --co-find) { .ib-co-findbtn { position-anchor: --co-find; top: anchor(center); left: anchor(left); right: auto; } }
+.ib-co-asks .ib-co-gh:is(:hover, :has(:focus-visible)) .ib-co-findbtn, .ib-co-findbtn[data-on] { opacity: 1; }
+.ib-co-findbtn:hover, .ib-co-findbtn[data-on] { color: var(--foreground); }
+.ib-co-findbtn:hover { background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-findbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (hover: none) { .ib-co-asks .ib-co-gh:has([aria-expanded="true"]) .ib-co-findbtn { opacity: 1; } }
+.ib-co-find { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.ib-co-find[data-open] { grid-template-rows: 1fr; opacity: 1; }
+.ib-co-find-in { min-height: 0; overflow: hidden; }
+.ib-co-find .ib-lflt-find { margin-bottom: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-findbtn { transition: opacity 120ms ease-out; }
+  .ib-co-find { transition: grid-template-rows 200ms var(--ib-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) { .ib-co-find { transition: opacity 160ms ease-out; } }
 .ib-co-askrow {
   display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
   font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
@@ -92,6 +118,8 @@
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
+  .ib-co-findslot { width: 40px; }
+  .ib-co-findbtn { width: 36px; height: 36px; }
 }
 
 /* An ask's tooltip: its whole name, then the coordinator's details as they were written, scrolling once they are long. */
@@ -458,10 +486,6 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-.ib-co-receipt summary { cursor: pointer; width: fit-content; }
-.ib-co-receipt[open] > span { display: block; }
-
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
    hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
 .ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
@@ -570,6 +594,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
 .ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+.ib-co-pk[data-co-step="doing"] { flex-wrap: wrap; align-items: flex-start; height: auto; min-height: 20px; row-gap: 0; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-gl { margin-top: 3px; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-t { flex: 1 1 0; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-n { flex: 1 0 100%; margin: 0 0 3px; padding-inline-start: 20px; white-space: normal; overflow-wrap: anywhere; }
 /* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -784,7 +812,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message { --co-side: 84px; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-sf-foot { display: none; }
 /* A screen reader's status in a message (heldWrite.tsx) is 1 px and clipped; at its own start it never reaches past the
    column, so the chat never slides sideways (a card in the coordinator's own question put it 212 px out). */
 .pn-inbox [data-co-chat] > .ib-pbody .ib-sr { inset-inline-start: 0; }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OptionSetChoice, OptionSet } from '../optionSets';
 import { Icon } from '../icons';
+import type { OptionPick } from '../thread/optionSetOpener';
 
 /**
  * The card over a question's picture choices in full screen (approval
@@ -13,11 +14,13 @@ import { Icon } from '../icons';
  * of showing arrows. It is always one height, so the picture fits clear above
  * it (`--ib-optcap-h`), and one width for the whole set (the widest name, up to
  * the card's cap), so the arrows stay under a still mouse from one step to the
- * next. The card passes every pointer to the picture except the arrows: a long
+ * next. Where the question still waits, Pick at its right end picks the choice on screen as its card's row does and
+ * the viewer stays, so the person can step on and compare; Picked says it took. The card passes every pointer to the
+ * picture except the arrows and Pick: a long
  * name's full text comes from a hover tip drawn from the pointer's place, and a
  * wheel or pinch over an arrow is handed on to the picture.
  */
-export function OptionCaption({ set, index, phone = false, onStep }: { set: OptionSet; index: number; phone?: boolean; onStep?: (dir: 1 | -1) => void }) {
+export function OptionCaption({ set, index, phone = false, onStep, pick }: { set: OptionSet; index: number; phone?: boolean; onStep?: (dir: 1 | -1) => void; pick?: OptionPick | null }) {
   const choice = set.choices[index];
   const card = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLElement>(null);
@@ -120,6 +123,13 @@ export function OptionCaption({ set, index, phone = false, onStep }: { set: Opti
         ))}
       </div>
       {!phone && arrow(1, next)}
+      {pick && (pick.picked(index) ? (
+        <button type="button" className="ib-optcap-pick" aria-pressed="true" data-option-pick="picked" onClick={() => pick.pick(index)}>
+          <Icon name="check" size={15} />Picked
+        </button>
+      ) : (
+        <button type="button" className="ib-optcap-pick" aria-pressed="false" data-option-pick="" onClick={() => pick.pick(index)}>Pick</button>
+      ))}
       {tip && (
         <span className="ib-optcap-tip" aria-hidden="true">
           {choice.label}

@@ -35,6 +35,11 @@ export const COORDINATOR_ID_RE = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const isLiveCoordinator = (coordinator: InboxCoordinator): boolean => !coordinator.ended_at;
 
 export const isLiveEntry = (entry: InboxCoordinatorThread): boolean => !entry.done_at && !entry.released_at;
+/** Why a verb for an open thread refuses one: a thread it marked done points to `close`, so its agent is not left running. */
+export const notOnListWords = (c: Pick<InboxCoordinator, "managed">, threadId: string): string =>
+  c.managed.some((m) => m.thread_id === threadId && !!m.done_at && !m.released_at)
+    ? `${threadId} is done, so it is off your open list. To end its agent: plannotator inbox coordinator close ${threadId}.`
+    : `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`;
 /** The coordinator's line on a thread, while it speaks for it: marked done, it can no longer be changed, so it is not shown. */
 export const statusLineOf = (entry: Pick<InboxCoordinatorThread, "done_at" | "status_line">) => (entry.done_at ? null : (entry.status_line ?? null));
 

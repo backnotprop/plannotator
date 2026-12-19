@@ -27,6 +27,8 @@ import { usePassedUpComments } from './usePassedUpComments';
 import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { NOT_SENT, usePassedUpAnswersHere } from './passedUpAnswers';
 import { WorkerLinks } from './workerLinks';
+import { optionSetAddress, optionSetId } from '../optionSets';
+import { viewerOpenedOver } from '../app/decideViewer';
 import { answerWords } from '../decisions/model';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageBody } from '../parts/MessageBodyView';
@@ -179,10 +181,10 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const waits = questions.map((x) => here.lineOf(idOf(x))).find(Boolean) ?? null;
   // A picture, film or page the card names opens as in its thread (fileView.ts: full screen with its Reply, unless the
   // person chose side by side), in that thread's own viewer: a comment there is the thread's.
-  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null, view: FileView | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view } }) : undefined;
+  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null, view: FileView | null = null, set: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view, set } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLButtonElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile });
+  const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, set ? 'full' : null, set)) });
   const [trying, setTrying] = useState<string | null>(null);
   // Words being said into one of its fields: Send waits for them.
   const voice = useOtherFieldVoice();
@@ -208,6 +210,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
       here.change(x, next);
     },
     openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
+    openChoice: openFile ? (messageId, key, image, choice) => (viewerOpenedOver(thread.thread_id), openFile({ id: image.id, name: image.name }, null, 'full', optionSetAddress({ id: optionSetId(messageId, key) }, choice))) : undefined,
     tryPrototype: (key) => setTrying(key),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,

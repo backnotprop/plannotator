@@ -266,6 +266,7 @@ import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxApprovalsCommand } from "./inbox-approvals-command";
 import { localRouteFetch } from "./inbox-route-fetch";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxLaterCommand } from "./inbox-later-command";
 import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
@@ -532,6 +533,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
       }),
     );
+  }
+}
+// `plannotator inbox later …`: Send later from a shell, a thin client over the Inbox's `/api/inbox/later` (inbox-later-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "later") {
+    const laterDataDir = getPlannotatorDataDir();
+    process.exit(await runInboxLaterCommand(args.slice(2), { env: process.env, ensureRunning: () => ensureInboxRunning(laterDataDir) }));
   }
 }
 // `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).

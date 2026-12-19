@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
 import { setWriteIdleForTests } from './apiWrite';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import { sendErrors, unconfirmed } from './data/actions/sendLanded';
 
 export const hasDom = typeof document !== 'undefined';
@@ -240,6 +241,8 @@ export async function stopInbox() {
   // A Send given up outlives its pane (it may still land): each case starts with none.
   unconfirmed.clear();
   sendErrors.clear();
+  // Each case reuses the thread id. A sent preview survives unmount until a read confirms it.
+  resetLoneInboxQueryClientForTests();
 }
 
 export async function settle(turns = 4, ms = 20) {

@@ -22,7 +22,7 @@ import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
-import { useMachineViews } from './data/machineViews';
+import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { listCursorOf, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
@@ -73,7 +73,7 @@ import {
   type WhatsNewReleasesModel,
 } from './api';
 import { listReadRefused, readFirstList } from './firstListRead';
-import { adoptRestartedInbox, inboxReconnected, type RestartHello } from './sessionAdopt';
+import { adoptRestartedInbox, inboxReconnected, storeReplaced, type RestartHello } from './sessionAdopt';
 import { newRecordBatch, noteOwnRecord, noteRecord } from './openThreadReads';
 import { patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import { createOwnSaves } from './ownSaves';
@@ -216,7 +216,7 @@ import { useBulkWrites } from './components/useCombines';
 import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
-import { useCoveredMarks } from './agents/motion';
+import { useShellCover } from './parts/shellCover';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
 import { agentDeleteThreads } from './agents/agentDelete';
 import { type RowMenuAction } from './rowMenu';
@@ -244,7 +244,7 @@ import { hiddenKnownAnswers } from './feedbackKnown';
 import type { ComposeHeld, ComposeJoined, ComposeRequest, ComposeSent } from './compose/ComposeDialog';
 import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
-import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
+import { readArtifactPins, sayArtifactMarks, sayArtifactPinHeld } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { useBoardWrites } from './board/boardWrites';
@@ -967,10 +967,10 @@ function Inbox() {
     void refreshDecisions();
     settleChanged(next, snoozeChangedRows);
   }, [refreshList, flushNotifications, refreshDecisions, settleChanged]);
-  const refreshPriority = useCallback(async () => settleChanged(await refreshList(false), priorityChangedRows), [refreshList, settleChanged]);
+  const refreshPriority = useCallback(async () => settleChanged(await refreshList(false), priorityChangedRows), [refreshList, settleChanged]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A New message scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
 
   /** Each pane's thread reads and open (panes/paneReads.ts). Seen on sight: a look's `through` rises once the server took it. */
-  const paneReads = usePaneReads({ client: queryClient, read: readThread, drawReady: threadDrawReady, latest: () => latestRef.current, firstList: () => firstList.current!, filesSignals }, panes);
+  const paneReads = usePaneReads({ client: queryClient, route: routeRef, read: readThread, drawReady: threadDrawReady, latest: () => latestRef.current, firstList: () => firstList.current!, filesSignals }, panes);
   /**
    * Per thread, the looks this tab has sent (the open look, seen on sight) and
    * the list read after each, until they land. Mark read waits for them, so it
@@ -1458,9 +1458,9 @@ function Inbox() {
         });
         // The open thread's look was refused while the page carried the old session: recorded now, once.
         const open = routeRef.current.thread;
-        // A browser proof's log (sharedEvents.ts `trace`): what the page decided, and why not.
         const log = (globalThis as { __plannotatorInboxEventLog?: unknown }).__plannotatorInboxEventLog;
         if (Array.isArray(log) && result.state !== 'same') log.push({ type: 'session', ...result, at: Date.now() });
+        if (storeReplaced(result)) void pageReload.reload(); // a restore (sessionAdopt.ts): saves first, then reloads
         const loaded = open ? paneReads.readOf(open).loaded : null;
         if (result.state === 'adopted' && !cancelled && open && loaded?.thread_id === open && !loadLook.waiting(open)) {
           await inboxApi.seen(open, latestAgentSeq(loaded)).catch(() => {});
@@ -2513,7 +2513,7 @@ function Inbox() {
    */
   const showError = (cause: unknown) => showToast(errorToast(cause, 'The thread did not change.'));
   // A pin of a linked machine's artifact held for it says so with the clock, as a held star does (artifactPins.ts).
-  useEffect(() => sayArtifactPinHeld(showError));
+  useEffect(() => { const held = sayArtifactPinHeld(showError); const marks = sayArtifactMarks((toast) => showToast(toast), showError); return () => (held(), marks()); });
   // A tray change the server refused (approval "inbox-reaction-tray"): already taken back on screen; the toast says why.
   useEffect(() => {
     onSavedReactionsFailed((cause) => showToast(errorToast(cause, 'Your saved emoji did not change.')));
@@ -4441,7 +4441,7 @@ function Inbox() {
   const backToCard = () =>
     close({ page: 'board', project: route.boardProject ?? null, initiative: route.boardInitiative ?? null, thread: null, board: route.board ?? 'lanes', card: fromCard });
   const guideMessage = route.guide && thread && thread.thread_id === route.thread ? (thread.messages.find((m) => m.id === route.guide && m.guide) ?? null) : null;
-  useCoveredMarks(rootRef, !!guideMessage, ':scope > .ib-shell');
+  useShellCover(rootRef, !!guideMessage, phone && (searchOpen || !!compose || (decisionModeOn && !!decide && !decide.tucked)));
   // The review is at the place the address named: the address lets it go, so a reload opens it at the top.
   const landGuide = () => {
     const now = routeRef.current;
@@ -4464,7 +4464,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || chatPage || awayWait)
+        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New message's page (compose/LaterThread.tsx) reads no thread.
           ? 'thread'
           : 'list'
       : route.page;
@@ -5107,7 +5107,7 @@ function Inbox() {
     // The Artifacts wall (approval "inbox-artifact-stars"): a tile opens its file or guided review in its thread; Back comes here.
     main = (
       <ArtifactsWall
-        pinned={route.pinned === true}
+        pinned={route.pinned === true} shelf={route.shelf}
         onPinned={(pinned) => writeRoute({ page: 'artifacts', project: null, thread: null, pinned }, { replace: true })}
         onOpen={(row) => go(wallRowRoute(row))}
         phone={phone}
@@ -5947,7 +5947,7 @@ function Inbox() {
           onClose={closeDecide}
         />
       )}
-      {decisionModeOn && decide?.tucked && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
+      {decisionModeOn && decide?.tucked && !decide.viewer && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
       <div className="ib-sr" aria-live="polite" data-inbox-live="">
         {said}
       </div>

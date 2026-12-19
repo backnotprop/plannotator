@@ -14,11 +14,11 @@ import { createLaunchQuestions } from "../../packages/server/inbox-launch-permis
 /** Not an agent the product knows (`InboxLaunchAgent` is Claude Code's alone until the next agent widens it). */
 export const FAKE = "fake-agent" as InboxLaunchAgent;
 
-export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent; liveAfterStop?: boolean; reportsPlace?: boolean } = {}) {
+export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent; liveAfterStop?: boolean; reportsPlace?: boolean; reportsEnd?: boolean } = {}) {
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
   // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
-  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; stopFails?: string; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
+  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; stopFails?: string; stopExit?: number; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
     resumeThrows: false,
     gate: null,
     resumeGate: null,
@@ -79,8 +79,10 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
       session.state = "stopped";
       if (!options.liveAfterStop) session.live = null;
       await faults.gate;
-      return { exitCode: 0, text: "" };
+      // A host that ran the process answers with its exit code: 143 when SIGTERM ended it.
+      return { exitCode: faults.stopExit ?? 0, text: "" };
     },
+    ...(options.reportsEnd ? { processEnded: (ref: string) => byRef(ref)?.state === "stopped" } : {}),
     async remove(ref) {
       calls.push(`remove ${ref}`);
       await faults.gate;

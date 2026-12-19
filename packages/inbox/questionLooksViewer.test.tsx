@@ -45,6 +45,7 @@ function lookCard(lines: string[], opts: { files?: InboxAttachment[]; earlier?: 
       onOpenMessage={() => {}}
       onOpenFileRef={() => {}}
       onImage={() => {}}
+      onPicture={() => {}}
       onOptionSet={() => {}}
       onTryPrototype={() => {}}
       fieldOpenRef={fieldOpenRef}

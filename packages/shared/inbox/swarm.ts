@@ -398,7 +398,9 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
 /** A member's line in `swarm status` and `swarm join`: name, where, state, doing and when. */
 function memberLine(m: InboxSwarmMemberWire, now: number): string {
   const where = m.machine_name ? `on ${m.machine_name}` : "on the thread's computer";
-  const state = !m.joined ? "not joined yet" : (m.state ?? "state not known");
+  // "waiting" is the wire's word; agents read it as the help names it (a bare "waiting" read as waiting for a turn, #5614).
+  const waits = m.state === "waiting" ? "waiting on the person" : null;
+  const state = !m.joined ? `not joined yet${waits ? `, ${waits}` : ""}` : (waits ?? m.state ?? "state not known");
   const doing = m.doing ? `: ${m.doing.text} (${ago(m.doing.at, now)})` : "";
   return `- ${m.name}${m.for ? ` (for ${m.for})` : ""}, ${where}, ${state}${doing}`;
 }

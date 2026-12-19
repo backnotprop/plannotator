@@ -56,6 +56,8 @@ export interface CoordinatorThreadIn {
   failed?: boolean;
   /** Its newest launch's run line (null or absent: none, or live and idle): what tells an agent that hangs. */
   run?: InboxRun | null;
+  /** Its agent runs an older Plannotator that a reload replaces. */
+  old_plugin?: boolean;
   /** The Inbox started moments ago: a session that only rests may still read as stopped or ended until it is heard again. */
   reconnecting?: boolean;
 }

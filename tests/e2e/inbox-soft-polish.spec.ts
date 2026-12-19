@@ -146,14 +146,14 @@ test('beside an open thread the two-line rows have no line either', async () => 
   // The open row's pill reads with no lines around it.
   expect(await page.locator('.ib-nrow.ib-sel').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
   // Only the rows lose their lines: the thread's foot keeps today's colour (it shows only with text under it). Its
-  // header has no line on a computer, as the list's header has none beside it.
+  // header has the one hairline the list's header has beside it (lean headers: one line across the panes).
   const line = () => page.evaluate(() => getComputedStyle(document.querySelector('.ib-pfoot')!).borderTopColor);
   const soft = await line();
   const back = await todays(page, 'rows');
   const today = await line();
   await back();
   expect(soft).toEqual(today);
-  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe('0px');
+  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe('1px');
   await shot(page, '2-thread');
 });
 

@@ -24,7 +24,7 @@ import {
   installCommandFor,
   installerFlagArgs,
   isNewerStableVersion,
-  parseStableVersion,
+  isUpdatableVersion,
   knownLatestRelease,
   readInstallFlags,
   readUpdateState,
@@ -45,6 +45,7 @@ import {
 import { stagingFailureIn, tlsFailureIn, withoutLogOnlyLines } from "@plannotator/server/update-log";
 import { UPDATE_OTHER_TMPDIR_COMMAND, updateStagingAdvice } from "@plannotator/core/update-exit-codes";
 import { UPDATE_COMMAND_USAGE } from "./cli";
+import { runChannelCommand } from "./update-channel";
 
 export interface UpdateCommandDeps {
   currentVersion: string | undefined;
@@ -80,6 +81,9 @@ export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps):
   const dataDir = deps.dataDir ?? getPlannotatorDataDir();
   const now = deps.now ?? Date.now;
 
+  if (args.some((a) => a === "--candidate" || a === "--release" || a === "--restore")) {
+    return runChannelCommand(args, { ...deps, out, err, env, platform, dataDir, now });
+  }
   let checkOnly = false;
   for (const arg of args) {
     if (arg === "--check") checkOnly = true;
@@ -92,7 +96,7 @@ export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps):
   const current = deps.currentVersion;
   const flags = readInstallFlags(dataDir).flags;
   const command = installCommandFor(platform, flags);
-  if (!current || !parseStableVersion(current)) {
+  if (!current || !isUpdatableVersion(current)) {
     err(
       "This is a development build of Plannotator (no release version), so there is nothing to update.\n" +
         `To install a release: ${command}\n`,

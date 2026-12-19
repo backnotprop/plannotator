@@ -3103,6 +3103,8 @@ export interface InboxListRow extends InboxThreadSummary {
   scheduled_running?: true;
   /** Super Thread metadata for rows surfaced by an event-triggered or unified Super Thread (inbox-super-types.ts). */
   super?: InboxListRowSuper;
+  /** The thread has a swarm, on or turned off (inbox-swarm-types.ts): the list filter's Swarm threads. Absent otherwise and from an older Inbox. */
+  swarm?: true;
   /**
    * The window's own drawing (approval "inbox-multi-select"): the thread is in a Combine still waiting for its new
    * thread, so the row says "Combining…". No server sends it.
@@ -3163,6 +3165,21 @@ export interface InboxListRow extends InboxThreadSummary {
    * `questions.holds_up`). The window's list only: agents' rows never carry it.
    */
   waits?: InboxRowWait[];
+  /**
+   * Send later (core inbox-later.ts): a New message the person scheduled, listed as a row until its time. `thread_id`
+   * is the record's `ltr_` id and no thread exists yet; the row's line is `inboxLaterLine` read in the reader's zone.
+   * Only on the list model the window, the phone and a linked computer's window read. Absent on every real thread.
+   */
+  later?: InboxListRowLater;
+}
+
+/** `InboxListRow.later`: the scheduled New message the row stands for. */
+export interface InboxListRowLater {
+  id: string;
+  send_at: string;
+  state: "waiting" | "sending" | "failed";
+  failed?: { reason: string; code: string; at: string };
+  needs_ok?: true;
 }
 
 /** One question behind a row's badge (`InboxListRow.waits`). */
@@ -3323,6 +3340,10 @@ export interface InboxThread {
   pull_keys?: string[];
   /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
   priority_by?: { at: string; by: InboxLineBy };
+  /** Opt-in first read only. Root at [0], then the suffix starting at zero-based
+   * `start` in the full `total` messages. `gap` lets a background read keep
+   * the same omission. A plain read restores the entire history. */
+  message_window?: { start: number; total: number; gap?: string };
   /**
    * The window's read only, with the experimental switch `coordinator` on: the thread is a live coordinator's chat, so the
    * window draws it once the coordinators' record is in (coordinator/chatReady.ts). Absent otherwise and from an older Inbox.
@@ -3341,7 +3362,7 @@ export interface InboxThread {
  * (inbox-scheduled-types.ts). A reader that does not know a kind
  * skips its lines.
  */
-export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm";
+export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm" | "artifact_mark";
 
 /**
  * The agent that wrote a line for the person, from a command (`plannotator inbox projects rename`): its host, session
@@ -3369,7 +3390,8 @@ export type InboxLine =
   | { v: 1; seq: number; at: string; kind: "initiative"; id: string; record: InboxInitiative }
   | { v: 1; seq: number; at: string; kind: "thread_pull"; id: string; record: InboxThreadPull }
   | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread }
-  | { v: 1; seq: number; at: string; kind: "swarm"; id: string; record: InboxSwarmRecord };
+  | { v: 1; seq: number; at: string; kind: "swarm"; id: string; record: InboxSwarmRecord }
+  | { v: 1; seq: number; at: string; kind: "artifact_mark"; id: string; record: import("./inbox-artifact-marks").InboxArtifactMarkRecord };
 
 // ─────────────────────────────── Health ───────────────────────────────
 
@@ -4587,9 +4609,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * before (3.72, 3.66), rounded to the nearest 10: 5,760 and 6,390.
  */
 // 2026-12-17: one body text on every host (INBOX_BODY_GUIDE); bytes measured in the tests, tokens scaled from them.
-const INBOX_TOOL_COST_NOW = { bytes: 17266, tokens: 4640 };
+// 2026-12-18: the body's `Shows:` and name-the-subject sentences, +284 bytes as JSON on both; tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 17550, tokens: 4720 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19241, tokens: 5270 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19525, tokens: 5350 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4870,7 +4893,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

@@ -18,7 +18,7 @@ import type { CoordinatorEvent } from "./coordinator-types";
  */
 export const COORDINATOR_MANAGES = `**You run the work; you don't do it.** Never change code, fix something or run tests or checks yourself, however small: start an agent for it, or \`tell\` the one that does your small jobs. That holds when no agent is free yet, when one is slow and when you already know the fix. Nothing you run yourself may take longer than a minute, because the person can't reach you while it runs. Anything longer goes to an agent, or to the background. Once it is handed out, end your turn: the Inbox wakes you when an agent finishes, asks or fails, and their next message reaches you at once. Never stay to wait for an agent or to look whether it is done. Yours are reading, deciding, answering, the words, and merging when that is your job; the checks before a merge go to an agent.
 
-**When the person writes, answer first**, before any other command: one line in this chat that says you have it, what you understood and who is on it. "On it" alone says nothing: name the agent you are giving it to, or the next step. Then log it and hand it out.`;
+**When the person writes, answer first**, before any other command: one line in this chat that says you have it, what you understood and who is on it. They read the Inbox, so send it there (\`send_message\` with \`reply_to\` your chat; with no such tool, \`plannotator inbox call send_message '{"reply_to":"<chat id>","body":"…"}'\`): text you only write in your session never reaches them, and that goes for everything you tell them. "On it" alone says nothing: name the agent you are giving it to, or the next step. Then log it and hand it out.`;
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
@@ -80,6 +80,12 @@ export const quoted = (text: string | null | undefined, max: number) => `"${cut(
 const name = (t: CoordinatorWatchThread) => quoted(t.name || t.id, 80);
 /** At most this many of the person's messages named by id in the asks line. */
 export const COORDINATOR_ASKS_LINE_IDS = 5;
+
+/** Agents still on an older Plannotator: the Inbox reloads each when something is next sent to it. */
+export function coordinatorOldPluginLine(threads: readonly string[]): string {
+  const more = threads.length > 8 ? ` and ${threads.length - 8} more` : "";
+  return `On an older Plannotator: ${threads.slice(0, 8).join(", ")}${more}. Each reloads by itself right before your next message to it.`;
+}
 
 /**
  * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,

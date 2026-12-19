@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { formatLine, newestGreen, parseLine, runQueue, suspectOf, type Commit, type Item } from './main-look';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { buildGraph } from './ci-affected';
+import { formatLine, newestGreen, parseLine, queue, runLook, runQueue, suspectOf, type Commit, type Item } from './main-look';
+import { HOOK_DIST_DIR, removeStubbedHtml, stubHookDistHtml } from '../tests/helpers/hook-dist-stub';
 
 const item = (name: string, kind: Item['kind'] = 'test'): Item => ({ kind, name, file: name, cmd: [], why: '' });
 
@@ -45,4 +49,33 @@ describe('the look at main', () => {
     expect(red).toEqual({ verdict: 'red', base: 'a'.repeat(10), head: 'b'.repeat(10), suspects: ['#5693', '#5695'], failing: 'tests/inbox-structure.test.ts' });
     expect(parseLine('look: none')).toBeNull();
   });
+
+  test('tests side by side keep the CLI\'s built pages: one ending cannot take them from another, and a missing build is "could not run", never red', async () => {
+    const page = join(HOOK_DIST_DIR, 'index.html');
+    let pageWhileRunning = false;
+    // What two CLI tests do: stub the pages missing when they start, remove their own stubs when they end.
+    const cliTest = async (startAfter: number, runFor: number) => {
+      await Bun.sleep(startAfter);
+      const own = stubHookDistHtml();
+      await Bun.sleep(runFor);
+      const there = existsSync(page);
+      removeStubbedHtml(own);
+      return there;
+    };
+    const { results } = await runLook([item('short'), item('long'), item('unbuilt'), item('gone')], Date.now() + 60_000, 2, async (i) => {
+      if (i.name === 'short') await cliTest(0, 20);
+      if (i.name === 'long') pageWhileRunning = await cliTest(5, 40);
+      if (i.name === 'unbuilt') return { ok: false, out: "error: Cannot find module '../dist/index.html' from '/w/apps/hook/server/index.ts'", cut: false };
+      if (i.name === 'gone') return { ok: false, out: "error: Cannot find module './gone' from '/w/apps/hook/server/index.ts'", cut: false };
+      return { ok: true, out: '', cut: false };
+    });
+    expect(pageWhileRunning).toBe(true);
+    expect(Object.fromEntries(results.map((r) => [r.name, r.state]))).toEqual({ short: 'pass', long: 'pass', unbuilt: 'unbuilt', gone: 'fail' });
+  });
+
+  test('the tree-wide guards that turned main red are always the first checks a look runs', () => {
+    const { items } = queue(buildGraph(), [{ status: 'M', path: 'packages/core/create-routine-skill.ts', added: [], removed: [] }]);
+    const firstNames = items.slice(0, items.findIndex((i) => i.kind !== 'guard')).map((i) => i.name);
+    for (const g of ['tests/inbox-structure.test.ts', 'tests/e2e-relay-pin.test.ts', 'tests/agent-cli-stubs.test.ts', 'tests/inbox-api-table.test.ts', 'tests/agents-md-size.test.ts']) expect(firstNames).toContain(g);
+  }, 60_000);
 });

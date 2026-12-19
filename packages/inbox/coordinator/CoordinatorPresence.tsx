@@ -9,7 +9,7 @@ import { useEffect, useRef, type MouseEvent } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
-import { useCoveredMarks } from '../agents/motion';
+import { useCoveredMarks, watchRing } from '../agents/motion';
 import { TotRig } from './TotRig';
 import { totMood } from './totMood';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
@@ -45,7 +45,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
       {tot ? <TotRig key={chat} tot={tot} signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
       {(checking || working) && (
-        <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
+        <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
           <circle cx="50" cy="50" r="47" />
         </svg>

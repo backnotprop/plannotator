@@ -626,7 +626,19 @@ export function waitingCount(sections: readonly InboxListSection[], projectId?: 
 export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string> }): InboxListSection[] {
   if (shown === null || !hasRows(shown)) return latest;
   if (how.adopt) return how.keep ? adoptKeepingOpen(shown, latest, how.keep) : latest;
-  return routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open);
+  return laterRowsFollow(routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open), latest);
+}
+
+/**
+ * Send later's waiting New messages (`row.later`) are the person's own words, wherever they were scheduled (this
+ * window, another window, a command): their rows come in and leave at once, never behind "N new".
+ */
+export function laterRowsFollow(shown: readonly InboxListSection[], latest: readonly InboxListSection[]): InboxListSection[] {
+  const fresh = rowsById(latest);
+  const gone = new Set([...rowsById(shown).values()].filter((row) => row.later && !fresh.has(row.thread_id)).map((row) => row.thread_id));
+  const kept = gone.size > 0 ? withoutRows(shown, gone) : (shown as InboxListSection[]);
+  const adding = [...fresh.values()].filter((row) => row.later).map((row) => row.thread_id);
+  return adding.length > 0 ? addOwnThreads(kept, latest, adding) : kept;
 }
 
 /**

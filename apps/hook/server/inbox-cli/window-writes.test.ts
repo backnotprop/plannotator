@@ -54,6 +54,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   // Picks, the reply's Send and reopen answer questions: the person's own (an agent answers none; a coordinator answers
   // through `coordinator answer`). Whether another agent may answer a question put to the person is not settled.
   "POST messages/:id/picks": "person",
+  // Emptying the trash removes files for good: the person's press in the window only, never a command.
+  "POST trash/empty": "person",
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
   "POST messages/:id/action": "not yet",
@@ -105,6 +107,9 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/swarm/start": "not yet",
   "POST threads/:id/ghost": "not yet",
   "POST threads/:id/ship-it": "not yet",
+  // Send later: `plannotator inbox later` (inbox-later-command.ts) schedules on this computer's own Inbox, not yet through this table.
+  "POST later": "not yet",
+  "POST later/:id": "not yet",
   "POST scheduled": "not yet",
   "POST scheduled/preview": "not yet",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})": "not yet",

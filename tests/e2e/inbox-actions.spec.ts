@@ -235,8 +235,8 @@ test('the thread draws the checklist in place of the block: the open row shows w
   await expect(card).not.toContainText('10 s');
   // The block's own lines are not drawn beside the card.
   await expect(page.locator('section.ib-pane')).not.toContainText('Where: [Vercel]');
-  // 👍 Looks good waits while the action item does.
-  await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
+  // No plain 👍 on the message while the action item waits.
+  await expect(page.locator('section.ib-pane [data-react-face]')).toHaveCount(0);
   await shot(page, '02-thread-open');
   await page.goto(`${world.url}#thread=${threads.npm}`);
   const npm = page.locator('section.ib-pane [data-action-group]');
