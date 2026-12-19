@@ -39,7 +39,8 @@ export function latestRunStep(steps: InboxRunStep[]) {
   return steps.filter(step => step.end === undefined).pop() ?? steps[steps.length - 1];
 }
 
-export const INBOX_RUN_STEPS_KEPT = 40;
+/** A turn keeps its first steps too: the oldest go only past this. A frame carries only what changed, so it costs nothing until read whole. */
+export const INBOX_RUN_STEPS_KEPT = 500;
 export const INBOX_RUN_PLAN_KEPT = 50;
 const PLAN_ENTRY_MAX = 300;
 /** A step's detail (`output`, `diff`, `text`) is cut to these; output and thoughts keep their end, a patch its start. */
@@ -75,6 +76,22 @@ export function inboxRunPlan(entries: unknown): InboxRunPlanEntry[] | null {
     if (content && status) plan.push({ content, status });
   }
   return plan.slice(0, INBOX_RUN_PLAN_KEPT);
+}
+
+/** A kept turn in a launch's list (`/launch/:id/turns`): enough to draw its folded line; its steps are read when opened. */
+export interface InboxRunTurnSummary {
+  turn_at: number;
+  ended_at?: number;
+  count: number;
+}
+
+export function readInboxRunTurns(data: unknown): InboxRunTurnSummary[] {
+  if (!Array.isArray(data)) return [];
+  return data.flatMap((one) => {
+    const t = one as Partial<InboxRunTurnSummary> | null;
+    if (!t || typeof t.turn_at !== "number" || typeof t.count !== "number") return [];
+    return [{ turn_at: t.turn_at, count: t.count, ...(typeof t.ended_at === "number" ? { ended_at: t.ended_at } : {}) }];
+  });
 }
 
 export function readInboxRunSteps(data: unknown): InboxRunSteps | null {

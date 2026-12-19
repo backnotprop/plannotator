@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { MachineView } from '../api';
 import { staleMachineThreads } from './queries/thread';
 import { runStepsMachineBack } from './runSteps';
+import { runTurnsReconnected } from './runTurns';
 
 /**
  * Each linked machine's state as the latest `machines` frame said it (App.tsx `onMachines`).
@@ -36,6 +37,7 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
       // forward still sends) is not drawn until a read after this frame (`machineBack` reads the ones on screen).
       staleMachineThreads(client, machine.id);
       runStepsMachineBack(machine.id);
+      runTurnsReconnected();
       back.push(machine.id);
     }
   }

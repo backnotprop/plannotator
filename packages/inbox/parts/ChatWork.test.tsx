@@ -10,7 +10,7 @@ const RAW = "cd /private/tmp/x; sed -n 36,75p packages/a.tsx";
 const beat = () => act(() => new Promise<void>((done) => setTimeout(done, 1200)));
 
 /** The line in a coordinator's chat, pressed open over the given steps and checklist. */
-async function opened(steps: ReturnType<typeof step>[], states: [string, InboxStepStatus][], onWaiting: () => (() => void) | null = () => null, onPanelOpen?: (open: boolean) => void) {
+async function opened(steps: ReturnType<typeof step>[], states: [string, InboxStepStatus][], onWaiting: () => (() => void) | null = () => null) {
   const { WorkLine } = await import('./WorkLine');
   const { runSteps } = await import('../data/runSteps');
   const host = document.createElement('div');
@@ -23,7 +23,7 @@ async function opened(steps: ReturnType<typeof step>[], states: [string, InboxSt
   const list = { id: 'l', project_id: 'p', thread_id: 't', presence: 'working', updated_at: run.since!, agent: { kind: 'agent', session: 's', name: null, host: 'pi' },
     steps: states.map(([words, status]) => ({ step: words, note: null, status, at: run.since! })) } as InboxStepsWire;
   const take = (all: ReturnType<typeof step>[], ended_at?: number) => act(() => runSteps.take({ launch_id: 'chat-work', turn_at: now - 600_000, heard_at: Date.now(), count: all.length, steps: all, ...(ended_at ? { ended_at } : {}) }));
-  act(() => root.render(<WorkLine chat run={run} machine={null} phone={false} lists={[list]} onWaiting={onWaiting} onPanelOpen={onPanelOpen} />));
+  act(() => root.render(<WorkLine chat run={run} machine={null} phone={false} lists={[list]} onWaiting={onWaiting} />));
   take(steps);
   const button = host.querySelector('button')!;
   button.getBoundingClientRect = () => new DOMRect(50, 500, 120, 24);
@@ -63,25 +63,17 @@ test.skipIf(!dom)('a press says in plain words what happens now; the command wai
   }
 });
 
-test.skipIf(!dom)('while the agent writes, the slot keeps its last action; an open panel outlasts the turn as its summary', async () => {
-  const told: boolean[] = [];
+test.skipIf(!dom)('while the agent writes, the slot keeps its last action', async () => {
   const all = [
     step(1, 'Ran bun test', { description: 'Run the chat tests', body: 'bun test packages/inbox' }),
     step(2, 'Writing', { body: 'The tests pass.', end: undefined }),
   ];
-  const { panel, take, close } = await opened(all, [['Review', 'doing']], () => null, (open) => told.push(open));
+  const { panel, close } = await opened(all, [['Review', 'doing']]);
   try {
-    expect(told).toEqual([true]);
-    expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Run the chat tests');
-    take(all.map((one) => ({ ...one, end: one.end ?? now })), now);
-    await beat();
-    expect(panel.isConnected).toBe(true);
-    expect(panel.querySelector('[data-cw-now] h4')!.textContent).toBe('Worked for 10 min · 2 steps');
     expect(panel.querySelector('[data-cw-now]')!.textContent).toContain('Run the chat tests');
   } finally {
     close();
   }
-  expect(told).toEqual([true, false]);
 });
 
 test.skipIf(!dom)('what is worked on and what waits for the person come first; done steps are folded under them', async () => {

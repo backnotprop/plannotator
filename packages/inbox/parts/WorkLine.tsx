@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
@@ -8,7 +8,7 @@ import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { stepsButtonList, stepsCount } from '../steps/model';
 import { stepsEdgeLine, type EdgeLine } from '../steps/edgeLine';
 import { inboxNow, useRunSteps } from '../data/runSteps';
-import { StepList, StepsPopover, stepCount, stepTime as took } from './RunSteps';
+import { StepList, StepsPopover } from './RunSteps';
 import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
 import { chatAction, runAction } from './runAction';
@@ -23,9 +23,7 @@ export type WorkLineProps = StepsButtonProps & {
   fallback?: string;
   workers?: { thread: string; since: number | null };
   pending?: string | null;
-  /** A coordinator's chat: its panel opened or closed. While open it outlasts the turn (ThreadWork.tsx keeps the line). */
-  onPanelOpen?: (open: boolean) => void;
-  /** A coordinator's chat: once its turn has steps, the work log in the chat stands for this line (WorkLog.tsx, proposal). */
+  /** A coordinator's chat: once its turn has steps, the work log in the chat stands for this line (WorkLog.tsx). */
   thread?: string;
 };
 
@@ -125,18 +123,9 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, pending, workers, fallback = 'Working', onPanelOpen, thread, ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, pending, workers, fallback = 'Working', thread, ...props }: WorkLineProps) {
   const logShows = useWorkLogShowing(thread);
-  const [open, setOpen] = useState(false);
-  const opened = useRef({ open, onPanelOpen });
-  opened.current = { open, onPanelOpen };
-  const onOpen = (next: boolean) => {
-    setOpen(next);
-    opened.current.onPanelOpen?.(next);
-  };
-  useEffect(() => () => {
-    if (opened.current.open) opened.current.onPanelOpen?.(false);
-  }, []);
+  const [open, onOpen] = useState(false);
   // `quiet`: its session works in other open threads too, so what it does now is no one thread's (server inbox-shared-session.ts).
   const active = !!run && run.state === 'working' && !run.quiet;
   const shared = workers?.since != null;
@@ -147,34 +136,31 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
   const live = useMemo(() => activities(subs?.subagents ?? [], previous.current, Date.now() - (subs?.ahead ?? 0)), [subs?.subagents]);
   useLayoutEffect(() => { previous.current = live; }, [live]);
   const frame = useRunSteps(active && visible ? run.launch_id : null, machine);
-  // An open panel keeps the turn after it ends, as its finished summary.
-  const turn = frame && frame.steps.length && (frame.ended_at === undefined || (open && !!onPanelOpen)) ? frame : null;
-  const over = turn?.ended_at !== undefined;
+  const turn = frame && frame.steps.length && frame.ended_at === undefined ? frame : null;
   const since = turn?.turn_at ?? (run?.since ? Date.parse(run.since) : workers?.since ?? null);
   const now = !active && subs ? Date.now() - subs.ahead : inboxNow(machine);
   const age = since == null || !Number.isFinite(since) ? 0 : Math.max(0, now - since);
   const [, tick] = useState(0);
   useLayoutEffect(() => {
-    if ((!active && !shared) || over || !visible || since == null || !Number.isFinite(since)) return;
+    if ((!active && !shared) || !visible || since == null || !Number.isFinite(since)) return;
     const unit = age < 60_000 ? 1000 : 60_000;
     const timer = setTimeout(() => tick(n => n + 1), unit - age % unit);
     return () => clearTimeout(timer);
-  }, [active, shared, over, visible, age, since]);
+  }, [active, shared, visible, age, since]);
 
   const { chat } = props;
   const current = chat && turn ? latestRunStep(turn.steps) : turn?.steps.at(-1);
   // It waits on the person in its own terminal: that is the news, whatever it or a subagent did last.
   const waits = frame?.ended_at === undefined && frame?.waiting ? TERMINAL_MARK_WORDS[frame.waiting] : undefined;
-  const actor = useMemo(() => pending || waits || over ? undefined : newestAction(live, current, shown.current), [pending, waits, over, live, current?.at]);
+  const actor = useMemo(() => pending || waits ? undefined : newestAction(live, current, shown.current), [pending, waits, live, current?.at]);
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
   // The first real snapshot replaces the generic startup text immediately.
   const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
-  const phrase = pending ?? waits ?? (over && turn ? `Worked for ${took(turn.ended_at! - turn.turn_at)} · ${stepCount(turn.count)}` : null)
-    ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
-  const elapsed = since == null || over ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
-  const silence = active && !over ? inboxRunSilenceWords(run, now) : null;
+  const phrase = pending ?? waits ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
+  const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
+  const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
   const stepTime = edge?.live && edge.tail;
   const description = [actor?.name, phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
@@ -182,7 +168,7 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
     <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
-        {!first && <span className="ib-work-dot" data-over={over ? '' : undefined} />}
+        {!first && <span className="ib-work-dot" />}
         <RollingAction key={visible ? reel : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
         {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
       </span>

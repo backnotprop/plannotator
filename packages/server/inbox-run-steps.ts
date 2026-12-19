@@ -1,4 +1,4 @@
-// In memory only. A keyed step (a call the host names by id) stays open until `finish`: tools run in parallel.
+// Live turns in memory; each finished one goes to `kept` (inbox-run-turns.ts). A keyed step (a call the host names by id) stays open until `finish`: tools run in parallel.
 import { inboxStepIsCommand } from "@plannotator/core/inbox-run-step-words";
 import { INBOX_RUN_DETAIL_KEYS, INBOX_RUN_DIFF_MAX, INBOX_RUN_OUTPUT_MAX, INBOX_RUN_STEPS_KEPT, INBOX_RUN_THOUGHT_MAX, INBOX_RUN_TURN_DETAIL_MAX, inboxRunPlan, inboxStepDetail, inboxStepLabel, inboxStepText, type InboxRunStep, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 
@@ -128,8 +128,9 @@ export function wordsDetail(text: string): string {
   return inboxStepDetail(sentences?.length ? sentences[sentences.length - 1] : flat);
 }
 
-export function createRunSteps(options: { now?: () => number; frameMs?: number } = {}): RunSteps {
+export function createRunSteps(options: { now?: () => number; frameMs?: number; kept?: { save(turn: InboxRunSteps): void } } = {}): RunSteps {
   const now = options.now ?? Date.now;
+  const saveTurn = (t: Turn) => options.kept?.save(snapshot(t, t.turn.steps, true));
   const frameMs = options.frameMs ?? 250;
   const turns = new Map<string, Turn>();
   const works = new Map<string, RunWork[]>();
@@ -208,6 +209,8 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   const fresh = (launchId: string): Turn => {
     const old = turns.get(launchId);
     if (old?.timer) clearTimeout(old.timer);
+    // Its end never came (the agent was stopped or lost): kept as far as it went.
+    if (old && old.turn.ended_at === undefined && old.turn.count > 0) saveTurn(old);
     turns.delete(launchId);
     const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set(), planChanged: false };
     turns.set(launchId, t);
@@ -341,6 +344,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       finishDetail(t);
       t.words = null;
       t.turn.ended_at = at;
+      saveTurn(t);
       changed(t, true);
     },
     read(launchId, detail = false) {

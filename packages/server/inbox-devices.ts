@@ -531,6 +531,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Inbox's stream to it carries their steps alone (a read: in memory, the whole set each time, never logged).
   { method: "GET", route: /^launch\/steps-watch$/, window: () => "/api/inbox/launch/steps-watch", machineOnly: true },
   { method: "GET", route: /^launch\/([^/]+)\/steps$/, window: (m) => `/api/inbox/launch/${m[1]}/steps`, machineOnly: true },
+  // Its kept finished turns, for the work log in a linked machine's chat (mark `run-turns`, inbox-run-turns.ts).
+  { method: "GET", route: /^launch\/([^/]+)\/turns$/, window: (m) => `/api/inbox/launch/${m[1]}/turns`, machineOnly: true },
   // A thread's Claude Code subagents for a linked machine's window (mark `subagents`, inbox-subagents.md), and its Stop. Writing to one is a reply.
   { method: "GET", route: /^threads\/([^/]+)\/subagents$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents`, machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/subagents\/stop$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents/stop`, machineOnly: true },

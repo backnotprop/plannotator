@@ -395,6 +395,7 @@ import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
 import { boatSay } from "./inbox-launch-boat-say";
 import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { createRunTurns } from "./inbox-run-turns";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { createCloudFacts } from "./inbox-cloud-facts";
 import { createCoordinatorOutside } from "./inbox-coordinator-outside";
@@ -1746,7 +1747,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let shipIt!: InboxShipItControl;
   // A `:::run` card's state changed (a run started, ended or was stopped; a secret saved or removed: null, every card).
   const runStateListeners = new Set<(messageIds: readonly string[] | null) => void>();
-  const runSteps = createRunSteps();
+  /** Each launch's finished turns, in its folder (inbox-run-turns.ts): the chat's work log after a restart. */
+  const runTurns = createRunTurns({ launchDir: (id) => (id.startsWith("lch_") ? join(store.dir, "launch", id) : null) });
+  const runSteps = createRunSteps({ kept: runTurns });
   /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
   const stepWatches = createStepWatches();
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
@@ -7185,6 +7188,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     codexLimits: (params) => planLimits.put("codex", null, codexPlanWindows(params)),
     conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
+    runTurns,
     rex,
     rexStatus: (session) => rexStatusOf(session),
     placeOf: (session) => live.placeOf(session),

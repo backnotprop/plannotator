@@ -258,19 +258,6 @@ export function useRunSteps(launchId: string | null, machine: string | null, liv
   return value;
 }
 
-/** Proposal (WorkLog.tsx): when the launch's latest turn began, read as useRunSteps reads it, without drawing again on each step. */
-export function useRunTurnAt(launchId: string | null, machine: string | null, live: boolean, reply: string | null): number | null {
-  const far = farMachine(machine);
-  const served = !far || hasMachineMark(far, INBOX_RUN_STEPS_MARK);
-  useEffect(() => {
-    if (!launchId || !served) return;
-    const leave = show(launchId, far, { watching: far !== null && live, reply });
-    if (!read.has(keyOf(launchId, far))) readSteps(launchId, far);
-    return leave;
-  }, [launchId, far, served, live, reply]);
-  return useSyncExternalStore(runSteps.subscribe, () => (launchId && served ? (runSteps.get(launchId, far)?.turn_at ?? null) : null), () => null);
-}
-
 const onVisibility = (listener: () => void): (() => void) => {
   document.addEventListener('visibilitychange', listener);
   return () => document.removeEventListener('visibilitychange', listener);

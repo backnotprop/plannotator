@@ -7,6 +7,7 @@ import { readHello, type RestartHello } from './sessionAdopt';
 import { scheduledFrame, scheduledMachineFrame } from './scheduled/store';
 import { readRunStateFrame, runEvents } from './data/runEvents';
 import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
+import { runTurnsReconnected } from './data/runTurns';
 import { subagentsMoved, takeSubagentsFrame } from './data/subagents';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
@@ -88,6 +89,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'hello':
       observePinReceipts();
       runStepsReconnected();
+      runTurnsReconnected();
       subagentsMoved(null);
       // A change while the stream was away (or not yet open): the coordinator's record is read again.
       coordinatorEvents.emit();

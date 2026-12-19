@@ -1,17 +1,19 @@
 /**
- * Proposal (not shipped): a coordinator's turn, in the chat where it happened (T3 Code's work log, in our look).
+ * A coordinator's turns, in the chat where they happened (docs/agent-guides/inbox-coordinator.md, "The work log").
  * While it works: "Working for 9 s" and at most three lines (checklist, current thought, newest step); a press opens
  * the whole log. The moment the turn ends it folds to "Worked for 30 s", which opens to the checklist and one sentence
- * per stretch of steps, each opening to its steps. Every arrow stands at the right end of its line.
+ * per stretch of steps, each opening to its steps. Every arrow stands at the right end of its line. Finished turns are
+ * kept by the Inbox that runs the agent (data/runTurns.ts); each one's steps are read when its log opens.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { InboxStepStatus, InboxStepsWire } from '@plannotator/core/inbox-types';
-import { INBOX_RUN_OUTPUT_MAX, readInboxRunSteps, type InboxRunPlanEntry, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import type { InboxMessageWire, InboxStepStatus, InboxStepsWire } from '@plannotator/core/inbox-types';
+import { INBOX_RUN_OUTPUT_MAX, readInboxRunSteps, type InboxRunPlanEntry, type InboxRunStep, type InboxRunSteps, type InboxRunTurnSummary } from '@plannotator/core/inbox-run-steps';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { Icon, type IconName } from '../icons';
 import { apiGet } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { inboxNow, useRunSteps } from '../data/runSteps';
+import { readRunTurn, useRunTurns } from '../data/runTurns';
 import { runAction } from './runAction';
 import { stepTime, useSecondClock } from './RunSteps';
 import { usePaced } from './ChatWork';
@@ -330,45 +332,85 @@ function useSweep(on: boolean) {
 
 const PACE_MS = 1150;
 
-export function WorkLog({ thread, launchId, machine, live, reply = null, lists }: {
-  thread: string; launchId: string; machine: string | null; live: boolean; reply?: string | null; lists?: readonly InboxStepsWire[];
+function useLogState(over: boolean) {
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  return (steps: InboxRunStep[]) => {
+    const lastGroup = `g${stretches(steps).at(-1)?.key}`;
+    const isOpen = (k: string) => shown.has(k) || (!over && k === lastGroup && !shown.has(`-${k}`));
+    const toggle = (k: string) => setShown((was) => {
+      const next = new Set(was);
+      const wasOpen = isOpen(k);
+      next.delete(k); next.delete(`-${k}`);
+      if (!wasOpen) next.add(k); else if (!over) next.add(`-${k}`);
+      return next;
+    });
+    return { isOpen, toggle };
+  };
+}
+
+const planItems = (turn: InboxRunSteps, lists?: readonly InboxStepsWire[]): Item[] | null =>
+  turn.plan?.length ? turn.plan.map((e) => ({ step: e.content, status: PLAN_STATUS[e.status] }))
+    : lists?.find((l) => l.steps.length)?.steps.map((s) => ({ step: s.step, status: s.status })) ?? null;
+
+/** A turn's checklist and its stretches, each opening to its steps. */
+function Body({ turn, steps, over, items, isOpen, toggle }: {
+  turn: InboxRunSteps; steps: InboxRunStep[]; over: boolean; items: Item[] | null; isOpen: (k: string) => boolean; toggle: (k: string) => void;
 }) {
-  const raw = useRunSteps(launchId, machine, live, reply);
-  const ticking = live && !!raw && raw.ended_at === undefined;
+  const earlier = turn.count - turn.steps.length;
+  return (
+    <ul className="ib-wl-body">
+      {items && <Checklist items={items} at={clock(turn.turn_at)} isOpen={isOpen} toggle={toggle} />}
+      {earlier > 0 && <li className="ib-wl-earlier">{plural(earlier, '1 earlier step', '# earlier steps')} not kept</li>}
+      {stretches(steps).map((g) => {
+        const k = `g${g.key}`;
+        const only = g.steps.length === 1 ? g.steps[0]! : null;
+        if (only) return <StepRow key={k} step={only} live={!over} isOpen={isOpen} toggle={toggle} />;
+        return (
+          <Row key={k} level="group" icon="layers" words={sentence(g.steps)} at={clock(g.steps[0]!.at)} open={isOpen(k)} onToggle={() => toggle(k)}>
+            <ul className="ib-wl-sub">
+              {g.steps.map((step) => <StepRow key={step.n} step={step} live={!over} isOpen={isOpen} toggle={toggle} />)}
+            </ul>
+          </Row>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Head({ words, open, onPress }: { words: string; open: boolean; onPress: () => void }) {
+  return (
+    <button type="button" className="ib-wl-head" aria-expanded={open} onClick={onPress}>
+      <span className="ib-wl-words">{words}</span>
+      <span className="ib-wl-end"><Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wl-chev" /></span>
+    </button>
+  );
+}
+
+/** The turn under way: three quiet lines, only the newest moving; opened, the whole log so far, following its end. */
+function LiveLog({ thread, launchId, machine, lists }: { thread: string; launchId: string; machine: string | null; lists?: readonly InboxStepsWire[] }) {
+  const raw = useRunSteps(launchId, machine, true, null);
+  const ticking = !!raw && raw.ended_at === undefined;
   useSecondClock(ticking);
   const second = ticking ? Math.floor(inboxNow(machine) / 1000) : 0;
   const paced = useMemo(() => ({ turn: raw, now: second * 1000 }), [raw, second]);
   const { turn, now } = usePaced<{ turn: InboxRunSteps | null; now: number }>(paced, PACE_MS);
-  const over = turn?.ended_at !== undefined;
-  const key = `${thread}:${turn?.turn_at ?? 0}:${over ? 'over' : 'live'}`;
+  const key = `${thread}:${turn?.turn_at ?? 0}:live`;
   const open = useOpen(key);
   const detail = useDetail(launchId, machine, open && !!turn,
-    turn ? `${turn.turn_at}:${turn.count}:${turn.ended_at ?? ''}:${turn.steps.filter((s) => s.end !== undefined).length}` : '');
-  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
-  const sweep = useSweep(!over && !open);
-  const liveShown = !!turn?.steps.length && !over;
+    turn ? `${turn.turn_at}:${turn.count}:${turn.steps.filter((s) => s.end !== undefined).length}` : '');
+  const state = useLogState(false);
+  const sweep = useSweep(!open);
+  const shows = !!turn?.steps.length;
   useEffect(() => {
-    setShowing(thread, liveShown);
+    setShowing(thread, shows);
     return () => setShowing(thread, false);
-  }, [thread, liveShown]);
+  }, [thread, shows]);
   if (!turn || !turn.steps.length) return null;
   const steps = detail.size ? turn.steps.map((step) => ({ ...step, ...detail.get(step.n) })) : turn.steps;
-  const isOpen = (k: string) => shown.has(k) || (!over && k === `g${stretches(steps).at(-1)?.key}` && !shown.has(`-${k}`));
-  const toggle = (k: string) => setShown((was) => {
-    const next = new Set(was);
-    const wasOpen = isOpen(k);
-    next.delete(k); next.delete(`-${k}`);
-    if (!wasOpen) next.add(k); else if (!over) next.add(`-${k}`);
-    return next;
-  });
-  const items: Item[] | null = turn.plan?.length ? turn.plan.map((e) => ({ step: e.content, status: PLAN_STATUS[e.status] }))
-    : lists?.find((l) => l.steps.length)?.steps.map((s) => ({ step: s.step, status: s.status })) ?? null;
-  const ms = (turn.ended_at ?? now) - turn.turn_at;
-  const head = `${over ? 'Worked' : 'Working'} for ${stepTime(Math.max(ms, 1000))}`;
-  const earlier = turn.count - turn.steps.length;
+  const items = planItems(turn, lists);
+  const head = `Working for ${stepTime(Math.max(now - turn.turn_at, 1000))}`;
 
-  // While it works and is folded: the checklist's step, the thought it is on, and what it does now.
-  if (!over && !open) {
+  if (!open) {
     const thought = steps.findLast((s) => s.label === 'Thinking');
     const last = steps.at(-1)!;
     const newest = last.label === 'Thinking' && last.end === undefined ? last : steps.findLast((s) => s.label !== 'Thinking') ?? last;
@@ -391,34 +433,78 @@ export function WorkLog({ thread, launchId, machine, live, reply = null, lists }
       </section>
     );
   }
-
-  const groups = stretches(steps);
   return (
-    <section className="ib-wl" data-work-log={over ? 'over' : 'live'} data-open={open ? '' : undefined} aria-label="Work">
-      <button type="button" className="ib-wl-head" aria-expanded={open} onClick={() => setOpen(key, !open)}>
-        <span className="ib-wl-words">{head}</span>
-        <span className="ib-wl-end"><Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wl-chev" /></span>
-      </button>
-      {open && (
-        <Follow on={!over}>
-          <ul className="ib-wl-body">
-            {items && <Checklist items={items} at={clock(turn.turn_at)} isOpen={isOpen} toggle={toggle} />}
-            {earlier > 0 && <li className="ib-wl-earlier">{plural(earlier, '1 earlier step', '# earlier steps')} not kept</li>}
-            {groups.map((g) => {
-              const k = `g${g.key}`;
-              const only = g.steps.length === 1 ? g.steps[0]! : null;
-              if (only) return <StepRow key={k} step={only} live={!over} isOpen={isOpen} toggle={toggle} />;
-              return (
-                <Row key={k} level="group" icon="layers" words={sentence(g.steps)} at={clock(g.steps[0]!.at)} open={isOpen(k)} onToggle={() => toggle(k)}>
-                  <ul className="ib-wl-sub">
-                    {g.steps.map((step) => <StepRow key={step.n} step={step} live={!over} isOpen={isOpen} toggle={toggle} />)}
-                  </ul>
-                </Row>
-              );
-            })}
-          </ul>
-        </Follow>
-      )}
+    <section className="ib-wl" data-work-log="live" data-open="" aria-label="Work">
+      <Head words={head} open onPress={() => setOpen(key, false)} />
+      <Follow on><Body turn={turn} steps={steps} over={false} items={items} {...state(steps)} /></Follow>
     </section>
   );
+}
+
+/** Finished turns at one place in the chat: one "Worked for" line, their steps read when it opens. */
+function DoneLog({ thread, launchId, machine, turns }: { thread: string; launchId: string; machine: string | null; turns: readonly InboxRunTurnSummary[] }) {
+  const key = `${thread}:${turns[0]!.turn_at}:over`;
+  const open = useOpen(key);
+  const [read, setRead] = useState<{ at: string; turns: InboxRunSteps[] } | null>(null);
+  const want = turns.map((t) => `${t.turn_at}-${t.count}`).join(',');
+  useEffect(() => {
+    if (!open || read?.at === want) return;
+    let live = true;
+    void Promise.all(turns.map((t) => readRunTurn(launchId, machine, t.turn_at, true))).then((got) => {
+      if (live) setRead({ at: want, turns: got.filter((t): t is InboxRunSteps => !!t) });
+    });
+    return () => { live = false; };
+  }, [open, want, launchId, machine]);
+  const state = useLogState(true);
+  const ms = turns.reduce((sum, t) => sum + Math.max((t.ended_at ?? t.turn_at) - t.turn_at, 0), 0);
+  const shown = open ? read?.turns : undefined;
+  return (
+    <section className="ib-wl" data-work-log="over" data-open={shown ? '' : undefined} aria-label="Work">
+      <Head words={`Worked for ${stepTime(Math.max(ms, 1000))}`} open={open} onPress={() => setOpen(key, !open)} />
+      {shown?.map((turn) => {
+        const { isOpen, toggle } = state(turn.steps);
+        const scoped = (k: string) => `${turn.turn_at}:${k}`;
+        return <Body key={turn.turn_at} turn={turn} steps={turn.steps} over items={planItems(turn)} isOpen={(k) => isOpen(scoped(k))} toggle={(k) => toggle(scoped(k))} />;
+      })}
+    </section>
+  );
+}
+
+/**
+ * Where a launch's turns stand in its chat: each before the first message that came after it began, the turns between two
+ * messages together. `live`: its run says it works now. The newest turn comes from the live steps until the Inbox lists it.
+ */
+export function useWorkLogs({ thread, launchId, machine, live, feed, lists }: {
+  thread: string; launchId: string | null; machine: string | null; live: boolean; feed: readonly InboxMessageWire[]; lists?: readonly InboxStepsWire[];
+}): { at: (index: number) => ReactNode; end: ReactNode } {
+  const now = useRunSteps(launchId, machine, live, live ? null : (feed.at(-1)?.id ?? null));
+  const kept = useRunTurns(launchId, machine, `${now?.turn_at ?? ''}:${now?.ended_at ?? ''}`);
+  return useMemo(() => {
+    const none = { at: () => null, end: null };
+    if (!launchId) return none;
+    const turns: InboxRunTurnSummary[] = (kept ?? []).filter((t) => t.count > 0);
+    const underWay = now && now.ended_at === undefined ? now : null;
+    if (now && now.ended_at !== undefined && now.count > 0 && !turns.some((t) => t.turn_at === now.turn_at)) turns.push({ turn_at: now.turn_at, ended_at: now.ended_at, count: now.count });
+    const times = feed.map((m) => Date.parse(m.created_at));
+    const placeOf = (at: number) => {
+      const i = times.findIndex((t) => t >= at);
+      return i < 0 ? feed.length : i;
+    };
+    const byPlace = new Map<number, InboxRunTurnSummary[]>();
+    for (const t of turns.sort((a, b) => a.turn_at - b.turn_at)) {
+      if (underWay && t.turn_at >= underWay.turn_at) continue;
+      const place = placeOf(t.turn_at);
+      byPlace.set(place, [...(byPlace.get(place) ?? []), t]);
+    }
+    const livePlace = underWay ? placeOf(underWay.turn_at) : -1;
+    const draw = (place: number): ReactNode => {
+      const done = byPlace.get(place);
+      const parts = [
+        done && <DoneLog key={`done-${done[0]!.turn_at}`} thread={thread} launchId={launchId} machine={machine} turns={done} />,
+        place === livePlace && <LiveLog key="live" thread={thread} launchId={launchId} machine={machine} lists={lists} />,
+      ].filter(Boolean);
+      return parts.length ? parts : null;
+    };
+    return { at: (index) => (index < feed.length ? draw(index) : null), end: draw(feed.length) };
+  }, [launchId, machine, thread, kept, now?.turn_at, now?.ended_at, now?.count, feed, lists]);
 }

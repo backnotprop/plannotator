@@ -48,7 +48,8 @@
  *
  * Window routes (same origin and `serverSession`; never over the tailnet for
  * the settings):
- *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only; `?detail=1` adds each step's output, patch and thought
+ *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines); `?turn=<turn_at>` a kept turn; `?detail=1` adds each step's output, patch and thought
+ *   GET  /api/inbox/launch/:id/turns     its kept finished turns, oldest first (`turn_at`, `ended_at`, `count`)
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
  *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
  *                                        another computer's window or a phone, only `claude attach` to a running session
@@ -133,6 +134,7 @@ import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { clearAcpTurn } from "./inbox-launch-acp-cut";
 import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import type { RunTurns } from "./inbox-run-turns";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createWaitingJobs, type WaitingJobs } from "./inbox-waiting-jobs";
 import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOnBoat } from "./inbox-launch-start-in";
@@ -389,6 +391,8 @@ export function createInboxLaunch(options: {
   /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
   t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
+  /** Its launches' finished turns, kept on disk (inbox-run-turns.ts). */
+  runTurns?: RunTurns;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
@@ -2714,7 +2718,18 @@ ${result.text}`);
     const stepsOf = /^\/api\/inbox\/launch\/((?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
     if (stepsOf && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      return json({ steps: runSteps.read(stepsOf[1]!, new URL(req.url).searchParams.get("detail") === "1") });
+      const query = new URL(req.url).searchParams;
+      const detail = query.get("detail") === "1";
+      const turnAt = Number(query.get("turn"));
+      const live = runSteps.read(stepsOf[1]!, detail);
+      // `turn`: that kept turn; none, the live one, or after a restart the last kept.
+      if (query.has("turn") && live?.turn_at !== turnAt) return json({ steps: options.runTurns?.read(stepsOf[1]!, turnAt, detail) ?? null });
+      return json({ steps: live ?? options.runTurns?.newest(stepsOf[1]!, detail) ?? null });
+    }
+    const turnsOf = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/turns$/.exec(path);
+    if (turnsOf && req.method === "GET") {
+      if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+      return json({ turns: options.runTurns?.list(turnsOf[1]!) ?? [] });
     }
     const match = /^\/api\/inbox\/launch\/(settings|lch_[0-9A-HJKMNP-TV-Z]{26})(?:\/(stop|open|delete|retry|trust))?$/.exec(path);
     if (!match) return null;
