@@ -15,7 +15,9 @@
   white-space: normal;
 }
 .ib-wc-hello { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 5px 15px; }
-.ib-wc-hello img { grid-row: span 2; width: 44px; height: 44px; }
+.ib-wc-hello img, .ib-wc-mark { grid-row: span 2; width: 44px; height: 44px; }
+.ib-wc-mark { display: grid; place-items: center; }
+.ib-wc-mark .ib-mk { width: 100%; height: 100%; }
 .pn-inbox .ib-wc-hello h2 { margin: 0; font-size: var(--ib-fs-16, 16px); font-weight: 650; line-height: 1.3; }
 .ib-wc-hello p { margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5; color: var(--muted-foreground); text-wrap: pretty; }
 .ib-wc-hint, .ib-wc-on { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
