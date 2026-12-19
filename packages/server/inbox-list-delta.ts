@@ -2,7 +2,7 @@
  * Which list rows changed since a version the window holds (#2593; the
  * window's side and the wire are `packages/core/inbox-list-delta.ts`).
  *
- * The list is still computed whole on every read, exactly as before; only
+ * The list is still computed on every read (in slices, inbox-list-slices.ts); only
  * the answer gets smaller. Per kind of list read (its query: the window always
  * asks the same one) the server keeps, for every row it last answered, a hash
  * of the row and the version at which it last changed, appeared or came back.
@@ -175,12 +175,12 @@ export type InboxListVersions = ReturnType<typeof createInboxListVersions>;
  */
 export function createInboxListBatch() {
   const pending = new Map<string, Promise<(since: string) => string>>();
-  return async (key: string, since: string, build: () => (since: string) => unknown): Promise<string> => {
+  return async (key: string, since: string, build: () => ((since: string) => unknown) | Promise<(since: string) => unknown>): Promise<string> => {
     let batch = pending.get(key);
     if (!batch) {
-      batch = Bun.sleep(0).then(() => {
+      batch = Bun.sleep(0).then(async () => {
         pending.delete(key);
-        const answer = build();
+        const answer = await build();
         const texts = new Map<string, string>();
         return (base: string) => {
           let text = texts.get(base);

@@ -3447,7 +3447,7 @@ export interface InboxHealth {
    * `inboxTimerStats`): how often each ran, their total and longest run in ms, the costliest first. Names only. Only
    * for a read that asks (`?timers=1`), never through a phone's or a linked machine's door.
    */
-  timers?: { name: string; runs: number; ms: number; max_ms: number }[];
+  timers?: { name: string; runs: number; ms: number; max_ms: number; skipped?: number }[];
 }
 
 /** What an Inbox window reports about its browser's notification permission for its own origin. */

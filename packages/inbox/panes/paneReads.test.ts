@@ -19,6 +19,7 @@ import { heldThread } from '../data/queries/thread';
 import { noteDeletedHere } from '../data/deletedHere';
 import { setPageLinkRetry } from '../linkRetry';
 import { INBOX_UNREACHABLE } from '../toastError';
+import { InboxReadTimeout } from '../api';
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-abcdef', name: 'billing', root: '/work/billing', created_at: '2026-10-12T09:00:00.000Z' };
 
@@ -49,7 +50,7 @@ interface Pending {
   fail: (cause: unknown) => void;
 }
 
-function harness(start: PaneSet, route?: Route) {
+function harness(start: PaneSet, route?: Route, answers: () => Promise<boolean> = async () => false) {
   let panes = start;
   const pending: Pending[] = [];
   const drawn: ReadonlyMap<string, PaneOpenView>[] = [];
@@ -73,6 +74,7 @@ function harness(start: PaneSet, route?: Route) {
     firstList: () => ({ done: true, promise: Promise.resolve() }),
     filesSignals: createKeyedSignal(),
     drawn: (views) => void drawn.push(views),
+    answers,
   });
   const stops = new Map<string, { thread: string | null; stop: () => void }>();
   /** A pane whose thread changed opens it, or closes (the window's own: usePaneOpens.test.tsx). */
@@ -353,5 +355,59 @@ describe('first coordinator read', () => {
   test('a link to an earlier message reads full history immediately', () => {
     const h = start({ ...route, msg: full.messages[5]!.id });
     expect(h.take(id).newest).toBeUndefined();
+  });
+});
+
+describe('a busy Inbox: no answer in time while its health answers', () => {
+  test('an opening thread stays "opening" (no failure, no Try again), is read again, and lands', async () => {
+    let healthy = true;
+    const h = harness(singlePane('thr_a'), undefined, async () => healthy);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').fail(new InboxReadTimeout(8000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    await new Promise((done) => setTimeout(done, 300));
+    h.take('thr_a').fail(new InboxReadTimeout(16000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    // The Inbox stops answering its health too: the failure is said, in today's words.
+    healthy = false;
+    await new Promise((done) => setTimeout(done, 1100));
+    h.take('thr_a').fail(new InboxReadTimeout(32000));
+    await settle();
+    expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+    healthy = true;
+    await new Promise((done) => setTimeout(done, 2100));
+    h.take('thr_a').answer(threadOf('thr_a', [2]));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.opened).toEqual(['main:thr_a']);
+  });
+
+  test('a thread on screen keeps its last read and no failure while its re-read times out, and takes the next read', async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').answer(threadOf('thr_a', [2, 4]));
+    await settle();
+    void h.reads.refreshThread('thr_a');
+    h.take('thr_a').fail(new InboxReadTimeout(8000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(2);
+    await new Promise((done) => setTimeout(done, 300));
+    h.take('thr_a').answer(threadOf('thr_a', [2, 4, 6]));
+    await settle();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(3);
+  });
+
+  test("an answer of the Inbox's own (a 503) is said as before, health or not", async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').fail(new InboxApiError(503, 'machine_offline', 'MacBook cannot be reached now.'));
+    await settle();
+    expect(h.reads.view('main').load).toMatchObject({ state: 'failed', error: 'MacBook cannot be reached now.' });
   });
 });

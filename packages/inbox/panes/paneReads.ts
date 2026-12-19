@@ -4,7 +4,7 @@ import { firstWindow, plainChat } from './firstWindow';
 import type { QueryClient } from '@tanstack/react-query';
 import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import { InboxApiError, type ListModel, type ThreadModel } from '../api';
+import { InboxApiError, inboxApi, type ListModel, type ThreadModel } from '../api';
 import { FIRST_LIST_WAIT_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
 import { machineOnline } from '../data/machineStates';
 import { dropThread, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
@@ -17,7 +17,8 @@ import { perfThreadOpenDropped, perfThreadOpenStart, perfThreadReadLanded } from
 import { latestAgentSeq } from '../seenOnSight';
 import type { KeyedSignal } from '../signal';
 import { joinThreadRead, type ThreadFlight } from '../threadFlights';
-import { linkFailed } from '../linkRetry';
+import { linkFailed, linkFailure } from '../linkRetry';
+import { STALE_HEALTH_MS } from '../stalePage';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { paneOf, paneThread, type PaneId, type PaneSet } from './model';
 
@@ -79,12 +80,15 @@ export interface PaneReadsDeps {
   filesSignals: KeyedSignal;
   /** The views changed: the window draws them. */
   drawn: (views: ReadonlyMap<PaneId, PaneOpenView>) => void;
+  /** Whether the Inbox answers its health now. Default: a health read within STALE_HEALTH_MS. */
+  answers?: () => Promise<boolean>;
 }
 
 export type PaneReads = ReturnType<typeof createPaneReads>;
 
 export function createPaneReads(deps: PaneReadsDeps) {
   const { client } = deps;
+  const answers = deps.answers ?? (() => inboxApi.healthWithin(STALE_HEALTH_MS).then(() => true, () => false));
   let views: ReadonlyMap<PaneId, PaneOpenView> = new Map();
   const records = new Map<PaneId, PaneRecord>();
   const flights = new Map<string, ThreadFlight>();
@@ -238,6 +242,10 @@ export function createPaneReads(deps: PaneReadsDeps) {
           waiting = unread.length === 1 ? `Waiting for ${unread[0]!.name}: this thread may be there.` : 'Waiting for linked machines: this thread may be on one of them.';
         }
       }
+      // No answer in time from an Inbox that still answers its health (a busy computer): a wait, not a failure. The
+      // thread on screen stays, an opening one says it is opening, and both are read again on the same schedule. A
+      // linked machine not online keeps its away line.
+      const slow = !waiting && linkFailure(cause) && (!askedOwner || machineOnline(askedOwner)) && (await answers());
       const pane = shownIn(threadId);
       if (pane !== null && mine > record(pane).applied) {
         // What is open stays open (the owner, 2026-11-23): only the Inbox saying it has no such thread is "missing", and
@@ -251,7 +259,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
         // Two linked machines claim it: it opens on neither, and says so (no retry would change that).
         const refused = cause instanceof InboxApiError && cause.code === 'machine_conflict';
         if (missing) dropThread(client, threadId);
-        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
+        setLoad(pane, slow ? null : { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
         // The thread is on screen already (the open retries a first read itself): this re-read is tried again, or
         // what it would have brought (an agent's new message) waits until some other record re-reads the thread.
         const r = record(pane);
