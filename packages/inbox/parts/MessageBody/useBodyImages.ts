@@ -117,7 +117,8 @@ export function useBodyImages({
         return true;
       }
       const image = imageOf(src);
-      if (image && openImageRef.current) openImageRef.current(image);
+      const inCard = [...(bodyRef.current?.querySelectorAll<HTMLImageElement>('[data-question-key] img') ?? [])].some((img) => img.getAttribute('src') === src);
+      if (image && openImageRef.current) openImageRef.current(image, inCard);
       // Not captured: the host's own viewer where it has one (a modal dialog's, which the page's lightbox would sit behind).
       else if (uncapturedRef.current) uncapturedRef.current(src, alt);
       else setFallback({ src, alt });
@@ -225,7 +226,7 @@ export function useBodyImages({
       if (onImageRef.current) return onImageClick(src, alt);
       // A card's one picture (a place, a Now or After alone) is a captured file: the viewer. A Now and After pair compares in the lightbox.
       const single = card && !card.steps[card.index]?.before ? imageOf(card.steps[card.index]!.url) : null;
-      if (single && openImageRef.current) return openImageRef.current(single);
+      if (single && openImageRef.current) return openImageRef.current(single, true);
       if (openSetRef.current) return openSetRef.current(key, index, card);
       if (card) return setZoomed(cardPictures(card));
       // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.

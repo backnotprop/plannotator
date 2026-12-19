@@ -36,3 +36,21 @@
 @media (pointer: coarse) { .ib-optcap .ib-optcap-pick { height: 38px; } }
 .ib-dm-comments { position: relative; margin-top: 10px; font-size: 13px; }
 .ib-dm-comments > .ib-annpop { position: static; max-width: 100%; margin-top: 8px; box-shadow: none; }
+
+/* A set of pictures in full screen opens like a lightbox (AttachmentPane `lightbox`): the comment box waits for the pen or Comment, the size bar and the reach buttons show while the pointer moves. */
+.ib-view.ib-fullview[data-lightbox=""] :is(.ib-fcomp, .ib-fcomp-pillwrap) { display: none; }
+.ib-view.ib-fullview[data-lightbox] .ib-imgbar { opacity: 0; transition: opacity 160ms ease; }
+.ib-view.ib-fullview[data-lightbox]:is(:hover, :focus-within) .ib-imgbar { opacity: 1; }
+.ib-view.ib-fullview[data-lightbox] .ib-fv-name { color: var(--muted-foreground); }
+.ib-lbreach { position: absolute; right: 18px; bottom: 22px; z-index: 9; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: color-mix(in oklab, var(--popover) 78%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22); opacity: 0; transition: opacity 160ms ease; }
+.ib-view.ib-fullview[data-lightbox]:is(:hover, :focus-within) .ib-lbreach, .ib-view.ib-fullview.ib-phone[data-lightbox] .ib-lbreach { opacity: 1; }
+.ib-lbreach-b { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.ib-lbreach-b:hover { background: var(--muted); color: var(--foreground); }
+.ib-lbreach-b:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
+@media (pointer: coarse) { .ib-lbreach-b { width: 44px; height: 44px; } }
+.ib-view.ib-fullview.ib-phone .ib-lbreach { bottom: calc(22px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce) { .ib-view.ib-fullview[data-lightbox] .ib-imgbar, .ib-lbreach { transition: none; } }
+/* A message's pictures: "2 / 3" and the file's name, quiet. */
+.ib-optcap-pics { gap: 8px; }
+.ib-optcap-n { flex: none; font: 600 var(--ib-fs-12-5, 12.5px)/1 var(--font-sans, system-ui); font-variant-numeric: tabular-nums; color: var(--foreground); }
+.ib-optcap-name { min-width: 0; max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }

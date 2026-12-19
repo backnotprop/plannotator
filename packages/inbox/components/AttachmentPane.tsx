@@ -381,6 +381,20 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [menuOpen, setMenuOpen] = useState(false);
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
+  /**
+   * A set of pictures (a question's choices, a message's own) opens like a lightbox: it steps only through the set, no
+   * file list, the name quiet, and the comment box waits until the pen or Comment is pressed. A click beside the picture closes.
+   */
+  const lightbox = full && !!props.optionSet && kind === 'image';
+  const [reach, setReach] = useState(false);
+  const reachFor = (what: 'pen' | 'comment') => {
+    setReach(true);
+    requestAnimationFrame(() => {
+      const section = sectionRef.current;
+      if (what === 'pen') section?.querySelector<HTMLButtonElement>('[data-markup-open]')?.click();
+      else section?.querySelector<HTMLTextAreaElement>('[data-image-composer] textarea')?.focus();
+    });
+  };
   const tabSlot = useFileTools(full, !!props.fullLocked);
   const tinyTab = useSmallTab(phone ? tabSlot : null);
   const touch = useTouchStepBar(phone, multi && !(full && optionSet));
@@ -2047,6 +2061,30 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     leave(`the ${next} version`, go);
   };
   const close = () => leave(null, props.onClose);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // A lightbox closes on a click beside the picture: not a drag (a pan), not on a control, not while Box draws.
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!lightbox || !section) return;
+    let down: { x: number; y: number } | null = null;
+    const onDown = (event: PointerEvent) => void (down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null);
+    const onClick = (event: MouseEvent) => {
+      const from = down;
+      down = null;
+      if (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !target.closest('.ib-imgstage') || target.closest('img, button, a, input, textarea, [role="dialog"], .ib-imgbar, [data-region-layer]')) return;
+      if (section.querySelector('[aria-label="Box"][aria-pressed="true"]')) return;
+      closeRef.current();
+    };
+    section.addEventListener('pointerdown', onDown, true);
+    section.addEventListener('click', onClick);
+    return () => {
+      section.removeEventListener('pointerdown', onDown, true);
+      section.removeEventListener('click', onClick);
+    };
+  }, [lightbox, sectionRef]);
   // A page's own bars (paneHost.tsx), out of full screen: its menu reaches the Viewer's actions through `handle`.
   const hosted = props.host && !full ? props.host : null;
   const hostOr = (slot: HTMLElement | null | undefined, node: React.ReactNode) => (hosted ? inHostSlot(slot ?? null, node) : node);
@@ -2169,12 +2207,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${hasPanel ? '' : ' ib-nopanel'}${sheet ? ' ib-panel-open' : ''}${drawer ? ' ib-drawer' : ''}`}
-      aria-label={multi ? `${attachment.name}, ${optionSet ? 'option' : 'file'} ${index + 1} of ${steps.length}` : attachment.name}
+      aria-label={multi ? `${attachment.name}, ${optionSet ? (optionSet.pictures ? 'picture' : 'option') : 'file'} ${index + 1} of ${steps.length}` : attachment.name}
       data-attachment-pane={attachment.id}
       data-tab-file={tabSlot !== undefined ? '' : undefined}
       data-comments-open={panelOpen}
       data-version={effectiveVersion}
       data-full-view={full ? '' : undefined}
+      data-lightbox={lightbox ? (reach ? 'reached' : '') : undefined}
       data-host-chrome={hosted ? '' : undefined}
       // Hide (») or the composer's ⌄ gathers what floats over the file into the corner control (inbox.css).
       data-tools={full ? shownToolbar : undefined}
@@ -2191,7 +2230,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           ref={barRef}
           phone={phone}
           tabSlot={tabSlot}
-          name={attachment.name}
+          name={lightbox && optionSet ? undefined : attachment.name}
           decision={approval.bar}
           state={shownToolbar}
           onState={(next) => {
@@ -2223,12 +2262,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           handleCount={annotations.length + earlierCount}
           changed={!!versionChip}
           position={
-            multi
+            multi && !lightbox
               ? {
                   index,
                   total: steps.length,
                   name: attachment.name,
-                  noun: optionSet ? 'option' : 'file',
+                  noun: optionSet ? (optionSet.pictures ? 'picture' : 'option') : 'file',
                   open: menuOpen,
                   peekId: fullViewPeekId,
                   onOpenChange: (open) => {
@@ -2885,6 +2924,20 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         }}
         />
       )}
+      {lightbox && !reach && !props.readOnly && (
+        <div className="ib-lbreach" data-lightbox-reach="">
+          <Tip content="Mark up">
+            <button type="button" className="ib-lbreach-b" aria-label="Mark up" onClick={() => reachFor('pen')}>
+              <Icon name="pen" size={15} />
+            </button>
+          </Tip>
+          <Tip content="Comment">
+            <button type="button" className="ib-lbreach-b" aria-label="Comment" onClick={() => reachFor('comment')}>
+              <Icon name="comment" size={15} />
+            </button>
+          </Tip>
+        </div>
+      )}
       {full && !optionSet && !touch.bar && (
         // The step chip (full screen without a touch bar): names the new file for a moment, the end note at the ends (a one-file thread: its name once, as full screen starts). The live region says it.
         <div className={`ib-fvchip${chip ? ' ib-on' : ''}`} aria-hidden="true" data-full-view-chip={chip ? 'shown' : 'hidden'}>
@@ -2913,7 +2966,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 id={fullViewPeekId}
                 steps={allSteps}
                 index={allIndex}
-                within={{ steps, index, noun: optionSet ? 'option' : 'file' }}
+                within={{ steps, index, noun: optionSet ? (optionSet.pictures ? 'picture' : 'option') : 'file' }}
                 phone
                 annotationCounts={annotationCounts}
                 onClose={() => {

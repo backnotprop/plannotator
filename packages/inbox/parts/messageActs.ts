@@ -15,7 +15,7 @@ export interface MessageActs {
   jumpTo: (target: JumpTarget) => void;
   noteChips: (messageId: string) => { onOpen?: (note: InboxNoteBlock) => void };
   /** `opening`: called as the file opens. */
-  openFromMessage: (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'> & { name?: string }, view?: FileView | null, opening?: () => void) => void;
+  openFromMessage: (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'> & { name?: string }, view?: FileView | null, opening?: () => void, set?: string | null) => void;
   /** A picture choice's zoom opens the thread's file viewer over its question's choices; null where it opens the lightbox. */
   openOptionSet: ((messageId: string, key: string, image: InboxInlineImage, choice: number) => void) | null;
   /** The HTML page about to open starts at this query and fragment (a message's link to `mock.html?variant=2`). */

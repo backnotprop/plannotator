@@ -80,11 +80,12 @@ export function OptionCaption({ set, index, phone = false, onStep, pick }: { set
   if (!choice) return null;
   const prev = set.choices[index - 1];
   const next = set.choices[index + 1];
+  const noun = set.pictures ? 'picture' : 'option';
   const arrow = (dir: 1 | -1, to: OptionSetChoice | undefined) => (
     <button
       type="button"
       className="ib-optcap-step"
-      aria-label={to ? `${dir < 0 ? 'Previous' : 'Next'} option: ${to.label}` : `${dir < 0 ? 'Previous' : 'Next'} option: this is the ${dir < 0 ? 'first' : 'last'}`}
+      aria-label={to ? `${dir < 0 ? 'Previous' : 'Next'} ${noun}: ${to.label}` : `${dir < 0 ? 'Previous' : 'Next'} ${noun}: this is the ${dir < 0 ? 'first' : 'last'}`}
       aria-disabled={to ? undefined : true}
       onClick={() => to && onStep?.(dir)}
       data-option-step={dir < 0 ? 'prev' : 'next'}
@@ -110,6 +111,18 @@ export function OptionCaption({ set, index, phone = false, onStep, pick }: { set
       )}
     </>
   );
+  // A message's own pictures: where this one is among them ("2 / 3") and its file's name, quiet.
+  if (set.pictures) {
+    return (
+      <div className="ib-optcap ib-optcap-pics" ref={card} data-option-caption="" data-picture-count={`${index + 1}/${set.choices.length}`}>
+        {!phone && arrow(-1, prev)}
+        <span className="ib-optcap-n">{index + 1} / {set.choices.length}</span>
+        <span className="ib-optcap-name" ref={label}>{choice.label}</span>
+        {!phone && arrow(1, next)}
+        {tip && <span className="ib-optcap-tip" aria-hidden="true">{choice.label}</span>}
+      </div>
+    );
+  }
   return (
     <div className="ib-optcap" ref={card} data-option-caption={choice.letter}>
       {!phone && arrow(-1, prev)}

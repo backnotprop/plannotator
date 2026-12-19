@@ -209,7 +209,8 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
       setSendState((now) => (now === 'sending' ? now : 'idle'));
       here.change(x, next);
     },
-    openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
+    // A picture opens full screen over the card, among its message's pictures; closing it is Back to the card.
+    openFile: openFile ? (file, view, set) => (set ? (viewerOpenedOver(thread.thread_id), openFile(file, null, 'full', set)) : openFile(file, null, view ?? null)) : undefined,
     openChoice: openFile ? (messageId, key, image, choice) => (viewerOpenedOver(thread.thread_id), openFile({ id: image.id, name: image.name }, null, 'full', optionSetAddress({ id: optionSetId(messageId, key) }, choice))) : undefined,
     tryPrototype: (key) => setTrying(key),
     openThread: () => onOpen(thread.thread_id),

@@ -43,6 +43,16 @@ export interface OptionSet {
   /** The thread's steps for those choices, in choice order: what the viewer steps through. One per choice, so a
    *  picture two choices share is here twice (`choices[i]` is `steps[i]`). */
   steps: AttachmentStep[];
+  /** A message's own pictures (`picturesSetId`), not a question's choices: named by their files, nothing to pick. */
+  pictures?: true;
+}
+
+/** The question key that names a message's own pictures instead of a question (question keys are `q-…`). */
+const PICTURES_KEY = 'pictures';
+
+/** The address's `set=` for a message's pictures, in its text's order: a picture of a question card, or of a coordinator's chat or Decide, steps through these only. */
+export function picturesSetId(messageId: string): string {
+  return optionSetId(messageId, PICTURES_KEY);
 }
 
 /** The address's `set=` for a question of a message. */
@@ -126,6 +136,12 @@ export function optionSetOf(messages: readonly InboxMessageWire[], steps: readon
   const at = parseOptionSetId(id);
   if (!at) return null;
   const message = messages.find((m) => m.id === at.messageId);
+  if (message && at.questionKey === PICTURES_KEY) {
+    const own = steps.filter((s) => s.messageId === message.id && s.inline && s.attachment.kind === 'image');
+    if (own.length === 0) return null;
+    const choices = own.map((s, index) => ({ label: s.attachment.name, letter: '', lettered: true, recommended: false, choice: index, attachmentId: s.attachment.id }));
+    return { id: picturesSetId(message.id), messageId: message.id, questionKey: PICTURES_KEY, choices, steps: own, pictures: true };
+  }
   const question = message?.questions?.find((q) => q.key === at.questionKey);
   if (!message || !question) return null;
   const choices: OptionSetChoice[] = [];
@@ -185,6 +201,7 @@ export const FIRST_OPTION_NOTE = 'First option';
 export function optionAnnouncement(set: OptionSet, index: number, otherFiles?: number): string {
   const choice = set.choices[index];
   if (!choice) return '';
+  if (set.pictures) return `Picture ${index + 1} of ${set.choices.length}: ${choice.label}`;
   const said = `Option ${choice.letter} of ${set.choices.length}: ${choice.label}${choice.recommended ? ', recommended' : ''}`;
   if (otherFiles === undefined || index !== set.steps.length - 1) return said;
   if (otherFiles === 0) return `${said}. ${LAST_OPTION_NOTE}`;

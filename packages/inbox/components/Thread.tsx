@@ -4265,6 +4265,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       side: !!onSide, openFile: file && /shows\s*:/i.test(message.body ?? '') ? file.id : null,
       farMachine: machine?.name ?? null,
       fileRefs: !!onOpenNamedFile && fileRefsHere,
+      lightbox: coordinatorChat || coordinatorWorker,
       acts, ...(only ? { only } : {}),
     };
   };

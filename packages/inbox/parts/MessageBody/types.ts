@@ -64,7 +64,8 @@ export interface MessageBodyProps {
    */
   onOpenSkill?: (name: string) => void;
   /** An image the body shows was clicked (or pressed): its captured file (`inline_images`) opens in the viewer. */
-  onOpenInlineImage?: (image: InboxInlineImage) => void;
+  /** `inCard`: the picture is on a question's card (its viewer steps through the message's pictures only). */
+  onOpenInlineImage?: (image: InboxInlineImage, inCard?: boolean) => void;
   /**
    * A picture choice's zoom, told its question's key and the choice's place: the host draws the lightbox over that
    * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page

@@ -27,6 +27,7 @@ import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { usePassedUpComments } from '../coordinator/usePassedUpComments';
 import { AnnotationsList } from '../components/AnnotationsChip';
+import { picturesSetId } from '../optionSets';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
@@ -211,7 +212,7 @@ export function DecisionCard(props: DecisionCardProps) {
         attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
       }
       onOpenFileRef={props.onOpenFileRef}
-      onOpenInlineImage={(image) => props.onPicture(image.id)}
+      onOpenInlineImage={(image) => props.onPicture(image.id, null, picturesSetId(props.body!.message.id))}
       // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
       onOpenOptionSet={props.onOptionSet}
@@ -297,7 +298,7 @@ export function DecisionCard(props: DecisionCardProps) {
                         attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
                       }
                       onOpenFileRef={props.onOpenFileRef}
-                      onOpenInlineImage={(image) => props.onPicture(image.id)}
+                      onOpenInlineImage={(image) => props.onPicture(image.id, null, picturesSetId(props.body!.message.id))}
                       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                     />
                   </Part>
