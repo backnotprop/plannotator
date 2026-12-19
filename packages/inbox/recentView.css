@@ -1,52 +1,37 @@
-/* The views' bar (components/ViewSwitchBar.tsx; approval "inbox-list-filters-always"): quiet chips under the header,
-   muted with no ground at rest; the one on has a soft ground, full ink and an x at its right end. The x's room is in
-   every chip at rest (`--x`), so a pick moves nothing; a count keeps room for two digits. Only the ground fades, and
-   not for a pick by keys or with reduced motion. */
+/* The views' row (components/ViewSwitchBar.tsx; approval "inbox-list-filters-always"): quiet chips under the header,
+   muted with no ground; the one on (New while no view is) has a soft ground and full ink. A hairline after New. Names
+   keep room for their bold and counts for two digits, so a pick moves nothing. Only the ground fades, and not for a
+   pick by keys or with reduced motion. Too narrow, the row scrolls sideways under a fade at its right edge, which
+   lies in the row's end padding, so a row that fits shows no fade. */
 .ib-rview { flex: none; padding: 0 10px 2px; }
-.ib-vsw-set { display: flex; align-items: center; height: 32px; min-width: 0; padding: 0 6px; overflow: auto hidden; scrollbar-width: none; }
+.ib-vsw-set { display: flex; align-items: center; gap: 2px; height: 32px; min-width: 0; padding: 0 16px 0 6px; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to left, transparent, #000 14px); }
 .ib-vsw-set::-webkit-scrollbar { display: none; }
-.ib-vsw-i { --x: 20px; position: relative; display: inline-flex; flex: none; align-items: center; height: 26px; padding-right: var(--x); border-radius: var(--ib-rl-sm-s, 7px); }
-.ib-vsw-i[data-on] { padding-right: 0; }
-.ib-vsw-i::before { content: ""; position: absolute; inset: 0 calc(var(--x) - 6px) 0 0; border-radius: inherit; background: color-mix(in oklch, var(--foreground) 9%, transparent); opacity: 0; pointer-events: none; }
-.ib-vsw-i[data-on]::before { right: 0; opacity: 1; }
+.ib-vsw-i { position: relative; display: inline-flex; flex: none; align-items: center; height: 26px; border-radius: var(--ib-rl-sm-s, 7px); }
+.ib-vsw-i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in oklch, var(--foreground) 9%, transparent); opacity: 0; pointer-events: none; }
+.ib-vsw-i[data-on]::before { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .ib-vsw-i::before { transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1); }
   .ib-vsw-set[data-keys] .ib-vsw-i::before { transition: none; }
 }
-.ib-vsw-b { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 4px 0 10px; border: 0; border-radius: inherit; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; }
-.ib-vsw-b > svg.ib-ic { flex: none; width: 15px; height: 15px; }
+.ib-vsw-b { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: inherit; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; }
 .ib-vsw-b[aria-pressed="true"] { color: var(--foreground); font-weight: 550; }
-.ib-vsw-x { position: relative; display: grid; flex: none; place-items: center; width: 18px; height: 18px; margin-right: 2px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer; }
-.ib-vsw-x > svg.ib-ic { width: 12px; height: 12px; }
-.ib-vsw-b:focus-visible, .ib-vsw-x:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-vsw-b:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
   .ib-vsw-i:not([data-on]):hover::before { opacity: 0.55; }
-  .ib-vsw-b:hover, .ib-vsw-x:hover { color: var(--foreground); }
-  .ib-vsw-x:hover { background: color-mix(in oklch, var(--foreground) 10%, transparent); }
+  .ib-vsw-b:hover { color: var(--foreground); }
 }
+.ib-vsw-div { flex: none; width: 1px; height: 14px; margin: 0 6px; background: var(--ib-line); }
 /* A name keeps room for its bold: a hidden, flat bold copy under it sets its width. */
 .ib-vsw-t { display: inline-flex; flex-direction: column; }
 .ib-vsw-t::after { content: attr(data-t); height: 0; overflow: hidden; visibility: hidden; font-weight: 550; user-select: none; pointer-events: none; }
-.ib-vsw-s { display: none; }
 .ib-vsw-n { min-width: 2ch; margin-left: -1px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; font-variant-numeric: tabular-nums; }
-/* Beside an open thread the list is narrow: the short names. */
-.ib-listcol.ib-narrow .ib-vsw-l { display: none; }
-.ib-listcol.ib-narrow .ib-vsw-s { display: inline-flex; }
-.ib-listcol.ib-narrow .ib-vsw-b { padding: 0 4px 0 8px; gap: 6px; }
-/* A phone: the short names; each chip and its x a thumb's target, 44 px. */
+.ib-listcol.ib-narrow .ib-vsw-b { padding: 0 8px; }
+/* A phone: each chip a thumb's target, 44 px tall. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-rview { padding: 0 12px 2px; }
-  .ib-vsw-set { height: 46px; padding: 0 2px; }
-  .ib-vsw-l { display: none; }
-  .ib-vsw-s { display: inline-flex; }
-  .ib-vsw-i { --x: 44px; height: 34px; border-radius: 9px; }
-  .ib-vsw-i::before { right: calc(var(--x) - 7px); }
-  .ib-vsw-b { height: 34px; padding: 0 4px 0 11px; font-size: var(--ib-fs-15, 15px); }
+  .ib-vsw-set { height: 46px; padding: 0 16px 0 0; }
+  .ib-vsw-i { height: 34px; border-radius: 9px; }
+  .ib-vsw-b { height: 34px; padding: 0 9px; font-size: var(--ib-fs-15, 15px); }
   .ib-vsw-b::before { content: ""; position: absolute; inset: -5px 0; }
-  .ib-vsw-b > svg.ib-ic { width: 17px; height: 17px; }
   .ib-vsw-n { font-size: var(--ib-fs-13, 13px); }
-  .ib-vsw-x { width: 26px; height: 26px; margin: 0 9px; }
-  .ib-vsw-x::before { content: ""; position: absolute; inset: -9px; }
-  .ib-vsw-x > svg.ib-ic { width: 14px; height: 14px; }
 }
-@media (max-width: 419px) { .ib-vsw-b > svg.ib-ic { display: none; } }

@@ -51,7 +51,7 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
+import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewCounts, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
@@ -185,9 +185,10 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // The badge's count: the picks, Not seen aside. Not seen is one of the list's views (listViewSwitch.ts), shown by the
   // bar above the list; a view on gives the funnel the accent colour alone. Clear filters still clears it (`picked`).
   const picked = pickCount(filter);
-  const count = picked - (filter.notSeen ? 1 : 0);
+  const count = picked - (filter.notSeen ? 1 : 0) - (filter.needsYou ? 1 : 0);
   const views = useViewsOn(source);
   const chipsShown = useViewChipsShown();
+  const needsYou = useViewCounts(source).needsYou;
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
@@ -221,7 +222,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
-  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.needsYou ? NEEDS_YOU_LABEL : undefined);
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
   const name = ['Filter', ...said].join(', ');
 
@@ -252,6 +253,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
+        { key: 'needsYou', label: NEEDS_YOU_LABEL, on: views.needsYou, count: needsYou, closes: true, onToggle: switchTo('needsYou'), mark: <Icon name="question" />, data: { 'data-list-filter-needs-you': '' } },
       ],
     },
     {

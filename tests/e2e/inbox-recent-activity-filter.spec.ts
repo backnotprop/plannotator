@@ -88,7 +88,7 @@ async function viewOn(page: Page) {
   await recentPick(page).click();
   await expect(page.locator('[data-list-filter-menu]')).toHaveCount(0);
   await expect(recentBar(page)).toBeVisible();
-  await expect(recentBar(page)).toContainText('Recent activity');
+  await expect(recentBar(page)).toContainText('Recent');
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
 }
 /** The list's thread ids, top to bottom. */
@@ -388,7 +388,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Needs you', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -549,7 +549,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   expect(world.errors).toEqual([]);
 });
 
-test('the chips: in the first paint with the rows; a pick, its x, Last sent joining from the menu and a count of two digits move no chip; "Filter row" hides them', async () => {
+test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu and a count of two digits move no chip; tooltips; "Filter row" hides them', async () => {
   const { page, threads } = world;
   await page.addInitScript(() => {
     const seen = window as unknown as { chipsWithRows?: boolean };
@@ -563,7 +563,21 @@ test('the chips: in the first paint with the rows; a pick, its x, Last sent join
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { chipsWithRows?: boolean }).chipsWithRows)).toBe(true);
   const chip = (key: string) => page.locator(`.ib-listcol [data-view-switch-to="${key}"]`);
-  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 2).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  const fresh = page.locator('.ib-listcol [data-view-switch-new]');
+  await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 4).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  // The tooltips: on hover, and on keyboard focus.
+  await chip('recent').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Threads you opened or acted in, last 8 hours');
+  await page.mouse.move(700, 600);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await chip('notSeen').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('tooltip')).toHaveText('Threads with news you haven’t opened');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('tooltip')).toHaveText('Threads waiting on you');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
       await rowButton(page, threads.untouched).click();
@@ -571,29 +585,29 @@ test('the chips: in the first paint with the rows; a pick, its x, Last sent join
     }
     await expect(chip('sent')).toHaveCount(0);
     const rest = await xs();
-    for (const key of ['recent', 'notSeen']) {
+    for (const key of ['recent', 'notSeen', 'needsYou']) {
       await chip(key).click();
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
+      await expect(fresh).toHaveAttribute('aria-pressed', 'false');
       expect(await xs(), `${key} on`).toEqual(rest);
-      await page.locator('.ib-listcol [data-view-switch-clear]').click();
+      await fresh.click();
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
-      await expect(chip(key)).toBeFocused();
-      expect(await xs(), `${key} cleared`).toEqual(rest);
+      expect(await xs(), `${key} back to New`).toEqual(rest);
       await chip(key).click();
       await chip(key).click();
-      await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
+      await expect(fresh).toHaveAttribute('aria-pressed', 'true');
       expect(await xs(), `${key} pressed again`).toEqual(rest);
     }
     await listFilter(page).click();
     await page.locator('[data-list-filter-menu] [data-list-filter-sent]').click();
     await expect(chip('sent')).toHaveAttribute('aria-pressed', 'true');
     expect(await xs(), 'Last sent on').toEqual(rest);
-    await page.locator('.ib-listcol [data-view-switch-clear]').click();
+    await chip('sent').click();
     await expect(chip('sent')).toHaveCount(0);
-    await expect(chip('notSeen')).toBeFocused();
-    expect(await xs(), 'Last sent cleared').toEqual(rest);
+    await expect(fresh).toBeFocused();
+    expect(await xs(), 'Last sent off').toEqual(rest);
     const counted = await page.evaluate(() => {
-      const n = document.querySelector<HTMLElement>('.ib-listcol [data-view-switch-to="notSeen"] .ib-vsw-n');
+      const n = document.querySelector<HTMLElement>('.ib-listcol [data-view-switch-to="needsYou"] .ib-vsw-n');
       if (!n) return null;
       const width = () => n.getBoundingClientRect().width;
       const was = n.textContent;

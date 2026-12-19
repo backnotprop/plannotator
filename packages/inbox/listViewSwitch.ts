@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from 'react';
 import { storage } from '@plannotator/ui/utils/storage';
 import type { ListFilterSource } from './components/ListFilter';
-import { appliedFilter, countWhere, rowNotSeen } from './listFilter';
+import { appliedFilter, countWhere, rowNeedsYou, rowNotSeen } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { routineIdsOf, useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
@@ -19,7 +19,7 @@ import { leaveSentView, showSentView, useSentView } from './listSentView';
 import { useThreadTags } from './threadTags';
 import { useSuperOn } from './super/superOn';
 
-export type ListViewKey = 'recent' | 'notSeen' | 'sent';
+export type ListViewKey = 'recent' | 'notSeen' | 'sent' | 'needsYou';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
 /** The views' names and marks, in the order the hover list and the chips read them; `short`: beside a thread, a phone. */
@@ -28,14 +28,16 @@ export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon:
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
   { key: 'sent', label: 'Last sent', short: 'Sent', icon: 'send' },
 ];
+/** Needs you (approval "inbox-list-filters-always"): the rows that wait on the person, a filter as Not seen is. */
+export const NEEDS_YOU_LABEL = 'Needs you';
 
 /** Which views are on in this list. */
 export function useViewsOn(source: ListFilterSource): ViewsOn {
   const place = source.place ?? '';
-  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place) };
+  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), needsYou: source.filter.needsYou === true };
 }
 
-export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent;
+export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.needsYou;
 
 /**
  * How many times Not seen has been switched on on this page: its live region speaks once per turn
@@ -54,14 +56,17 @@ export function useNotSeenTurn(): number {
 }
 
 /**
- * Turn `key` on and the other two off; `key` already on (or null): back to the whole list. Returns the view now on.
+ * Turn `key` on and the others off; `key` already on (or null): back to the whole list. Returns the view now on.
  */
 export function switchListView(key: ListViewKey | null, source: ListFilterSource, on: ViewsOn): ListViewKey | null {
   const next = key !== null && on[key] ? null : key;
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
-  if ((next === 'notSeen') !== source.filter.notSeen) source.onChange({ ...source.filter, notSeen: next === 'notSeen' });
+  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'needsYou') !== (source.filter.needsYou === true)) {
+    const { needsYou: _, ...rest } = source.filter;
+    source.onChange({ ...rest, notSeen: next === 'notSeen', ...(next === 'needsYou' ? { needsYou: true } : {}) });
+  }
   if (next === 'notSeen') {
     notSeenTurns += 1;
     for (const listener of [...listeners]) listener();
@@ -71,15 +76,19 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   return next;
 }
 
-/** Not seen's count, as the filter menu's row counts it (within the other picks): the bar's, which has no menu. */
-export function useNotSeenCount(source: ListFilterSource): number {
+/** Not seen's and Needs you's counts, as the filter menu's rows count them (within the other picks): the chips'. */
+export function useViewCounts(source: ListFilterSource): { notSeen: number; needsYou: number } {
   const host = useThreadTags();
   const routines = useRoutineThreads();
   const superOn = useSuperOn();
   const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off', superOn, routineIdsOf(routines)), host?.tags ?? null);
   const isRoutine = routines.state === 'ready' ? routines.test : undefined;
-  return countWhere(source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, isRoutine);
+  const tagsOf = host?.filterTags ?? host?.rowTags;
+  const now = Date.now();
+  return { notSeen: countWhere(source.rows, filter, now, 'notSeen', rowNotSeen, tagsOf, isRoutine), needsYou: countWhere(source.rows, filter, now, 'needsYou', rowNeedsYou, tagsOf, isRoutine) };
 }
+
+export const useNotSeenCount = (source: ListFilterSource): number => useViewCounts(source).notSeen;
 
 export const VIEW_CHIPS_COOKIE = 'plannotator-inbox-view-chips';
 export const VIEW_CHIPS_LABEL = 'Filter row';
