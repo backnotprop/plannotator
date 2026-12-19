@@ -273,7 +273,8 @@ export function Stretches({ turn, skip, live, since }: { turn: InboxRunSteps; sk
   return (
     <section className="ib-cw-before" data-cw-before="">
       <h4>Before</h4>
-      <ul className="ib-wst" data-ss="">
+      {/* While the turn runs, room grows five rows at a time: the panel rises from the line, so each growth moves its top. */}
+      <ul className="ib-wst" data-ss="" style={live ? { minHeight: `calc(var(--wst-row) * ${Math.ceil((groups.length + (earlier > 0 ? 1 : 0)) / 5) * 5})` } : undefined}>
         {groups.map((group) => {
           const key = `g${group.key}`;
           const open = opens(pressed, key);

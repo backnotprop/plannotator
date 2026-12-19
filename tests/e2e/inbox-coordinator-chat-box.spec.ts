@@ -205,7 +205,7 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await lineOf(pane).locator('button').first().click();
   const panel = page.locator('.ib-cwpop');
   await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
-  await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
+  await expect(panel.locator('[data-cw-now]')).toContainText('Running the chat tests');
   await expect(panel.locator('[data-cw-before]')).toContainText('ran 1 command');
   await expect(panel).not.toContainText('sed -n');
   await expect(panel).not.toContainText('bun run');

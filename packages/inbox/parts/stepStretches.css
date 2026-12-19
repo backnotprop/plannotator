@@ -1,4 +1,5 @@
 /* A turn's steps in a coordinator's panel (StepStretches.tsx). No frame, rule or tint: quiet rows, arrows at the right end. */
+.ib-cwpop { --wst-row: 30px; }
 .ib-cwpop .ib-wst, .ib-cwpop .ib-wst-sub { margin: 0; padding: 0; list-style: none; }
 .ib-cwpop .ib-wst li { margin: 0; padding: 0; list-style: none; }
 .pn-inbox .ib-cwpop .ib-wst-row { box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 30px; width: 100%; color: var(--cw-quiet); }
@@ -40,5 +41,6 @@
   .pn-inbox .ib-cwpop button.ib-wst-row:hover { background: var(--cw-soft); color: var(--foreground); }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-cwpop { --wst-row: 44px; }
   .pn-inbox .ib-cwpop button.ib-wst-row { min-height: 44px; }
 }
