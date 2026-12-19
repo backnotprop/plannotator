@@ -120,7 +120,6 @@ import { recordKey, type FileMemory } from './fileMemory';
 import { useFileAway } from '../data/artifactMarks'; import { FileAwayStage } from './FileAway'; import { useAttachmentView } from '../thread/useAttachmentView';
 export { unsavedComposer, unsavedComposers };
 import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
-import { useCoversStrip } from '../shell/WindowStrip';
 export { FOLD_PANEL_BELOW };
 
 /** How long the note says why a link in an attached page opened nothing. */
@@ -382,7 +381,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [menuOpen, setMenuOpen] = useState(false);
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
-  useCoversStrip(full);
   const tabSlot = useFileTools(full, !!props.fullLocked);
   const tinyTab = useSmallTab(phone ? tabSlot : null);
   const touch = useTouchStepBar(phone, multi && !(full && optionSet));
