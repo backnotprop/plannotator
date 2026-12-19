@@ -119,9 +119,9 @@ export function useMenuSpot(field: HTMLTextAreaElement | null, boundary?: (menu:
       // Each side less the list's 6 px gap, 8 px from the room's edge and its border (FloatingSkillMenu's SIDE_CHROME).
       const above = box.top - room.top - 16;
       const below = room.bottom - box.bottom - 16;
-      // The list's own height, under the cap inbox.css gives it now.
+      // The list's own height, under the cap inbox.css gives it now; a cap that is only its last room says nothing of it.
       const cap = parseFloat(getComputedStyle(menu).maxHeight);
-      const need = Math.min(menu.scrollHeight + 2, Number.isFinite(cap) ? cap : Infinity);
+      const need = Math.min(menu.scrollHeight + 2, Number.isFinite(cap) && cap !== parseFloat(menu.style.getPropertyValue('--ib-tg-room')) ? cap : Infinity);
       const down = need > above && (need <= below || below > above);
       const space = Math.round(Math.max(TAG_LIST_LEAST, down ? below : above));
       if (Number.isFinite(space)) next = { '--ib-tg-room': `${space}px`, ...(down ? { top: '100%', bottom: 'auto', margin: '6px 0 0' } : {}) } as CSSProperties;
