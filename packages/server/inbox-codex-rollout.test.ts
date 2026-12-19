@@ -120,7 +120,7 @@ test("a hand-started Codex session's rollout: read only while its thread shows, 
   const rollouts = createCodexRollouts({
     home: () => (looks++, home),
     wanted: () => watched.filter((t) => outside.wants(session) && t === thread).map(() => session),
-    take: (s, events) => outside.take(s, events),
+    take: (s, events) => outside.take(s, events, "codex"),
     tickMs: 20,
   });
   undo.push(() => rollouts.stop());
