@@ -8,10 +8,10 @@
  * subject after it (this thread is named; with no name, the subject), cut with
  * "…" when it has no room; a tap on a cut title opens it whole, wrapped, and a
  * second tap closes it. headFit.ts gives way so the title has room to be read:
- * tighter padding, the Artifacts count, and last the way back's label; the
+ * tighter padding, and last the way back's label; the
  * title is never a sliver (the stray glyph was a few pixels of it). A thread
  * that offers Work and decisions has its button left of Artifacts; short of
- * room it goes to the ⋯ sheet after the count and before the way back's label.
+ * room it goes to the ⋯ sheet before the way back's label.
  *
  * Proved against the compiled binary at 320, 360, 375, 390 and 430 px, at the
  * smallest text size (12), the default and the largest (15), on a thread with 11 artifacts and a
@@ -220,7 +220,11 @@ for (const width of [320, 390]) {
       const pane = page.locator(`section.ib-pane[data-thread-id="${world.thread}"]`);
       const head = pane.locator('.ib-phead');
       await expect(pane.locator('[data-phone-back]')).toBeVisible();
-      if (await head.locator('[data-thread-pane-button]').isVisible()) await head.locator('[data-thread-pane-button]').tap();
+      // The bar fits again as its buttons and the real font arrive (headFit.ts): the pane's button is in the bar or given
+      // to the ⋯ sheet only then. Read sooner, a visible button could leave for the sheet under the tap.
+      for (const which of ['[data-thread-pane-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) await expect(head.locator(which)).toHaveCount(1);
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      if (!((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane')) await head.locator('[data-thread-pane-button]').tap();
       else {
         await head.locator('[data-thread-more]').tap();
         await page.locator('[data-thread-menu] [data-thread-pane-menu-item]').tap();
@@ -305,9 +309,10 @@ test('the widest phone keeps every word: "‹ Inbox", the title and the count', 
     await expect(title).toHaveAccessibleName('qa: Visual QA for the checkout drawer redesign');
     await expect(pane.locator('.ib-pbody h2')).toHaveCount(0);
     await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /./);
-    await expect(pane.locator('[data-artifacts-button] .ib-artbtn-n')).toBeVisible();
-    // Work and decisions in the bar with its count.
-    await expect(pane.locator('.ib-phead [data-thread-pane-button] [data-thread-pane-count]')).toHaveText('1');
+    await expect(pane.locator('[data-artifacts-button]')).toBeVisible();
+    // Work and decisions in the bar, its count in its name; no figure on any of its icons.
+    await expect(pane.locator('.ib-phead [data-thread-pane-button]')).toHaveAttribute('aria-label', 'Work and decisions, 1 waiting on you');
+    await expect(pane.locator('.ib-phead .ib-artbtn-n, .ib-phead .ib-cnt')).toHaveCount(0);
   } finally {
     await context.close();
   }

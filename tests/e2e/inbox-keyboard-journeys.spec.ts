@@ -15,6 +15,7 @@
  * takes the Full screen button, by Tab, which is a choice that is saved.
  */
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createKeyboardWorld, type KeyboardWorld } from './inbox-keyboard-world';
@@ -314,12 +315,9 @@ test('S1: deep work in one thread, a detour, and back', async () => {
   await expect(messageOf(4)).not.toHaveAttribute('data-open', /.*/);
   await at('Enter folds 4', { focus: headOf(4), address: addr(rollout), view: 'thread' });
 
-  const expandAll = page.locator('section.ib-pane [data-expand-all]');
-  await tabTo(expandAll, { back: true });
-  await press('Enter');
+  await openEveryMessage(page.locator('section.ib-pane'));
   await expect.poll(foldedCount).toBe(0);
   await expect(articles()).toHaveCount(8);
-  await at('Expand all', { focus: expandAll, address: addr(rollout), view: 'thread' });
 
   await moveTo(headOf(7));
   await at('back on 7', { focus: headOf(7), address: addr(rollout), view: 'thread' });
