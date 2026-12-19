@@ -106,6 +106,11 @@ export const CLINE_APPLIES = 'It applies to Cline sessions started from now on.'
 
 export const OPENCLAW_APPLIES = 'It applies from the next message in each OpenClaw chat.';
 
+/** Plannotator's Amp plugin (apps/amp-plugin): one file in Amp's plugins folder. */
+const AMP_PLUGIN_INSTALL = 'mkdir -p ~/.config/amp/plugins\ncurl -fsSL https://raw.githubusercontent.com/backnotprop/plannotator/main/apps/amp-plugin/plannotator.ts -o ~/.config/amp/plugins/plannotator.ts';
+
+export const AMP_APPLIES = 'It applies from the next message in each Amp thread.';
+
 /** POSIX single-quoting where a word needs it; plain words stay bare. A `~` is quoted: bare, a shell expands it to a home folder. */
 export function shellWord(word: string): string {
   return /^[A-Za-z0-9_\-./:=@%+,]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
@@ -256,9 +261,14 @@ export function harnessPanel(id: HarnessId, ctx: ConnectContext): HarnessPanel {
         },
       };
     case 'amp':
+      // Plannotator's Amp plugin: its tool, and replies as turns (apps/amp-plugin); over MCP alone nothing wakes an Amp thread.
       return {
-        artefacts: [{ kind: 'code', text: `amp mcp add ${SERVER} -- ${cmd}` }],
-        note: 'Run it in a terminal.',
+        artefacts: [{ kind: 'code', text: AMP_PLUGIN_INSTALL }],
+        note: `Plannotator's Amp plugin. Its Inbox tool starts off: turn it on for Amp in Settings > Agents. ${AMP_APPLIES} Your replies then come back into each Amp thread by themselves.`,
+        another: {
+          summary: 'without the plugin: run this in a terminal',
+          body: { kind: 'code', text: `amp mcp add ${SERVER} -- ${cmd}` },
+        },
       };
     case 'cline':
       // Plannotator's Cline plugin: its tool, and replies as turns (apps/cline-plugin); over MCP alone nothing can

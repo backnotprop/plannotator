@@ -1390,7 +1390,7 @@ function TourThreadPane({
     <span className="ib-sp" />
   );
   const artifactsButton = artifacts.length > 0 && (
-    <Tip content={state.artifactsOpen ? 'Back to the thread' : 'Artifacts: every file, image and guided review in this thread'}>
+    <Tip content={state.artifactsOpen ? 'Back to the thread' : plural(artifacts.length, 'artifact')}>
       <button
         type="button"
         className="ib-iconbtn ib-artbtn"
@@ -1400,9 +1400,6 @@ function TourThreadPane({
         data-artifacts-button=""
       >
         <Icon name="artifacts" size={17} />
-        <span className="ib-artbtn-n" aria-hidden="true">
-          {artifacts.length}
-        </span>
       </button>
     </Tip>
   );

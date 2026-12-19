@@ -14,6 +14,7 @@
  * The wording is agent-facing text: it is all in INBOX_REPLY_QUOTE_LEAD, so a change of words is one edit here.
  */
 
+import { isPersonAuthor } from './inbox-author';
 import { cutAtWord, firstWords, replyWords } from './inbox-folding';
 import type { InboxReplyQuote } from './inbox-types';
 
@@ -103,7 +104,7 @@ export function inboxReplyQuoteLead(input: { whose: InboxReplyQuoteWhose; id: st
  * out; a person's reply, its own words), about INBOX_REPLY_QUOTE_EXCERPT_MAX characters. '' when it has none.
  */
 export function inboxReplyQuoteExcerpt(message: { author: { kind: string }; body: string }): string {
-  const text = message.author.kind === 'person' ? replyWords(message.body) : message.body;
+  const text = isPersonAuthor(message.author) ? replyWords(message.body) : message.body;
   return cutAtWord(firstWords(text, INBOX_REPLY_QUOTE_EXCERPT_MAX * 2).replace(/\s+/g, ' ').trim(), INBOX_REPLY_QUOTE_EXCERPT_MAX);
 }
 

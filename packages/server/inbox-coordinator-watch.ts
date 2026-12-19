@@ -35,7 +35,7 @@
  *
  * The recap (`recap`): under the newest of the person's own words in a coordinator's chat, its threads counted.
  */
-import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
+import { isInboxActionReport, isInboxNote, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
@@ -1156,9 +1156,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (!deps.on()) return null;
       const c = coordinatorOfChat(deps.coordinators.list(), message.thread_id);
       if (!c) return null;
-      if (message.author.kind !== "person" || message.ack_of || message.coordinator_note || isInboxNote(message as Parameters<typeof isInboxNote>[0]) || isInboxActionReport(message)) return null;
+      if (!isPersonAuthor(message.author) || message.ack_of || message.coordinator_note || isInboxNote(message as Parameters<typeof isInboxNote>[0]) || isInboxActionReport(message)) return null;
       // One recap per wake: only under the newest of the person's own words in the chat.
-      const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
+      const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => isPersonAuthor(m.author) && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
       const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c), manages: deps.manages?.(c) !== false });

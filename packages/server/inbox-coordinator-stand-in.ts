@@ -14,7 +14,7 @@
 import { forEachTopLevelLine, formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInMove, unknownStandsFor } from "@plannotator/shared/inbox/coordinator-stand-in";
@@ -178,7 +178,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
 
   /** After the send: its questions stand for those. A replayed send finds them linked already. */
   const link = (message: InboxMessage, links: readonly StandInLink[]) => {
-    if (links.length === 0 || message.author.kind !== "agent") return;
+    if (links.length === 0 || !isAgentAuthor(message.author)) return;
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     if (!c) return;
     for (const one of links) {
@@ -206,7 +206,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
    * and one it has that reads like this one. Each with the new question it reads most like, the most alike first.
    */
   const forgotten = (message: InboxMessage): StandInForgotten[] => {
-    if (message.author.kind !== "agent") return [];
+    if (!isAgentAuthor(message.author)) return [];
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     const asked = c ? store.questionsOf(message.id).filter((q) => q.kind !== "action" && !q.stand_in && waits(q)) : [];
     if (!c || asked.length === 0) return [];
@@ -234,7 +234,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
 
   /** A coordinator may be asking its own question with no open worker question to match. */
   const threadContextHint = (message: InboxMessage): string | null => {
-    if (message.author.kind !== "agent" || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
+    if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     if (!c?.managed.some(entry => !entry.released_at)) return null;
     let linked = false;

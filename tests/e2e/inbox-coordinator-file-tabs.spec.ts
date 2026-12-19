@@ -568,9 +568,20 @@ test('one edge resizes over an iframe; files keep one width and Threads its own,
     await expect.poll(width).toBe(wide);
     await edge.press('Home');
     await expect.poll(width).toBe(360);
+    // The panel widens as the file closes: it is never handed to paint at that width with the narrow one's tabs.
+    const folded = await page.evaluateHandle(() => {
+      const panel = document.querySelector<HTMLElement>('.ib-co-dock')!;
+      const seen: string[] = [];
+      new MutationObserver(() => {
+        const at = Math.round(panel.getBoundingClientRect().width);
+        if (at === 480 && !panel.querySelector('[role="tab"][data-key="threads"]')!.checkVisibility()) seen.push('Threads folded at 480');
+      }).observe(panel, { subtree: true, childList: true, attributes: true });
+      return seen;
+    });
     await closeOf(fileTab(page, worker)).click();
     await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await expect.poll(width).toBe(480);
+    expect(await folded.jsonValue()).toEqual([]);
     await reach(page, fileTab(page, 'chat'));
     await expect(panel).toBeVisible();
     await expect.poll(width).toBe(360);

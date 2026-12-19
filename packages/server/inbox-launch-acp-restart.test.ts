@@ -6,7 +6,7 @@
  * itself (a crash loop sends the words at most once per cut), a failed pickup is not tried again by a later start, a
  * record skipped at a start is never picked up later, the pickup never loads the session while the last Inbox's process
  * of it still runs (and, when `ps` is missing or hangs, signals nothing and still goes on), and Windows keeps the reply. Against the fake `agy`,
- * `vibe-acp` and `muse` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
+ * `vibe-acp`, `muse` and `grok` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
  * started, and the osascript is a fake.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -16,6 +16,9 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
+import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
+import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
+import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/core/inbox-types";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxLaunch } from "./inbox-launch";
@@ -48,11 +51,13 @@ interface FakeAcp {
   rpc(method?: string): { pid: number; method: string; params: Record<string, any> }[];
 }
 
-type Agent = "antigravity" | "mistral-vibe" | "muse";
+type Agent = "antigravity" | "mistral-vibe" | "muse" | "grok" | InboxAcpTableAgent;
 const AGENTS: { agent: Agent; install: (root: string, state: { turnMs: number }) => FakeAcp; wakeAgent?: { host: string; name: string; claimDir: string } }[] = [
   { agent: "antigravity", install: installFakeAgyLaunch as never, wakeAgent: { host: "antigravity", name: "Antigravity", claimDir: "antigravity-deliver" } },
   { agent: "mistral-vibe", install: installFakeVibeLaunch as never },
   { agent: "muse", install: installFakeMuseLaunch as never, wakeAgent: { host: "muse", name: "Muse Code", claimDir: "muse-deliver" } },
+  { agent: "grok", install: installFakeGrokLaunch as never, wakeAgent: { host: "grok", name: "Grok Build", claimDir: "grok-deliver" } },
+  ...INBOX_ACP_TABLE_AGENTS.map(({ host, name }) => ({ agent: host, install: ((root: string, state: { turnMs: number }) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS[host], state)) as never, wakeAgent: { host, name, claimDir: `${host}-deliver` } })),
 ];
 const VIBE = AGENTS[1]!;
 

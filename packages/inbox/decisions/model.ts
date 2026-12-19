@@ -8,7 +8,7 @@
  * thread (`sendTargetsOf`); what is not answered stays open.
  */
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
-import { readInboxQuestionKind, inboxAgentName } from '@plannotator/core/inbox-types';
+import { readInboxQuestionKind, inboxAgentName, isAgentAuthor } from '@plannotator/core/inbox-types';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { INBOX_STOPPED_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
@@ -102,7 +102,7 @@ export function groupKeyOf(decision: Pick<InboxDecision, 'session' | 'thread'>):
 
 /** An agent message's session key, as the projection writes it (`s:<host>\0<session>`, or `m:<message id>`). */
 export function sessionKeyOfMessage(message: InboxMessageWire): string {
-  if (message.author.kind !== 'agent' || !message.author.session) return `m:${message.id}`;
+  if (!isAgentAuthor(message.author) || !message.author.session) return `m:${message.id}`;
   return `s:${message.author.host ?? ''}\u0000${message.author.session}`;
 }
 

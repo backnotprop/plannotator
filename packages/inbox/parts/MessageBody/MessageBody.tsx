@@ -67,6 +67,7 @@ export function MessageBody({
   onOpenInlineImage,
   onOpenOptionSet, onOpenChoiceFile,
   onOpenUncapturedImage,
+  onOpenPictures,
   readOnly,
   movedThread,
   answers,
@@ -125,7 +126,7 @@ export function MessageBody({
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage, ...useFullOpeners(onOpenAttachment, openFileRefRef, refsOn) });
-  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, openFileRefRef });
+  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, onViewChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, onOpenPictures, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
@@ -226,6 +227,7 @@ export function MessageBody({
         imageBaseDir={imageBaseDir}
         onImageClick={onImageClick}
         onQuestionPictureZoom={onZoomChoice}
+        onQuestionPictureView={onViewChoice}
         resolveLocalLink={resolveLocalLink}
         refRepo={refRepo}
         refUserLink={refUserLink}
@@ -283,7 +285,17 @@ export function MessageBody({
           ))}
         </div>
       )}
-      <InlineReuseLayer bodyRef={bodyRef} />
+      <InlineReuseLayer
+        bodyRef={bodyRef}
+        onView={
+          onViewChoice && onOpenInlineImage
+            ? (id) => {
+                const image = message.inline_images?.find((i) => i.id === id);
+                if (image) onOpenInlineImage(image);
+              }
+            : undefined
+        }
+      />
       {fallback && createPortal(<ImageLightbox src={fallback.src} alt={fallback.alt} onClose={() => setFallback(null)} />, document.body)}
       {zoomed && createPortal(<PicturesLightbox {...zoomed} onClose={() => setZoomed(null)} />, document.body)}
     </div>

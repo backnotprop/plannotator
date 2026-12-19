@@ -4,7 +4,7 @@ import { InboxApiError } from '../api';
 
 export type Fresh = { setup: InboxCloudSetup | null };
 
-export type WakeHint = { url: string; key: string; where: string };
+export type WakeHint = { url: string; key: string; where: string; label?: string };
 
 const OTHER_HINT: WakeHint = {
   url: 'https://…',
@@ -27,6 +27,18 @@ const WAKE_HINTS: Partial<Record<InboxCloudPreset, WakeHint>> = {
     url: 'The automation’s webhook URL',
     key: 'The webhook secret',
     where: 'In Devin, open the automation’s Webhook trigger. Copy the webhook URL and the secret: Devin shows the secret only once.',
+  },
+  capy: {
+    label: 'Thread id',
+    url: 'The thread’s id',
+    key: 'capy_…',
+    where: 'In Capy, open Settings → API and create a key. Copy it and the id of the thread you sent the message to.',
+  },
+  manus: {
+    label: 'Task id',
+    url: 'The task’s id',
+    key: 'The API key',
+    where: 'In Manus, open Settings → Developers and create an API key. Copy it and the id of the task you sent the message to.',
   },
 };
 

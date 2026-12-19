@@ -149,12 +149,12 @@ function type(input: HTMLTextAreaElement, text: string) {
   });
 }
 
-test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with the new count; pressed it takes the accent, the count goes and the ghost thread is marked seen', async () => {
+test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, the new count in its name (no figure); pressed it takes the accent, the count goes and the ghost thread is marked seen', async () => {
   adoptSwarmOn(true);
   await render(swarmThread(SWARM));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
   expect(button.getAttribute('aria-label')).toBe('Ghost thread · 3 new');
-  expect(button.querySelector('[data-ghost-unread]')?.textContent).toBe('3');
+  expect(button.textContent).toBe('');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   const title = q('.ib-phead h2')!;
   const barButtons = [...document.querySelectorAll('.ib-phead .ib-iconbtn')].filter((b) => title.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -163,7 +163,6 @@ test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with t
 
   await press(button);
   expect(button.getAttribute('aria-pressed')).toBe('true');
-  expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   expect(button.getAttribute('aria-label')).toBe('Ghost thread');
   expect(q('[data-ghost-pane]')).not.toBeNull();
   expect(swarmPosts).toEqual([{ seen: true }]);
@@ -177,7 +176,6 @@ test.skipIf(!hasDom)('no ghost thread is looked at again when nothing is new: op
   await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
   expect(button.getAttribute('aria-label')).toBe('Ghost thread');
-  expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   await press(button);
   expect(swarmPosts).toEqual([]);
   expect(swarmReads).toBeGreaterThan(0);

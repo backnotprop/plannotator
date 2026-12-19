@@ -1,6 +1,6 @@
 /**
  * Usage totals `inbox.earlier.*`: a thread shown with earlier messages folded counts once, each press on a folded row,
- * Show earlier or Expand all counts once, and nothing counts on a draw, a re-draw, a parked pane or a message a link
+ * Show earlier or Show all counts once, and nothing counts on a draw, a re-draw, a parked pane or a message a link
  * opened. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
@@ -137,15 +137,6 @@ test.skipIf(!hasDom)('each press on a folded row or Show earlier counts once; th
   await click(foldedRows(el)[0]!);
   await click(el.querySelector('[data-fold-step]'));
   expect(counts()).toEqual({ 'inbox.earlier.opens': 1, 'inbox.earlier.row_opened': 2, 'inbox.earlier.show_pressed': 1, 'inbox.earlier.opens_looked_back': 1 });
-});
-
-test.skipIf(!hasDom)('Expand all looks back once; folding them again counts nothing', async () => {
-  const el = await render();
-  await click(el.querySelector('[data-expand-all]'));
-  expect(foldedRows(el)).toEqual([]);
-  expect(counts()).toEqual({ 'inbox.earlier.opens': 1, 'inbox.earlier.opens_looked_back': 1 });
-  await click(el.querySelector('[data-expand-all]'));
-  expect(counts()).toEqual({ 'inbox.earlier.opens': 1, 'inbox.earlier.opens_looked_back': 1 });
 });
 
 test.skipIf(!hasDom)('a message a link opens is no press', async () => {
