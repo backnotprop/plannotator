@@ -396,6 +396,7 @@ test('a box starts only on the picture and stays inside it, with a mouse and a f
       const press = (what: Locator) => (phone ? what.tap() : what.click());
       await press(paneOf(page, thread).locator(`[data-message-id="${message}"] img[alt="Result"]`).first());
       await expect(viewer(page)).toBeVisible();
+      if (!phone) await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
       const tool = page.locator('[data-image-box]').first();
       await press(tool);
       await expect(tool).toHaveAttribute('aria-pressed', 'true');
