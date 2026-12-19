@@ -274,7 +274,7 @@ export const USAGE_EARLIER_FACTS: readonly UsageFactDef[] = [
   fact("inbox.earlier.opens", "bucket", "Times a thread was shown with earlier messages folded", 5),
   fact("inbox.earlier.row_opened", "bucket", "Folded earlier messages the person opened", 5),
   fact("inbox.earlier.show_pressed", "bucket", "Presses of Show N earlier or Show all", 5),
-  fact("inbox.earlier.opens_looked_back", "bucket", "Of those times, the ones where the person opened an earlier message (a row, Show earlier or Expand all)", 5),
+  fact("inbox.earlier.opens_looked_back", "bucket", "Of those times, the ones where the person opened an earlier message (a row, Show earlier or Show all)", 5),
   { path: "inbox.earlier.looked_back_share", kind: "bucket", label: "The share of those times where the person opened an earlier message (few: under 10)", since: 5, values: USAGE_RARE_SHARE_BANDS, share: ["inbox.earlier.opens_looked_back", "inbox.earlier.opens"] },
 ];
 

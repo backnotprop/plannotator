@@ -6,12 +6,12 @@ import { earlierRunsLabel } from '../scheduled/thread';
 import { countUsage } from '../usageApi';
 import { FOLD_STEP, stillHidden, type FoldState } from './helpers';
 
-export type EarlierPress = 'row' | 'show' | 'all';
+export type EarlierPress = 'row' | 'show';
 
 /**
  * Usage totals `inbox.earlier.*` (@plannotator/core/usage-metrics): does the person open a thread's earlier messages?
  * A showing: the pane shows a thread (`counted`: not parked, not the coordinator chat) with earlier messages folded,
- * hidden or not loaded. A press: the person's click on a folded row, Show earlier or Show all, or Expand all. A message
+ * hidden or not loaded. A press: the person's click on a folded row, Show earlier or Show all. A message
  * a link, a jump or a search opens is never a press. An add per press; nothing per row or on scroll.
  */
 export function useEarlierUsage(threadId: string, counted: boolean, folded: boolean): (press: EarlierPress) => void {
@@ -25,7 +25,7 @@ export function useEarlierUsage(threadId: string, counted: boolean, folded: bool
   return useCallback((press: EarlierPress) => {
     const at = look.current;
     if (!at.counted) return;
-    if (press !== 'all') countUsage(press === 'row' ? 'inbox.earlier.row_opened' : 'inbox.earlier.show_pressed');
+    countUsage(press === 'row' ? 'inbox.earlier.row_opened' : 'inbox.earlier.show_pressed');
     if (!at.folded || at.looked) return;
     at.looked = true;
     countUsage('inbox.earlier.opens_looked_back');

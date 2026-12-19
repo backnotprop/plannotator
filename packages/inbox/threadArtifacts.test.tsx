@@ -169,27 +169,20 @@ async function openThread() {
   return el;
 }
 
-test.skipIf(!hasDom)('the header: an Artifacts button with the count, icons at the right, Mark read keeping its label; none on a thread with nothing', async () => {
+test.skipIf(!hasDom)('the header: an Artifacts button, its count in its name and no figure, icons at the right; none on a thread with nothing', async () => {
   const el = await openThread();
   const b = button(el)!;
   // Seven artifacts: the image in the text (also attached: one), the spec, the sketch, the after image, the ZIP, the guide, the SQL.
   expect(b.getAttribute('aria-label')).toBe('Artifacts, 7');
   expect(b.getAttribute('aria-pressed')).toBe('false');
   expect(b.hasAttribute('title')).toBe(false);
-  expect(b.textContent).toBe('7');
-  const expand = el.querySelector<HTMLButtonElement>('[data-expand-all]')!;
-  expect(expand.textContent).toBe('');
-  expect(expand.getAttribute('aria-label')).toMatch(/^(Expand all messages|Fold the earlier messages)$/);
-  // Expand all / Fold all are chevrons, never the four-arrow maximize glyph the Inbox draws elsewhere (an image's fit
-  // toggle), so no header icon reads as "maximize" (owner, 2026-10-30). The glyph matches the label.
-  const glyph = expand.querySelector('svg')?.getAttribute('data-icon');
-  expect(glyph).toBe(expand.getAttribute('aria-label') === 'Expand all messages' ? 'unfold' : 'fold');
+  expect(b.textContent).toBe('');
   const head = el.querySelector('section.ib-pane .ib-phead')!;
   const order = [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map((n) =>
     n.hasAttribute('data-artifacts-button') ? 'artifacts' : n.hasAttribute('data-expand-all') ? 'expand' : n.hasAttribute('data-thread-more') ? 'more' : n.classList.contains('ib-vsep') ? '|' : 'close',
   );
-  // Archive is in the ⋯ menu now, not the header.
-  expect(order).toEqual(['artifacts', 'expand', 'more', '|', 'close']);
+  // Archive is in the ⋯ menu now, not the header; Expand all is gone (the owner, 2026-12-19).
+  expect(order).toEqual(['artifacts', 'more', '|', 'close']);
   // A thread with no artifact has no button.
   act(() => root?.unmount());
   host?.remove();
