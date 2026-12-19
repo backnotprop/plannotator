@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
+import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
+import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
@@ -37,6 +39,11 @@ const AGENTS = {
   antigravity: { name: "Antigravity", claimDir: "antigravity-deliver", install: installFakeAgyLaunch },
   "mistral-vibe": { name: "Vibe", claimDir: "vibe-deliver", install: installFakeVibeLaunch },
   muse: { name: "Muse Code", claimDir: "muse-deliver", install: installFakeMuseLaunch },
+  grok: { name: "Grok Build", claimDir: "grok-deliver", install: installFakeGrokLaunch },
+  kiro: { name: "Kiro", claimDir: "kiro-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.kiro, state) },
+  copilot: { name: "Copilot CLI", claimDir: "copilot-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.copilot, state) },
+  devin: { name: "Devin", claimDir: "devin-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.devin, state) },
+  droid: { name: "Droid", claimDir: "droid-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.droid, state) },
 } as const;
 type Agent = keyof typeof AGENTS;
 
