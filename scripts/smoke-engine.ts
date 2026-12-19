@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { NO_BROWSER } from "../tests/helpers/no-browser";
 
 const [binaryArg, distArg] = process.argv.slice(2);
 if (!binaryArg || !distArg) throw new Error("usage: bun scripts/smoke-engine.ts <binary> <apps/hook/dist>");
@@ -56,8 +57,8 @@ const child: ChildProcess = spawn(binary, ["review"], {
     HOME: join(sandbox, "home"),
     PLANNOTATOR_DATA_DIR: join(sandbox, "data"),
     PLANNOTATOR_PORT: String(port),
-    PLANNOTATOR_BROWSER: "true",
-    BROWSER: "true",
+    PLANNOTATOR_BROWSER: NO_BROWSER,
+    NO_BROWSER,
     PLANNOTATOR_UPDATE_CHECK: "0",
     PLANNOTATOR_INBOX_CONNECT: "0",
     NO_ANON_PING: "1",
