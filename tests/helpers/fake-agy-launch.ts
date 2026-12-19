@@ -308,10 +308,16 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
           .filter(Boolean)
           .map((line) => JSON.parse(line) as FakeAgyLaunchCall)
       : [];
-  // The launch host's list read (inbox-launch-antigravity.ts `choices`): a plain `agy acp` whose `session/new` passes no MCP
-  // server, which a launch never does (a review job's runs `--sandbox`). Kept apart, so a launch's processes read as before.
-  const listPids = (every: FakeAgyLaunchCall[]) =>
-    new Set(every.flatMap((c) => (c.event === "call" && c.method === "session/new" && (c.params.mcpServers ?? []).length === 0 && !every.some((e) => e.event === "exec" && e.pid === c.pid && e.argv.includes("--sandbox")) ? [c.pid] : [])));
+  // The launch host's list read (inbox-launch-antigravity.ts `choices`): a plain `agy acp` (the review's runs `--sandbox`)
+  // with `initialize` and a `session/new` that passes no MCP server (a launch always passes one), then nothing (a review
+  // job goes on to its prompt). Kept apart, so a launch's processes read as before.
+  const listPids = (every: FakeAgyLaunchCall[]) => {
+    const methods = new Map<number, string[]>();
+    const sandboxed = new Set(every.flatMap((c) => (c.event === "exec" && c.argv.includes("--sandbox") ? [c.pid] : [])));
+    for (const c of every) if (c.event === "call") methods.set(c.pid, [...(methods.get(c.pid) ?? []), c.method]);
+    const read = (c: FakeAgyLaunchCall) => c.event === "call" && c.method === "session/new" && (c.params.mcpServers ?? []).length === 0 && !sandboxed.has(c.pid) && methods.get(c.pid)!.every((m) => m === "initialize" || m === "session/new");
+    return new Set(every.flatMap((c) => (read(c) ? [c.pid] : [])));
+  };
   const calls = (): FakeAgyLaunchCall[] => {
     const every = all();
     const lists = listPids(every);
