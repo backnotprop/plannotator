@@ -55,6 +55,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-review.ts',
   'packages/core/inbox-reviews.ts',
   'packages/core/inbox-rows-words.ts',
+  'packages/core/inbox-run-steps.ts',
   'packages/core/inbox-scheduled-types.ts',
   'packages/core/inbox-sent-from.ts',
   'packages/core/inbox-ship-words.ts',
