@@ -622,6 +622,7 @@ for (const chat of [true, false]) {
           expect(state(el).words).toBe('');
           expect(el.querySelector('.ib-rbox [data-reply-quote]')).toBeNull();
           expect(el.querySelector('.ib-rbox [data-reply-files]')).toBeNull();
+          if (!chat) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
         }
       } finally {
         file.restore();

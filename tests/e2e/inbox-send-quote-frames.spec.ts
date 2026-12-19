@@ -183,7 +183,8 @@ for (const reverse of [false, true]) {
       for (const [i, line] of lines.entries()) {
         await field.fill(line);
         await press(pane.locator('.ib-pfoot [data-reply-send]').first());
-        if (!i) await open();
+        if (i === lines.length - 1) continue;
+        if (!(await field.isVisible())) await open();
         await expect(field).toHaveValue('');
       }
       const sample = await pane.evaluateHandle((el, lines) => {
