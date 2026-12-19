@@ -46,6 +46,7 @@ import { INBOX_T3_HOST, isT3ThreadId, type InboxT3Status, type InboxT3WaitReason
 
 // The attachment shapes and file rules (step 2) live in their own module and
 // reach the Inbox through this published entry, so core's export map is unchanged.
+export * from "./inbox-author";
 export * from "./inbox-attachments";
 export * from "./inbox-super-types";
 export * from "./inbox-open-in";

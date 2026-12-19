@@ -55,7 +55,7 @@ import {
   type InboxPermissionOptions,
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
-import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, lastPermissionAnswerAt, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
 import { powerShellCommandLine } from "./inbox-launch-windows";
@@ -229,7 +229,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       if (typeof body.message_id === "string") {
         const message = store.message(body.message_id);
         // Only a question of this launch's thread, from a permission identity.
-        if (!message || message.thread_id !== root.thread_id || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) {
+        if (!message || message.thread_id !== root.thread_id || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session)) {
           return json({ error: "No such permission question in this launch.", code: "message_not_found" }, 404);
         }
         messageId = message.id;

@@ -5,6 +5,7 @@
  * packages/core/inbox-tidy.ts for the rules and the record.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
@@ -198,7 +199,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     // The person wrote last and the session it went to has had it a while without writing back.
     const real = messages.filter((m) => !isInboxNote(m));
     const last = real[real.length - 1];
-    if (last && last.author.kind === "person" && now - Date.parse(last.created_at) >= INBOX_TIDY_PERSON_LAST_MS) {
+    if (last && isPersonAuthor(last.author) && now - Date.parse(last.created_at) >= INBOX_TIDY_PERSON_LAST_MS) {
       const to = store.recipientOf(last);
       if (to) {
         const checked = (root.agent_checked_seq ?? 0) >= (store.messageCursor(last.id) ?? Number.MAX_SAFE_INTEGER);
@@ -216,7 +217,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     // Open questions and action items of each asking session, old enough.
     const bySession = new Map<string, { who: { session: string | null; host: string | null; name: string }; questions: string[]; actions: string[]; qAge: number; aAge: number }>();
     for (const message of messages) {
-      if (message.author.kind !== "agent") continue;
+      if (!isAgentAuthor(message.author)) continue;
       for (const q of store.questionsOf(message.id)) {
         if (q.state !== "open" || q.orphaned || reasked.has(`${message.id}/${q.key}`)) continue;
         const age = now - Date.parse(message.created_at);
@@ -356,7 +357,7 @@ function cooling(store: InboxStore, session: string, now: number): boolean {
   for (const threadId of store.threadIds()) {
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
-      if (!m || m.author.kind !== "person" || isInboxNote(m) || (store.messageCursor(id) ?? 0) <= after) continue;
+      if (!m || !isPersonAuthor(m.author) || isInboxNote(m) || (store.messageCursor(id) ?? 0) <= after) continue;
       if (store.recipientOf(m)?.session === session) return false;
     }
   }
@@ -480,7 +481,7 @@ export function inboxTidyRun(
   for (const threadId of store.threadIds()) {
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
-      if (!m || m.author.kind !== "agent" || !m.author.session) continue;
+      if (!m || !isAgentAuthor(m.author) || !m.author.session) continue;
       const at = sessions.get(m.author.session)?.delivery?.at;
       if (!at || m.created_at <= at) continue;
       (wrote.get(m.author.session) ?? wrote.set(m.author.session, new Set()).get(m.author.session)!).add(threadId);

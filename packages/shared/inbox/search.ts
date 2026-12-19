@@ -32,6 +32,7 @@
  * from (ties only, never a filter), then the newest.
  */
 
+import { inboxAuthorShownName, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
   inboxSearchPhraseOf,
@@ -744,7 +745,7 @@ export class InboxSearchIndex {
 
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
   private messageFields(message: InboxMessage): FieldSet {
-    if (message.author.kind === "person") return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
+    if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
     return { title: [], other: [{ body: message.body }, ...this.store.questionsOf(message.id).flatMap(questionTexts), inboxAgentName(message.author)] };
   }
 
@@ -777,7 +778,7 @@ export class InboxSearchIndex {
   private indexMessage(message: InboxMessage): void {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
     if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
-    if (message.author.kind === "person") {
+    if (isPersonAuthor(message.author)) {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
@@ -1263,7 +1264,7 @@ export class InboxSearchIndex {
           id: message.id,
           thread_id: message.thread_id,
           ...where,
-          author: message.author.kind === "agent" ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : { kind: "me", name: "You", host: null },
+          author: isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
           title: facts.subject || "(no subject)",
           thread_name: facts.threadName,
           snippet: inboxSearchSnippet(best.text, inboxSearchRanges(best.text, terms)),
@@ -1332,7 +1333,7 @@ export class InboxSearchIndex {
    */
   private heldBody(id: string): string | null {
     const message = this.store.message(id);
-    if (!message || message.author.kind !== "person" || withoutInboxActionsSection(message.body) === message.body.trim()) return null;
+    if (!message || !isPersonAuthor(message.author) || withoutInboxActionsSection(message.body) === message.body.trim()) return null;
     return this.store.heldReplyBody(id);
   }
 
@@ -1341,7 +1342,7 @@ export class InboxSearchIndex {
     const near = (body: string) => (quotedTerms ? nearFirstHit(body, quotedTerms, firstPhraseOf(terms)) : nearFirstHit(body, terms));
     // A quoted query reads a body by its blocks, so its marks never join two (a snippet folds the blank lines to a space).
     const bodyText = quotedTerms ? inboxSearchBlockText : inboxSearchBodyText;
-    if (message.author.kind === "person") {
+    if (isPersonAuthor(message.author)) {
       // A Re-ask note's body is the Inbox's words, not the person's: nothing to draw a row from.
       if ((message.reask?.length ?? 0) === 0) candidates.push({ text: bodyText(replyWordsOf(near(withoutInboxSkillsBlock(message.body)))), question: null });
     } else {

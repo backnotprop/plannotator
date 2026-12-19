@@ -14,6 +14,7 @@
  * Browser-safe, no dependencies outside core: the server and the window both read it.
  */
 
+import { isAgentAuthor, isPersonAuthor } from './inbox-author';
 import { checkShapeDrawnView, parseShapeCodeTarget, shapeHtmlDataCodes, SHAPE_LIMITS, type ShapeDrawnView } from './shape';
 
 /** One built-in review skill: its name in the "/" list, the list's description, and the instructions it sends. */
@@ -177,7 +178,7 @@ export function inboxThreadHadReview(messages: readonly InboxReviewThreadMessage
   if (reviews.size === 0) return false;
   return messages.some(
     (message) =>
-      message.author.kind === 'person' &&
+      isPersonAuthor(message.author) &&
       (!!message.review_verdict || (message.review_comments_of ?? []).some((id) => reviews.has(id))),
   );
 }
@@ -301,11 +302,11 @@ export interface InboxApprovalFact {
 export function inboxApprovalFacts(messages: readonly InboxApprovalThreadMessage[]): InboxApprovalFact[] {
   const out: InboxApprovalFact[] = [];
   messages.forEach((message, index) => {
-    if (message.author.kind !== 'agent') return;
+    if (!isAgentAuthor(message.author)) return;
     for (const file of message.attachments ?? []) {
       if (file.needs_approval !== true) continue;
       const later = messages.slice(index + 1);
-      const verdicts = later.filter((m) => m.author.kind === 'person' && m.attachment_verdict?.attachment_id === file.id);
+      const verdicts = later.filter((m) => isPersonAuthor(m.author) && m.attachment_verdict?.attachment_id === file.id);
       out.push({
         message_id: message.id,
         attachment_id: file.id,

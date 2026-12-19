@@ -6,7 +6,7 @@
  * reviewer, another author or the coordinator itself may write in a thread without taking it; a coordinator's words
  * went to them (2026-12-15).
  */
-import { INBOX_HOST_NAMES, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { threadAgents } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -52,7 +52,7 @@ export function createInboxThreadAgents({ store, appWriter, continues, there, se
      * answers that message goes there. Null: to its writer, as the person's answer does.
      */
     since: (message: InboxMessage): ThreadAgent | null => {
-      if (message.author.kind !== "agent") return null;
+      if (!isAgentAuthor(message.author)) return null;
       const [then, holder] = [store.threadHolder(message.thread_id, message.id), store.threadHolder(message.thread_id)];
       if (!then || !holder || then.message_id === holder.message_id) return null;
       const next = agentOf(holder);
