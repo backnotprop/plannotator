@@ -1,0 +1,11 @@
+/* The sidebar's heading row on a computer: the name, then Search and New message as plain icons at its right end, on
+   the strip's buttons' edge (10 px from the sidebar's). No search row below it. */
+.pn-inbox .ib-brand:has(> .ib-head-acts) { container-type: inline-size; padding-right: 0; }
+.pn-inbox .ib-brand:has(> .ib-head-acts) :is(b, span) { white-space: nowrap; }
+.pn-inbox .ib-head-acts { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.pn-inbox .ib-head-act { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.pn-inbox .ib-head-act:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-head-act:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-head-act svg.ib-ic { width: 16px; height: 16px; }
+/* A narrow sidebar keeps the name and both icons: "Inbox" goes first. */
+@container (max-width: 236px) { .pn-inbox .ib-brand > span { display: none; } }
