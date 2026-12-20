@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
@@ -286,7 +287,9 @@ function useMoreBelow<T extends HTMLElement>(deps: unknown) {
 export function Sidebar(props: SidebarProps) {
   const restartAgents = props.restartAgents ?? restartAgentsOf(undefined, props.restartClaudeCode);
   const firstRun = props.projects.length === 0;
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, state: shellState } = useSidebar();
+  const [stripEnd, setStripEnd] = useState<Element | null>(null);
+  useLayoutEffect(() => setStripEnd(document.querySelector('[data-strip-end]')), []);
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
@@ -528,18 +531,19 @@ export function Sidebar(props: SidebarProps) {
       </button>
     </Tip>
   );
-  // On a computer the heading's row carries Search and New message as plain icons; a phone's sheet keeps their rows.
-  const headActs = !phone && !IN_DESKTOP && shows('logo');
+  // On a computer the window strip carries Search and New message as plain icons while the sidebar is open (closed, the
+  // list's header has its own); a phone's sheet keeps their rows.
+  const headActs = !phone && !IN_DESKTOP;
   const searchIcon = (
     <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
-      <button type="button" className="ib-head-act" data-open-search="" aria-label="Search" aria-keyshortcuts={searchKeys} aria-haspopup="dialog" onClick={(event) => props.onSearch?.(event.currentTarget)}>
+      <button type="button" className="ib-drail-btn" data-open-search="" aria-label="Search" aria-keyshortcuts={searchKeys} aria-haspopup="dialog" onClick={(event) => props.onSearch?.(event.currentTarget)}>
         <Icon name="search" />
       </button>
     </Tip>
   );
   const composeIcon = (
     <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-      <button type="button" className="ib-head-act" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
+      <button type="button" className="ib-drail-btn" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
         <Icon name="compose" />
       </button>
     </Tip>
@@ -759,12 +763,6 @@ export function Sidebar(props: SidebarProps) {
           <span>Inbox</span>
         </>
       )}
-      {headActs && (
-        <div className="ib-head-acts">
-          {shows('search') && props.onSearch && searchIcon}
-          {shows('new-message') && props.onCompose && composeIcon}
-        </div>
-      )}
     </div>
   );
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
@@ -858,6 +856,13 @@ export function Sidebar(props: SidebarProps) {
             Clear
           </button>
         </div>
+      )}
+      {headActs && shellState === 'expanded' && stripEnd && createPortal(
+        <>
+          {shows('search') && props.onSearch && searchIcon}
+          {shows('new-message') && props.onCompose && composeIcon}
+        </>,
+        stripEnd,
       )}
       {!phone && stack(layout.top)}
       <div className="ib-sidescroll" ref={projsRef} data-more={moreProjects ? '' : undefined} data-held={props.footHeld || props.listHeld ? '' : undefined}>
