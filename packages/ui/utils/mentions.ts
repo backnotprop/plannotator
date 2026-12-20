@@ -106,14 +106,15 @@ export interface MentionSource {
    * person inserts like any other.
    */
   readonly onPickBlocked?: (person: MentionPerson) => void;
+  /** One extra row after the matches, for what was typed, or null for none. */
+  readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }
 
 /**
- * THE trigger: `@` plus a word-ish query, anchored at the caret. The
- * word-boundary check that makes `a@b.com` safe is the caller's (below),
- * because a textarea walks the string.
+ * THE trigger: `@` at a line start or after whitespace (the email guard: `a@b.com` never opens a menu), then at most
+ * two words, so a name with a space can be typed ("@Dana Ru"); a second space ends it.
  */
-export const MENTION_QUERY_RE = /@[\p{L}\p{M}\p{N}_ .-]*$/u;
+export const MENTION_QUERY_RE = /(^|\s)@([\p{L}\p{M}\p{N}_.-]{0,40}(?: [\p{L}\p{M}\p{N}_.-]{0,40})?)$/u;
 
 /**
  * Sanitize a display label for the inserted token: byte shapes that would
@@ -142,16 +143,11 @@ export interface MentionTrigger {
  * whitespace, so typing `a@b.com` never opens the picker.
  */
 export function mentionTrigger(text: string, caret: number): MentionTrigger | null {
-  const before = text.slice(0, caret);
-  const match = MENTION_QUERY_RE.exec(before);
+  const match = MENTION_QUERY_RE.exec(text.slice(0, caret));
   if (match === null) return null;
-  const from = match.index;
-  if (from > 0) {
-    const prior = before.charAt(from - 1);
-    if (!/\s/u.test(prior)) return null;
-  }
+  const from = match.index + match[1]!.length;
   // `from`/`to` are offsets into the text as typed; only the query is normalized.
-  return { query: foldMentionText(match[0].slice(1).trim()), from, to: caret };
+  return { query: foldMentionText(match[2]!.trim()), from, to: caret };
 }
 
 /**
@@ -183,12 +179,15 @@ export function mentionMatches(
     if (alreadyTagged.has(person.id) || seen.has(person.id)) return false;
     seen.add(person.id);
     if (query === '') return true;
-    return (
-      foldMentionText(person.label).includes(query) ||
-      (person.alsoKnownAs ?? []).some((name) => foldMentionText(name).includes(query)) ||
-      (matchDetail && foldMentionText(person.detail ?? '').includes(query))
-    );
+    // A user is found from the start of any word of their name ("ruiz", "dana r"); an agent's label anywhere.
+    const finds = person.kind === 'user' ? (name: string) => startsAWord(foldMentionText(name), query) : (name: string) => foldMentionText(name).includes(query);
+    return finds(person.label) || (person.alsoKnownAs ?? []).some(finds) || (matchDetail && finds(person.detail ?? ''));
   });
+}
+
+function startsAWord(name: string, query: string): boolean {
+  const words = name.replace(/\s+/gu, ' ').trim();
+  return words.startsWith(query) || words.includes(` ${query}`);
 }
 
 /** The readable token this person's name becomes in the body. */

@@ -60,6 +60,12 @@ describe('mentionTrigger', () => {
     // The pick replaces exactly what was typed, accent and all.
     expect(applyMentionPick(typed, found, rene)).toEqual({ text: 'thanks @René Vidal ', caret: 'thanks @René Vidal '.length });
   });
+  test('a name with one space keeps the query; a second space ends it, so ordinary words after @name close the list', () => {
+    expect(mentionTrigger('ask @Dana Ru', 'ask @Dana Ru'.length)?.query).toBe('dana ru');
+    expect(mentionTrigger('@claude please', '@claude please'.length)?.query).toBe('claude please');
+    expect(mentionTrigger('@claude please ', '@claude please '.length)).toBeNull();
+    expect(mentionTrigger('@claude please fix this', '@claude please fix this'.length)).toBeNull();
+  });
 });
 
 describe('mentionMatches', () => {
@@ -106,6 +112,13 @@ describe('mentionMatches', () => {
     expect(mentionMatches([marcus, zoe], trigger('zoë'), new Set()).map((p) => p.id)).toEqual(['user_4']);
     expect(mentionMatches([marcus, zoe], trigger('amélie'), new Set(), ['user'], false).map((p) => p.id)).toEqual(['user_4']);
     expect(mentionMatches([marcus, zoe], trigger('zoë@'), new Set()).map((p) => p.id)).toEqual(['user_4']);
+  });
+
+  test('a user is found from the start of any word of their name; an agent label anywhere, as before', () => {
+    expect(mentionMatches([marcus, dana], trigger('ruiz'), new Set(), ['user'], false).map((p) => p.id)).toEqual(['user_2']);
+    expect(mentionMatches([marcus, dana], trigger('dana r'), new Set(), ['user'], false).map((p) => p.id)).toEqual(['user_2']);
+    expect(mentionMatches([marcus, dana], trigger('uiz'), new Set(), ['user'], false)).toEqual([]);
+    expect(mentionMatches([bot], trigger('view'), new Set(), ['agent'], false).map((p) => p.id)).toEqual(['cred_1']);
   });
 
   test('someone already tagged in this draft is not offered again', () => {

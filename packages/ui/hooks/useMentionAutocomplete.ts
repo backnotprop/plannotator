@@ -135,10 +135,12 @@ export function useMentionAutocomplete(options: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mentionsKey, onMentionsChange]);
 
-  const items = useMemo(
-    () => (source && trigger ? mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true) : []),
-    [source, trigger, taggedIds],
-  );
+  const items = useMemo(() => {
+    if (!source || !trigger) return [];
+    const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true);
+    const extra = source.offer?.(trigger.query, found);
+    return extra ? [...found, extra] : found;
+  }, [source, trigger, taggedIds]);
 
   const emptyNotice = source?.emptyNotice ?? null;
   const heading = source?.heading ?? null;
