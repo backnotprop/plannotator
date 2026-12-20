@@ -328,6 +328,7 @@ import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture
 import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute } from "./inbox-decision-export";
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
+import { parseThreadPaneDefaultTab, THREAD_PANE_DEFAULT_TABS, type ThreadPaneDefaultTab } from "@plannotator/shared/inbox/thread-pane";
 import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
 import { claudeInstallFolders } from "./inbox-claude-cli";
@@ -1865,7 +1866,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The reaction tray's saved emoji changed (config.json `inboxReactions`): the windows' streams say `event: reactions`. */
   const reactionsListeners = new Set<(reactions: readonly InboxReaction[], rev: number) => void>();
   /** A capability switch was saved (Settings → Capabilities): the windows' streams say `event: capabilities`. `changed`: which one, for a switch whose frame names it only then. */
-  const capabilityListeners = new Set<(changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => void>();
+  const capabilityListeners = new Set<(changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "thread_pane_tab" | "scheduled_threads" | "experimental") => void>();
   /** "Over your tailnet" published by itself once Tailscale came back: the windows' streams say `event: tailscale` with the new state. */
   const tailscaleListeners = new Set<() => void>();
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
@@ -4568,6 +4569,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
+   * Default tab for the thread's "Work and decisions" side pane (config.json `inboxThreadPaneTab`;
+   * packages/inbox/threadPane/): `"last"` (unset/default: remember last tab used, else Waiting on you when something
+   * waits, else first offered), or a fixed tab (`"working"`, `"waiting"`, `"decided"`). A window preference: nothing
+   * an agent reads changes. `event: capabilities` names it only when it was the change, so every window follows at once.
+   */
+  const threadPaneTab = (): ThreadPaneDefaultTab => parseThreadPaneDefaultTab(loadConfig().inboxThreadPaneTab);
+  const saveThreadPaneTab = (input: unknown, validateOnly = false): ThreadPaneDefaultTab => {
+    if (typeof input !== "string" || !THREAD_PANE_DEFAULT_TABS.includes(input as ThreadPaneDefaultTab)) {
+      throw new InboxError("validation_error", "thread_pane_tab: last, working, waiting or decided.", { field: "thread_pane_tab" });
+    }
+    const tab = input as ThreadPaneDefaultTab;
+    if (validateOnly) return threadPaneTab();
+    const was = threadPaneTab();
+    saveConfig({ inboxThreadPaneTab: tab });
+    if (threadPaneTab() !== tab) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    if (was !== tab) for (const listener of capabilityListeners) listener("thread_pane_tab");
+    return tab;
+  };
+
+  /**
    * The list's "Show archived" (approval "inbox-archived-group", off by default): one switch on every linked machine
    * (inbox-show-archived.ts). `event: show-archived` tells every window, and a linked machine that asks
    * (`show-archived=1`), which then reads this list and takes the newer switch.
@@ -5489,6 +5510,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     split_view: { on: splitViewOn() },
     /** The thread's message rail (config.json `inboxThreadTicks`): off unless the person turned it on. */
     thread_ticks: { on: threadTicksOn() },
+    /** Default tab for "Work and decisions" (config.json `inboxThreadPaneTab`): `"last"` unless set to a fixed tab. */
+    thread_pane_tab: threadPaneTab(),
     /** The onboarding tour: started, finished or skipped, and whether the first real thread offers notifications once more. */
     tour: tourState(),
     /** Settings → Prompts: the Inbox reminder and the plan, review and annotate prompts. */
@@ -5779,13 +5802,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const onReactions = (reactions: readonly InboxReaction[], rev: number) => send(`event: reactions\ndata: ${JSON.stringify({ reactions, rev })}\n\n`);
         if (windowId || url.searchParams.get("reactions") === "1") reactionsListeners.add(onReactions);
         // The steps switch was saved (any window's): every window reads its settings and the open thread's steps again. Windows only.
-        const onCapabilities = (changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => {
+        const onCapabilities = (changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "thread_pane_tab" | "scheduled_threads" | "experimental") => {
           const floats = floatDraftsOn();
           // Decision mode: while off, and to the save that changed it (on is everyone's default: a window keeps what it
           // read), a linked computer's flip taken here too (saveDecisionMode says "decision_mode"). Grid (`experimental`,
           // which still carries decision_mode for an older window): only when it was the change.
           const deciding = decisionModeOn();
-          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "straight_in" ? { straight_in: { on: straightInOn() } } : {}),...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire() };
+          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "straight_in" ? { straight_in: { on: straightInOn() } } : {}),...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "thread_pane_tab" ? { thread_pane_tab: threadPaneTab() } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire() };
           // Routines: while on, and to the save that turned them off.
           if (scheduledCap.on() || changed === "scheduled_threads") Object.assign(frame, scheduledCap.wire());
           send(`event: capabilities\ndata: ${JSON.stringify(frame)}\n\n`);
@@ -11083,6 +11106,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.straight_in === undefined &&
           body.split_view === undefined &&
           body.thread_ticks === undefined &&
+          body.thread_pane_tab === undefined &&
           body.code_review === undefined &&
           body.full_inbox === undefined &&
           body.system === undefined &&
@@ -11094,7 +11118,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, thread_pane_tab, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -11144,6 +11168,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.straight_in !== undefined) saveStraightIn(body.straight_in, true);
         if (body.split_view !== undefined) saveSplitView(body.split_view, true);
         if (body.thread_ticks !== undefined) saveThreadTicks(body.thread_ticks, true);
+        if (body.thread_pane_tab !== undefined) saveThreadPaneTab(body.thread_pane_tab, true);
         if (body.code_review !== undefined) saveCodeReview(body.code_review, true);
         if (body.full_inbox !== undefined) await reviewOnly.save(body.full_inbox, true);
         if (body.chapter_diagrams !== undefined) saveChapterDiagrams(body.chapter_diagrams, true);
@@ -11182,6 +11207,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const straightIn = body.straight_in === undefined ? { on: straightInOn() } : saveStraightIn(body.straight_in);
         const splitView = body.split_view === undefined ? { on: splitViewOn() } : saveSplitView(body.split_view);
         const threadTicks = body.thread_ticks === undefined ? { on: threadTicksOn() } : saveThreadTicks(body.thread_ticks);
+        const threadPaneTabNow = body.thread_pane_tab === undefined ? threadPaneTab() : saveThreadPaneTab(body.thread_pane_tab);
         const codeReview = body.code_review === undefined ? { on: codeReviewOn() } : saveCodeReview(body.code_review);
         // Code review only (inbox-review-only.ts): after Code review; either way of it leaves Code review on.
         if (body.full_inbox !== undefined) await reviewOnly.save(body.full_inbox);
@@ -11203,7 +11229,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, thread_pane_tab: threadPaneTabNow, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {

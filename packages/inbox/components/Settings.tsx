@@ -5,6 +5,8 @@ import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { StraightInRow } from './StraightInRow';
 import { straightInSetting } from '../data/actions/straightIn';
+import { threadPaneTabSetting } from '../data/actions/threadPaneTab';
+import type { ThreadPaneDefaultTab } from '@plannotator/shared/inbox/thread-pane';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
@@ -467,6 +469,7 @@ function CapabilitiesSection({
   onToggleFloatDrafts,
   experimental,
   onToggleExperimental,
+  threadPaneTab,
   experimentalHeading,
   fullInbox,
 }: {
@@ -496,6 +499,7 @@ function CapabilitiesSection({
   onToggleFloatDrafts?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
+  threadPaneTab?: ThreadPaneDefaultTab | null;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
   experimentalHeading: RefObject<HTMLHeadingElement | null>;
   /** Full Inbox and its switch (FullInboxRow.tsx): while it is off (code review only), no Code review, Board, Checklist or Routines row. */
@@ -644,7 +648,7 @@ function CapabilitiesSection({
           </h2>
           <p>Features still being tried. Each stays off until you turn it on.</p>
           <div className="ib-card">
-            <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} defaultTab={threadPaneTab} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
@@ -1263,6 +1267,7 @@ export function SettingsPage(props: SettingsPageProps) {
               onToggleFloatDrafts={props.onToggleFloatDrafts}
               experimental={experimental}
               onToggleExperimental={props.onToggleExperimental}
+              threadPaneTab={threadPaneTabSetting(settings)}
               experimentalHeading={experimentalHeading}
               fullInbox={[settings?.full_inbox, props.onToggleFullInbox]}
             />

@@ -9,7 +9,7 @@ import { threadOpenActions, threadOpenQuestions } from "@plannotator/core/inbox-
 import { parseInboxActionBlocks } from "@plannotator/core/inbox-actions";
 import type { InboxAuthor, InboxMessageWire, InboxQuestion, InboxStep, InboxStepsWire } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
-import { threadPaneModel, type ThreadPaneInput } from "./thread-pane";
+import { parseThreadPaneDefaultTab, threadPaneModel, type ThreadPaneInput } from "./thread-pane";
 
 type Agent = Extract<InboxAuthor, { kind: "agent" }>;
 const CLAUDE: Agent = { kind: "agent", host: "claude-code", session: "ses_a", name: null };
@@ -321,5 +321,17 @@ describe("Decided", () => {
       message("r_1", PERSON, "09:30", "Yes."),
     ];
     expect(threadPaneModel(input(messages)).decided.count).toBe(0);
+  });
+});
+
+describe("parseThreadPaneDefaultTab", () => {
+  test("accepts known tabs and falls back to last for missing, invalid or older values", () => {
+    expect(parseThreadPaneDefaultTab("last")).toBe("last");
+    expect(parseThreadPaneDefaultTab("working")).toBe("working");
+    expect(parseThreadPaneDefaultTab("waiting")).toBe("waiting");
+    expect(parseThreadPaneDefaultTab("decided")).toBe("decided");
+    for (const bad of [undefined, null, "", "all", "Waiting on You", "WAITING", 1, true, {}, []]) {
+      expect(parseThreadPaneDefaultTab(bad)).toBe("last");
+    }
   });
 });

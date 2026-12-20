@@ -9,6 +9,7 @@ import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
 import type { ExperimentalSwitch } from '../../capabilities';
 import { setStraightInAdopter } from './straightIn';
+import { setThreadPaneTabAdopter } from './threadPaneTab';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -50,6 +51,10 @@ export function useSettingsSaves(
   useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
   setStraightInAdopter((on) => setSettings((s) => (s ? ({ ...s, straight_in: { on } } as SettingsModel) : s)));
+  setThreadPaneTabAdopter(
+    (tab) => setSettings((s) => (s ? ({ ...s, thread_pane_tab: tab } as SettingsModel) : s)),
+    () => void refreshSettings(),
+  );
   oldArchivedHost = { adoptStore, readStore, refreshList, setError: setSettingsError };
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(

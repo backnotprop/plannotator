@@ -131,6 +131,18 @@ describe('event: capabilities', () => {
     expect((back.settings as { experimental?: { thread_pane?: unknown } }).experimental?.thread_pane).toEqual({ on: false, env: null });
   });
 
+  test('Work and decisions default tab changed in another window: this window takes valid tabs, ignores malformed ones, and keeps it on unrelated frames', () => {
+    const before = { ...OFF, thread_pane_tab: 'last' } as Held;
+    const waiting = hear(JSON.stringify({ thread_pane_tab: 'waiting' }), before);
+    expect(waiting.reread).toBe(false);
+    expect((waiting.settings as { thread_pane_tab?: unknown }).thread_pane_tab).toBe('waiting');
+    // Unrelated frame keeps the configured default tab.
+    expect((hear(JSON.stringify({ board: { on: true } }), waiting.settings).settings as { thread_pane_tab?: unknown }).thread_pane_tab).toBe('waiting');
+    // Malformed value is ignored.
+    expect((hear(JSON.stringify({ board: { on: false }, thread_pane_tab: 'bogus' }), waiting.settings).settings as { thread_pane_tab?: unknown }).thread_pane_tab).toBe('waiting');
+    expect((hear(JSON.stringify({ thread_pane_tab: 'last' }), waiting.settings).settings as { thread_pane_tab?: unknown }).thread_pane_tab).toBe('last');
+  });
+
   test('the coordinator switch rides in the settings (on while carried, off when a frame leaves it out); only its own frame reads the record again', async () => {
     const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
     const before = { ...OFF, experimental: off } as Held;

@@ -33,6 +33,20 @@ import { decisionFateOf, ms } from "../../core/inbox-decision-rules";
 
 export type ThreadPaneTab = "working" | "waiting" | "decided";
 
+/**
+ * The default tab when opening "Work and decisions" (config.json `inboxThreadPaneTab`):
+ * - `"last"` (unset/default): the tab last used in this browser, else Waiting on you when something waits, else the first offered.
+ * - `"working"` | `"waiting"` | `"decided"`: always open on that tab when offered (falling back when unavailable).
+ */
+export type ThreadPaneDefaultTab = "last" | ThreadPaneTab;
+
+export const THREAD_PANE_DEFAULT_TABS: readonly ThreadPaneDefaultTab[] = ["last", "working", "waiting", "decided"];
+
+/** Parse config.json `inboxThreadPaneTab` (or a wire value) leniently: anything unknown falls back to `"last"`. */
+export function parseThreadPaneDefaultTab(value: unknown): ThreadPaneDefaultTab {
+  return value === "working" || value === "waiting" || value === "decided" ? value : "last";
+}
+
 export type ThreadPaneAgent = Extract<InboxAuthor, { kind: "agent" }>;
 
 /** A card to jump to: the thread's own `jumpTo` takes it (a question's card, or an action item's checklist row). */

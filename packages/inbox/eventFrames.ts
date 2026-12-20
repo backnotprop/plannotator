@@ -13,6 +13,8 @@ import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
 import { superCountsFrame, superMachineFrame, superMachinesFrame, superOutboxFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
+import type { ThreadPaneDefaultTab } from '@plannotator/shared/inbox/thread-pane';
+import { THREAD_PANE_DEFAULT_TABS } from '@plannotator/shared/inbox/thread-pane';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
 import { learnWhatsNewSeen } from './whatsNewSeen';
@@ -70,7 +72,7 @@ export interface InboxEventHandlers {
   onShowArchived?: (value: unknown) => void;
   onAgentFaces?: (data: unknown) => void;
   onReactions?: (reactions: unknown, rev: unknown) => void;
-  onCapabilities?: (capabilities: { board?: { on: boolean }; decision_mode?: { on: boolean }; steps?: { on: boolean }; float_drafts?: { on: boolean }; mark_read_warning?: { on: boolean }; straight_in?: { on: boolean }; split_view?: { on: boolean }; thread_ticks?: { on: boolean }; code_review?: { on: boolean }; full_inbox?: { on: boolean; chosen?: true }; system?: { on: boolean }; chapter_diagrams?: { on: boolean }; scheduled_threads?: { on: boolean }; experimental?: InboxExperimentalSettings; canvas?: { on: boolean } }) => void;
+  onCapabilities?: (capabilities: { board?: { on: boolean }; decision_mode?: { on: boolean }; steps?: { on: boolean }; float_drafts?: { on: boolean }; mark_read_warning?: { on: boolean }; straight_in?: { on: boolean }; split_view?: { on: boolean }; thread_ticks?: { on: boolean }; thread_pane_tab?: ThreadPaneDefaultTab; code_review?: { on: boolean }; full_inbox?: { on: boolean; chosen?: true }; system?: { on: boolean }; chapter_diagrams?: { on: boolean }; scheduled_threads?: { on: boolean }; experimental?: InboxExperimentalSettings; canvas?: { on: boolean } }) => void;
   onTailscale?: (tailscale: TailscaleSettings) => void;
   /** A thread's canvas changed (`canvas`), or the Inbox asks this window to draw for an agent (`canvas-job`): canvas/canvasApi.ts. */
   onCanvas?: (name: 'canvas' | 'canvas-job', data: string) => void;
@@ -257,9 +259,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'capabilities':
       try {
-        const data = JSON.parse(frame.data) as { board?: { on?: unknown }; decision_mode?: { on?: unknown }; steps?: { on?: unknown }; float_drafts?: { on?: unknown }; mark_read_warning?: { on?: unknown }; straight_in?: { on?: unknown }; split_view?: { on?: unknown }; thread_ticks?: { on?: unknown }; code_review?: { on?: unknown }; full_inbox?: { on?: unknown; chosen?: unknown }; system?: { on?: unknown }; chapter_diagrams?: { on?: unknown }; scheduled_threads?: { on?: unknown }; experimental?: unknown; canvas?: { on?: unknown } };
+        const data = JSON.parse(frame.data) as { board?: { on?: unknown }; decision_mode?: { on?: unknown }; steps?: { on?: unknown }; float_drafts?: { on?: unknown }; mark_read_warning?: { on?: unknown }; straight_in?: { on?: unknown }; split_view?: { on?: unknown }; thread_ticks?: { on?: unknown }; thread_pane_tab?: unknown; code_review?: { on?: unknown }; full_inbox?: { on?: unknown; chosen?: unknown }; system?: { on?: unknown }; chapter_diagrams?: { on?: unknown }; scheduled_threads?: { on?: unknown }; experimental?: unknown; canvas?: { on?: unknown } };
         // The `coordinator` switch rides in `experimental`: the settings take it, and the store reads (or not) from there.
         const experimental = experimentalOfFrame(data.experimental);
+        const threadPaneTab = typeof data.thread_pane_tab === 'string' && THREAD_PANE_DEFAULT_TABS.includes(data.thread_pane_tab as ThreadPaneDefaultTab) ? (data.thread_pane_tab as ThreadPaneDefaultTab) : undefined;
         settingsHeard(data && typeof data === 'object' ? Object.keys(data) : []);
         handlers.onCapabilities?.({
           ...(typeof data.board?.on === 'boolean' ? { board: { on: data.board.on } } : {}),
@@ -270,6 +273,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           ...(typeof data.straight_in?.on === 'boolean' ? { straight_in: { on: data.straight_in.on } } : {}),
           ...(typeof data.split_view?.on === 'boolean' ? { split_view: { on: data.split_view.on } } : {}),
           ...(typeof data.thread_ticks?.on === 'boolean' ? { thread_ticks: { on: data.thread_ticks.on } } : {}),
+          ...(threadPaneTab ? { thread_pane_tab: threadPaneTab } : {}),
           ...(typeof data.code_review?.on === 'boolean' ? { code_review: { on: data.code_review.on } } : {}),
           // Code review only (reviewOnly.ts): off while the person uses the Inbox for code review only.
           ...(typeof data.full_inbox?.on === 'boolean' ? { full_inbox: { on: data.full_inbox.on, ...(data.full_inbox.chosen === true ? { chosen: true as const } : {}) } } : {}),

@@ -1,4 +1,4 @@
-import type { ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
+import type { ThreadPaneDefaultTab, ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
 
 /** The tab the person last used, kept in this browser across threads and reloads. Whether the pane is open is not kept. */
 const TAB_KEY = 'plannotator-inbox-thread-pane-tab';
@@ -22,10 +22,23 @@ export function keepPaneTab(tab: ThreadPaneTab): void {
 }
 
 /**
- * The tab the header button opens on: the one last used when this thread offers it, else Waiting on you when
- * something waits, else the first offered.
+ * The tab the header button opens on:
+ * - When a fixed default tab is configured (`defaultTab !== 'last'`), that tab when this thread offers it (falling back
+ *   to Waiting on you when something waits, else the first offered).
+ * - Otherwise (`'last'`), the tab last used in this browser when offered, else Waiting on you when something waits,
+ *   else the first offered.
  */
-export function paneTabFor(tabs: readonly ThreadPaneTab[], waiting: number, last: ThreadPaneTab | null): ThreadPaneTab {
+export function paneTabFor(
+  tabs: readonly ThreadPaneTab[],
+  waiting: number,
+  last: ThreadPaneTab | null,
+  defaultTab: ThreadPaneDefaultTab = 'last',
+): ThreadPaneTab {
+  if (defaultTab !== 'last') {
+    if (tabs.includes(defaultTab)) return defaultTab;
+    if (waiting > 0 && tabs.includes('waiting')) return 'waiting';
+    return tabs[0] ?? 'waiting';
+  }
   if (last && tabs.includes(last)) return last;
   if (waiting > 0 && tabs.includes('waiting')) return 'waiting';
   return tabs[0] ?? 'waiting';
