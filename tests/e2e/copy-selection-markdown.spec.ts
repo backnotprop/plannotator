@@ -278,7 +278,7 @@ test('Inbox message: Markdown copies; the reply box keeps its own copy', async (
       await expectMarkdownCopies(page, scope);
       console.log('STEP Inbox message copies checked');
 
-      const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
+      const reply = page.getByRole('textbox', { name: /^(Message|Reply to)/ }).last();
       await reply.click({ timeout: 15_000 });
       await reply.fill('plain **words** typed here', { timeout: 15_000 });
       await page.keyboard.press('ControlOrMeta+a');
