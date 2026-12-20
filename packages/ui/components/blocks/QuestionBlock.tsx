@@ -1342,6 +1342,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           >
             {showTiles ? (
               <QuestionPictureTiles
+                // A fresh grid when the card ends: Chromium left the locked tiles without a layout box (0 px) when they ended live.
+                key={ended ? 'ended' : 'live'}
                 choices={question.choices}
                 urls={question.choices.map((_c, index) => {
                   const url = pictures[index];
