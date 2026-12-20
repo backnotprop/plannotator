@@ -528,11 +528,28 @@ export function Sidebar(props: SidebarProps) {
       </button>
     </Tip>
   );
+  // On a computer the heading's row carries Search and New message as plain icons; a phone's sheet keeps their rows.
+  const headActs = !phone && !IN_DESKTOP && shows('logo');
+  const searchIcon = (
+    <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
+      <button type="button" className="ib-head-act" data-open-search="" aria-label="Search" aria-keyshortcuts={searchKeys} aria-haspopup="dialog" onClick={(event) => props.onSearch?.(event.currentTarget)}>
+        <Icon name="search" />
+      </button>
+    </Tip>
+  );
+  const composeIcon = (
+    <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
+      <button type="button" className="ib-head-act" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
+        <Icon name="compose" />
+      </button>
+    </Tip>
+  );
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
   /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
   const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
+    if (headActs && (item === 'search' || item === 'new-message')) return null;
     switch (item) {
       case 'search':
         return (
@@ -737,10 +754,16 @@ export function Sidebar(props: SidebarProps) {
       {IN_DESKTOP ? (
         <b className="ib-brand-desk">Plannotator Desktop</b>
       ) : (
-        <>
+        <div className="ib-brand-name">
           <b>Plannotator</b>
           <span>Inbox</span>
-        </>
+        </div>
+      )}
+      {headActs && (
+        <div className="ib-head-acts">
+          {shows('search') && props.onSearch && searchIcon}
+          {shows('new-message') && props.onCompose && composeIcon}
+        </div>
       )}
     </div>
   );
