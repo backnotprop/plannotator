@@ -113,7 +113,7 @@ export const KNOWN_TOP = [
 const KNOWN_EXT = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'md', 'mdx', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'txt',
   'css', 'html', 'astro', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'icns', 'woff', 'woff2', 'mp4', 'webm',
-  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz', 'mmd',
+  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'plist', 'lock', 'bin', 'tgz', 'mmd',
 ]);
 const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
 // .plannotator-installed: the empty marker of a skill the installers own (apps/skills/core/diagram); it reaches the
