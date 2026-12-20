@@ -473,6 +473,38 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(asked).toEqual([`/api/inbox/m/${MAC}/projects/${REMOTE_PROJECT}/read`]);
   });
 
+  test('saving and reading a reply draft leave a mentioned thread on its own machine', async () => {
+    const reply = 'msg_01K00000000000000000000001';
+    const target = 'msg_01K00000000000000000000002';
+    const mention = { thread_id: target, title: 'Notes', label: 'Notes', at: 0, project: 'billing-svc', machine: MINI };
+    await withFetch(() => json(listOf([ROW(reply, MAC), ROW(target, MINI)])), () => inboxApi.list());
+    const draft = `/api/inbox/m/${MAC}/threads/${reply}/draft`;
+    const asked = await withFetch(
+      (url) => url === draft ? json({ draft: { thread_id: reply, body: 'Notes', mentions: [mention] } }) : json({ thread: { thread_id: target, messages: [] }, cursor: 1 }),
+      async () => {
+        await inboxApi.saveReplyDraft(reply, 'Notes', null, null, undefined, undefined, null, [mention]);
+        await inboxApi.replyDraft(reply);
+        await inboxApi.thread(target);
+      },
+    );
+    expect(isContested(target)).toBe(false);
+    expect(asked).toEqual([draft, draft, `/api/inbox/m/${MINI}/threads/${target}`]);
+  });
+
+  test('a coordinator and a Combine can refer to another machine’s threads without claiming them', () => {
+    const worker = 'msg_01K00000000000000000000003';
+    const chat = 'msg_01K00000000000000000000004';
+    const combined = 'msg_01K00000000000000000000005';
+    rememberMachine([worker], MINI);
+    const question = { message_id: chat, stand_in: { thread_id: worker, machine: MINI, question: `${worker}/choice` } };
+    const coordinator = { id: 'coo_01K00000000000000000000001', thread_id: chat, managed: [{ thread_id: worker, machine: MINI }], activity: [{ thread_id: worker }] };
+    const combine = { id: 'cmb_01K00000000000000000000001', threads: [{ id: worker }], thread: { id: combined } };
+    for (const answer of [{ question }, { coordinator }, { combines: [combine] }]) rememberMachine(idsIn(answer), MAC);
+    expect(machineOf(worker)).toBe(MINI);
+    expect(machineOf(chat)).toBe(MAC);
+    expect(machineOf(combined)).toBe(MAC);
+  });
+
   test('the server says an id is this machine\'s (id_is_local): the window stops forwarding it and asks this Inbox', async () => {
     const UNSEEN = 'msg_01KUNSEENLOCAL000000000001';
     rememberMachine([UNSEEN], MAC);
