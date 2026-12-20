@@ -14,20 +14,23 @@ export const INBOX_UNREACHABLE = 'The Inbox did not answer. Try again in a momen
 
 const NETWORK = /failed to fetch|load failed|networkerror|network request failed|network connection was lost/i;
 
-/** The words for `cause`, or `fallback` when it has none fit to show. */
-export function errorText(cause: unknown, fallback: string): string {
-  if (cause instanceof InboxApiError) return cause.message.trim() || fallback;
+/** Words written for logs, not people: an id (`att_01K…`, `msg_…`, `prj_…`, `sch_…`) or a file path. */
+const RAW_WORDS = /\b(?:att|msg|prj|sch)_[0-9A-Za-z]+|(?:^|[\s"'(])~?\.{0,2}\/[\w.-]/;
+
+/** The words for `cause`, or `fallback` when it has none fit to show; `gone`: the words for an artifact no longer there. */
+export function errorText(cause: unknown, fallback: string, gone = fallback): string {
+  if (cause instanceof InboxApiError && cause.code === 'artifact_not_found') return gone;
   if (cause instanceof Error && NETWORK.test(cause.message)) return INBOX_UNREACHABLE;
   // A program's own error (a TypeError, a SyntaxError from a garbled answer): its words mean nothing to the person.
-  if (!(cause instanceof Error) || cause.name !== 'Error' || !cause.message.trim()) return fallback;
-  return cause.message.trim();
+  const words = cause instanceof InboxApiError || (cause instanceof Error && cause.name === 'Error') ? cause.message.trim() : '';
+  return words && !RAW_WORDS.test(words) ? words : fallback;
 }
 
 /** The window's error toast for `cause` (a held write's clock toast too): what to do, its last sentence, always shows whole. */
-export function errorToast(cause: unknown, fallback: string): Omit<InboxToastModel, 'id'> {
+export function errorToast(cause: unknown, fallback: string, gone = fallback): Omit<InboxToastModel, 'id'> {
   // A write held for another machine did not fail: it waits in the outbox and says so, without the warning.
   if (cause instanceof InboxHeldError) return { icon: 'clock', lead: errorText(cause, fallback), wrap: true };
-  const lead = errorText(cause, fallback);
+  const lead = errorText(cause, fallback, gone);
   // What the toast does not say stays findable: the console has the cause itself.
   if (!(cause instanceof InboxApiError)) console.warn('[inbox] a write failed:', cause);
   return { icon: 'warn', lead, wrap: true };

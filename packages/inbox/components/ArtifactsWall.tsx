@@ -9,7 +9,7 @@
  * the person nears the end. A tile opens what its card in the thread opens.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_ARTIFACTS_PAGE, INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow, type InboxArtifactsPage, type InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import { inboxApi } from '../api';
@@ -31,7 +31,7 @@ import { wallTypeLabel } from '../wallFaceText';
 import { Tip } from './Tip';
 import { ArtifactsArchived, ArtifactsTrash, WallTileMore, WallTrashButton } from './WallMarks';
 import { writeRoute } from '../app/writeRoute';
-import { useMarksVersion } from '../data/artifactMarks';
+import { useMarksVersion, wallReadAt, withoutPressedTrash } from '../data/artifactMarks';
 
 const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'images', name: 'Images' },
@@ -185,7 +185,7 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
   const { size, pick } = useArtifactSize(true);
-  const [page, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null } | null>(null);
+  const [readPage, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null } | null>(null);
   // The Show buttons' counts outlive a read (a filter, a pin, back from a tile): the last ones stay until the next come.
   const [counts, setCounts] = useState<InboxArtifactsPage['counts'] | null>(back.current?.counts ?? null);
   const [failed, setFailed] = useState(false);
@@ -196,7 +196,8 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
   const marks = useMarksVersion();
   // Key artifacts first (not under Pinned): their own read, the rest come under All.
   const view = pinned ? undefined : ('all' as const);
-  const [keyRows, setKeyRows] = useState<InboxArtifactRow[] | null>(null);
+  const [readKeyRows, setKeyRows] = useState<InboxArtifactRow[] | null>(null);
+  const [page, keyRows] = useMemo(() => [readPage && { ...readPage, rows: withoutPressedTrash(readPage.rows) }, readKeyRows && withoutPressedTrash(readKeyRows)] as const, [readPage, readKeyRows, marks]);
   useEffect(() => {
     if (pinned) return setKeyRows(null);
     let live = true;
@@ -208,6 +209,7 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
   const load = useCallback(
     (limit: number) => {
       const at = ++reads.current;
+      const drawn = wallReadAt();
       // Back can be many pages deep. Each read is capped, not the restored list.
       const loadPages = async () => {
         const rows: InboxArtifactRow[] = [];
@@ -219,6 +221,7 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
           if (limit <= INBOX_ARTIFACTS_PAGE_MAX || rows.length >= limit || !answer.next_cursor || !answer.artifacts.length || answer.next_cursor === cursor) {
             loaded.current = rows.length;
             setFailed(false);
+            drawn();
             setPage({ rows, next: answer.next_cursor });
             setCounts(answer.counts);
             return;
