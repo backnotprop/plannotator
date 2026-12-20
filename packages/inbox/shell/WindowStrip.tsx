@@ -72,9 +72,14 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
 
 /** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). Focus on the strip comes back to it when the layer closes. */
 export function useCoversStrip(on: boolean): void {
+  // Read while rendering, before a child's effect moves focus into what covers the strip.
+  const heldAt = useRef<HTMLElement | null>(null);
+  const wasOn = useRef(false);
+  if (on && !wasOn.current && typeof document !== 'undefined') heldAt.current = document.activeElement?.closest<HTMLElement>('[data-window-strip] button') ?? null;
+  wasOn.current = on;
   useLayoutEffect(() => {
     if (!on) return undefined;
-    const held = document.activeElement?.closest<HTMLElement>('[data-window-strip] button') ?? null;
+    const held = heldAt.current;
     const release = holdPageMark(document.documentElement, 'data-ib-strip-covered');
     return () => {
       release();
