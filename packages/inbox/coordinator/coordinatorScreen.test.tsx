@@ -19,6 +19,7 @@ import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { CoordinatorArtifacts } from './CoordinatorArtifacts';
 
 const hasDom = typeof document !== 'undefined';
 const NOW = Date.now();
@@ -496,6 +497,8 @@ for (const phone of [false, true]) {
     }
     try {
       setCoordinatorsForTest(true, [c]);
+      // The window warms the coordinator's Artifacts view once it settles (lazyParts.tsx `pressPart`).
+      await CoordinatorArtifacts.part.preload();
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
