@@ -8,6 +8,7 @@ import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { rowTimeIso } from '../rowDelivery';
 import { usePdfPages, WallFace } from '../components/WallFace';
 import { wallArtifact } from '../components/ArtifactsWall';
+import { Tip } from '../components/Tip';
 import { writeRoute } from '../app/writeRoute';
 import type { CoordinatorFile } from './coordinatorFiles';
 import type { CoordinatorLines } from './useCoordinatorLines';
@@ -36,12 +37,12 @@ function Tile({ row, open }: { row: InboxArtifactRow; open: StripOpen }) {
   };
   return (
     <li>
-      <button type="button" className="ib-co-strip-tile" onClick={press} aria-label={`${name}, in ${row.thread_title}`} title={`${name} · ${row.thread_title}`} data-co-strip-tile={row.key}>
+      <Tip content={`${name} · ${row.thread_title}`}><button type="button" className="ib-co-strip-tile" onClick={press} aria-label={`${name}, in ${row.thread_title}`} data-co-strip-tile={row.key}>
         <span className="ib-wall-stage ib-co-strip-stage">
           <WallFace row={row} guide={artifact.type === 'guide' ? artifact : null} pages={pages} />
         </span>
         <span className="ib-co-strip-name" dir="auto" aria-hidden="true">{name}</span>
-      </button>
+      </button></Tip>
     </li>
   );
 }
