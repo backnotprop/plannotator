@@ -647,7 +647,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
       failingModel = failingNext;
       options.onChange();
     }
-    // While an install runs, look at the binary every 2 s.
+    // While an install runs, look at the binary every INBOX_UPDATING_TICK_MS.
     if (!stopped && (next?.state === "updating" || restartWanted) && !fastTimer) {
       fastTimer = setTimeout(() => {
         fastTimer = null;

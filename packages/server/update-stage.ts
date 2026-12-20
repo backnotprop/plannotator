@@ -5,8 +5,8 @@
  * That run downloads exactly what Update now would (fetchUpdateFiles: the
  * install script and the pinned checksums, this binary's own fetch), then the
  * binary itself, checks it against the pinned checksum, runs it once with
- * `--version` (macOS's first-run check happens here, unseen, and it proves the
- * file starts), and only then renames the whole folder into place:
+ * `--version` (it must start; macOS's first-run check is per path, about
+ * 1.4 s, so the installed path still pays it once), and only then renames the whole folder into place:
  *
  *   <data dir>/update-staged/<version>/   install.sh, expected-sha256, plannotator, staged.json
  *
