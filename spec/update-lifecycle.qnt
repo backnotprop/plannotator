@@ -163,8 +163,9 @@ module updateLifecycle {
 
   pure def uiState(st: Sys): str =
     if (not(st.ibAlive)) "none"
-    else if (st.ibOnDisk != st.ibRuns) "ready"
+    // The binary is swapped before the script's later steps: ready waits for the lock.
     else if (lockHeldView(st)) "updating"
+    else if (st.ibOnDisk != st.ibRuns) "ready"
     else if (st.pendingPerson and st.pendingV > st.ibRuns and st.resultV == st.pendingV and st.resultCode != 0) "failed"
     // Not gated on checksOn: off stops the automatic checks only, never the
     // way to a release this machine knows of (Check now, or an earlier check).
