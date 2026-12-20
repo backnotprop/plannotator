@@ -7781,6 +7781,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
+    onFiles: (c, change) => coordinatorMadeNotes!.filesChanged(c, change),
     files: { keep: (id, uploads) => keepCoordinatorFiles(store.dir, id, uploads), drop: (id, files) => dropCoordinatorFiles(store.dir, id, files) },
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
     onProjects: async (c, { before, folder, setup }) => {

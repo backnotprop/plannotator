@@ -108,6 +108,8 @@ export interface InboxCoordinatorRoutesOptions {
   files?: { keep: (coordinator: string, uploads: readonly string[]) => Promise<InboxCoordinatorFile[]>; drop: (coordinator: string, files: readonly InboxCoordinatorFile[]) => void };
   /** One note for the answers saved together, including any change of scope. */
   onSetup?: (coordinator: InboxCoordinator) => void;
+  /** Context files added or removed: its agent is told which. */
+  onFiles?: (coordinator: InboxCoordinator, change: { added: InboxCoordinatorFile[]; removed: InboxCoordinatorFile[] }) => void;
   /** After a Save that changed its projects (`before`: the ones open until then; null: only a folder was added): the Inbox opens their folders to the chat's agent and tells it. */
   onProjects?: (coordinator: InboxCoordinator, change: { before: readonly string[] | null; folder: string | null; setup: boolean }) => Promise<void>;
   /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
@@ -360,7 +362,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       options.files.drop(id, saved.removed);
       if (kept.length || saved.removed.length) {
         try {
-          options.onSetup?.(saved.coordinator);
+          options.onFiles?.(saved.coordinator, { added: kept, removed: saved.removed });
         } catch (error) {
           process.stderr.write(`[coordinator] the files of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
         }
