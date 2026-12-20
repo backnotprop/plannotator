@@ -42,6 +42,7 @@ import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
+import { startInWithoutBoat } from './startIn';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -364,7 +365,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
-  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
+  const startBlock = start ? blockOf(start.machine)?.start_in : undefined;
+  const startInBlock = useMemo(() => (co.on ? startInWithoutBoat(startBlock) : startBlock), [co.on, startBlock]);
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
