@@ -124,7 +124,8 @@ for (const textSize of [12, 14, 15]) {
     let inboxFrom = 0;
     let plannotatorFrom = 0;
     for (let width = 200; width <= 520; width++) {
-      await page.evaluate((w) => document.querySelector<HTMLElement>('[style*="--sidebar-width"]')!.style.setProperty('--sidebar-width', `${w}px`), width);
+      // As a drag of the edge sets them (sidebar.tsx's motion values), without the drag.
+      await page.evaluate((w) => { for (const el of document.querySelectorAll<HTMLElement>('.ib-sb-gap, .ib-sb-panel, .ib-sb-inner')) el.style.width = `${w}px`; }, width);
       const got = await row(page, '.ib-sb-inner');
       expect(Math.round(got.sidebar)).toBe(width);
       expectFits(got, `text ${textSize}, sidebar ${width} px`);
