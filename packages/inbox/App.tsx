@@ -1974,7 +1974,7 @@ function Inbox() {
         leaveFullRef.current();
         return;
       }
-      closeByPerson(now.guide ? { ...now, guide: null } : now.artifacts ? { ...now, artifacts: false } : { ...now, thread: null });
+      if (now.guide) closeLayer(now, { ...now, guide: null }); else closeByPerson(now.artifacts ? { ...now, artifacts: false } : { ...now, thread: null });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
