@@ -61,13 +61,21 @@ test('killed mid-turn: after the restart the thread says so once, the go-on answ
   const context = await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'dark' });
   await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: new URL(url).origin }]);
   const page = await context.newPage();
+  // A project from an agent's message: a folder under the temp dir is refused as a new folder, not as a project.
+  await fetch(`${base()}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { agent_host: 'claude-code', project_path: realpathSync(folder), agent_session: 'ses-harbor', subject: 'Harbor', body: 'Harbor notes.' } } }),
+  });
   await page.goto(url);
-  const launched = await page.evaluate(async (folder) => {
+  const launched = await page.evaluate(async () => {
     const { serverSession } = await (await fetch('/api/inbox/health')).json();
-    const body = (words: string) => JSON.stringify({ to: { launch: { agent: 'copilot', folder } }, body: words, idempotency_key: crypto.randomUUID(), uploads: [], thread_name: 'Fern sweep', thread_name_auto: false, serverSession });
+    const listed = (await (await fetch('/api/inbox/projects')).json()) as { projects?: { id: string; name: string }[] };
+    const project_id = (JSON.stringify(listed).match(/"id":"(prj_[^"]+)","name":"harbor"/) ?? [])[1] ?? listed.projects?.find((p) => p.name === 'harbor')?.id;
+    const body = (words: string) => JSON.stringify({ to: { launch: { agent: 'copilot', project_id } }, body: words, idempotency_key: crypto.randomUUID(), uploads: [], thread_name: 'Fern sweep', thread_name_auto: false, serverSession });
     const r = await fetch('/api/inbox/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body('A SLOW sweep of fern-api.') });
     return { status: r.status, json: (await r.json()) as { thread_id?: string; error?: string } };
-  }, folder);
+  });
   expect(launched.status, JSON.stringify(launched.json)).toBe(200);
   const id = launched.json.thread_id!;
   await expect.poll(() => prompts('A SLOW sweep of fern-api.'), { timeout: 30_000 }).toBe(1);
