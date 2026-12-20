@@ -136,7 +136,7 @@ import { inboxAppShortcuts } from './shortcuts/app.shortcuts';
 import { ShortcutMap } from './components/ShortcutMap';
 import { EmptyState } from './components/EmptyState';
 import { Icon } from './icons';
-import { TourBar, TourCoach, TourLoading, TourMain, TourNavigation, loadTour, tourComposeBody, tourComposeTransport, tourView, useReducedMotion, useTourFixture, useTourReplay } from './tour/Tour';
+import { TourBar, TourLoading, TourNavigation, loadTour, tourComposeBody, tourComposeTransport, tourView, useReducedMotion, useTourFixture, useTourReplay } from './tour/tourShell'; import { TourCoach, TourMain } from './tour/tourParts';
 import { TourEntry, tourEntryModel } from './tour/TourEntry';
 import { TOUR_FIT_LINES, TOUR_FIT_TITLE, TourIntro } from './tour/Fit';
 import { TOUR_COMPOSE_STEP, TOUR_FIRST_QUESTION_PROMPT, TOUR_PROJECT_ID, TOUR_SETTINGS_STEP, TOUR_START, TOUR_STEPS, TOUR_THREAD, tourCanBack, tourCanForward, tourCoach, tourCoachSpeech, tourReducer, type TourAction, type TourDegraded, type TourUi } from './tour/model';
@@ -244,8 +244,8 @@ import type { SettingsSection } from './settingsRoute';
 import { hiddenKnownAnswers } from './feedbackKnown';
 import type { ComposeHeld, ComposeJoined, ComposeRequest, ComposeSent } from './compose/ComposeDialog';
 import { heldLaunchToast } from './compose/heldLaunch';
-import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
-import { readArtifactPins, sayArtifactMarks, sayArtifactPinHeld } from './artifactPins';
+import { ArtifactsWall } from './components/artifactsWallPart'; import { wallRowRoute } from './components/wallRows';
+import { readArtifactPins, sayArtifactMarks, sayArtifactPin } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { useBoardWrites } from './board/boardWrites';
@@ -312,7 +312,7 @@ import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { useBareMessageLink } from './app/useBareMessageLink';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripClickSignal, settleReviewsAlias } from './app/boot';
-import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
+import { closeByPerson, closeInPlace, closeLayer, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
@@ -1974,7 +1974,7 @@ function Inbox() {
         leaveFullRef.current();
         return;
       }
-      closeByPerson(now.guide ? { ...now, guide: null } : now.artifacts ? { ...now, artifacts: false } : { ...now, thread: null });
+      if (now.guide) closeLayer(now, { ...now, guide: null }); else closeByPerson(now.artifacts ? { ...now, artifacts: false } : { ...now, thread: null });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -2513,8 +2513,8 @@ function Inbox() {
    * machine takes it, and says so, without the warning.
    */
   const showError = (cause: unknown) => showToast(errorToast(cause, 'The thread did not change.'));
-  // A pin of a linked machine's artifact held for it says so with the clock, as a held star does (artifactPins.ts).
-  useEffect(() => { const held = sayArtifactPinHeld(showError); const marks = sayArtifactMarks((toast) => showToast(toast), showError); return () => (held(), marks()); });
+  // A pin held for a linked machine says so with the clock, as a held star does; one refused is taken back and says why.
+  useEffect(() => { const held = sayArtifactPin((cause) => showToast(errorToast(cause, 'The pin did not change.', { gone: 'This file is no longer in its thread. The pin did not change.', plain: true }))); const marks = sayArtifactMarks((toast) => showToast(toast), (cause, words) => showToast(errorToast(cause, words?.fallback ?? 'The thread did not change.', { gone: words?.gone, plain: true }))); return () => (held(), marks()); });
   // A tray change the server refused (approval "inbox-reaction-tray"): already taken back on screen; the toast says why.
   useEffect(() => {
     onSavedReactionsFailed((cause) => showToast(errorToast(cause, 'Your saved emoji did not change.')));
@@ -5963,7 +5963,7 @@ function Inbox() {
           // From the route as it is now (a verdict lands after the person moved on): only while it still shows this review.
           onBack={() => {
             const now = routeRef.current;
-            if (now.guide === guideMessage.id) close({ ...now, guide: null });
+            if (now.guide === guideMessage.id) closeLayer(now, { ...now, guide: null });
           }}
           onClose={() => closeByPerson({ ...route, thread: null, guide: null })}
           onSent={afterWrite}

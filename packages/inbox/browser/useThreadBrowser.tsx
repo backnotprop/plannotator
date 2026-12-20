@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { IN_DESKTOP } from '../shell/DesktopRail';
+import { IN_DESKTOP } from '../shell/WindowStrip';
 import { BrowserPane } from './browserPaneLazy';
 import { keepAddress } from './browserModel';
 

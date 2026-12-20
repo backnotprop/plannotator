@@ -134,6 +134,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
+  line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
   promptOutsideTail?: boolean;
   /**
@@ -349,6 +351,13 @@ export interface LaunchPermissionContext {
   displayFolder: (path: string) => string;
   /** The host's last word on a session (`sessions`, cached) and when it was read. */
   host: { stateOf: (ref: string | null) => InboxRunHostState | null; readAt: () => number };
+  /**
+   * Whether the launch's session is live and idle now, as the mod's bridge poll says: true when live and idle, false
+   * when live and busy, null when it cannot tell (not live, no bridge). An idle session is blocked on nothing, so a
+   * permission question whose hook still holds the lease (Claude Code resolved the prompt by a timeout, its own dialog
+   * or the turn moving on, and left the hook polling) is stale. Absent: the host has no such poll.
+   */
+  sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
   now?: () => number;
   log?: (line: string) => void;

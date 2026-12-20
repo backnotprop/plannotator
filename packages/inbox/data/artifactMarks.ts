@@ -23,15 +23,51 @@ const changed = () => {
 };
 const subscribe = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
 
-/** A thread's files were read: their marks with them (an older Inbox sends none). */
+/**
+ * Files whose bytes on disk are no longer the ones sent, as the last read of their thread's files said: id to the hash
+ * now (null: unreadable). A picture's address names the bytes it draws and is kept for good (images.ts `namedImageUrl`),
+ * so one read live (a body's picture) names these, not the sent ones. Only changed files; the oldest goes past the cap.
+ */
+const moved = new Map<string, string | null>();
+const MOVED_MAX = 2000;
+let movedVersion = 0;
+
+type FileNow = { id?: unknown; changed_since_sent?: boolean; current?: { sha256?: string } | null };
+function noteFilesNow(model: unknown): boolean {
+  const { attachments, inline_images } = (model ?? {}) as { attachments?: unknown; inline_images?: unknown };
+  let any = false;
+  for (const file of [attachments, inline_images].flatMap((list) => (Array.isArray(list) ? (list as FileNow[]) : []))) {
+    if (typeof file?.id !== 'string') continue;
+    const now = file.changed_since_sent || file.current === null ? (file.current?.sha256 ?? null) : undefined;
+    if (now === undefined ? !moved.delete(file.id) : moved.get(file.id) === now) continue;
+    if (now !== undefined) moved.set(file.id, now);
+    any = true;
+  }
+  while (moved.size > MOVED_MAX) moved.delete(moved.keys().next().value!);
+  if (any) movedVersion += 1;
+  return any;
+}
+
+/** The hash of the bytes a file's live address draws now: the sent ones unless a read of its thread said it changed. */
+export function fileNowSha(fileId: string | undefined, sent: string | undefined): string | null | undefined {
+  return fileId !== undefined && moved.has(fileId) ? moved.get(fileId) : sent;
+}
+
+/** Re-draws when a read of a thread's files finds a file changed on disk (`fileNowSha`). */
+export function useFilesNowVersion(): number {
+  return useSyncExternalStore(subscribe, () => movedVersion);
+}
+
+/** A thread's files were read: their marks with them (an older Inbox sends none), and which changed on disk. */
 export function noteThreadMarks(threadId: string, model: unknown): void {
+  const filesMoved = noteFilesNow(model);
   const marks = (model as { artifact_marks?: unknown } | null)?.artifact_marks;
-  if (!Array.isArray(marks)) return;
   // Only a real change re-draws: every read of a thread's files lands here, and the Wall reads its page again on a change.
-  const text = JSON.stringify(marks);
-  if (heard.get(threadId) === text) return;
-  heard.set(threadId, text);
-  byThread.set(threadId, marks as ThreadArtifactMark[]);
+  const text = Array.isArray(marks) ? JSON.stringify(marks) : null;
+  if (text !== null && heard.get(threadId) !== text) {
+    heard.set(threadId, text);
+    byThread.set(threadId, marks as ThreadArtifactMark[]);
+  } else if (!filesMoved) return;
   changed();
 }
 
@@ -93,9 +129,10 @@ export function trashable(threadId: string): boolean {
 
 type Say = (toast: { icon: 'check'; lead: string; detail?: string; onUndo?: () => void }) => void;
 let sayToast: Say | null = null;
-let sayError: ((cause: unknown) => void) | null = null;
+type Refused = (cause: unknown, words?: { fallback: string; gone: string }) => void;
+let sayError: Refused | null = null;
 /** App's toasts: the Undo toast, and the error and held toasts (returns the forget). */
-export function sayArtifactMarks(toast: Say, error: (cause: unknown) => void): () => void {
+export function sayArtifactMarks(toast: Say, error: Refused): () => void {
   sayToast = toast;
   sayError = error;
   return () => {
@@ -103,12 +140,12 @@ export function sayArtifactMarks(toast: Say, error: (cause: unknown) => void): (
   };
 }
 
-async function send(threadId: string, body: Record<string, unknown>, path = '/artifact-marks'): Promise<boolean> {
+async function send(threadId: string, body: Record<string, unknown>, path = '/artifact-marks', words?: Parameters<Refused>[1]): Promise<boolean> {
   try {
     await post(inboxUrl(path, undefined, machineOf(threadId)), body);
     return true;
   } catch (cause) {
-    sayError?.(cause);
+    sayError?.(cause, words);
     return cause instanceof InboxHeldError;
   } finally {
     threadFilesStale.emit();
@@ -116,13 +153,42 @@ async function send(threadId: string, body: Record<string, unknown>, path = '/ar
   }
 }
 
+/**
+ * Trash pressed in this window, by artifact key: the Wall leaves the tile out at once. A press stays until a read that
+ * began after its write was answered is drawn (`wallReadAt`), and goes at once when the write is refused.
+ */
+const pressed = new Map<string, { trashed: boolean; answered: number }>();
+let wallReads = 0;
+/** The Wall's rows less the tiles trashed here that its read may not know of yet. */
+export function withoutPressedTrash<T extends { key: string }>(rows: readonly T[]): T[] {
+  return rows.filter((row) => pressed.get(row.key)?.trashed !== true);
+}
+/** The Wall starts a read: call the answer when its rows are drawn. */
+export function wallReadAt(): () => void {
+  const at = ++wallReads;
+  return () => {
+    for (const [key, press] of pressed) if (press.answered < at) pressed.delete(key);
+  };
+}
+
+const TRASH_REFUSED = { fallback: 'The file was not moved to Trash.', gone: 'This file is no longer in its thread.' };
+
 /** Move to trash or Restore: one press, the Undo toast after a trash. */
 export async function setTrashed(threadId: string, key: string, name: string, trashed: boolean): Promise<boolean> {
   const marks = byThread.get(threadId);
   if (marks) byThread.set(threadId, marks.map((m) => (m.key === key ? { ...m, trashed_at: trashed ? new Date().toISOString() : undefined } : m)));
   heard.delete(threadId);
+  const press = { trashed, answered: Infinity };
+  pressed.set(key, press);
   changed();
-  const ok = await send(threadId, { thread_id: threadId, key, trashed });
+  const ok = await send(threadId, { thread_id: threadId, key, trashed }, undefined, trashed ? TRASH_REFUSED : undefined);
+  if (pressed.get(key) === press) {
+    if (ok) press.answered = wallReads;
+    else {
+      pressed.delete(key);
+      changed();
+    }
+  }
   if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', detail: name, onUndo: () => void setTrashed(threadId, key, name, false) });
   return ok;
 }

@@ -290,8 +290,9 @@ export function replyWords(body: string): string {
  * A folded line's snippet. An agent message whose live questions were all
  * sent shows the answers: what the person decided is the reason to look
  * back. Otherwise its first words; a message that is only a question block,
- * its first live question's prompt. A person's reply shows its own words;
- * with none, the answers it sent (from `messages`, the thread); else the
+ * its first live question's prompt, else its first question's (taken back or
+ * replaced). A person's reply shows its own words; with none, the answers it
+ * sent (from `messages`, the thread); else the
  * comments it carried (`comments`, read only then); else the names of the
  * files it carries; else, when it only carried the Send's own sections
  * (comments the caller cannot read), "Sent comments"; else its first words.
@@ -345,7 +346,8 @@ export function foldSnippet(
     return { kind: 'answers', parts: answeredParts(questions) };
   }
   const first = words(message.body);
-  if (!first && questions.length > 0) return { kind: 'words', text: plainPrompt(questions[0]!.prompt) };
+  const asked = questions[0] ?? message.questions?.[0];
+  if (!first && asked) return { kind: 'words', text: plainPrompt(asked.prompt) };
   // A message that is only an action item: its line ("Action item: Approve the deploy").
   const todo = (message.actions ?? []).find((a) => a.state !== 'superseded');
   if (!first && todo) return { kind: 'words', text: `Action item: ${plainPrompt(todo.prompt)}` };

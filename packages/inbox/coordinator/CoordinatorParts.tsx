@@ -19,7 +19,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
 import type { Decide } from './WaitingCard';
 import { PassedUpView, byItemMessage } from './PassedUp';
@@ -34,7 +34,6 @@ import { CoordinatorSwitching } from './CoordinatorAgent';
 import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
-import { PanelRightIcon } from './PanelIcon';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
 import { useHoldPress } from '../holdPress';
 import { closeTotPickerOn, openTotPicker } from './totPick';
@@ -84,8 +83,8 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   speakers?: ReadonlyMap<string, string> | null;
   review?: Review;
   showList?: () => void;
-  /** The panel is closed beside the chat: its button, at the header's end, opens it. */
-  panel?: () => void;
+  /** The panel is closed beside the chat: the header keeps room at its end for the panel's toggle. */
+  panel?: boolean;
 }
 
 export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review, panel }: HeaderProps) {
@@ -98,7 +97,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
   const pending = coordinator.says_now ? waiting : (shownLines(lines.groups.find((g) => g.group === 'needs_you')?.lines ?? [], coordinator.hidden).length);
   return (
     <>
-      {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
+      {sidebar && <PhoneSidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
       {review?.enabled && <ReviewSwitch review={review} />}
       {compact && (
@@ -108,13 +107,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
           </button>
         </Tip>
       )}
-      {panel && (
-        <Tip content="Show panel">
-          <button type="button" className="ib-iconbtn ib-co-panelbtn" aria-label="Show panel" onClick={panel} data-co-panel-toggle="">
-            <PanelRightIcon size={16} />
-          </button>
-        </Tip>
-      )}
+      {panel && <span className="ib-co-panelroom" aria-hidden="true" />}
     </>
   );
 }

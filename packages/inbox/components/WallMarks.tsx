@@ -16,7 +16,7 @@ import { emptyTrash, setTrashed, trashable, useMarksVersion } from '../data/arti
 import { formatBytes, plural } from '../format';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf, selfMachineId } from '../inboxUrl';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ArtifactGrid } from './ArtifactGrid';
 import { Tip } from './Tip';
 import { WallFace, usePdfPages } from './WallFace';
@@ -98,7 +98,7 @@ function Shelf({ title, bar, rows, none, render }: { title: string; bar?: React.
   return (
     <section className="ib-dpage ib-wall" aria-label={title} data-artifacts-shelf={title.toLowerCase()}>
       <div className="ib-dh ib-wall-h">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <Tip content="Artifacts">
           <button type="button" className="ib-wall-back" aria-label="Back to Artifacts" onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null })}>
             <Icon name="chevL" size={16} />

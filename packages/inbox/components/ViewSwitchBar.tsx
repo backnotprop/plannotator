@@ -5,9 +5,11 @@
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
  * one on has full ink and its bold; pressing it again, or New, gives back the plain list. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
- * it only while a view is on.
+ * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
+ * refresh (the title's `onRefresh`), its turn the title's.
  */
 import { Tip } from './Tip';
+import { Icon } from '../icons';
 import { formatCount } from '../format';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
 import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewChipsShown, useViewCounts, useViewsOn, type ListViewKey } from '../listViewSwitch';
@@ -32,14 +34,16 @@ const TIPS: Record<ListViewKey, string> = {
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
 export const viewTip = (key: ListViewKey, count: number | null): string => `${count ? `${formatCount(count)} ${count === 1 ? 'thread' : 'threads'}` : 'Threads'} ${TIPS[key]}`;
 
-export function ViewSwitchBar({ source, picking }: { source: ListFilterSource; picking: boolean }) {
+type Refresh = { onRefresh?: () => void; refreshSpin?: number | null };
+
+export function ViewSwitchBar({ source, picking, ...refresh }: { source: ListFilterSource; picking: boolean } & Refresh) {
   const on = useViewsOn(source);
   const shown = useViewChipsShown();
   if (picking || !shown) return null;
-  return <Bar source={source} on={on} />;
+  return <Bar source={source} on={on} {...refresh} />;
 }
 
-function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> }) {
+function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> } & Refresh) {
   const counts = useViewCounts(source);
   const views: { key: ListViewKey; label: string; count: number | null }[] = [
     { key: 'recent', label: LIST_VIEWS[0]!.short, count: null },
@@ -79,6 +83,11 @@ function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof u
           </span>
         ))}
       </div>
+      {onRefresh && (
+        <button type="button" className="ib-vsw-re" aria-label="Refresh the list" onClick={onRefresh} data-view-refresh="" data-refreshing={refreshSpin != null ? '' : undefined}>
+          <Icon key={refreshSpin ?? 'rest'} name="refresh" className="ib-ic-refresh" />
+        </button>
+      )}
     </div>
   );
 }

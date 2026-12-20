@@ -95,7 +95,7 @@ const ROWS: Record<InboxAcpTableAgent, AcpTableRow> = {
 export const acpTableWords = (name: string, signIn: string) => ({
   signedOut: `${name} isn't signed in. ${signIn}, then try again.`,
   tooOld: `${name} is too old to start from the Inbox. Update ${name}, then try again.`,
-  cannotLoad: `${name} can't continue this session from the Inbox. Copy attach command to continue it in Terminal.`,
+  cannotLoad: `${name} can't reopen this session from the Inbox. Open in Terminal continues it there.`,
   declined: `${name} asked for an approval the Inbox can't show yet; declined.`,
 });
 

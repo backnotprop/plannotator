@@ -48,9 +48,9 @@ import {
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxVideoStill } from "./inbox-video-still";
-import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
-import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
+import { contentDisposition, inboxImageResponse, storedCopyResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { sentCommentShown } from "@plannotator/shared/inbox/sent-comment-rows";
@@ -561,6 +561,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
+      const kept = route === "image" ? storedCopyResponse(req, url, store.dir, attachment, versionOf(url) === "current") : null;
+      if (kept) return kept;
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {
         const check = await checkCurrentAsync(attachment);
@@ -607,7 +609,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         "Content-Type": contentType,
         "Content-Security-Policy": route === "image" ? INBOX_MESSAGE_IMAGE_CSP : "sandbox",
         "Content-Disposition": contentDisposition(route === "image" ? "inline" : "attachment", attachment.name),
-        "Cache-Control": route === "image" ? "private, no-cache" : "no-store",
+        "Cache-Control": route === "image" ? pictureCacheControl(url, opened.sha256) : "no-store",
         ...(etag ? { ETag: etag } : {}),
       };
       if (route === "download") {
@@ -640,7 +642,6 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         } else await opened.handle.close().catch(() => {});
         const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
         if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
-        // Revalidated on every use (a 304 above): a file emptied from the trash is never shown again from a cache.
         const sized = scaled
           ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;

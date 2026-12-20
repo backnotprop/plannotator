@@ -7,7 +7,8 @@ import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from './viewerParts';
-import { cloudMediaNotSent, inboxMessageImageUrl } from './images';
+import { cloudMediaNotSent, inboxMessageImageUrl, namedImageUrl } from './images';
+import { fileNowSha } from './data/artifactMarks';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
 import { pairOf } from './comparePair';
@@ -55,7 +56,7 @@ export function choicePictures(
     pictures.push({
       name: choiceName(c.label, i, labels),
       alt: alt || c.label,
-      src: kept ? attachmentPictureUrl(kept.id) : /^(https?:|data:|blob:)/i.test(src) ? src : inboxMessageImageUrl(message.id, src),
+      src: kept ? namedImageUrl(attachmentPictureUrl(kept.id), fileNowSha(kept.id, kept.sent_sha256), kept.id) : /^(https?:|data:|blob:)/i.test(src) ? src : inboxMessageImageUrl(message.id, src),
       open: kept && view ? view(i, kept) : undefined,
     });
   });

@@ -21,6 +21,7 @@ import { drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView'
 import { passedUpActs } from '../coordinator/passedUpBody';
 import { AttachmentTiles } from '../components/AttachmentTiles';
 import { attachmentImageUrl } from '../attachments';
+import { outsideImageUrl } from '../images';
 import type { ThreadSlotHost } from '../thread/slotHost';
 
 const NO_COUNTS: ReadonlyMap<string, number> = new Map();
@@ -54,7 +55,7 @@ function LaterMessage({ row }: { row: InboxLaterRow }) {
   const message: InboxMessageWire = { id: row.id, project_id: '', thread_id: row.id, reply_to: null, author: { kind: 'person' }, subject: null, body: row.words, created_at: row.created_at, resolved_at: null, idempotency_key: null };
   const acts = useRef(passedUpActs({ change: nothing, tryPrototype: nothing, openThread: nothing, comments: { annotations: [], onSave: async () => false } }));
   const files = laterFiles(row);
-  const open = (file: InboxAttachmentState) => void window.open(attachmentImageUrl(file), '_blank', 'noopener');
+  const open = (file: InboxAttachmentState) => void window.open(outsideImageUrl(attachmentImageUrl(file)), '_blank', 'noopener');
   const body: MessageBodyData = {
     message, answers: new Map(), footers: [], replaced: [], readOnly: true, live: false, sentAnswers: undefined, sentActions: undefined,
     files: null, personMessageIds: null, root: '', threadAttachments: [], repo: null, codeReview: false, notes: null, refRepo: null,

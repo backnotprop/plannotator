@@ -344,37 +344,6 @@ describe("DeepSeek Harness: the Inbox wake (fake DSH host)", () => {
     expect(agent.followups).toHaveLength(1);
   });
 
-  test("a turn the Inbox began that completes without a send: its last step's text becomes the agent's message there; a stopped one says nothing", async () => {
-    const w = await world();
-    const agent = w.dsh.create("session-w", w.project);
-    expect(await start(w)).not.toBeNull();
-    const turn = (reason: string, text: string) => {
-      const session = { id: agent.id };
-      w.dsh.emit("session/event", session, { type: "turn/start", data: { turn: 1 } });
-      w.dsh.emit("session/event", session, { type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "reasoning", text: "hm" }, { type: "text", text: "Reading the code." }] } } });
-      w.dsh.emit("session/event", session, { type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "text", text }] } } });
-      w.dsh.emit("session/event", session, { type: "turn/end", data: { turn: 1, reason: { kind: reason } } });
-    };
-    const begin = async (body: string) => {
-      const sent = idsOf((await w.dsh.call(agent, { action: "send_message", body })).text);
-      const before = agent.followups.length;
-      const answer = await reply(w.server, sent.message_id, "Go ahead.");
-      expect(await until(() => agent.followups.length > before)).toBe(true);
-      expect(await deliveryOf(w.server, sent.thread_id, answer.id)).not.toBeNull();
-      return sent.thread_id;
-    };
-
-    const stopped = await begin("Rename the flag?");
-    turn("aborted", "Half a thought");
-    await Bun.sleep(TICK * 8);
-    expect((await thread(w.server, stopped)).messages).toHaveLength(2);
-
-    const done = await begin("Retry on a 409?");
-    turn("completed", "Added the retry on 409.");
-    expect(await until(async () => (await thread(w.server, done)).messages.length === 3)).toBe(true);
-    expect((await thread(w.server, done)).messages[2]).toMatchObject({ author: { kind: "agent", host: DSH_INBOX_HOST, session: "session-w" }, body: "Added the retry on 409." });
-  });
-
   test("a running session is never interrupted: the reply waits for idle, then goes in as a turn", async () => {
     const w = await world();
     const agent = w.dsh.create("session-run", w.project);

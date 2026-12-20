@@ -19,8 +19,8 @@
  *   the Inbox's data (`coordinator-files/<id>/<att>/<name>`), so it is read whatever the coordinator's project; then it is told.
  * - `GET /api/inbox/coordinators/:id/files/:att`: that file's bytes, for the window (a page or drawing sandboxed, never run).
  * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | "agent" | null }`: the Tot its face shows (coordinator-tot.ts), `agent` its agent's own icon; null: the automatic one.
- * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask, hidden }`: the person hides a thread or a goal in its
- *   panel, or shows it again (their view only).
+ * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask | part, hidden }`: the person hides a thread or a goal in
+ *   its panel, or folds a part of it (`part: "artifacts"`), or shows it again (their view only).
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
@@ -34,7 +34,7 @@
  * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
  * agent's call is refused `403 window_only`.
  */
-import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorFile, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_PANEL_PARTS, isPanelPart, type CoordinatorComputersWire, type InboxCoordinator, type InboxCoordinatorFile, type InboxCoordinatorAskDetails, type InboxCoordinatorAskDetailsWire, type InboxCoordinatorsWire, type InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorLinked, coordinatorOpens, coordinatorWelcomeOf, coordinatorInstructionsOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
@@ -108,6 +108,8 @@ export interface InboxCoordinatorRoutesOptions {
   files?: { keep: (coordinator: string, uploads: readonly string[]) => Promise<InboxCoordinatorFile[]>; drop: (coordinator: string, files: readonly InboxCoordinatorFile[]) => void };
   /** One note for the answers saved together, including any change of scope. */
   onSetup?: (coordinator: InboxCoordinator) => void;
+  /** Context files added or removed: its agent is told which. */
+  onFiles?: (coordinator: InboxCoordinator, change: { added: InboxCoordinatorFile[]; removed: InboxCoordinatorFile[] }) => void;
   /** After a Save that changed its projects (`before`: the ones open until then; null: only a folder was added): the Inbox opens their folders to the chat's agent and tells it. */
   onProjects?: (coordinator: InboxCoordinator, change: { before: readonly string[] | null; folder: string | null; setup: boolean }) => Promise<void>;
   /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
@@ -360,7 +362,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       options.files.drop(id, saved.removed);
       if (kept.length || saved.removed.length) {
         try {
-          options.onSetup?.(saved.coordinator);
+          options.onFiles?.(saved.coordinator, { added: kept, removed: saved.removed });
         } catch (error) {
           process.stderr.write(`[coordinator] the files of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
         }
@@ -380,7 +382,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     if (action === "hide") {
       if (typeof body.hidden !== "boolean") throw new InboxError("validation_error", "hidden: true or false.", { field: "hidden" });
       if (body.ask !== undefined && !isAskKey(body.ask)) throw new InboxError("validation_error", ASK_KEY_ERROR, { field: "ask" });
-      const what = typeof body.ask === "string" ? { kind: "ask" as const, id: body.ask } : { kind: "thread" as const, id: threadIdOf(body.thread_id) };
+      if (body.part !== undefined && !isPanelPart(body.part)) throw new InboxError("validation_error", `part: one of ${COORDINATOR_PANEL_PARTS.join(", ")}.`, { field: "part" });
+      const what = typeof body.ask === "string" ? { kind: "ask" as const, id: body.ask } : isPanelPart(body.part) ? { kind: "part" as const, id: body.part } : { kind: "thread" as const, id: threadIdOf(body.thread_id) };
       return options.coordinators.setHidden(id, what, body.hidden);
     }
     // restart

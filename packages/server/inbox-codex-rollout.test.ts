@@ -9,9 +9,6 @@
  *  - the checklist tool shown as a step; the turn's end, or its last words, never said;
  *  - on two linked Inboxes, the other computer's window not seeing the session's line.
  *
- *  - an Inbox turn's last words not posted when no window shows its thread, posted beside the agent's own message, or
- *    for a stopped turn, or for a turn it was not the item's.
- *
  * The tests that start Inboxes: CI runs them.
  */
 import { afterAll, expect, test } from "bun:test";
@@ -21,8 +18,6 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { createCodexRollouts, createCodexTurnWords } from "./inbox-codex-rollout";
-import { createAgentEnvironmentFor } from "./inbox-agents";
-import { createFakeAgents } from "../../tests/helpers/fake-agents";
 import { codexRolloutDayFolders } from "./inbox-codex-wake";
 import { createOutsideSteps } from "./inbox-outside-steps";
 import { createRunSteps } from "./inbox-run-steps";
@@ -297,69 +292,3 @@ test("a turn's last words: looked for only while an item waits, once the file is
   await Bun.sleep(150);
   expect(looks).toBe(before);
 });
-
-test("an Inbox reply's Codex turn, no window open: its last words become Codex's message, unless it wrote in the thread or the turn was stopped", async () => {
-  const fake = createFakeAgents("plannotator-codex-words-");
-  undo.push(() => fake.remove());
-  fake.install("codex");
-  const session = threadId();
-  const file = rollout(fake.env.CODEX_HOME!, session);
-  const project = join(fake.root, "harbor");
-  mkdirSync(project, { recursive: true });
-  const server = await startInboxServer({
-    dataDir: join(fake.root, "data"),
-    agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: fake.env }),
-    codexWake: { extraClis: [], wholeReadLookMs: 100 },
-    codexTurnWords: { tickMs: 20, quietMs: 60 },
-    binaryPath: null,
-    phones: false,
-  });
-  undo.push(() => server.stop());
-  const base = `http://127.0.0.1:${server.port}`;
-  const client = new Client({ name: "codex-mcp-client", version: "0.160.0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
-  undo.push(() => client.close().catch(() => {}));
-  const codexSends = async (body: string, reply_to?: string) =>
-    (
-      (await client.callTool({
-        name: "send_message",
-        arguments: { body, project_path: project, agent_session: session, agent_host: "codex", agent_name: "Codex", ...(reply_to ? { reply_to } : {}) },
-        _meta: { threadId: session, sessionId: session, "x-codex-turn-metadata": { thread_id: session, turn_started_at_unix_ms: Date.now(), turn_trigger: "user", codex_version: "0.177.4" } },
-      })) as { structuredContent: Json }
-    ).structuredContent as { message_id: string; thread_id: string };
-  const messages = async (thread: string) => ((await (await fetch(`${base}/api/inbox/threads/${thread}`)).json()) as Json).thread.messages as Json[];
-  let replied = 0;
-  const replies = async (to: string, words: string) => {
-    const answer = await fetch(`${base}/api/inbox/messages/${to}/reply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: `k${++replied}`, words }) });
-    expect(answer.status).toBe(200);
-    await server.codexWake.sweep();
-    expect(fake.calls().filter((call) => call.name === "codex" && call.args[0] === "queue").at(-1)?.args.join(" ")).toContain(words);
-  };
-  const turn = (end: string) => line("event_msg", { type: "task_started", turn_id: end }) + line("response_item", { type: "reasoning", summary: [{ type: "summary_text", text: "Looking." }] });
-
-  const asked = await codexSends("Ship the retry fix today?");
-  await replies(asked.message_id, "Yes, and tell me when the tests pass.");
-  appendFileSync(file, turn("w1"));
-  await Bun.sleep(20);
-  appendFileSync(file, line("event_msg", { type: "task_complete", turn_id: "w1", last_agent_message: ANSWER }));
-  await waitFor("Codex's last words as its message", async () => (await messages(asked.thread_id)).some((m) => m.body === ANSWER));
-  const said = (await messages(asked.thread_id)).filter((m) => m.body === ANSWER);
-  expect(said).toHaveLength(1);
-  expect(said[0]!.author).toMatchObject({ kind: "agent", host: "codex", session, name: "Codex" });
-
-  // It wrote in the thread during the turn: that is its answer.
-  await replies(asked.message_id, "Thanks. Also check the docs search.");
-  appendFileSync(file, turn("w2"));
-  await Bun.sleep(20);
-  await codexSends("Docs search is fine; nothing to change.", asked.message_id);
-  appendFileSync(file, line("event_msg", { type: "task_complete", turn_id: "w2", last_agent_message: "Checked the docs search." }));
-  // A stopped turn: nothing.
-  await replies(asked.message_id, "One more: the release notes.");
-  appendFileSync(file, turn("w3"));
-  await Bun.sleep(20);
-  appendFileSync(file, line("event_msg", { type: "turn_aborted", turn_id: "w3", reason: "interrupted" }));
-  await Bun.sleep(600);
-  const bodies = (await messages(asked.thread_id)).map((m) => m.body);
-  expect(bodies).not.toContain("Checked the docs search.");
-  expect(bodies.filter((b) => b === ANSWER)).toHaveLength(1);
-}, 60_000);

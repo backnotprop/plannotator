@@ -215,7 +215,20 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     };
   }, [list]);
 
-  const seen = useMemo(() => (stage && list ? { el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
+  // `data-stage="none"` keys the stage-less layout (enlarge.css); a `:has(> .ib-qx-stage:empty)` there restyled the page on every key (hasInvalidation.test.ts).
+  useLayoutEffect(() => {
+    if (!stage) return;
+    const sync = () => {
+      if (stage.hasChildNodes()) delete root.current!.dataset.stage;
+      else root.current!.dataset.stage = 'none';
+    };
+    const filled = new MutationObserver(sync);
+    filled.observe(stage, { childList: true });
+    sync();
+    return () => filled.disconnect();
+  }, [stage]);
+
+  const seen = useMemo(() => (stage && list ?{ el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
   return createPortal(
     <div ref={root} className="ib-qx" data-question-enlarged="" data-instant={keyboard ? '' : undefined}>
       <div className="ib-qx-scrim" aria-hidden="true" onClick={close} />
