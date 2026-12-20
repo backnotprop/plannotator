@@ -289,7 +289,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     [model?.launch, startPick?.agent, there.machines, there.reads, selfView?.id, selfView?.name, home, props.launched, pulls, box],
   );
   const grouped = machineGroups.grouped;
-  const launch = useMemo(() => {
+  const offeredLaunch = useMemo(() => {
     const offered = model?.launch;
     if (!grouped) {
       // A link's PR in no project keeps the scratch folder (`linkScratch`).
@@ -305,6 +305,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const projects: MachineLaunchProject[] = [...machineGroups.groups.filter((g) => !g.asleep), ...machineGroups.groups.filter((g) => g.asleep)].flatMap((g) => g.projects);
     return { agents, projects, ...(offered?.scratch && !pulls ? { scratch: offered.scratch } : {}) };
   }, [model?.launch, pulls, onlyProjects?.join(), box, linkScratch, grouped, machineGroups, there.reads]);
+  // New coordinator: no agent that only boat runs, since a coordinator never starts there.
+  const boatOnlyHere = co.on ? model?.launch?.start_in?.boat?.only : undefined;
+  const launch = useMemo(
+    () => (offeredLaunch && boatOnlyHere?.length ? { ...offeredLaunch, agents: offeredLaunch.agents.filter((a) => !boatOnlyHere.includes(a.agent as never)) } : offeredLaunch),
+    [offeredLaunch, boatOnlyHere],
+  );
   // A fresh Inbox has no projects yet: its scratch folder is where a first agent starts (the start block names it).
   const startLaunch = useMemo(() => (launch && launch.projects.length === 0 && launch.scratch ? { ...launch, projects: [scratchProject(launch.scratch.root)] } : launch), [launch]);
   const canStart = !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
