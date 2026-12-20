@@ -604,8 +604,8 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await say(`ses-own-${rounds}-vat`, null, 'VAT rounding is set by the ledger.', vat.worker.message, undefined, { supersedes: [`${vat.worker.message}/${vat.worker.key}`], reason: '  VAT rounding is set\nby the ledger.  ' });
   for (const page of pages) {
     await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
-    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
-    await expect(mineCard(page, vat.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+    await expect(mineCard(page, tax.mine)).toContainText('Closed by Claude Code · ', { timeout: 20_000 });
+    await expect(mineCard(page, vat.mine)).toContainText('Closed by Claude Code: VAT rounding is set by the ledger · ', { timeout: 20_000 });
   }
   const closed = (await questionOf(vat.mine)) as Q & { stand_in?: { settled?: Record<string, unknown> } };
   expect(closed).toMatchObject({ state: 'closed', stand_in: { settled: { state: 'replaced', closed_by: 'Claude Code', reason: 'VAT rounding is set by the ledger.' } } });
