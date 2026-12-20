@@ -61,22 +61,30 @@ function lineSpan(el: Element): [number, number] | null {
   return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null;
 }
 
-function outermostBlocks(ca: Element, range: Range): Element[] {
+/** The top-level blocks of the nearest document (`scope`) that the range touches. */
+function outermostBlocks(ca: Element, range: Range, scope: Element | null): Element[] {
+  const parentBlock = (el: Element) => {
+    const up = el.parentElement?.closest(BLOCK);
+    return up && (!scope || scope.contains(up)) ? up : null;
+  };
   const inner = ca.closest(BLOCK);
-  if (inner) {
+  if (inner && (!scope || scope.contains(inner))) {
     let top = inner;
-    for (let up = top.parentElement?.closest(BLOCK); up; up = up.parentElement?.closest(BLOCK)) top = up;
+    for (let up = parentBlock(top); up; up = parentBlock(up)) top = up;
     return [top];
   }
-  return Array.from(ca.querySelectorAll(BLOCK)).filter((el) => !ca.contains(el.parentElement?.closest(BLOCK) ?? null) && range.intersectsNode(el));
+  return Array.from(ca.querySelectorAll(BLOCK)).filter((el) => {
+    const up = parentBlock(el);
+    return !(up && ca.contains(up)) && range.intersectsNode(el);
+  });
 }
 
-function sourceFor(node: Node): string | undefined {
+function sourceRoot(node: Node): { el: Element; source: string } | null {
   for (let el = toElement(node); el; el = el.parentElement) {
-    const found = sources.get(el);
-    if (found !== undefined) return found;
+    const source = sources.get(el);
+    if (source !== undefined) return { el, source };
   }
-  return undefined;
+  return null;
 }
 
 const SEP_BLOCK = '\u0001';
@@ -185,7 +193,7 @@ const INLINE_MARKS: Record<string, string> = { STRONG: '**', B: '**', EM: '*', I
 
 /** The clipped part of one block (or of no block) as Markdown. */
 function convert(part: Range, block: Element | null, fromStart: boolean, source?: string, lines?: [number, number] | null): string {
-  const pre = block?.tagName === 'PRE' ? block : block?.querySelector('pre');
+  const pre = block?.tagName === 'PRE' ? block : block?.querySelector(':scope > pre');
   if (block && pre) {
     const lang = (source && lines ? /^\s*(?:`{3,}|~{3,})\s*([^\s`]*)/.exec(source.split('\n')[lines[0] - 1] ?? '')?.[1] : undefined) ?? codeLang(block);
     return fence(clip(part, pre).toString(), lang);
@@ -220,8 +228,9 @@ export function rangeToMarkdown(range: Range): string | null {
   if (pre && pre.contains(range.endContainer)) return range.toString() || null;
   const ca = toElement(range.commonAncestorContainer);
   if (!ca) return null;
-  const source = sourceFor(ca);
-  const blocks = outermostBlocks(ca, range);
+  const root = sourceRoot(ca);
+  const source = root?.source;
+  const blocks = outermostBlocks(ca, range, root?.el ?? null);
   if (!blocks.length) return resolve(convert(range, null, false)) || null;
 
   const all = source?.split('\n');

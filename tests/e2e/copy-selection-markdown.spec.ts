@@ -43,11 +43,18 @@ const SENTINEL = 'clipboard before the copy';
 
 async function readClip(page: Page): Promise<Record<string, string>> {
   return page.evaluate(async () => {
-    const out: Record<string, string> = {};
-    for (const item of await navigator.clipboard.read()) {
-      for (const type of item.types) out[type] = await (await item.getType(type)).text();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const out: Record<string, string> = {};
+        for (const item of await navigator.clipboard.read()) {
+          for (const type of item.types) out[type] = await (await item.getType(type)).text();
+        }
+        return out;
+      } catch (error) {
+        if (attempt >= 10) throw error;
+        await new Promise((r) => setTimeout(r, 100));
+      }
     }
-    return out;
   });
 }
 

@@ -53,7 +53,8 @@ async function mount(markdown: string): Promise<HTMLElement> {
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(<rendered!.RenderedMarkdown markdown={markdown} />);
+    const Rendered = rendered!.RenderedMarkdown;
+    root.render(<Rendered markdown={markdown} />);
   });
   return host.firstElementChild as HTMLElement;
 }
