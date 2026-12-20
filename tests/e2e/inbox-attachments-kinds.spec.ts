@@ -26,6 +26,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
@@ -262,7 +263,7 @@ test('an agent attaches screenshots (one from outside the project), an SVG, a PD
     'refund-fixtures.zip': 'file',
     'Screen Shot 2026-10-10 at 4.12.png': 'image',
   });
-  for (const a of sent.attachments as { name: string; id: string; path: string; sent_sha256: string }[]) (world.ids[a.name] = a.id), (world.shas[a.name] = a.sent_sha256);
+  for (const a of sent.attachments as { name: string; id: string; path: string }[]) (world.ids[a.name] = a.id), (world.shas[a.name] = createHash('sha256').update(readFileSync(a.path)).digest('hex'));
   expect((sent.attachments as { path: string }[]).at(-1)!.path).toBe(world.outsidePng);
 });
 
