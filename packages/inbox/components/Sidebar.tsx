@@ -41,7 +41,7 @@ import { useInboxTheme } from '../theme';
 import { TaterMark } from './TaterMark';
 import { IN_DESKTOP } from '../shell/DesktopRail';
 import { ProjectTip } from './ProjectRow';
-import { isTextCut, Tip } from './Tip';
+import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
@@ -671,10 +671,11 @@ export function Sidebar(props: SidebarProps) {
         // dark. A phone's sheet draws the same row with 44 px targets.
         return (
           <div className="ib-setrow" data-bar="" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
-            <Tip content="Settings" when={(el) => isTextCut(el.querySelector('.ib-setrow-l'))}>
+            <Tip content="Settings" when={(el) => !el.querySelector('.ib-setrow-l')?.getClientRects().length}>
               <button
                 type="button"
                 className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
+                aria-label="Settings"
                 onClick={pick(props.onSettings)}
                 aria-current={props.page === 'settings' ? 'page' : undefined}
               >

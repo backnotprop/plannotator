@@ -1,9 +1,10 @@
 /**
  * The sidebar's foot bar (Settings, then Usage, "?" and light/dark; settingsBar.css) at the sidebar's minimum, default
  * and maximum width, at the smallest, default and largest text size, with one, two or three icons, and in a phone's
- * sheet: the word Settings ends 8 px or more before the first icon (it is cut with "…" before it touches one), the icons
- * keep their size on the row's one line, and none is cut by the sidebar's edge. Layout, so a real browser against the
- * built binary (see inbox.spec.ts).
+ * sheet: the word Settings is whole (or, where even the closed-up icons leave no room, hidden with its glyph left) and
+ * ends 8 px or more before the first icon, the icons stay on the row's one line, none is cut by the sidebar's edge, and
+ * at the default and widest sidebar they stand where they always did. Layout, so a real browser against the built binary
+ * (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -51,37 +52,47 @@ async function bar(page: Page, scope: string) {
   await expect(row).toBeVisible();
   return row.evaluate((el) => {
     const nav = el.querySelector<HTMLElement>(':scope > .ib-nav')!;
-    const walk = document.createTreeWalker(nav, NodeFilter.SHOW_TEXT);
-    let text: Node | null = null;
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent?.includes('Settings')) text = n;
-    const range = document.createRange();
-    range.selectNodeContents(text!);
-    const host = text!.parentElement!;
-    const hostStyle = getComputedStyle(host);
-    const clip = hostStyle.overflowX === 'visible' ? Infinity : host.getBoundingClientRect().right - parseFloat(hostStyle.paddingRight);
-    const navBox = nav.getBoundingClientRect();
+    const word = nav.querySelector<HTMLElement>('.ib-setrow-l')!;
+    const shown = word.getClientRects().length > 0;
     const side = el.closest<HTMLElement>('.ib-side')!;
-    const sideBox = side.getBoundingClientRect();
+    const navBox = nav.getBoundingClientRect();
     const icons = [...el.children].filter((c) => c !== nav).map((c) => c.getBoundingClientRect()).filter((r) => r.width > 0);
     return {
-      label: Math.min(range.getBoundingClientRect().right, clip),
+      shown,
+      whole: word.scrollWidth === word.clientWidth,
+      end: (shown ? word : nav.querySelector('svg')!).getBoundingClientRect().right,
       navMid: navBox.top + navBox.height / 2,
-      edge: sideBox.right - parseFloat(getComputedStyle(side).borderRightWidth),
+      rowRight: el.getBoundingClientRect().right,
+      edge: side.getBoundingClientRect().right - parseFloat(getComputedStyle(side).borderRightWidth),
       sidebar: document.querySelector('.ib-sb-inner')?.getBoundingClientRect().width ?? 0,
       icons: icons.map((r) => ({ left: r.left, right: r.right, width: r.width, mid: r.top + r.height / 2 })),
     };
   });
 }
 
-function expectFits(got: Awaited<ReturnType<typeof bar>>, icons: number, size: number, where: string) {
+function expectFits(got: Awaited<ReturnType<typeof bar>>, icons: number, where: string) {
   expect(got.icons.length, where).toBe(icons);
+  if (got.shown) expect(got.whole, `${where}: Settings is cut`).toBe(true);
   const first = Math.min(...got.icons.map((i) => i.left));
-  expect(got.label, `${where}: Settings ends ${(first - got.label).toFixed(1)} px before the first icon`).toBeLessThanOrEqual(first - 8);
+  expect(got.end, `${where}: Settings ends ${(first - got.end).toFixed(1)} px before the first icon`).toBeLessThanOrEqual(first - 8);
   for (const icon of got.icons) {
-    expect(icon.width, `${where}: an icon's width`).toBeCloseTo(size, 0);
+    expect(icon.width, `${where}: an icon's target under 28 px`).toBeGreaterThanOrEqual(28);
     expect(icon.right, `${where}: an icon past the sidebar's edge`).toBeLessThanOrEqual(got.edge + 0.5);
     expect(Math.abs(icon.mid - got.navMid), `${where}: an icon off the row's line`).toBeLessThan(2);
   }
+  const lefts = got.icons.map((i) => i.left).sort((x, y) => x - y);
+  if (got.icons[0].width < 44) for (let i = 1; i < lefts.length; i++) expect(lefts[i] - lefts[i - 1] - got.icons[0].width, `${where}: icons closer than 4 px`).toBeGreaterThanOrEqual(3.5);
+  console.log(`[fit] ${where}: word ${got.shown ? 'whole' : 'hidden'}, gap ${(first - got.end).toFixed(1)} px, icons ${got.icons[0].width} px`);
+}
+
+/** Main's bar at the default and widest sidebar: 32 px icons 2 px apart, the last at the row's right end. */
+function expectAsBefore(got: Awaited<ReturnType<typeof bar>>, where: string) {
+  const icons = [...got.icons].sort((x, y) => x.left - y.left);
+  icons.forEach((icon, i) => {
+    expect(icon.width, where).toBe(32);
+    expect(icon.right, `${where}: icon ${i} moved`).toBeCloseTo(got.rowRight - (icons.length - 1 - i) * 34, 1);
+  });
+  expect(got.shown, `${where}: Settings hidden`).toBe(true);
 }
 
 test.beforeAll(() => {
@@ -100,7 +111,7 @@ for (const icons of [1, 2, 3]) {
   for (const textSize of [12, 14, 15]) {
     test(`Settings and ${icons} icon(s) at text size ${textSize}: a clear gap at every sidebar width and on a phone`, async ({ browser }: { browser: Browser }) => {
       const url = inbox(icons, textSize);
-      for (const width of [200, 232, 520]) {
+      for (const width of [200, 210, 232, 520]) {
         const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, reducedMotion: 'reduce' });
         contexts.push(context);
         await context.addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(width), url }, { name: 'plannotator-inbox-sidebar-open', value: 'true', url }]);
@@ -109,7 +120,8 @@ for (const icons of [1, 2, 3]) {
         await expect(page.locator('.ib-side-foot:not([data-held]) .ib-setrow')).toBeVisible();
         const got = await bar(page, '.ib-sb-inner');
         expect(Math.round(got.sidebar)).toBe(width);
-        expectFits(got, icons, 32, `sidebar ${width} px`);
+        expectFits(got, icons, `text ${textSize}, ${icons} icon(s), sidebar ${width} px`);
+        if (width >= 232) expectAsBefore(got, `sidebar ${width} px`);
         await context.close();
       }
       for (const width of [320, 390]) {
@@ -119,7 +131,7 @@ for (const icons of [1, 2, 3]) {
         await page.goto(url);
         await page.locator('[data-sidebar="trigger"]').first().tap();
         await expect(page.locator('.ib-sb-sheet-in .ib-setrow')).toBeVisible();
-        expectFits(await bar(page, '.ib-sb-sheet-in'), icons, 44, `phone ${width} px`);
+        expectFits(await bar(page, '.ib-sb-sheet-in'), icons, `text ${textSize}, ${icons} icon(s), phone ${width} px`);
         await context.close();
       }
     });
