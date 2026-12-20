@@ -392,8 +392,8 @@ function AgentRunLine({
         text = (
           <>
             <b>
-              {/* The agent's own error is the note above: the line says only that it couldn't answer, and that the message is kept. */}
-              {name} {INBOX_TURN_FAILED_WORDS}.
+              {/* The agent's own error is the note above, so the line says only that it couldn't answer; or its own `cause` (signed out), with no note. */}
+              {run.cause ?? `${name} ${INBOX_TURN_FAILED_WORDS}.`}
             </b>{' '}
             {kept}
           </>
@@ -442,7 +442,7 @@ function AgentRunLine({
           ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
             <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
-            <b>{name} didn't start.</b>
+            <b>{name} didn't start{run.again ? ' again' : ''}.</b>
           )} {run.cause ?? ''} {kept}
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (

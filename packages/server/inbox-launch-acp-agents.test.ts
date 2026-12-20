@@ -260,10 +260,17 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
     }, 60_000);
 
     if (agent === "devin")
-      test("signed out, Devin CLI opens the session and refuses the first turn: that turn says it isn't signed in, and the message is kept", async () => {
+      test("signed out, Devin CLI opens the session and refuses the first turn: only its run line says it isn't signed in, with Try again, and the message is kept", async () => {
         const t = setup(agent, { state: { signedOut: true } });
         const root = await t.send("Hello there");
-        await until("the turn said why", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.body === words.signedOut), 20_000);
+        const run = await until("the line said why", async () => {
+          t.launch.sweep(true);
+          const line = await t.launch.runOf(root.id);
+          return line?.cause === words.signedOut && line;
+        }, 20_000);
+        expect(run).toMatchObject({ state: "failed", turn_error: true });
+        expect(run.no_retry).toBeUndefined();
+        expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.author.kind === "agent")).toHaveLength(0);
         expect(t.store.message(root.id)!.body).toBe("Hello there");
       }, 30_000);
   });

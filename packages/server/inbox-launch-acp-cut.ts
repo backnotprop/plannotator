@@ -4,8 +4,9 @@
  * one starts, gone when it ends, or when the person stops it or opens it in Terminal, but kept when the Inbox closes (or
  * dies) during it. The next Inbox reads it once (and removes it), loads that session again and tells it to go on
  * (`inbox-launch.ts` `resumeCutTurns`). A turn that pickup started (`goOn`) is never picked up by itself again: if it is
- * cut too, the person's reply continues it. The record names the process that ran the turn (its pid and when it
- * started), so the pickup waits for that process to be gone before it loads the session.
+ * cut too, the person's reply continues it. A pickup writes one note in the thread that the restart stopped it (`turnCut`
+ * in inbox-launch-acp.ts); the cut turn's unsent words were only in that Inbox's memory. The record names the process that
+ * ran the turn (its pid and when it started), so the pickup waits for that process to be gone before it loads the session.
  */
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +21,8 @@ export interface AcpTurnRecord {
   startedAt?: number;
   /** The turn was the pickup's own ("Go on where you left off."). */
   goOn?: boolean;
+  /** The person's message the turn was for: the go-on's answer lands under it. */
+  item?: string | null;
 }
 
 /** A turn of session `ref` starts (the launch's folder must exist: a deleted launch keeps nothing). */
