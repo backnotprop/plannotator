@@ -183,7 +183,7 @@ test('Rename… from the sidebar menu: the sidebar, the rows, search and the pro
   await page.screenshot({ path: join(proofDir, '03-sidebar-renamed-light.png') });
 
   // Search: the project by its new name, and its threads named with it.
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   const palette = page.locator('dialog[data-search-palette]');
   await expect(palette).toBeVisible();
   await page.keyboard.type('acme');

@@ -499,7 +499,7 @@ test("5. Search: the Tag chip lists Laptop's tag, and picking it finds Laptop's 
   await page.goto(studio.url);
   await page.reload();
   const palette = page.locator('dialog[data-search-palette]');
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('berth');
   const chip = palette.locator('[data-chip="tag"]');

@@ -38,6 +38,7 @@ import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAtta
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 import { useAskAgain } from '../askAgain';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -125,6 +126,7 @@ function ReferencedFile({
   /** It is an attachment of its message now (a comment made it one, or it already was): open that, `focus` its comment. */
   onAttached: (attachmentId: string, focus: string | null) => void | Promise<void>;
 }) {
+  useCoversStrip(full);
   const source = useInboxFileSource();
   const [loaded, setLoaded] = useState<{ key: string; view: ReferencedFileView } | null>(null);
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */

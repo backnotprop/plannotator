@@ -150,7 +150,7 @@ async function chatIn(browser: Browser, here: Machine, there: Machine, phone = f
   await expect(fieldOf(pane)).toBeVisible({ timeout: 30_000 });
   if (!phone) {
     const side = page.locator('.ib-side').first();
-    if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
+    if (await side.isVisible()) await page.locator('[data-window-strip] .ib-sb-trigger').click();
     await expect(side).toBeHidden();
   }
   await page.waitForTimeout(700);

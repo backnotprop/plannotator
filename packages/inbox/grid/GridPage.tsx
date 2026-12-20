@@ -32,7 +32,7 @@ import { useSessionLabels } from '../sessionLabels';
 import { machinesModel } from '../machines';
 import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { useTouchScreen } from '../phone';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
@@ -247,7 +247,7 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
         <GridPickBar {...pickBar} drawn={drawn} phone={phone} />
       ) : (
         <div className="ib-dh ib-grid-h">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Grid</h1>
           {!phone && <GridCounts counts={counts} />}
           <span className="ib-grid-clock">{`${day(now)} ${hm(now)}`}</span>

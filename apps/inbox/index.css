@@ -168,6 +168,9 @@
 @import "../../packages/inbox/spaces/spaces.css";
 /* The panes' heads on a computer: one height, one line, one title size (lean headers). */
 @import "../../packages/inbox/leanHeaders.css";
+/* The window strip: the sidebar button with Back and Forward at the window's top-left (shell/WindowStrip.tsx). */
+@import "../../packages/inbox/shell/windowStrip.css";
+@import "../../packages/inbox/shell/sidebarTop.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:

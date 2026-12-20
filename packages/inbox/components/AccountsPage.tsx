@@ -6,7 +6,7 @@ import { UsageSetup } from './UsageSetup';
 import { useOverview } from '../useOverview';
 import { ageText, resetText, type OverviewMeter } from '../accountsOverview';
 import { usageAccounts, type UsageAccount, type UsageLimit } from '../usageAvailability';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { addedAccounts, type AccountTool } from '../data/addedAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, toolOfHeldSignIn } from './AccountAdd';
@@ -177,7 +177,7 @@ export function AccountsPage({ phone, threads }: {
     <section className="ib-dpage ib-u-shell" aria-label="Usage" data-accounts-page="" data-phone={phone ? '' : undefined}>
       <div className="ib-u-wrap">
         <div className="ib-dh ib-u-header">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Usage</h1>
           <button type="button" className="ib-u-tool" title={read} aria-label="Refresh" disabled={busy} onClick={readAgain} data-ov-refresh="">
             <Icon name="refresh" size={15} />

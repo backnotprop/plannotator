@@ -268,8 +268,9 @@ test.skipIf(!hasDom)('the grip\'s menu moves an item: Move to bottom, Move up, a
   await click(panel()!.querySelector('[data-sidebar-grip="search"]'));
   expect(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="up"]')!.hasAttribute('data-disabled')).toBe(true);
   await click(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="down"]'));
-  const top = [...document.querySelectorAll('.ib-side > .ib-side-item')].map((el) => el.getAttribute('data-sidebar-item'));
-  expect(top).toEqual(['new-message', 'search', 'inbox', 'drafts']);
+  // On a computer both are icons on the heading row, so the panel's order is where the move shows.
+  const order = [...panel()!.querySelectorAll('[data-sidebar-grip]')].map((el) => el.getAttribute('data-sidebar-grip'));
+  expect(order.indexOf('new-message')).toBe(order.indexOf('search') - 1);
 });
 
 test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a change reads Custom; Reset is off at the default; Escape closes and focus goes back', async () => {

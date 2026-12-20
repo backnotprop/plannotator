@@ -1,5 +1,5 @@
 /**
- * Plannotator Desktop's top strip and heading (shell/DesktopRail.tsx, inbox.css "Desktop"), in a real browser
+ * Plannotator Desktop's top strip and heading (shell/WindowStrip.tsx, shell/windowStrip.css), in a real browser
  * against the compiled binary, with Desktop's user agent and a Mac's platform:
  *
  *  - the toggle, Back and Forward sit in one strip beside the traffic lights' 84 px, on the heads' line; the headers'
@@ -8,7 +8,7 @@
  *  - Back and Forward walk the page's history;
  *  - a narrow list column (the sidebar closed, a thread beside it, a 900 px window) keeps ⋯ inside its header and
  *    moves Search and New message into ⋯;
- *  - without Desktop's user agent nothing of this draws.
+ *  - without Desktop's user agent the browser draws its own strip (inbox-window-strip.spec.ts), no heading.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -140,13 +140,14 @@ test('a narrow list header keeps ⋯ and moves Search and New message into it', 
   await page.close();
 });
 
-test('a browser draws none of it', async () => {
+test('a browser draws its own strip, without the heading or the window\'s room', async () => {
   const page = await browserCtx.newPage();
   await page.goto(world.url);
   await page.locator('.pn-inbox .ib-main').waitFor();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-desktop'))).toBe(false);
-  await expect(page.locator('.ib-drail')).toHaveCount(0);
+  await expect(page.locator('[data-desktop-rail]')).toHaveCount(0);
+  await expect(page.locator('[data-window-strip] .ib-sb-trigger')).toBeVisible();
   await expect(page.locator('.ib-brand')).toHaveText('PlannotatorInbox');
-  await expect(page.locator('.ib-listcol .ib-lhead .ib-sb-trigger')).toBeVisible();
+  await expect(page.locator('.ib-lhead .ib-sb-trigger')).toHaveCount(0);
   await page.close();
 });
