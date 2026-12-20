@@ -27,7 +27,7 @@
 .ib-vsw-set { flex: 1; }
 .ib-vsw-re { position: relative; display: none; flex: none; margin-right: 12px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); opacity: 0; cursor: pointer; }
 .ib-vsw-re::before { content: ""; position: absolute; inset: -8px; }
-.ib-vsw-re svg { display: block; width: 1em; height: 1em; }
+.pn-inbox .ib-vsw-re svg.ib-ic { display: block; width: 1em; height: 1em; }
 .ib-vsw-re:focus-visible { display: inline-flex; opacity: 1; outline: 2px solid var(--ring); outline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) {
   .ib-vsw-re { display: inline-flex; }
