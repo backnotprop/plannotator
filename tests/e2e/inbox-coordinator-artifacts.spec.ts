@@ -137,10 +137,11 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   quiet = await say(QUIET_SESSION, { subject: 'Quiet desk', body: 'Nothing sent yet.' });
   await makeCoordinator(quiet, 'Quiet desk');
 
-  await say(CHAT_SESSION, { reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, with the outline.', attachments: ['design/landing.png', 'design/outline.md'] });
-  await say('ses-landing', { reply_to: landing, body: 'The hero, the editor walkthrough and the page itself.', attachments: [`design/${LONG_NAME}`, 'design/editor.webm', 'design/landing.html', 'design/layout.ts'] });
+  // Oldest first: the many screens, then the newest, a mix of kinds, at the top of the grid.
   const screens = Array.from({ length: 160 }, (_, i) => `design/screens/screen-${String(i + 1).padStart(3, '0')}.png`);
   for (let i = 0; i < screens.length; i += 40) await say('ses-search', { reply_to: search, body: `The search page on a phone, part ${i / 40 + 1}.`, attachments: screens.slice(i, i + 40) });
+  await say('ses-landing', { reply_to: landing, body: 'The hero, the editor walkthrough and the page itself.', attachments: [`design/${LONG_NAME}`, 'design/editor.webm', 'design/landing.html', 'design/layout.ts'] });
+  await say(CHAT_SESSION, { reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, with the outline.', attachments: ['design/landing.png', 'design/outline.md'] });
   await say(CHAT_SESSION, { reply_to: chat, body: ':::question\nPublish the new landing page on Monday, or wait for the docs search?\n\n- [ ] Monday\n- [ ] Wait for search\n:::' });
   total = 2 + 4 + screens.length;
 });
@@ -201,16 +202,20 @@ test('a computer: Artifacts after Questions holds every artifact of the chat and
     await expect(view(page).locator('button.ib-wall-tile').first()).toBeVisible({ timeout: 30_000 });
     await expect(button(page)).toHaveAttribute('aria-pressed', 'true');
     await expect(chatPane(page).locator('[data-artifacts-bar]')).toContainText(`Artifacts${total}`);
-    for (const name of ['landing.png', 'outline.md', LONG_NAME, 'editor.webm', 'layout.ts', 'screen-160.png']) await expect(tile(page, name)).toHaveCount(1, { timeout: 30_000 });
+    for (const name of ['landing.png', 'outline.md', LONG_NAME, 'editor.webm', 'layout.ts']) await expect(tile(page, name)).toHaveCount(1, { timeout: 30_000 });
     // The panel on the right is as it was.
     await expect(dock(page)).toBeVisible();
     if (m === studio) await shot(page, '03-artifacts');
 
-    // Hundreds: the rest come as the end nears, each once.
-    await view(page).locator('.ib-wall-more').scrollIntoViewIfNeeded();
-    await expect(tile(page, 'screen-001.png')).toHaveCount(1, { timeout: 30_000 });
+    // Hundreds: the rest come as the end nears, each once; the grid draws only what is near the screen.
+    const body = chatPane(page).locator('.ib-artbody').last();
+    await expect.poll(async () => {
+      await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      return tile(page, 'screen-001.png').count();
+    }, { timeout: 60_000 }).toBe(1);
     await expect.poll(async () => view(page).locator('button.ib-wall-tile[aria-label^="screen-0"]').evaluateAll((els) => new Set(els.map((el) => el.getAttribute('aria-label'))).size === els.length)).toBe(true);
-    await view(page).evaluate((el) => el.closest('.ib-artbody')?.scrollTo({ top: 0 }));
+    await body.evaluate((el) => el.scrollTo({ top: 0 }));
+    await expect(tile(page, LONG_NAME)).toHaveCount(1, { timeout: 10_000 });
 
     // A thread's file opens in that thread's tab, on the right; the artifacts stay on the left.
     await tile(page, LONG_NAME).click();
