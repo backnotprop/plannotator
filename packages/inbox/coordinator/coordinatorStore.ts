@@ -300,7 +300,7 @@ async function hide(id: string, what: InboxCoordinatorHidden, hidden: boolean): 
   };
   draw();
   try {
-    return await write(`/coordinators/${id}/hide`, what.kind === 'ask' ? { ask: what.id, hidden } : { thread_id: what.id, hidden });
+    return await write(`/coordinators/${id}/hide`, what.kind === 'ask' ? { ask: what.id, hidden } : what.kind === 'part' ? { part: what.id, hidden } : { thread_id: what.id, hidden });
   } finally {
     settle();
   }

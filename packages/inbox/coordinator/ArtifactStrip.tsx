@@ -10,6 +10,8 @@ import { usePdfPages, WallFace } from '../components/WallFace';
 import { wallArtifact } from '../components/ArtifactsWall';
 import { Tip } from '../components/Tip';
 import { writeRoute } from '../app/writeRoute';
+import { Icon } from '../icons';
+import { useHide } from './useHide';
 import type { CoordinatorFile } from './coordinatorFiles';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
@@ -96,10 +98,21 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
       return [...(key.artifacts ?? []), ...(all.artifacts ?? [])].filter((row) => mine.has(row.thread_id) && !seen.has(row.key) && !!seen.add(row.key)).slice(0, STRIP_MAX);
     },
   });
+  const hide = useHide(coordinator.id);
   if (!data?.length) return null;
+  // Folded is kept with the coordinator, on the computer it lives on; an Inbox too old to keep it sends no `hidden`.
+  const canFold = !!coordinator.hidden;
+  const folded = !!coordinator.hidden?.some((h) => h.kind === 'part' && h.id === 'artifacts');
+  const title = <>Artifacts <span className="ib-co-n">{data.length}</span></>;
   return (
-    <section className="ib-co-strip" aria-label="Artifacts" data-co-strip="">
-      <ul ref={sidewaysOnly}>{data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>
+    <section className="ib-co-strip" aria-label="Artifacts" data-co-strip="" data-co-strip-folded={folded || undefined}>
+      {canFold ? (
+        <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={!folded} onClick={() => hide('part', 'artifacts', !folded)}>
+          {title}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={folded ? 'chevR' : 'chevD'} size={12} /></span>
+        </button></h3>
+      ) : <h3 className="ib-co-gh">{title}</h3>}
+      {!folded && <ul ref={sidewaysOnly}>{data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
     </section>
   );
 }
