@@ -363,10 +363,11 @@
 /* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
 .ib-co-dock {
   flex: none; display: flex; flex-direction: column; position: relative; width: min(var(--co-dock-user-w, 480px), calc(100% - 480px));
-  min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
-  border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
+  min-width: 0; min-height: 0; overflow: hidden; font-size: var(--ib-fs-13, 13px);
 }
-.ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+.ib-co-dockin { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); border-inline-start: 1px solid var(--ib-hair); }
+.ib-co-dock[data-compact] { flex: 1; width: auto; }
+.ib-co-dock[data-compact] > .ib-co-dockin { border: 0; }
 /* Threads and an open file each keep their own width (CoordinatorDockEdge.tsx): the panel eases between them. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-dock[data-co-ease] { transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -391,17 +392,18 @@
   .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
 }
 .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: 52px; border-bottom: 1px solid var(--ib-hair); }
+.ib-co-paneltoggle { height: 52px; }
 @container style(--pn-window-controls-height) {
-  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: var(--ib-host-head-h, 46px); }
+  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs, .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
 }
 .ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
 .ib-co-tabs > .ib-co-btn { flex: none; }
 .ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.pn-inbox .ib-co-tabs .ib-co-wide {
+.pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide {
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
   border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
-.pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 
 .ib-co-tools-slot:empty { display: none; }
 .ib-co-tools-slot { flex: none; }
@@ -435,7 +437,19 @@
   .ib-co-tabs .pn-space-tab .ib-co-n { display: none; }
 }
 
-.ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
+.ib-co-dock[data-co-wide] { flex: 1; width: auto; }
+.ib-co-dock[data-co-wide] > .ib-co-dockin { border-inline-start: 0; }
+/* Opening or closing beside the chat (dockMotion.ts): the dock clips, its content stays at the resting width on the right. */
+.ib-co-dock[data-co-moving] { flex: none; transition: none; }
+.ib-co-dock[data-co-moving] > .ib-co-dockin { position: absolute; top: 0; right: 0; bottom: 0; }
+.ib-co-dock[data-co-moving] > .ib-co-dockedge { visibility: hidden; }
+/* The panel's toggle stays at the window's right edge, over the end of the panel's tabs or of the chat's header (both
+   keep its room), and is never clipped by the closing panel. */
+.ib-co-dock:has(> .ib-co-paneltoggle) { overflow: visible; }
+.ib-co-dock:has(> .ib-co-paneltoggle) > .ib-co-dockin { overflow: hidden; }
+.ib-co-paneltoggle { position: absolute; top: 0; right: 8px; z-index: 13; display: flex; align-items: center; }
+.ib-co-toggleroom, .ib-co-panelroom { flex: none; width: 30px; height: 30px; }
+.pn-inbox [data-co-chat] .ib-phead .ib-co-panelroom { order: 99; }
 
 /* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
 .ib-co-worker[data-co-file] { position: relative; }
@@ -1022,17 +1036,15 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 
 /* The bar's right end (the person, 2026-12-18): Full screen, which reads "Show chat" while the panel fills the window,
-   then Hide panel. The chat's header has Show panel at its end while the panel is hidden. */
+   then the panel's toggle. */
 .pn-inbox .ib-co-tabs .ib-co-wide:has(.ib-co-wide-l) { width: auto; gap: 6px; padding: 0 10px; }
 .ib-co-wide-l { font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
-.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn { order: 99; color: var(--muted-foreground); }
-.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn:hover { color: var(--foreground); }
 
 /* Full screen is the Inbox's own look: the list beside the open thread. */
-.ib-co-dock[data-co-beside] { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-.ib-co-dock[data-co-beside] > .ib-co-tabs { grid-column: 1 / -1; }
-.ib-co-dock[data-co-beside] > .ib-co-panel[data-co-list] { grid-column: 1; grid-row: 2; border-inline-end: 1px solid var(--ib-hair); }
-.ib-co-dock[data-co-beside] > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
+.ib-co-dock[data-co-beside] > .ib-co-dockin { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-tabs { grid-column: 1 / -1; }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-panel[data-co-list] { grid-column: 1; grid-row: 2; border-inline-end: 1px solid var(--ib-hair); }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
 .ib-co-dock[data-co-beside] .ib-co-row[data-selected] { background: var(--co-step); }
 
 /* Key artifacts at the top of Threads (ArtifactStrip.tsx): a heading that folds them, as Done's, then one row of small pictures, the
