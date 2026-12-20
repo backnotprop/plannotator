@@ -13,8 +13,9 @@ export interface WhereRow {
 }
 
 /** "3 of 7" opens every item of the sitting, by group: the open one lit and checked, a done one faded. `lead` sits before the count (Review: its progress dots). The popup is portalled outside `.pn-inbox`. */
-export function WhereMenu({ where, label, lead, groups, current, pick }: {
+export function WhereMenu({ where, label, lead, groups, current, pick, align = 'start' }: {
   where: string;
+  align?: 'start' | 'end';
   label?: string;
   lead?: ReactNode;
   groups: readonly { title: string; rows: readonly WhereRow[] }[];
@@ -25,7 +26,7 @@ export function WhereMenu({ where, label, lead, groups, current, pick }: {
     if (open) requestAnimationFrame(() => document.querySelector('.ib-decide-list [data-here]')?.scrollIntoView({ block: 'nearest' }));
   }}>
     <Menu.Trigger className="ib-decide-act ib-decide-where" aria-label={label} data-review-where="">{lead}{where}<Icon name="chevD" size={13} /></Menu.Trigger>
-    <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={6}>
+    <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align={align} sideOffset={6}>
       <Menu.Popup className="ib-pm ib-decide-list" data-review-list="">
         {groups.filter(group => group.rows.length).map(group => <Menu.Group key={group.title}>
           <Menu.GroupLabel className="ib-decide-group">{group.title}</Menu.GroupLabel>

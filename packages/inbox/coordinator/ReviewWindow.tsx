@@ -54,10 +54,10 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   const [jump, setJump] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
   const live = useMemo<SittingRow[]>(() => [
     ...(review.cards ?? []).map(d => ({ id: d.id, kind: 'question' as const, done: false, title: plainLabel(d.question.prompt),
-      sub: d.thread.thread_name || d.thread.subject, mark: { host: d.session.host, session: d.session.session } })),
+      sub: d.thread.id === thread.thread_id ? null : d.thread.thread_name || d.thread.subject, mark: { host: d.session.host, session: d.session.session } })),
     ...review.strip.map(item => ({ id: item.key, kind: 'look' as const, done: !held(item) && item.seen_at != null, title: item.title,
-      sub: item.thread.thread_name || item.thread.subject, mark: { host: item.agent.host, session: item.agent.session } })),
-  ], [review.cards, review.strip]);
+      sub: [item.thread.thread_name, item.thread.subject].find(name => name && name !== item.title) ?? null, mark: { host: item.agent.host, session: item.agent.session } })),
+  ], [review.cards, review.strip, thread.thread_id]);
   const rows = useSitting(active, live);
   if (!active && jump.id) setJump(j => ({ id: null, nonce: j.nonce }));
   useEffect(() => {
@@ -134,7 +134,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   return <section className="ib-review-window" aria-label="Review">
     <header>
       <CoordinatorTitle coordinator={coordinator} thread={thread} />
-      {where && <WhereMenu where={where} label={`${where}, ${done} done`} current={here} pick={goTo}
+      {where && <WhereMenu align="end" where={where} label={`${where}, ${done} done`} current={here} pick={goTo}
         lead={rows.length <= MAX_DOTS && <span className="ib-dm-dots" aria-hidden="true">
           {rows.map(row => <i key={row.id} data-state={row.id === here ? 'current' : row.done ? 'done' : undefined} />)}
         </span>}
