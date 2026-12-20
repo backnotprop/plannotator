@@ -57,7 +57,7 @@ export async function stopWorld(): Promise<void> {
 export async function dropLine(context: BrowserContext, page: Page, everyLoad = false): Promise<{ cuts: () => number; loads: () => number }> {
   // Not the next script after the pane's chunk: on the reload the window's own start-up chunks are still arriving, and
   // cutting one of those (canvasApi) dropped the whole window, not the pane (main run 50577055237).
-  let imports = new Set<string>();
+  let imports: Promise<Set<string>> | null = null;
   let cut = false;
   let down = false;
   let cuts = 0;
@@ -66,7 +66,7 @@ export async function dropLine(context: BrowserContext, page: Page, everyLoad = 
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       loads++;
       if (everyLoad) {
-        imports = new Set();
+        imports = null;
         cut = false;
       }
     }
@@ -75,12 +75,14 @@ export async function dropLine(context: BrowserContext, page: Page, everyLoad = 
     if (down) return route.abort('internetdisconnected');
     const name = route.request().url().split('/').pop()!.replace(/[?#].*$/, '');
     if (/^AttachmentPane-/.test(name)) {
-      const response = await route.fetch();
-      const body = await response.text();
-      imports = new Set([...body.matchAll(/["'](?:\.\/|\/assets\/)([^"'/]+\.js)["']/g)].map((m) => m[1]!));
-      return route.fulfill({ response, body });
+      // Its imports are preloaded beside it: each waits here for the list, so none slips past before it is read.
+      const fetched = route.fetch().then(async (response) => ({ response, body: await response.text() }));
+      imports = fetched.then(({ body }) => new Set([...body.matchAll(/["'](?:\.\/|\/assets\/)([^"'/]+\.js)["']/g)].map((m) => m[1]!)));
+      return route.fulfill(await fetched);
     }
-    if (imports.has(name) && !cut) {
+    const pane = imports && (await imports);
+    if (down) return route.abort('internetdisconnected');
+    if (pane?.has(name) && !cut) {
       cut = down = true;
       cuts++;
       await context.setOffline(true);
