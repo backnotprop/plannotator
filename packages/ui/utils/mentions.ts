@@ -106,15 +106,24 @@ export interface MentionSource {
    * person inserts like any other.
    */
   readonly onPickBlocked?: (person: MentionPerson) => void;
-  /** One extra row after the matches, for what was typed, or null for none. */
+  /**
+   * Match by name: the query may hold one space ("@Dana Ru") and ends at a second, and a user is found from the start
+   * of any word of their name. Absent → today's trigger and matching.
+   */
+  readonly names?: boolean;
+  /** One extra row after the matches, for what was typed, or null for none. Absent → no extra row. */
   readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }
 
 /**
- * THE trigger: `@` at a line start or after whitespace (the email guard: `a@b.com` never opens a menu), then at most
- * two words, so a name with a space can be typed ("@Dana Ru"); a second space ends it.
+ * THE trigger: `@` plus a word-ish query, anchored at the caret. The
+ * word-boundary check that makes `a@b.com` safe is the caller's (below),
+ * because a textarea walks the string.
  */
-export const MENTION_QUERY_RE = /(^|\s)@([\p{L}\p{M}\p{N}_.-]{0,40}(?: [\p{L}\p{M}\p{N}_.-]{0,40})?)$/u;
+export const MENTION_QUERY_RE = /@[\p{L}\p{M}\p{N}_ .-]*$/u;
+
+/** A host's `names` trigger: at most two words, so a name with a space can be typed ("@Dana Ru"); a second space ends it. */
+const NAME_QUERY_RE = /@[\p{L}\p{M}\p{N}_.-]{0,40}(?: [\p{L}\p{M}\p{N}_.-]{0,40})?$/u;
 
 /**
  * Sanitize a display label for the inserted token: byte shapes that would
@@ -142,12 +151,17 @@ export interface MentionTrigger {
  * email guard: the character before the `@` must be a line start or
  * whitespace, so typing `a@b.com` never opens the picker.
  */
-export function mentionTrigger(text: string, caret: number): MentionTrigger | null {
-  const match = MENTION_QUERY_RE.exec(text.slice(0, caret));
+export function mentionTrigger(text: string, caret: number, names = false): MentionTrigger | null {
+  const before = text.slice(0, caret);
+  const match = (names ? NAME_QUERY_RE : MENTION_QUERY_RE).exec(before);
   if (match === null) return null;
-  const from = match.index + match[1]!.length;
+  const from = match.index;
+  if (from > 0) {
+    const prior = before.charAt(from - 1);
+    if (!/\s/u.test(prior)) return null;
+  }
   // `from`/`to` are offsets into the text as typed; only the query is normalized.
-  return { query: foldMentionText(match[2]!.trim()), from, to: caret };
+  return { query: foldMentionText(match[0].slice(1).trim()), from, to: caret };
 }
 
 /**
@@ -170,6 +184,7 @@ export function mentionMatches(
   alreadyTagged: ReadonlySet<string>,
   kinds: readonly MentionPerson['kind'][] = ['user'],
   matchDetail = true,
+  names = false,
 ): readonly MentionPerson[] {
   const seen = new Set<string>();
   // A trigger built by hand (not by `mentionTrigger`) compares the same way.
@@ -179,8 +194,8 @@ export function mentionMatches(
     if (alreadyTagged.has(person.id) || seen.has(person.id)) return false;
     seen.add(person.id);
     if (query === '') return true;
-    // A user is found from the start of any word of their name ("ruiz", "dana r"); an agent's label anywhere.
-    const finds = person.kind === 'user' ? (name: string) => startsAWord(foldMentionText(name), query) : (name: string) => foldMentionText(name).includes(query);
+    // With `names`, a user is found from the start of any word of their name ("ruiz", "dana r").
+    const finds = names && person.kind === 'user' ? (name: string) => startsAWord(foldMentionText(name), query) : (name: string) => foldMentionText(name).includes(query);
     return finds(person.label) || (person.alsoKnownAs ?? []).some(finds) || (matchDetail && finds(person.detail ?? ''));
   });
 }

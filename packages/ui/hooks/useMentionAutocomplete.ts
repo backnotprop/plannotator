@@ -105,8 +105,8 @@ export function useMentionAutocomplete(options: {
 
   const trigger: MentionTrigger | null = useMemo(() => {
     if (!enabled || caret === null) return null;
-    return mentionTrigger(text, caret);
-  }, [enabled, text, caret]);
+    return mentionTrigger(text, caret, source?.names ?? false);
+  }, [enabled, text, caret, source?.names]);
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
@@ -137,7 +137,7 @@ export function useMentionAutocomplete(options: {
 
   const items = useMemo(() => {
     if (!source || !trigger) return [];
-    const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true);
+    const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true, source.names ?? false);
     const extra = source.offer?.(trigger.query, found);
     return extra ? [...found, extra] : found;
   }, [source, trigger, taggedIds]);
@@ -201,7 +201,7 @@ export function useMentionAutocomplete(options: {
       readCaret();
       if (!enabled || !quietOnDelete) return;
       const el = textareaRef.current;
-      const next = el ? (mentionTrigger(el.value, el.selectionStart)?.from ?? null) : null;
+      const next = el ? (mentionTrigger(el.value, el.selectionStart, source?.names ?? false)?.from ?? null) : null;
       if (!inputType?.startsWith('delete')) {
         typedStart.current = next;
         setQuietStart(null);
@@ -212,7 +212,7 @@ export function useMentionAutocomplete(options: {
       if (!typing) typedStart.current = null;
       setQuietStart(typing ? null : next);
     },
-    [enabled, open, quietOnDelete, readCaret, textareaRef, trigger],
+    [enabled, open, quietOnDelete, readCaret, textareaRef, trigger, source?.names],
   );
 
   const select = useCallback(
