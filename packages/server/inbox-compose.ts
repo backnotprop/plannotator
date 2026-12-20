@@ -262,6 +262,7 @@ export function createInboxCompose(options: {
           from,
           // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
           // On boat it works on a branch of its own: a coordinator runs several in one repository.
+          ...(setup !== undefined ? { notOnBoat: true } : {}),
           ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true, ...(typeof body.start_at === "string" ? { startAt: body.start_at.trim() } : {}) } : {}),
         })
       : null;
