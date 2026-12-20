@@ -40,6 +40,7 @@
  */
 
 import { createAgentTellRoute } from "./inbox-agent-command";
+import { createLaunchedSessions } from "./inbox-launched-sessions";
 import { commandAuthorOf } from "./inbox-command-by";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxSettingsSources } from "./inbox-settings-sources";
@@ -6606,17 +6607,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // once each (inbox-codex-wake.ts). Worded like any bridge command.
   /** The launch engine exists (the Codex wake is made before it). */
   let launchReady = false;
-  // Asked for every row and poll (askerLive): each set is read again only once the launches changed (`launchesVersion`).
-  let launchedRead = { at: -1, sets: new Map<string, ReadonlySet<string>>() };
-  const launchedSessions = (key: string, pick: (m: InboxMessage) => boolean): ReadonlySet<string> => {
-    if (launchedRead.at !== store.launchesVersion()) launchedRead = { at: store.launchesVersion(), sets: new Map() };
-    const kept = launchedRead.sets.get(key);
-    if (kept) return kept;
-    const set = new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => !m.launch?.deleted_at && pick(m)).map((m) => m.to!.session));
-    launchedRead.sets.set(key, set);
-    return set;
-  };
-  const launchedTo = (host: string): ReadonlySet<string> => launchedSessions(host, (m) => m.launch?.agent === host && m.to?.host === host);
+  const { sessions: launchedSessions, to: launchedTo } = createLaunchedSessions(store);
   /**
    * A Codex thread a launch of this Inbox started (not deleted): only its host takes the thread's items. Not one an
    * Orca chat runs (a Codex started in Orca): its items go the wake's own way, as any Codex thread's.

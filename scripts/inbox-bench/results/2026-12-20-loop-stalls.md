@@ -21,7 +21,7 @@ Inclusive: list build 7.7 s (`listModel`, `listRow`), then `askerLive` 5.2 s. `a
 
 ## The change
 
-The launched-session sets and `launchesOf` are now read again only when `store.launchesVersion()` changes. That version moves with any line that touches a launched message. `loop_stall` now carries `cpu_ms`: the process's CPU time over the late tick. A value close to the stall means the Inbox's own work. A value far below means the machine did not run it.
+The launched-session sets and `launchesOf` are now read again only when `store.launchesVersion()` changes. That version moves with any line that touches a launched message. `loop_stall` now carries `cpu_ms`: the process's CPU time over the late tick. A value close to the stall means the Inbox's own work. A value far below means the machine did not run it. It counts every thread of the process, so it can exceed the stall.
 
 ## Store size and Dec 16 (403 MB store: 6,000 threads, 150,000 messages)
 

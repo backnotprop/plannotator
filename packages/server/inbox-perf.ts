@@ -129,7 +129,7 @@ export function syncSection<T>(name: string, fn: () => T): T {
  * and `route`, the request it ran for; `handler_ms` and `handler_route`, the longest synchronous part of a request
  * handler; `last`, when no section ran, the one entered last; `cpu_ms`, the process's CPU time over the late tick
  * (`ms` + `INBOX_LOOP_TICK_MS` of wall time): close to it, the Inbox's own work held the loop (GC included); far below
- * it, the machine did not give the Inbox the CPU.
+ * it, the machine did not give the Inbox the CPU. It counts every thread of the process, so it can exceed the wall time.
  */
 export interface StallCause {
   in: string | null;
