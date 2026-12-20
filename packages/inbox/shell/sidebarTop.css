@@ -8,4 +8,4 @@
 .pn-inbox .ib-head-act:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-head-act svg.ib-ic { width: 16px; height: 16px; }
 /* A narrow sidebar keeps the name and both icons: "Inbox" goes first. */
-@container (max-width: 236px) { .pn-inbox .ib-brand > span { display: none; } }
+@container (max-width: 226px) { .pn-inbox .ib-brand > span { display: none; } }
