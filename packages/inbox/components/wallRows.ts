@@ -1,6 +1,6 @@
 import type { InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import type { Route } from '../app/route';
-import { originOf, type Artifact } from '../artifacts';
+import { htmlArtifactName, originOf, type Artifact } from '../artifacts';
 
 /**
  * Where a tile opens: its file, or its guided review, in its thread (a linked machine's thread opens there). An html
@@ -18,4 +18,10 @@ export function wallArtifact(row: InboxArtifactRow): Artifact {
   if (row.attachment) return { type: 'file', ...origin, attachment: row.attachment, inline: row.inline, alsoIds: [] };
   if (row.html) return { type: 'html', ...origin, key: row.key, title: row.html.title, size: row.html.size, source: null };
   return { type: 'guide', ...origin, guide: row.guide! };
+}
+
+/** A row's name: its file's, its html block's heading, or its guided review's title. */
+export function nameOf(row: InboxArtifactRow): string {
+  if (row.html) return htmlArtifactName(row.html);
+  return row.attachment ? row.attachment.name : (row.guide?.title ?? 'Guided review');
 }
