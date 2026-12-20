@@ -913,14 +913,16 @@ export async function openInboxAttachmentVersion(
       return fail("attachment_missing", `The sent version of ${attachment.name} could not be read.`);
     }
   }
-  let sha256: string | null = null;
+  let hashed: { sha256: string; size: number; mtime: string } | null = null;
   if (options.hash === "always") {
     const info = await inboxAttachmentCurrentInfo(attachment);
     if (!info.ok) return fail(info.unavailable.code, info.unavailable.message);
-    sha256 = info.sha256;
+    hashed = info;
   }
   const opened = await openCurrent(attachment);
   if (!opened.ok) return fail(opened.unavailable.code, opened.unavailable.message);
+  // The hash names the bytes served (a picture's answer is kept for good under it): none for a file replaced between the hash and this open.
+  const sha256 = hashed && hashed.size === opened.stat.size && hashed.mtime === opened.stat.mtime.toISOString() ? hashed.sha256 : null;
   try {
     const head = await readHead(opened.handle);
     const wrong = headMatchesKind(attachment, head);

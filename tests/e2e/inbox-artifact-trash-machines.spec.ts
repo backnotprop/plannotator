@@ -339,7 +339,8 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   const line = page.locator(`[data-removed-line][data-attachment-id="${board}"]`);
   await expect(line).toContainText('Removed', { timeout: 20_000 });
   await expect(preview).toHaveCount(0);
-  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u).then((r) => r.status), url)).not.toBe(200);
+  // Asked of the Inbox (this browser may still hold bytes it kept by their hash; the window never names them again).
+  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u, { cache: 'no-store' }).then((r) => r.status), url)).not.toBe(200);
   await page.reload();
   await page.getByText('Plan, board and the probe log.').click();
   await expect(line).toContainText('Removed', { timeout: 20_000 });

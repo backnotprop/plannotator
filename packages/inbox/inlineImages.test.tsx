@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { inboxImageSrcResolver, inlineImageRefFromSrc, fitMessageImageElement } from './images';
+import { noteThreadMarks } from './data/artifactMarks';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -181,12 +182,13 @@ test.skipIf(!hasDom)('a captured picture wider than 1600 loads as a smaller copy
   await render(body, [wide, narrow], opened);
   const img = (alt: string) => host!.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)!;
   const route = (ref: string) => `/api/inbox/messages/${ID}/image?path=${encodeURIComponent(ref)}`;
-  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&w=1600`);
+  const sent = `h=${'a'.repeat(64)}`;
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
   expect(img('wide').getAttribute('width')).toBe('3840');
   expect(img('wide').getAttribute('decoding')).toBe('async');
-  expect(img('raw').getAttribute('src')).toBe(`${route('shots/wide.png')}&w=1600`);
+  expect(img('raw').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
   expect(img('raw').getAttribute('width')).toBe('3840');
-  expect(img('narrow').getAttribute('src')).toBe(route('shots/narrow.png'));
+  expect(img('narrow').getAttribute('src')).toBe(`${route('shots/narrow.png')}&${sent}`);
   expect(img('narrow').hasAttribute('width')).toBe(false);
   expect(img('later').getAttribute('src')).toBe(route('shots/later.png'));
   // The copy is still the captured picture: Open in viewer opens its record (the viewer shows the original).
@@ -194,6 +196,15 @@ test.skipIf(!hasDom)('a captured picture wider than 1600 loads as a smaller copy
   await act(async () => img('wide').click());
   await act(async () => openInViewer()!.click());
   expect(opened.map((i) => i.id)).toEqual([wide.id]);
+  // The agent wrote other bytes at that path: once a read of the thread's files says so, the address names them (a
+  // browser that kept the sent bytes for good never draws them for it again); back to the sent bytes, the sent hash.
+  const now = 'b'.repeat(64);
+  const files = (changed: boolean) => ({ inline_images: [{ ...wide, changed_since_sent: changed, current: { sha256: changed ? now : wide.sent_sha256, size: 1, mtime: '' } }] });
+  await act(async () => noteThreadMarks('thr_01K7AAAAAAAAAAAAAAAAAAAAAA', files(true)));
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&h=${now}&w=1600`);
+  expect(img('narrow').getAttribute('src')).toBe(`${route('shots/narrow.png')}&${sent}`);
+  await act(async () => noteThreadMarks('thr_01K7AAAAAAAAAAAAAAAAAAAAAA', files(false)));
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
 });
 
 test.skipIf(!hasDom)('a picture loaded as a smaller copy is measured as the original; a size the agent wrote is the box it asked for', () => {
@@ -344,7 +355,8 @@ test.skipIf(!hasDom)('a sound or a video the body shows is a native player in pl
   await render(['![B](design/b.png)', '', 'Listen: ![Voice note](notes/hi.m4a)', '', '![Demo](rec/demo.MOV)', '', '![](rec/untitled.webm)'].join('\n'), [B], []);
   expect(host!.querySelector('[data-inline-media][src$="untitled.webm"]')!.getAttribute('aria-label')).toBe('untitled.webm');
   const url = (path: string) => `/api/inbox/messages/${ID}/image?path=${encodeURIComponent(path)}`;
-  expect(host!.querySelector<HTMLImageElement>('img[alt="B"]')!.getAttribute('src')).toBe(url('design/b.png'));
+  // The picture names the bytes it draws (its kept copy); a player's address does not.
+  expect(host!.querySelector<HTMLImageElement>('img[alt="B"]')!.getAttribute('src')).toBe(`${url('design/b.png')}&h=${B.sent_sha256}`);
   expect(host!.querySelectorAll('img')).toHaveLength(1);
   const audio = host!.querySelector<HTMLAudioElement>('audio')!;
   expect(audio.getAttribute('src')).toBe(url('notes/hi.m4a'));

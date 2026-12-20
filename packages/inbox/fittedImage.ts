@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { FitAxis, ZoomPreview } from '@plannotator/ui/components/ImageZoomStage';
 import { imageFitAxis } from './attachments';
-import { scaledImageUrl } from './images';
+import { namedImageUrl, scaledImageUrl } from './images';
 import { isPhone } from './phone';
 import { askPicture, etagSha, pictureNow } from './pictureNow';
 
@@ -60,7 +60,7 @@ export function fittedImage(url: string, picture: Picture, sha256: string | null
   if (width === null) return null;
   const scaled = scaledImageUrl(url, width);
   if (scaled === url) return null;
-  return { src: sha256 ? `${scaled}&h=${sha256}` : scaled, width };
+  return { src: namedImageUrl(scaled, sha256), width };
 }
 
 function phoneNow(): boolean {

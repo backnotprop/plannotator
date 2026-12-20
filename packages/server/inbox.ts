@@ -340,7 +340,7 @@ import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd,
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
-import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
+import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-copies";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
@@ -1576,8 +1576,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadMs = performance.now() - storeLoadStarted;
   // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
   sweepStaleInboxSendTemps(store.dir);
-  // A picture stored from now on gets its smaller copies made soon after (inbox-image-copies.ts).
-  const stopImageCopies = makeInboxImageCopiesOnStore();
+  // A picture stored from now on gets its smaller copies made soon after; recent ones stored before, in a quiet pass (inbox-image-copies.ts).
+  const stopImageCopies = makeInboxImageCopiesOnStore(store);
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
   /** The Board's columns as the person names them (board-columns.ts): the window's alone, never an agent's. */
@@ -12871,6 +12871,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * treat X-Forwarded-For as tailnet exposure if it contains a non-loopback address.
    */
   const fetch = (req: Request): Promise<Response> => {
+    noteInboxRequest();
     const hasTailscaleHeader = SERVE_IDENTITY_HEADERS.some((name) => req.headers.has(name));
     const forwardedFor = req.headers.get("x-forwarded-for");
     const hasExternalForwardedFor = forwardedFor !== null && !isLoopbackForwardedFor(forwardedFor);
