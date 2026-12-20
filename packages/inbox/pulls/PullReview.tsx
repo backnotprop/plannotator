@@ -52,7 +52,6 @@ import { RefMarkIcon } from '../board/RefMark';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { DiffControls, nextCollapseAll, type CollapseAllState } from '../components/DiffControls';
-import { SidebarTrigger } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
 import { usePhone } from '../phone';
 import { holdBarAfterClose, usePhoneCommentsSheet } from '../components/phoneCommentsSheet';
@@ -731,7 +730,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
         ? buildGuideSnapshot({
             guide: { title: layer.title, intent: '', sections: [] },
             reviewed: [],
-            review: { rawPatch: patch, gitRef: `${diff.base}...${diff.head}`, source: { kind: 'pr', repo: stack?.repo, branch: layer.head, pr: { url: layer.url, number: layer.number, title: layer.title, platform: layer.platform } } },
+            review: { rawPatch: patch, gitRef: `${diff.base}...${diff.head}`, source: { kind: 'pr', repo: stack?.repo, branch: layer.head, pr: { url: layer.url, number: layer.number, title: layer.title, platform: layer.platform === 'bitbucket' ? undefined : layer.platform } } },
             exportedAt: new Date(0).toISOString(),
           })
         : null,
@@ -872,7 +871,6 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
     return (
       <section className={`ib-viewer ib-wlayer ib-review ib-prreview${phone ? '' : ' ib-prr-wide'}`} aria-label="Review" data-pull-review="">
         <div className="ib-vhead">
-          {!phone && <SidebarTrigger />}
           <Tip content="Reviews">
             <button type="button" className="ib-back" onClick={onBack} aria-label="Reviews">
               <Icon name="back" size={15} />
@@ -999,7 +997,6 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
       }}
     >
       <div className="ib-vhead">
-        {!phone && <SidebarTrigger />}
         <Tip content="Reviews">
           <button type="button" className="ib-back" onClick={onBack} aria-label="Reviews">
             <Icon name="back" size={15} />

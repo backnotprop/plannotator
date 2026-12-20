@@ -401,7 +401,7 @@ test('full screen, the Artifacts view and a file beside the thread all come back
 test('the sidebar closed: the list keeps its width and the panel takes the room', async ({ browser }) => {
   const page = await open(browser);
   const before = (await empty(page).boundingBox())!;
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(page.locator('.ib-sb')).toHaveAttribute('data-state', 'collapsed');
   await expect.poll(async () => (await empty(page).boundingBox())!.width).toBeGreaterThan(before.width + 150);
   expect(await width(page)).toBe(380);
@@ -421,7 +421,8 @@ test('a project route, Settings and the Board keep their own screens; the empty 
 
   await page.goto(`${world.url}#settings`);
   await expect(page.locator('.ib-spage')).toBeVisible();
-  await expect(empty(page)).toHaveCount(0);
+  // Settings keeps the list and its panel behind it, hidden, for the way back.
+  await expect(empty(page)).toBeHidden();
 
   await page.goto(`${world.url}#board`);
   await expect(page.locator('.ib-bpage, [data-board-off]').first()).toBeVisible();
@@ -502,7 +503,7 @@ test('a window too narrow for two panes stacks as today and never shows the pane
   await expect(list(page)).not.toHaveClass(/ib-narrow/);
 
   // Closing the sidebar makes the room.
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(empty(page)).toBeVisible();
   await page.context().close();
 });

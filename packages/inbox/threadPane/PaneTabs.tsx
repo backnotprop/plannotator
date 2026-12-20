@@ -3,6 +3,7 @@
  * thin rail, built from the model alone (`@plannotator/shared/inbox/thread-pane`). An item of Waiting on you or Decided
  * is a button that takes the person to its card in the thread (the thread's own `jumpTo`).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState } from 'react';
 import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPaneChecklist, ThreadPaneDecision, ThreadPaneWaitingItem } from '@plannotator/shared/inbox/thread-pane';
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
@@ -94,9 +95,9 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
             </span>
             <span className="ib-tp-main">
               <span className="ib-tp-line">
-                <button type="button" className="ib-tp-donebtn" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
+                <button type="button" className="ib-tp-donebtn" data-fold-row="" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
                   {doneWords}
-                  <Icon name={doneOpen ? 'chevU' : 'chevD'} size={13} />
+                  <FoldChev open={doneOpen} />
                 </button>
                 {last && <When at={list.lastDoneAt!} words={`last ${last}`} />}
               </span>

@@ -21,7 +21,7 @@
    whole row, as inbox.css's three-line estimates. Name first: 10 + 17 + 4 + 22 + 10 px and the 1 px rule; roomy adds
    its padding. Thread name first (`.ib-lk-tfirst`, so these outrank its looks' three-line estimates in inbox.css):
    line 1 is the title's 18 px. */
-.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 64px; }
+.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto calc(44px + 2 * var(--ib-nrow-py, 10px)); }
 .ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 74px; }
-.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2-lead > .ib-lend) { contain-intrinsic-size: auto none auto 67.2px; }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2-lead > .ib-lend) { contain-intrinsic-size: auto none auto calc(47.2px + 2 * var(--ib-nrow-py, 10px)); }
 .ib-lk-roomy.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2-lead > .ib-lend) { contain-intrinsic-size: auto none auto 77.2px; }

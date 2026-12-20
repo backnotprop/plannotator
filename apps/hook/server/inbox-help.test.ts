@@ -168,8 +168,8 @@ describe("the guide against what it describes", () => {
     for (const sub of subcommands) expect(help).toContain(`plannotator inbox ${sub}`);
   });
 
-  test("names the data dir it was given", () => {
-    expect(help).toContain(`\`${join(DATA_DIR, "inbox")}\``);
+  test("names no place of the person's files on disk (files save makes a copy), but the config file it was given", () => {
+    expect(help).not.toContain(join(DATA_DIR, "inbox"));
     expect(help).toContain(`\`${join(DATA_DIR, "config.json")}\``);
   });
 
@@ -278,7 +278,7 @@ describe("plannotator inbox --help as a process", () => {
       expect(stdout).toContain("\n### send_message\n");
       // The stdio entry it names is this CLI: bun plus the entry script, from source.
       expect(stdout).toContain(`${shellLine([entry])} inbox mcp`);
-      expect(stdout).toContain(`\`${join(dataDir, "inbox")}\``);
+      expect(stdout).toContain(`\`${join(dataDir, "config.json")}\``);
     }
     expect(existsSync(join(dataDir, "inbox"))).toBe(false);
   }, 30_000);

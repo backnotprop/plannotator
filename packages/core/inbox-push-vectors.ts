@@ -1,7 +1,7 @@
 /**
  * The push vectors (packages/core/fixtures/inbox-relay-push-v2-vectors.json), produced by
  * running the Inbox's own push rules (inbox-push.ts) on invented inputs: every kind, a
- * permission prompt's one-tap choices, and each rung of the size ladder. The phone app's
+ * tap-to-open permission prompt, and each rung of the size ladder. The phone app's
  * notification tests read the file; packages/core/inbox-push.test.ts checks the file is still
  * what these inputs give, that each envelope opens to its plaintext and each collapse id is
  * right.
@@ -40,17 +40,18 @@ export const INBOX_PUSH_VECTOR_INPUTS: { name: string; input: InboxPushInput }[]
     input: { ...base, questions: [{ ...asks, key: "q-5e6f7a8b", revision: 1, prompt: "Which retry policy?", context: null, choices: [{ label: "Fixed", recommended: false }, { label: "Exponential", recommended: true }] }], badge: 2, holds_up: true },
   },
   {
-    name: "permission (only the choices one tap can answer)",
+    name: "permission (tap to review in the thread)",
     input: {
       ...base,
       message_id: REPLY,
       subject: "Migrate the ledger",
       permission: true,
+      permissionBody: "```\nbun run migrate\n```\n\nPurpose: Apply ledger migrations\n\nin `~/billing-svc`",
       questions: [
         {
           ...asks,
           key: "perm-req_0001",
-          prompt: "Claude Code wants to run `bun run migrate`",
+          prompt: "Claude Code wants to run a command",
           context: null,
           choices: [INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL, INBOX_PERMISSION_DENY].map((label) => ({ label, recommended: false })),
         },

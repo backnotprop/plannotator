@@ -113,8 +113,7 @@ export function strayRejectionListener(options: StrayRejectionOptions): (reason:
 
 /**
  * Writes an entry to stderr, and to `logFile` unless stderr is that file
- * already (a detached Inbox or the login item's start write their output
- * there). Best effort.
+ * already (a detached Inbox writes its output there). Best effort.
  */
 export function inboxLogAndStderr(logFile: string): (text: string) => void {
   return (text) => {

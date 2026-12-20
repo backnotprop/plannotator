@@ -96,7 +96,9 @@ export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECT
   // data from before Mark unread ended the Mark read too): its news is new again.
   if (row.read_at != null && row.unseen > 0) return "new";
   // Re-ask first: while its note waits on the agent, unsent work never moves the row (approval "inbox-reask").
-  if (row.read_at != null) return unsent && row.reask_pending !== true ? "new" : "quiet";
+  // A read ends a file's approval wait, not a question still open: the person's own read sets the questions aside, an
+  // agent's read by command (`plannotator inbox threads read`) leaves them open, and the thread keeps waiting on the person.
+  if (row.read_at != null && row.questions.open - (row.questions.approvals ?? 0) <= 0) return unsent && row.reask_pending !== true ? "new" : "quiet";
   // The person's Re-ask note is the last message: it waits on the agent (approval "inbox-reask").
   if (row.reask_pending === true) return "sent";
   if (row.questions.open > 0) {

@@ -1,10 +1,6 @@
 (function(){
-  var d=document.getElementById("signup-dialog"),form=document.getElementById("signup-form"),from=null,de=document.documentElement;
-  if(!d||!d.showModal)return;
-  [].slice.call(document.querySelectorAll("[data-signup]")).forEach(function(b){b.addEventListener("click",function(){from=b;d.showModal();de.classList.add("sg-open");var f=form.classList.contains("ws-submitted")?d.querySelector(".ws-success"):d.querySelector('[name="email"]');if(f)f.focus()})});
-  d.querySelector("[data-signup-close]").addEventListener("click",function(){d.close()});
-  d.addEventListener("click",function(e){if(e.target===d)d.close()});
-  d.addEventListener("close",function(){de.classList.remove("sg-open");if(from&&from.focus)from.focus()});
+  var form=document.getElementById("signup-form");
+  if(!form)return;
   var n=0,slot=document.getElementById("sg-form-err"),own={"Required":1,"Looks invalid":1,"Pick one":1};
   function tidy(){
     [].slice.call(form.querySelectorAll(".ws-err")).forEach(function(err){

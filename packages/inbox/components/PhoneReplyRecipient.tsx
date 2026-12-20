@@ -13,8 +13,9 @@
  *
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
-import { useCallback, useState } from 'react';
-import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import { useCallback, useEffect, useState } from 'react';
+import { endedFold } from '@plannotator/ui/components/inbox-thread/reply/recipients/endedFold';
+import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientHandOff, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
@@ -50,7 +51,10 @@ export function PhoneReplyRecipient({
   noun = 'reply',
   max,
   many,
+  handOff,
 }: {
+  /** "Hand off this thread" in a row's ⋯ (a phone has no hover for the computer's Hand off); the control then says "Hand off to <agent>". */
+  handOff?: RecipientHandOff;
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
   /** Who gets the reply now, the one it answers first (a typed `@` included). */
@@ -88,26 +92,42 @@ export function PhoneReplyRecipient({
   const chosenIds = chosen.map((r) => r.session);
   const first = chosen[0];
   const ended = chosen.length === 1 && first!.state === 'ended';
+  const handing = !!handOff?.to && chosenIds.length === 1 && chosenIds[0] === handOff.to;
   /** As it is read out: "Claude Code · Invoice PDF fonts", each agent with its session's title. */
   const spoken = namesList(chosen.map((r) => (titleOf(r) ? `${agentName(r.host)} · ${titleOf(r)}` : r.label)));
   const control = {
     open,
     keepFocus: true,
     onClick: () => onOpen(!open),
-    ariaLabel: `${noun === 'reply' ? 'Reply' : 'Message'} goes to ${spoken || 'nobody yet'}${ended ? ', ended' : ''}. Change`,
+    ariaLabel: handing ? `Hand off to ${spoken}. Change` : `${noun === 'reply' ? 'Reply' : 'Message'} goes to ${spoken || 'nobody yet'}${ended ? ', ended' : ''}. Change`,
     attrs: { 'data-recipient': '', 'data-recipient-chosen': chosenIds.join(' ') },
   };
   const renames = useRowRename(rename, open, () => document);
   // A row's menu is drawn in the sheet: the sheet keeps focus inside itself, and its menu rises from its foot.
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const listRef = useCallback((node: HTMLDivElement | null) => setSheet(node?.closest<HTMLElement>('[data-sheet]') ?? null), []);
-  const addAt = rows.findIndex((row) => row.adds || row.start);
+  // The ended sessions' one quiet line (endedFold.ts), as on a computer's list: closed each time the sheet opens.
+  const [endedOpen, setEndedOpen] = useState(false);
+  useEffect(() => {
+    if (!open) setEndedOpen(false);
+  }, [open]);
+  const fold = endedFold(rows, chosenIds, endedOpen);
+  const addAt = fold.rows.findIndex((row) => row.adds || row.start);
+  const foldLine = (
+    <button key="ended-fold" type="button" className="ib-rpick-fold ib-sheet-fold" data-recipient-fold="" aria-expanded={endedOpen} onClick={() => setEndedOpen((was) => !was)}>
+      <span>{REPLY_BOX_WORDS.recipientEndedFold(fold.count)}</span>
+      <svg className="ib-rpick-fold-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
   return (
     <>
       {!first ? (
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
-        <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
+        // Handing off: who gets the thread, by name ("Hand off to Pi"); the name is cut before the words, never hidden.
+        <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} lead={handing ? REPLY_BOX_WORDS.recipientHandOffTo : null} label={handing ? (names.get(first.session)?.name ?? first.label) : null} detail={ended ? 'ended' : null} attrs={{ ...control.attrs, ...(handing ? { 'data-handing': '' } : {}) }} />
       ) : many ? (
         <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (
@@ -117,7 +137,8 @@ export function PhoneReplyRecipient({
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
           {many?.head?.(true)}
-          {rows.map((row, at) => [at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.rows.map((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
           {onTagAnother && (
             <>
               <SheetLine />
@@ -128,6 +149,29 @@ export function PhoneReplyRecipient({
       </BottomSheet>
     </>
   );
+
+  /** A row's ⋯: Rename… where it offers it, "Hand off this thread" where the row can take the thread. */
+  function menuOf(row: RecipientRow, name: string, offers: boolean) {
+    const hands = !!handOff?.can(row) && !(handing && handOff.to === row.session);
+    if (!offers && !hands) return null;
+    return (
+      <RecipientRowMenu
+        session={row.session}
+        name={name}
+        words={REPLY_BOX_WORDS}
+        open={renames.menuFor === row.session}
+        onOpenChange={(next) => renames.onMenu(row.session, next)}
+        onRename={offers ? () => renames.start(row.session) : undefined}
+        onHandOff={hands ? () => {
+          handOff!.on(row);
+          onOpen(false);
+        } : undefined}
+        container={sheet}
+        phone
+        className="ib-sheet-dots"
+      />
+    );
+  }
 
   function sheetRowOf(row: RecipientRow) {
             const on = chosenIds.includes(row.session);
@@ -149,9 +193,12 @@ export function PhoneReplyRecipient({
                     onOpen(false);
                   }}
                   end={
-                    <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
-                      <Icon name="check" size={13} />
-                    </span>
+                    <>
+                      {menuOf(row, named?.name ?? row.label, false)}
+                      <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
+                        <Icon name="check" size={13} />
+                      </span>
+                    </>
                   }
                 />
               );
@@ -236,24 +283,10 @@ export function PhoneReplyRecipient({
                 // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
                 onClick={() => (swarmTick ? swarmTick.onRow(row) : onOnly(row))}
                 end={
-                  offers ? (
-                    <>
-                      <RecipientRowMenu
-                        session={row.session}
-                        name={named.name}
-                        words={REPLY_BOX_WORDS}
-                        open={renames.menuFor === row.session}
-                        onOpenChange={(next) => renames.onMenu(row.session, next)}
-                        onRename={() => renames.start(row.session)}
-                        container={sheet}
-                        phone
-                        className="ib-sheet-dots"
-                      />
-                      {tick}
-                    </>
-                  ) : (
-                    tick
-                  )
+                  <>
+                    {menuOf(row, named.name, offers)}
+                    {tick}
+                  </>
                 }
               />
             );

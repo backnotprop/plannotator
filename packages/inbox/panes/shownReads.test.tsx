@@ -136,14 +136,15 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked.sort()).toEqual(['thr_a', 'thr_b']);
   });
 
-  test("a linked machine's frames read its thread on screen once they pause; its held writes settling read it too", async () => {
+  test("a linked machine's frames read its thread on screen during a burst; its held writes settling read it too", async () => {
     rememberMachine(['thr_far'], MACHINE);
     const w = await mountTwo('thr_a', 'thr_far', listOf('thr_a', 'thr_far'));
     jest.useFakeTimers();
     w.shown().machineFrame(MACHINE);
+    jest.advanceTimersByTime(50);
     w.shown().machineFrame(MACHINE);
     w.shown().machineFrame('ibx_01HYYYYYYYYYYYYYYYYYYYYYYY');
-    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS - 50));
     expect(w.asked).toEqual(['thr_far']);
     w.asked.length = 0;
     await settle(() => w.shown().onMachines(new Set([MACHINE])));
@@ -296,9 +297,10 @@ describe.skipIf(!hasDom)('without the switch, the open thread is read as main re
     const w = await mountOne(address, listOf('thr_far', 'thr_far2', 'thr_a'));
     jest.useFakeTimers();
     w.shown().machineFrame(MACHINE);
+    jest.advanceTimersByTime(50);
     address.thread = 'thr_far2';
     w.shown().machineFrame(MACHINE);
-    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS - 50));
     expect(w.asked).toEqual(['thr_far2']);
     w.asked.length = 0;
     // A frame of the open thread's machine, then the person opens a local thread: main's timer still reads it.

@@ -21,6 +21,7 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxLineBy } from "@plannotator/core/inbox-types";
 
 export const INBOX_PRIORITY_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/priority$/;
 
@@ -29,6 +30,8 @@ export function createInboxPriority(options: {
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** Who asked, when an agent's command did (inbox-line-by.ts): kept on its add so the window says so. */
+  byOf?: (req: Request, body: Record<string, unknown>) => InboxLineBy | undefined;
 }) {
   const { store, serverSession, json } = options;
 
@@ -43,7 +46,8 @@ export function createInboxPriority(options: {
     if (hasPriority === hasRestore) throw new InboxError("validation_error", "Send one of priority or restore.", { field: hasPriority ? "restore" : "priority" });
     if (hasRestore) return json({ before: store.restorePriority(match[1]!, body.restore) });
     if (typeof body.priority !== "boolean") throw new InboxError("validation_error", "priority: a boolean.", { field: "priority" });
-    return json({ before: store.setPriority(match[1]!, body.priority) });
+    const by = options.byOf?.(req, body);
+    return json({ before: store.setPriority(match[1]!, body.priority, by), ...(by ? { by } : {}) });
   };
 
   return { route };

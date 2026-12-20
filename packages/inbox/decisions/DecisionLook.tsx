@@ -77,7 +77,11 @@ export function useDecisionLook(decisionId: string, cardRef: RefObject<HTMLEleme
     open: (index, looks) => (place && looks[index] && lookShown(looks[index]!, place) ? () => setLook({ looks, index }) : null),
     openIndex: () => look?.index ?? null,
   };
-  const rowAt = (at: number) => cardRef.current?.querySelectorAll<HTMLElement>('[data-question-look]')[at] ?? null;
+  // A thing's row under "Based on", or its picture above the choices (QuestionSeen), by its place in the card's list.
+  const rowAt = (at: number) => {
+    const hit = cardRef.current?.querySelector<HTMLElement>(`[data-question-look-at="${at}"]`) ?? null;
+    return hit?.matches('li') ? hit.querySelector<HTMLElement>('[data-question-look]') : hit;
+  };
   const closeLook = () => {
     const at = look?.index ?? 0;
     setLook(null);
@@ -152,16 +156,28 @@ function LookPage({ file, html }: { file: InboxAttachmentState; html: string }) 
   );
 }
 
-/** A file's words: the Markdown it is, its page, or its text, on the viewer's own surface. */
-function LookText({ file }: { file: InboxAttachmentState }) {
+/** A diagram file as the fence that draws it, with more backticks than any run in the file. */
+function diagramFence(kind: 'mermaid' | 'graphviz', source: string): string {
+  const ticks = '`'.repeat(Math.max(3, ...(source.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  return `${ticks}${kind === 'graphviz' ? 'dot' : kind}\n${source.replace(/\n+$/, '')}\n${ticks}`;
+}
+
+/** A file's words: the Markdown it is, its page, its diagram, or its text, on the viewer's own surface. */
+export function LookText({ file, onRead }: { file: InboxAttachmentState; onRead?: () => void }) {
   const source = useInboxFileSource();
+  const tell = useRef(onRead);
+  tell.current = onRead;
   const [read, setRead] = useState<{ text: string; html: string | null } | null>(null);
   useEffect(() => {
     let live = true;
     setRead(null);
     void source
       .view(file, 'sent')
-      .then((view) => live && setRead({ text: view.text, html: view.html }))
+      .then((view) => {
+        if (!live) return;
+        setRead({ text: view.text, html: view.html });
+        tell.current?.();
+      })
       .catch(() => live && setRead({ text: '', html: null }));
     return () => {
       live = false;
@@ -170,6 +186,7 @@ function LookText({ file }: { file: InboxAttachmentState }) {
   if (!read) return null;
   if (file.kind === 'html' && read.html !== null) return <LookPage file={file} html={read.html} />;
   if (file.kind === 'markdown') return <ContextMarkdown className="ib-body ib-dm-look-doc" markdown={read.text} messageId={file.message_id} />;
+  if (file.kind === 'mermaid' || file.kind === 'graphviz') return <ContextMarkdown className="ib-body ib-dm-look-doc" markdown={diagramFence(file.kind, read.text)} />;
   return <pre className="ib-dm-look-text">{read.text}</pre>;
 }
 

@@ -13,15 +13,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
 import { savedConfig } from '../../tests/helpers/saved-config';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 /** Long ago: the other tips and the one-time dialogs that could stand in the way are behind the person. */
 const SETTLED = '2026-10-01T10:00:00.000Z';
 
@@ -141,11 +141,11 @@ test.skipIf(!hasDom)('the window hands the palette the Inbox\'s Search tip: the 
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => host!.querySelector('.ib-sp-entry') !== null && settingsAnswered > 0, 'the window and its settings');
+  await until(() => host!.querySelector('[data-open-search]') !== null && settingsAnswered > 0, 'the window and its settings');
   await act(async () => {
     await new Promise((r) => setTimeout(r, 100));
   });
-  act(() => (host!.querySelector('.ib-sp-entry') as HTMLButtonElement).click());
+  act(() => (host!.querySelector('[data-open-search]') as HTMLButtonElement).click());
   await until(() => document.querySelector('dialog[data-search-palette]') !== null, 'the palette');
   await until(() => document.querySelector('dialog[data-search-palette] [data-search-tip]') !== null, 'the Search tip');
   await until(() => typeof saved().inboxReveals?.search_tip?.shownAt === 'string', 'inboxReveals.search_tip stamped');

@@ -88,7 +88,7 @@
 import "./project-env-load";
 // Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
-import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
+import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
 import {
   startPlannotatorServer as startPlannotatorServerUnguarded,
@@ -117,7 +117,7 @@ import {
   handleGoalSetupServerReady,
 } from "@plannotator/server/goal-setup";
 import { type DiffType, detectManagedVcs, prepareLocalReviewDiff, gitRuntime } from "@plannotator/server/vcs";
-import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveUpdateCheck } from "@plannotator/shared/config";
+import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveUpdateCheck } from "@plannotator/shared/config";
 import { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory, type ParsedReviewArgs } from "@plannotator/shared/review-args";
 import { resolveReviewOpenState, type ReviewOpenState } from "@plannotator/shared/review-open-state";
 import { listBranches, type AvailableBranches } from "@plannotator/shared/review-core";
@@ -167,21 +167,6 @@ import { exitWhenParentGone } from "./orphan-plan-review";
 import { cliReviewAgentWatch, endReviewWhenAgentGone, noTabMsFromEnv } from "./review-agent-watch";
 import { reviewT3Wake } from "./review-t3-wake";
 import { parseModPlanInput, readModPlanRevision, writeModPlanRevisionAck } from "./claude-mod-plan";
-import { INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
-import { isInboxSessionId } from "@plannotator/core/inbox-types";
-import { plansOn } from "@plannotator/shared/plans/switch";
-
-/**
- * The agent session a plan review is for, recorded with its history version (the Spaces home's "<agent> is working"),
- * only while Plans is on (off, plan review writes nothing new): the session this process runs in (its session tag or
- * host marker), else Claude Code's own `session_id` from the hook's event; null when neither is known (never guessed).
- */
-function planHistoryAgent(claudeSession?: unknown): { host: string; session: string; name: string | null } | null {
-  if (!plansOn()) return null;
-  const own = inboxHostSessionFromEnv(process.env);
-  if (own) return own;
-  return isInboxSessionId(claudeSession) ? { host: "claude-code", session: claudeSession, name: INBOX_SESSION_HOST_NAMES["claude-code"] ?? null } : null;
-}
 import { LIVE_APP_REMOTE_MESSAGE, LIVE_APP_REQUIRES_URL_MESSAGE } from "@plannotator/shared/live-probe";
 // Bridge sources for live app sessions: the CLI supplies them so
 // @plannotator/server never imports @plannotator/ui (mirrors the existing
@@ -201,9 +186,8 @@ import {
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
 import { enableAutoUpdateNotice, isManagedBinary, runUpdateHost, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
-import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
+import { openBrowser } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
-import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
 import { installCallFlowRuntime } from "@plannotator/shared/call-flow";
 import {
   createDefaultUninstallEnvironment,
@@ -251,6 +235,7 @@ import { zcodePlanHookOutput } from "./zcode-plan";
 import { readZcodeRecentMessages, recordZcodeStopMessage, zcodeSessionStartOutput } from "./zcode-session";
 import { resolveClaudePlan } from "./claude-plan";
 import { takeModPlanApproval } from "./mod-plan-approval";
+import { claudeCodeDialogHere } from "./claude-code-dialog";
 import {
   DATA_DIR_COMMAND_USAGE,
   formatInteractiveNoArgClarification,
@@ -271,15 +256,17 @@ import {
 import { exitOnUnknownSubcommand } from "./unknown-subcommand";
 import { completeAnnotateCommand } from "./annotate-command";
 import { createSignalExit } from "./server-shutdown";
-import { ensureInboxRunning, inboxRemoteOpenHint, runInboxCommand, selfCommand as inboxSelfCommand } from "./inbox-command";
-import { runPlansCommand } from "./plans-command";
+import { ensureInboxRunning, runInboxCommand, selfCommand as inboxSelfCommand } from "./inbox-command";
 import { runCardCommand } from "./card-command";
 import { inboxHelpTopic } from "./inbox-help-before-after";
 import { inboxPairedRouteFetch, runInboxCallCommand } from "./inbox-call-command";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
+import { runInboxApprovalsCommand } from "./inbox-approvals-command";
+import { localRouteFetch } from "./inbox-route-fetch";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxLaterCommand } from "./inbox-later-command";
 import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
@@ -349,8 +336,8 @@ if (process.argv[2] === "t3-hook" && process.argv.length === 3 && !isAgentSdkEnt
 // Check for subcommand
 // "Ask this session" pull-bridge secret: take it out of process.env before
 // ANYTHING spawns (git/gh/sem before the server starts, the auto-update
-// wrapper, agent terminals when Ask AI is disabled, archive mode), so no child
-// inherits it. The config stays cached for createAIRuntime.
+// wrapper, archive mode), so no child inherits it.
+// The config stays cached for createAIRuntime.
 takeEnvPullSessionBridgeConfig();
 // Detached-host result side channel (the Claude Code mod): same treatment, so
 // nothing the server spawns inherits the path.
@@ -423,22 +410,6 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(0);
   }
 }
-// `plannotator plans …`: Plans' switch and list (plans-command.ts; unreleased, HIDDEN_SUBCOMMANDS). Bare `plans`
-// turns Plans on and opens the Inbox on its Plans page; `plans off` turns it off; anything else runs only while it
-// is on (off, one line naming `plannotator plans`, exit 1, nothing started). Before the strict-annotate parse.
-{
-  const args = rawArgs;
-  if (args[0] === "plans") {
-    process.exit(
-      await runPlansCommand(args.slice(1), {
-        dataDir: getPlannotatorDataDir(),
-        ensureInbox: () => ensureInboxRunning(getPlannotatorDataDir()),
-        openUrl: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }),
-        remoteHint: inboxRemoteOpenHint,
-      }),
-    );
-  }
-}
 {
   const args = rawArgs;
   if (args[0] === "diagram") {
@@ -496,6 +467,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAntigravityCommand(args.slice(2), { env: process.env, dataDir: getPlannotatorDataDir(), cwd: process.env.PLANNOTATOR_CWD || process.cwd() }));
   }
 }
+// `plannotator inbox antigravity-hook <event>`: Antigravity's hooks send its steps while a window shows its thread (inbox-antigravity-hook.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "antigravity-hook") {
+    const { antigravityHook } = await import("./inbox-antigravity-hook");
+    await antigravityHook(args[2] ?? "", { stdin: () => new Response(Bun.stdin.stream()).text(), env: process.env, dataDir: args[3] || getPlannotatorDataDir(), print: (text) => process.stdout.write(text) });
+    process.exit(0);
+  }
+}
 // `plannotator routine <command> [options]`: sugar over `inbox call routine` (routine-command.ts). Its --help needs no Inbox.
 {
   const args = rawArgs;
@@ -511,10 +491,12 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
-// `plannotator inbox pulls ls|add|rm <thread> [<ref>...]`: a thread's PRs, sugar over `inbox call thread_pulls` (inbox-pulls-command.ts).
+// `plannotator inbox pulls ls|rm <thread> [<ref>...]`: the old forms, sugar over `inbox call thread_pulls` (inbox-pulls-command.ts).
+// Every other `pulls` verb is the command table's (inbox-cli/pulls.ts), through `runInboxCommand`.
 {
   const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "pulls") {
+  const op = args.slice(2).filter((arg, i, all) => !arg.startsWith("-") && all[i - 1] !== "--session")[0];
+  if (args[0] === "inbox" && args[1] === "pulls" && (op === "ls" || op === "rm")) {
     const pullsDataDir = getPlannotatorDataDir();
     process.exit(
       await runInboxPullsCommand(args.slice(2), {
@@ -560,6 +542,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
       }),
     );
+  }
+}
+// `plannotator inbox later …`: Send later from a shell, a thin client over the Inbox's `/api/inbox/later` (inbox-later-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "later") {
+    const laterDataDir = getPlannotatorDataDir();
+    process.exit(await runInboxLaterCommand(args.slice(2), { env: process.env, ensureRunning: () => ensureInboxRunning(laterDataDir) }));
   }
 }
 // `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
@@ -620,17 +610,32 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAssistantCommand(args.slice(2), { ensureRunning: () => ensureInboxRunning(assistantDataDir) }));
   }
 }
-// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
+// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts). `plannotator inbox coordinators`: any agent or script reads them all. `plannotator inbox machines`: the computers, how busy each is and who works on it.
 {
   const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "coordinator") {
+  if (args[0] === "inbox" && (args[1] === "coordinator" || args[1] === "coordinators" || args[1] === "machines")) {
     const coordinatorDataDir = getPlannotatorDataDir();
     const { runInboxCoordinatorCommand } = await import("./inbox-coordinator-command");
     process.exit(
-      await runInboxCoordinatorCommand(args.slice(2), {
+      await runInboxCoordinatorCommand(args.slice(args[1] === "coordinator" ? 2 : 1), {
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(coordinatorDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox approvals …`: the record of what the person said yes to (inbox-approvals-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "approvals") {
+    const approvalsDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxApprovalsCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        route: async () => localRouteFetch((await ensureInboxRunning(approvalsDataDir)).port, 60_000),
+        out: (text) => void process.stdout.write(text),
+        err: (text) => void process.stderr.write(text),
       }),
     );
   }
@@ -690,6 +695,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
   if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
     const { runAccountCommand } = await import("./account-command");
     process.exit(await runAccountCommand(args[0], args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env }));
+  }
+}
+// `plannotator space <action>`: the hosted service's agent tools (space-command.ts; unreleased, HIDDEN_SUBCOMMANDS).
+{
+  const args = rawArgs;
+  if (args[0] === "space") {
+    const { runSpaceCommand } = await import("./space-command");
+    process.exit(await runSpaceCommand(args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env, version: getCliVersion() ?? "dev" }));
   }
 }
 // `plannotator feedback --stdin`: the person's feedback about Plannotator,
@@ -1264,14 +1277,13 @@ if (args[0] === "claude-run-companion") {
 }
 
 if (args[0] === "install-runtime") {
-  const runtime = args[1];
-  if (runtime !== "agent-terminal" && runtime !== "call-flow") {
-    console.error("Usage: plannotator install-runtime <agent-terminal|call-flow>");
+  // Older installer scripts still make this call after replacing the binary.
+  if (args[1] === "agent-terminal") process.exit(0);
+  if (args[1] !== "call-flow") {
+    console.error("Usage: plannotator install-runtime call-flow");
     process.exit(1);
   }
-  const result = runtime === "call-flow"
-    ? await installCallFlowRuntime()
-    : await installAgentTerminalRuntime();
+  const result = await installCallFlowRuntime();
   console.log(result.message);
   process.exit(result.ok ? 0 : 1);
 }
@@ -1371,10 +1383,10 @@ process.on("SIGTERM", () => void signalExit("SIGTERM"));
 const sharingEnabled = resolveSharingEnabled(loadConfig());
 
 // Custom share portal URL for self-hosting
-const shareBaseUrl = process.env.PLANNOTATOR_SHARE_URL || undefined;
+const shareBaseUrl = resolveShareBaseUrl();
 
 // Paste service URL for short URL sharing
-const pasteApiUrl = process.env.PLANNOTATOR_PASTE_URL || undefined;
+const pasteApiUrl = resolvePasteApiUrl();
 
 // Detect calling agent from environment variables set by agent runtimes.
 // The priority chain (and how to add an agent) is documented on detectOrigin.
@@ -1407,15 +1419,15 @@ function parseOpenCodeBridgeInput<T extends object>(
 }
 
 function getBridgeSharingEnabled(input: OpenCodeBridgeInput): boolean {
-  return typeof input.sharingEnabled === "boolean" ? input.sharingEnabled : sharingEnabled;
+  return typeof input.sharingEnabled === "boolean" ? resolveSharingEnabled(loadConfig(), process.env, input.sharingEnabled) : sharingEnabled;
 }
 
 function getBridgeShareBaseUrl(input: OpenCodeBridgeInput): string | undefined {
-  return typeof input.shareBaseUrl === "string" && input.shareBaseUrl ? input.shareBaseUrl : shareBaseUrl;
+  return resolveShareBaseUrl(typeof input.shareBaseUrl === "string" ? input.shareBaseUrl : undefined);
 }
 
 function getBridgePasteApiUrl(input: OpenCodeBridgeInput): string | undefined {
-  return typeof input.pasteApiUrl === "string" && input.pasteApiUrl ? input.pasteApiUrl : pasteApiUrl;
+  return resolvePasteApiUrl(typeof input.pasteApiUrl === "string" ? input.pasteApiUrl : undefined);
 }
 
 function normalizeOpenCodeBridgeAgents(value: unknown): OpenCodeBridgeAgent[] | undefined {
@@ -1980,6 +1992,7 @@ if (args[0] === "sessions") {
 
   // Start review server (even if empty - user can switch diff types in local mode)
   const liveSession = reviewLiveSessionOf(process.env);
+  const liveReviewKey = takeReviewLiveKey(process.env, !!reviewArgs.patchFile);
   // Who reads the decision, and whether they are gone (review-agent-watch.ts).
   // A review the Inbox opened from a live thread answers into that thread:
   // no agent to lose.
@@ -1992,7 +2005,7 @@ if (args[0] === "sessions") {
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
-    liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
+    liveReviewKey,
     rawPatch,
     gitRef,
     patchCwd: reviewArgs.patchFile ? process.env.PLANNOTATOR_CWD || process.cwd() : undefined,
@@ -2289,8 +2302,7 @@ if (args[0] === "sessions") {
   // --tailscale is the same exposure in different clothes: the annotate
   // server stays loopback-bound but is published across the tailnet through
   // the serve proxy, so a live proxy would relay the user's authenticated
-  // dev app to every tailnet peer. Hard-off, matching how the annotate agent
-  // terminal treats tailnet publication; the server throw backstops this.
+  // dev app to every tailnet peer. The server also enforces this.
   if (liveAppResolved && cloudflareAccessFlag) {
     exitAnnotateStartupFailure("Live app annotation is unavailable with --cloudflare-access. Run the same command without --cloudflare-access, or use --static to annotate a converted snapshot of the page.");
   }
@@ -2343,7 +2355,6 @@ if (args[0] === "sessions") {
     rawHtml,
     renderHtml: !!rawHtml,
     convertHtml: renderMarkdownFlag,
-    agentCwd: projectRoot,
     project: annotateProject,
     htmlContent: planHtmlContent(),
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,
@@ -2396,6 +2407,7 @@ if (args[0] === "sessions") {
     stopServer: server.stop,
     requireApproval: requireApprovalFlag,
     resultFile,
+    target: annotateTarget,
     emitLegacyOutcome: (outcome) => {
       const hostContext: AnnotateHostContext = bundlePaths
         ? { kind: "bundle", bundlePaths, origin: detectedOrigin }
@@ -2807,7 +2819,6 @@ if (args[0] === "sessions") {
   const bridgePasteApiUrl = getBridgePasteApiUrl(input);
   const server = await startPlannotatorServer({
     plan: planContent,
-    historyAgent: planHistoryAgent(),
     origin: "opencode",
     // The plugin's submit_plan executor turns an approval's feedback into the
     // approved-with-notes prompt (every plugin version that calls this).
@@ -2887,7 +2898,6 @@ if (args[0] === "sessions") {
   const planProject = (await detectProjectName()) ?? "_unknown";
   const server = await startPlannotatorServer({
     plan: planContent,
-    historyAgent: planHistoryAgent(),
     origin: "dsh",
     // The plugin steers the approved-with-notes message dsh-plan composes
     // into the agent after approving.
@@ -3310,7 +3320,6 @@ if (args[0] === "sessions") {
 
   const server = await startPlannotatorServer({
     plan: planContent,
-    historyAgent: planHistoryAgent(),
     origin: "copilot-cli",
     sharingEnabled,
     shareBaseUrl,
@@ -3500,7 +3509,6 @@ if (args[0] === "sessions") {
   setServerReadyTarget(input.planFilePath);
   const server = await startPlannotatorServer({
     plan: input.plan,
-    historyAgent: planHistoryAgent(),
     origin: "claude-code",
     planFilePath: input.planFilePath,
     permissionMode: input.permissionMode,
@@ -3511,6 +3519,12 @@ if (args[0] === "sessions") {
     // approved-with-notes prompt). The classic PermissionRequest hook below
     // cannot: its allow decision carries no message.
     approvalNotesSupported: true,
+    // "Decide in Claude Code instead": only when the mod opts in (a session
+    // where a person sees that dialog, and a mod that passes the call on) AND
+    // the environment this CLI inherited from the session agrees (the one the
+    // classic hook reads: the terminal CLI, not launched by the Inbox). Where
+    // either cannot tell, no row.
+    ...(input.hostDialog && claudeCodeDialogHere(process.env) ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3640,7 +3654,6 @@ if (args[0] === "sessions") {
     const planProject = (await detectProjectName()) ?? "_unknown";
     const server = await startPlannotatorServer({
       plan: latestPlan.text,
-      historyAgent: planHistoryAgent(),
       origin: "codex",
       sharingEnabled,
       shareBaseUrl,
@@ -3711,7 +3724,6 @@ if (args[0] === "sessions") {
     const vibePlanProject = (await detectProjectName()) ?? "_unknown";
     const vibeServer = await startPlannotatorServer({
       plan: vibePlanContent,
-      historyAgent: planHistoryAgent(),
       origin: "mistral-vibe",
       sharingEnabled,
       shareBaseUrl,
@@ -3760,8 +3772,14 @@ if (args[0] === "sessions") {
   // Claude Code with the mod: an ExitPlanMode the mod already approved, whose
   // classic.PermissionRequest hook was skipped (an organization's plugin guard
   // seated above it, #2007). Answer the approval; never open a second review.
+  // A record from "Decide in Claude Code instead" is no approval: no decision,
+  // so Claude Code shows its own plan dialog (the mod passed the call on to
+  // it); where nobody sees that dialog (`claudeCodeDialogHere` false, e.g.
+  // resumed in an Inbox-launched background session), the review below.
   const modApproval = takeModPlanApproval(event, { dataDir: getPlannotatorDataDir(), now: Date.now() });
-  if (modApproval) {
+  if (modApproval && "toHostDialog" in modApproval) {
+    if (claudeCodeDialogHere(process.env)) process.exit(0);
+  } else if (modApproval) {
     console.log(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: modApproval } })
     );
@@ -3822,10 +3840,17 @@ if (args[0] === "sessions") {
 
   const planProject = (await detectProjectName()) ?? "_unknown";
 
+  const claudeCodeDialogHereNow =
+    !isQwen &&
+    !isGemini &&
+    detectedOrigin === "claude-code" &&
+    event.hook_event_name === "PermissionRequest" &&
+    event.tool_name === "ExitPlanMode" &&
+    claudeCodeDialogHere(process.env);
+
   // Start the plan review server
   const server = await startPlannotatorServer({
     plan: planContent,
-    historyAgent: planHistoryAgent(!isQwen && !isGemini && detectedOrigin === "claude-code" ? event.session_id : undefined),
     origin: isQwen ? "qwen-code" : isGemini ? "gemini-cli" : detectedOrigin,
     // No approvalNotesSupported: Claude Code's PermissionRequest allow carries
     // no message, Gemini CLI shows a systemMessage to the person, not the
@@ -3844,6 +3869,12 @@ if (args[0] === "sessions") {
         ? process.env.ZCODE_PROJECT_DIR || (typeof event.cwd === "string" ? event.cwd : undefined)
         : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
+    // "Decide in Claude Code instead": this hook can give no decision, so
+    // Claude Code shows its own plan dialog. Only for Claude Code's
+    // ExitPlanMode in a session where a person sees that dialog
+    // (`claudeCodeDialogHere`: not `claude -p`, an Agent SDK app, T3, the
+    // desktop app, a panel host or an Inbox-launched background session).
+    ...(claudeCodeDialogHereNow ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3902,7 +3933,10 @@ if (args[0] === "sessions") {
     }
   } else {
     // Claude Code: PermissionRequest hook decision
-    if (result.approved) {
+    if (result.toHostDialog) {
+      // "Decide in Claude Code instead": no decision and no words, so Claude
+      // Code shows its own plan dialog for this call (as with plan review off).
+    } else if (result.approved) {
       const updatedPermissions = [];
       if (result.permissionMode) {
         updatedPermissions.push({

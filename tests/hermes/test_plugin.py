@@ -118,6 +118,16 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(kinds[:2], [("open", None), ("state", True)])
         self.assertIn(("state", False), kinds)
 
+    def test_a_turn_that_ends_well_sends_its_answer_as_words_and_a_failed_one_does_not(self):
+        hermes = self.start()
+        with hermes.turn("ses_cli", "cli", cwd=str(self.dir), answer="Half a thought", completed=False):
+            pass
+        with hermes.turn("ses_cli", "cli", cwd=str(self.dir), answer="Added the retry on 409."):
+            pass
+        kinds = lambda: [(r.get("type"), r.get("text"), r.get("busy")) for r in requests(self.log) if r.get("type") in ("words", "state")]
+        self.assertTrue(until(lambda: kinds()[-2:] == [("words", "Added the retry on 409.", None), ("state", None, False)]))
+        self.assertEqual([k for k in kinds() if k[0] == "words"], [("words", "Added the retry on 409.", None)])
+
     def test_a_stranger_session_never_opens_a_wake(self):
         hermes = self.start()
         self.call(hermes, "agent:main:telegram:dm:222", "telegram", "dm", "222")

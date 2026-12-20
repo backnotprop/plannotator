@@ -321,8 +321,7 @@ export function htmlAssetDocumentHeaders(csp: string): Record<string, string> {
   return {
     "Content-Type": HTML_ASSET_DOCUMENT_CONTENT_TYPE,
     // No allow-same-origin: an embedded document gets an opaque origin, so it
-    // can never read cookies or call /api/feedback, /api/approve or the PTY
-    // websocket as this session.
+    // cannot read cookies or call /api/feedback or /api/approve as this session.
     "Content-Security-Policy": csp,
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",

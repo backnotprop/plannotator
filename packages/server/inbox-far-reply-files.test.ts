@@ -286,7 +286,7 @@ describe("an answer with files for a computer that is away", () => {
     expect(door.replies).toEqual([]);
     expect(outbox.notices()).toEqual([expect.objectContaining({ state: "refused", thread: THREAD, answer: { code: "upload_refused", error: "The file could not be received; try again." } })]);
     // A day later, its notice still up: the sweep keeps the file.
-    const sweep = () => sweepInboxUploads(storeDir, { keep: new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: new Set(), now: Date.now() + DAY + 60_000 });
+    const sweep = () => sweepInboxUploads(storeDir, { keep: () => new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: () => new Set(), now: Date.now() + DAY + 60_000 });
     expect(sweep()).toEqual([]);
     expect(existsSync(blob)).toBe(true);
     outbox.dismiss(only(outbox).key);
@@ -313,7 +313,7 @@ describe("an answer with files for a computer that is away", () => {
     await farAgentReply(deps, { body: "Wait.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "k1", attachments: ["notes.md"] }, next, workFolder());
     const [upload] = listInboxUploads(storeDir);
     const blob = inboxBlobPath(storeDir, upload!.sha256);
-    expect(sweepInboxUploads(storeDir, { keep: new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: new Set(), now: Date.now() + 3 * DAY })).toEqual([]);
+    expect(sweepInboxUploads(storeDir, { keep: () => new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: () => new Set(), now: Date.now() + 3 * DAY })).toEqual([]);
     // A thread deleted here sweeps every blob nothing uses: a held file is used.
     const store = InboxStore.open(dataDir);
     const project = store.ensureProject({ name: "api", root: "/work/api" });

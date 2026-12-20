@@ -1,3 +1,4 @@
+import { isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
@@ -83,7 +84,7 @@ export const SESSION_ENDED_READ_MS = 5_000;
  * Whether one session has ended, as `askerHasEnded` reads it (the sessions route's `asker`). A read that fails or
  * takes over SESSION_ENDED_READ_MS: not ended.
  */
-async function sessionEnded(threadId: string, session: string): Promise<boolean> {
+export async function sessionEnded(threadId: string, session: string): Promise<boolean> {
   try {
     const model = await inboxApi.sessions(threadId, session, [], SESSION_ENDED_READ_MS);
     return model.asker?.session === session && model.asker.live === false;
@@ -403,21 +404,21 @@ export function raceWhat(host: string | null, sent: { went: number; total: numbe
  */
 export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined, messages: readonly InboxMessageWire[] = []): string {
   const name = addressedHostName(to.host, to.session, messages);
-  if (!asked || asked.author.kind !== 'agent') return name;
+  if (!asked || !isAgentAuthor(asked.author)) return name;
   const sameHost = asked.author.host !== null && addressedHostName(asked.author.host, asked.author.session, [asked, ...messages]) === name;
   return sameHost && asked.author.session !== to.session ? `${name} (another session)` : name;
 }
 
 /** Whether the person's reply went to another session than the one that asked. */
-export const isRedirected = (message: InboxMessageWire): boolean => message.author.kind === 'person' && !!message.to && !!message.reply_to;
+export const isRedirected = (message: InboxMessageWire): boolean => isPersonAuthor(message.author) && !!message.to && !!message.reply_to;
 
 
-/** "Esc goes back": the keycap from the registry, the note gone with it when hints are off. */
-function EscNote() {
-  if (!useShortcutHintShown({ scope: inboxAppShortcuts, action: 'leavePage' })) return null;
+/** "Esc goes back": guidance, not a button's keycap, so it shows with Show keys on buttons off (not on a phone). */
+export function EscNote() {
+  if (!useShortcutHintShown({ scope: inboxAppShortcuts, action: 'leavePage' }, true)) return null;
   return (
-    <span className="ib-esc">
-      <ShortcutHint scope={inboxAppShortcuts} action="leavePage" className="" /> goes back
+    <span className="ib-esc" data-esc-note="">
+      <ShortcutHint scope={inboxAppShortcuts} action="leavePage" className="" listing /> goes back
     </span>
   );
 }

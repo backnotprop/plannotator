@@ -9,7 +9,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import type { InboxEvent, SettingsModel } from '../api';
-import { linkedMachinesWith, onLinkedMachines, onLinkedMachinesListed } from '../inboxUrl';
+import { linkedMachineFacts, linkedMachinesWith, onLinkedMachines, onLinkedMachinesListed } from '../inboxUrl';
 import { scheduledApi, setRoutineRowReader, type RoutineComputer } from './client';
 
 /** The mark a linked computer's list carries when its routines can be read and changed from here. */
@@ -18,6 +18,8 @@ export const ROUTINES_MARK = 'routines';
 export interface ScheduledSnapshot {
   /** Routines' switch on this computer: null while the window's settings are not read yet (the list filter waits on it). */
   on: boolean | null;
+  /** Routines can be turned on here (the settings carry their switch): false on Windows. */
+  offered: boolean;
   rows: readonly InboxScheduledRow[] | null;
   /** False: "Start agents from New message" is off here, so nothing of this computer's runs. */
   launchOn: boolean;
@@ -28,7 +30,7 @@ export interface ScheduledSnapshot {
   version: number;
 }
 
-const EMPTY: ScheduledSnapshot = { on: false, rows: null, launchOn: true, computers: [], error: null, version: 0 };
+const EMPTY: ScheduledSnapshot = { on: false, offered: false, rows: null, launchOn: true, computers: [], error: null, version: 0 };
 let on: boolean | null = false;
 let snap = EMPTY;
 let reading: Promise<void> | null = null;
@@ -66,6 +68,13 @@ export function lastKnownRows(rows: readonly InboxScheduledRow[], computers: rea
 /** The row's computer is away (its row is as that computer last said). */
 export const rowAway = (s: Pick<ScheduledSnapshot, 'computers'>, row: Pick<InboxScheduledRow, 'machine'>): boolean => !!row.machine && s.computers.some((c) => c.id === row.machine && c.away);
 
+/** A linked computer's name, as the merged list says it. */
+export const computerName = (machine: string): string => linkedMachineFacts(machine)?.name ?? 'another computer';
+
+/** A linked computer's routine: its computer, said after the routine's name (the Routines page, the Super threads group). Null: this one's. */
+export const routineComputer = (s: Pick<ScheduledSnapshot, 'computers'>, row: Pick<InboxScheduledRow, 'machine'>): string | null =>
+  row.machine ? (rowAway(s, row) ? `${computerName(row.machine)} · away` : computerName(row.machine)) : null;
+
 export function readScheduled(): Promise<void> {
   if (!wanted()) return Promise.resolve();
   if (reading) {
@@ -91,10 +100,11 @@ export function readScheduled(): Promise<void> {
 }
 
 /** `null`: the settings are not read yet, so whether Routines are on is not known (nothing is read). */
-export function setScheduledOn(next: boolean | null): void {
+export function setScheduledOn(next: boolean | null, offered = next === true): void {
+  if (snap.offered !== offered) emit({ offered });
   if (on === next) return;
   on = next;
-  if (!wanted()) emit({ ...EMPTY, on, version: snap.version + 1 });
+  if (!wanted()) emit({ ...EMPTY, on, offered, version: snap.version + 1 });
   else {
     emit({ on });
     if (listeners.size > 0) void readScheduled();
@@ -184,8 +194,9 @@ export function useScheduledPage(): ScheduledSnapshot {
  */
 export function useScheduledOn(settings: Pick<SettingsModel, 'scheduled_threads'> | null, settingsFailed = false): boolean {
   const value = settings?.scheduled_threads?.on === true;
+  const offered = settings?.scheduled_threads !== undefined;
   const known = settings !== null || settingsFailed;
-  useEffect(() => setScheduledOn(known ? value : null), [known, value]);
+  useEffect(() => setScheduledOn(known ? value : null, offered), [known, value, offered]);
   // One hook call on every render (a call skipped once Routines turn on breaks the window's hooks). With Routines on
   // here it only watches, so the window reads nothing more than it did before linked computers; off, it reads, so a
   // linked computer's routines can offer the page.
@@ -211,5 +222,5 @@ export function resetScheduledForTests(rows: readonly InboxScheduledRow[] | null
   again = false;
   pages = 0;
   endSeenAt = Number.NEGATIVE_INFINITY;
-  snap = { ...EMPTY, on: isOn, rows, computers };
+  snap = { ...EMPTY, on: isOn, offered: isOn === true, rows, computers };
 }

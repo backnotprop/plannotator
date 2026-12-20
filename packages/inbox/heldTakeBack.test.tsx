@@ -505,21 +505,18 @@ test.skipIf(!hasDom)("a hand-off's Undo held, then the pane gone: Laptop's answe
   expect(postsTo('/handoff/undo')).toBe(1);
 });
 
-test.skipIf(!hasDom)("the hand-off toast's Undo, held: one take-back however often it is pressed, its status in the hand-off's line, undone once Laptop took it", async () => {
+test.skipIf(!hasDom)("a hand-off just sent: no toast, and the line's Undo, held, takes it back once however often it is pressed", async () => {
   connection = undefined;
   await mount();
   replyAnswer = handedOff().messages[1]!;
   await typeInBox('Over to the harbor worker.');
   await click('.ib-rbox [data-reply-send]');
-  const toast = toasts.find((one) => one.onUndo);
-  expect(!!toast).toBe(true);
+  expect(toasts.some((one) => one.onUndo)).toBe(false);
   heldRoutes.set('/handoff/undo', 'ku');
   thread = handedOff();
   await redraw();
-  await act(async () => toast!.onUndo!());
-  await settle();
-  await act(async () => toast!.onUndo!());
-  await settle();
+  await click('[data-handoff-undo]');
+  await click('[data-handoff-undo]');
   expect(postsTo('/handoff/undo')).toBe(1);
   expect(errorWith(SENDING)).toBe(0);
   expect(statusWith(SENDING)).toBe(1);

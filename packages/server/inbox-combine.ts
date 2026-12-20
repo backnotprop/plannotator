@@ -22,6 +22,8 @@
  * computer's, the chosen agent's.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
+import { commandAsk, commandByOf } from "./inbox-command-by";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
@@ -54,6 +56,7 @@ import { inboxPersonDiskPicture } from "./inbox-agent-files";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
+import { syncSection } from "./inbox-perf";
 
 const COMBINES_FILE = "combines.json";
 const COMBINES_KEPT = 50;
@@ -174,7 +177,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       for (const id of store.threadMessageIds(threadId)) {
         const m = store.message(id);
         const session = m?.author.kind === "agent" ? m.author.session : null;
-        if (!m || m.author.kind !== "agent" || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
+        if (!m || !isAgentAuthor(m.author) || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
         seen.add(session);
         const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null, session), threads: 0 };
         agent.threads += 1;
@@ -232,7 +235,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       const open: InboxCombineWakeThread["open"] = [];
       for (const id of ids) {
         const m = store.message(id);
-        if (!m || m.author.kind !== "agent") continue;
+        if (!m || !isAgentAuthor(m.author)) continue;
         for (const q of store.questionsOf(id)) if (q.state === "open" && !q.orphaned) open.push({ ref: `${id}/${q.key}`, prompt: q.prompt.replace(/\s+/g, " ").trim() });
       }
       const root = store.message(threadId)!;
@@ -306,7 +309,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       try {
         if (!pool().some((a) => a.session === agent.session)) throw new InboxError("session_not_live", "That agent cannot be asked now: it ended.", { field: "session" });
         refuseBusy(local, (t) => store.threadSubject(t));
-        return write(id, key, agent, agents, words, threadIds, local, there);
+        return write(id, key, agent, agents, words, threadIds, local, there, commandByOf(body));
       } catch (error) {
         if (farMachines[0]) across.release({ id, state: "failed", at: new Date(now()).toISOString(), threads: farIds.map((t) => ({ id: t })), far: Object.fromEntries(farIds.map((t) => [t, { machine: farMachines[0]!, seen: "", questions: [] }])) });
         throw error;
@@ -322,9 +325,11 @@ export function createInboxCombine(deps: InboxCombineDeps) {
   };
 
   /** The Combine's wake and record, once everything was read and held. */
-  const write = (id: string, key: string, agent: InboxCombineAgent, agents: readonly InboxCombineAgent[], words: string, threadIds: readonly string[], local: readonly string[], there: ReadonlyMap<string, InboxCombineFarThread>): Stored => {
+  const write = (id: string, key: string, agent: InboxCombineAgent, agents: readonly InboxCombineAgent[], words: string, threadIds: readonly string[], local: readonly string[], there: ReadonlyMap<string, InboxCombineFarThread>, by: Record<string, unknown> | null = null): Stored => {
     const ref = inboxSessionRef(agent.host, agent.session);
-    const text = [inboxCombineInstruction(id), ...(words ? [inboxCombineWordsLine(words)] : []), ...(ref ? [inboxCombineSessionLine(ref)] : []), ...inboxCombineThreadLines(wakeThreads(threadIds, there))].join("\n\n");
+    const asked = [inboxCombineInstruction(id), ...(words ? [inboxCombineWordsLine(words)] : []), ...(ref ? [inboxCombineSessionLine(ref)] : []), ...inboxCombineThreadLines(wakeThreads(threadIds, there))].join("\n\n");
+    // Asked by command: said as that agent's, never as the person's (inbox-command-by.ts).
+    const text = by ? commandAsk(asked, by) : asked;
     const archived = new Set([...local.filter(isArchived), ...[...there.values()].filter((t) => t.archived).map((t) => t.id)]);
     // The notes, the wake first, go in this computer's picked threads, to the chosen session (it may have written in
     // none of them): the other computer's are only read. With none here, the wake goes in the session's own thread.
@@ -379,7 +384,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
 
   /** The new thread: the Combine's key on a root message of the asked session. One that failed meanwhile still settles. */
   const arrived = (record: Stored, message: { id: string; thread_id: string; project_id: string; created_at: string; idempotency_key?: string | null; author: { kind: string; session?: string | null } }) => {
-    if ((record.state !== "asked" && record.state !== "failed") || message.author.kind !== "agent" || message.author.session !== record.session || message.id !== message.thread_id) return false;
+    if ((record.state !== "asked" && record.state !== "failed") || !isAgentAuthor(message.author) || message.author.session !== record.session || message.id !== message.thread_id) return false;
     if (message.created_at < record.at || record.threads.some((t) => t.id === message.id)) return false;
     return message.idempotency_key === record.id;
   };
@@ -423,7 +428,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       across.release(record);
     }
   };
-  const timer = setInterval(check, CHECK_MS);
+  const timer = setInterval(() => syncSection("timer:combine", check), CHECK_MS);
   (timer as { unref?: () => void }).unref?.();
 
   const change = async (id: string, action: "cancel" | "undo"): Promise<InboxCombineRecord> => {

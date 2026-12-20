@@ -22,17 +22,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { inboxImageSrcResolver, inboxMessageImageBase, inboxMessageImageUrl } from './images';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 const Viewer = (hasDom ? (await import('@plannotator/ui/components/Viewer')).Viewer : null) as typeof import('@plannotator/ui/components/Viewer')['Viewer'];
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 // A 1×1 PNG.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
@@ -209,8 +209,8 @@ test.skipIf(!hasDom)('images the Inbox refuses show as their alt text; the card 
   // A text comment never quotes a chip's alt text.
   expect([...host.querySelectorAll('[data-image-unavailable]')].every((chip) => chip.classList.contains('annotation-exclude'))).toBe(true);
   // The card: Shows is its label (under "Based on": a held picture's chip, or a preview row's kind tile once its
-  // picture fails), and the choices are text rows with their plain labels.
-  const shows = host.querySelector<HTMLElement>('[data-question-group="based-on"] :is([data-question-shows], [data-question-look])')!;
+  // picture fails; above the choices, its caption over a quiet fill), and the choices are text rows with their plain labels.
+  const shows = host.querySelector<HTMLElement>('[data-question-group="based-on"] :is([data-question-shows], [data-question-look]), [data-question-seen]')!;
   expect(shows.querySelector('img')).toBeNull();
   expect(shows.textContent).toContain('Both drawers');
   expect(host.querySelector('[data-question-tile]')).toBeNull();

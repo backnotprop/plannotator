@@ -438,7 +438,7 @@ export async function inboxUploadFromAttachment(
  * written. `removeInboxAttachmentFiles` takes them back when the message is
  * not written after all.
  */
-export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string): Promise<InboxAttachment[]> {
+export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into = uploadsDir(inboxDirPath)): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -453,7 +453,7 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
   try {
     for (const upload of uploads) {
       const id = inboxAttachmentId();
-      const dir = join(uploadsDir(inboxDirPath), id);
+      const dir = join(into, id);
       const target = join(dir, upload.name);
       const blob = inboxBlobPath(inboxDirPath, upload.sha256);
       // A clone where the disk has them, else a full copy. Never a hard link: the read-only mode stops no agent that
@@ -554,26 +554,54 @@ export function removeUnusedInboxUploadFiles(inboxDirPath: string, attachmentIds
  * The periodic sweep: pending uploads older than INBOX_UPLOAD_KEEP_MS that no
  * draft names are forgotten, and the blobs only they held are removed (never
  * a blob a message or another upload uses). Temp files a crash left go too.
- * Returns the ids it forgot.
+ * Returns the ids it forgot. `keep` and `usedBlobs` may read every message: `keep` is asked only when an upload is
+ * old enough to go, `usedBlobs` only when one goes. `stage` runs each part under its name, for the caller's timings.
  */
 export function sweepInboxUploads(
   inboxDirPath: string,
-  options: { keep: ReadonlySet<string>; usedBlobs: ReadonlySet<string>; now?: number },
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string>; now?: number; stage?: InboxSweepStage },
 ): string[] {
   const now = options.now ?? Date.now();
-  const uploads = listInboxUploads(inboxDirPath);
-  const stale = uploads.filter((u) => !options.keep.has(u.upload_id) && now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
+  const stage: InboxSweepStage = options.stage ?? ((_name, run) => run());
+  const uploads = stage("pending", () => listInboxUploads(inboxDirPath));
+  const old = uploads.filter((u) => now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
+  const staleIds = old.length > 0 ? stage("expired", () => forgetOldUploads(inboxDirPath, uploads, old, options)) : new Set<string>();
+  stage("temp", () => removeStaleUploadTemps(inboxDirPath, now));
+  // Last, once every blob this sweep removes is gone: their copies go with them.
+  stage("copies", () => removeOrphanInboxBlobCopies(inboxDirPath, now));
+  return [...staleIds];
+}
+
+/** Runs one named, synchronous part of the sweep. */
+export type InboxSweepStage = <T>(name: "pending" | "expired" | "temp" | "copies", run: () => T) => T;
+
+/** Forget those of the `old` uploads nothing keeps, with the blobs only they held: the ids forgotten. */
+function forgetOldUploads(
+  inboxDirPath: string,
+  uploads: readonly InboxUpload[],
+  old: readonly InboxUpload[],
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string> },
+): Set<string> {
+  const keep = options.keep();
+  const stale = old.filter((u) => !keep.has(u.upload_id));
   const staleIds = new Set(stale.map((u) => u.upload_id));
+  if (stale.length === 0) return staleIds;
+  const usedBlobs = options.usedBlobs();
   removeInboxUploads(inboxDirPath, [...staleIds]);
   const stillHeld = new Set(uploads.filter((u) => !staleIds.has(u.upload_id)).map((u) => u.sha256));
   for (const upload of stale) {
-    if (options.usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
+    if (usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
     try {
       unlinkSync(inboxBlobPath(inboxDirPath, upload.sha256));
     } catch {
       // Already gone.
     }
   }
+  return staleIds;
+}
+
+/** Temp files a crash left in the blob folder, once they are too old to be a write in progress. */
+function removeStaleUploadTemps(inboxDirPath: string, now: number): void {
   const blobs = inboxBlobsDir(inboxDirPath);
   try {
     for (const name of readdirSync(blobs)) {
@@ -588,7 +616,4 @@ export function sweepInboxUploads(
   } catch {
     // No blobs yet.
   }
-  // Last, once every blob this sweep removes is gone: their copies go with them.
-  removeOrphanInboxBlobCopies(inboxDirPath, now);
-  return [...staleIds];
 }

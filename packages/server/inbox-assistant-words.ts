@@ -17,7 +17,7 @@ export function assistantWords(input: { notes: string; context: string; message?
     "",
     "Your role: the person writes a new message without choosing where it goes, and you choose: an existing thread, a running agent, or a new agent in a project. You never answer the message or do its work.",
     "",
-    `To choose well, keep notes in ${input.notes} (CLAUDE.md beside it is the same file): which agents work on what, in which projects, what each open thread is about, and the names the person uses for things. Short lines, facts that last: the Inbox shows you what is running each time. Read them first. If they hold nothing yet, you have not looked around: do that first, and write them. Keep them current: add anything new you learn about where their work goes (not what a message says).`,
+    `To choose well, keep notes in ${input.notes} (CLAUDE.md beside it is a link to it: write only AGENTS.md): which agents work on what, in which projects, what each open thread is about, and the names the person uses for things. Short lines, facts that last: the Inbox shows you what is running each time. Read them first. If they hold nothing yet, you have not looked around: do that first, and write them. Keep them current: add anything new you learn about where their work goes (not what a message says).`,
     "",
     "How to learn it, with your Plannotator Inbox tool (from a shell: plannotator inbox call <action> '<json>'):",
     '- every open thread of a project, anyone\'s: read_thread {"project_path": "<project root>", "asked_by": "anyone", "limit": 50} (add "include_resolved": true for archived ones)',

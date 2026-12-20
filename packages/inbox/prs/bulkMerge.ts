@@ -15,6 +15,8 @@ import { leadLayer } from './tableModel';
 export function cantMergeWhy(pull: InboxPull, stack: Pick<InboxPullStack, 'layers'> | null): string | null {
   if (pull.state === 'draft') return 'it is a draft';
   if (!inboxPullIsOpen(pull)) return null;
+  // Bitbucket's are merged on Bitbucket (the server refuses them here).
+  if (pull.platform === 'bitbucket') return 'merge it on Bitbucket';
   const lead = stack ? leadLayer(stack) : pull;
   if (lead.key !== pull.key) return `it lands after ${inboxPullLabel(lead)}`;
   if (pull.conflicts === true) return 'it conflicts with its base branch';

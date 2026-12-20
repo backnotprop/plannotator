@@ -16,10 +16,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { QuestionContext } from '@plannotator/ui/components/blocks/QuestionContext';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, whenTime } from '../format';
 import { plainLabel } from '../folding';
+import { closedByLine } from '../parts/endedElsewhere';
 import { Icon } from '../icons';
 
 /** What replaced a question, read from its thread. */
@@ -31,7 +33,7 @@ export interface Replacement {
 }
 
 /** Where a jump lands: a question's card, an action item's checklist row, or a message. */
-export type JumpTarget = { kind: 'question' | 'action'; messageId: string; key: string } | { kind: 'message'; messageId: string };
+export type JumpTarget = { kind: 'question' | 'action'; messageId: string; key: string } | { kind: 'message'; messageId: string; ring?: boolean };
 
 /** The answer's words, as the card's "Your pick" shows them; a picked label as its plain words (`plainLabel`). */
 export function pickWords(answer: QuestionAnswer): string {
@@ -61,6 +63,37 @@ export function replacedBy(messages: readonly InboxMessageWire[], question: Inbo
     }
   }
   return out;
+}
+
+/**
+ * `replacementOf` and `replacedBy` for one thread's messages, from one walk over them: the thread asks both for every
+ * question it draws, and a walk per question made a long thread's draw quadratic. The same answers as the two.
+ */
+export function replacementIndex(messages: readonly InboxMessageWire[]) {
+  const byId = new Map<string, InboxMessageWire>();
+  const replacing = new Map<string, Map<string | null, InboxQuestion[]>>();
+  for (const message of messages) {
+    if (!byId.has(message.id)) byId.set(message.id, message);
+    for (const q of message.questions ?? []) {
+      const by = q.superseded_by;
+      if (!by) continue;
+      const keys = replacing.get(by.message_id) ?? new Map<string | null, InboxQuestion[]>();
+      replacing.set(by.message_id, keys);
+      const list = keys.get(by.key);
+      if (list) list.push(q);
+      else keys.set(by.key, [q]);
+    }
+  }
+  return {
+    replacementOf(question: InboxQuestion): Replacement | null {
+      const by = question.superseded_by;
+      const message = by ? byId.get(by.message_id) : undefined;
+      if (!by || !message) return null;
+      const replacing = by.key ? (message.questions ?? []).find((q) => q.key === by.key) ?? null : null;
+      return { by: replacing, message };
+    },
+    replacedBy: (question: InboxQuestion): InboxQuestion[] => [...(replacing.get(question.message_id)?.get(question.key) ?? [])],
+  };
 }
 
 /** A link to another card or message: the prompt (or words), with an arrow saying which way it is. */
@@ -126,6 +159,8 @@ export function ReplacedQuestionCard({
   const newsId = `${id}-news`;
   const panelId = `${id}-old`;
   const at = whenTime(replacement.message.created_at);
+  // The agent's few words on why it took the question back or replaced it (an older Inbox keeps none).
+  const why = question.superseded_by?.reason ? closedByLine(agentName(replacement.message.author), question.superseded_by.reason) : null;
   const picked = answer && !answer.skipped ? new Set(answer.selected) : new Set<string>();
   return (
     <fieldset
@@ -156,10 +191,11 @@ export function ReplacedQuestionCard({
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'question', messageId: replacement.by!.message_id, key: replacement.by!.key })}>
               {replacement.by.prompt}
             </JumpLink>
+            {why && <span className="ib-q-repl-why" data-replaced-reason="">{why}</span>}
           </span>
         ) : (
           <span>
-            {agentName(replacement.message.author)} said at {at} that this no longer applies.{' '}
+            {why ? `${why} · ${at} ` : `${agentName(replacement.message.author)} said at ${at} that this no longer applies. `}
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'message', messageId: replacement.message.id })}>
               Read why
             </JumpLink>
@@ -172,9 +208,9 @@ export function ReplacedQuestionCard({
           <span className="ib-tag ib-t-notsent">Not sent</span>
         </p>
       )}
-      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
-        <Icon name={open ? 'chevD' : 'chevR'} size={13} />
+      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)} data-fold-row="">
         {open ? 'Hide the old options' : 'Show the old options'}
+        <FoldChev open={open} />
       </button>
       <div id={panelId} hidden={!open} data-old-options="">
         {question.context && <QuestionContext id={`${id}-ctx`} markdown={question.context} />}

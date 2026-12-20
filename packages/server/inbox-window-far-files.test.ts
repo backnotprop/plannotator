@@ -167,7 +167,7 @@ describe("the person's files in a write to another computer", () => {
     forward("messages", { idempotency_key: "a1", body: "Later.", to: { host: "claude-code", session: "ses_far" }, uploads: [shot] });
     expect(only(outbox)).toMatchObject({ state: "queued", left: false });
     // A day and more later, still waiting: the upload sweep keeps the file and its bytes.
-    expect(sweepInboxUploads(storeDir, { keep: new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: new Set(), now: Date.now() + 2 * DAY })).toEqual([]);
+    expect(sweepInboxUploads(storeDir, { keep: () => new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: () => new Set(), now: Date.now() + 2 * DAY })).toEqual([]);
     expect(existsSync(inboxBlobPath(storeDir, held!.sha256))).toBe(true);
     // The page lost the answer and sends again under the same key: the same entry, nothing more held.
     expect(forward("messages", { idempotency_key: "a1", body: "Later.", to: { host: "claude-code", session: "ses_far" }, uploads: [shot] }).fresh).toBe(false);
@@ -199,7 +199,7 @@ describe("the person's files in a write to another computer", () => {
     expect(door.writes).toEqual([]);
     // The forward answers the window with this status and body (`outboxAnswer`): compose shows the words and keeps its own.
     expect(only(outbox)).toMatchObject({ state: "refused", status: 413, answer: words, notice: { kind: "refused" } });
-    const sweep = () => sweepInboxUploads(storeDir, { keep: new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: new Set(), now: Date.now() + DAY + 60_000 });
+    const sweep = () => sweepInboxUploads(storeDir, { keep: () => new Set(outboxHeldUploadsOnDisk(dataDir)), usedBlobs: () => new Set(), now: Date.now() + DAY + 60_000 });
     expect(sweep()).toEqual([]);
     outbox.dismiss(only(outbox).key);
     expect(sweep()).toEqual([shot]);

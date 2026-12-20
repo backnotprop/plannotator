@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { idsIn, InboxApiError, inboxApi, type MachineView, type OutboxView } from './api';
-import { inboxUrl, isContested, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
+import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
 import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
 
@@ -268,6 +268,12 @@ describe('held answers', () => {
     expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
+  test('a Send whose question was already sent on that machine reads the same line, never the question key', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const sent = outbox('k4', 'messages/msg_harbor/reply', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'The answer to q-harbor1 was already sent.', code: 'question_already_sent' } });
+    expect(outboxLine(sent, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+  });
+
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {
     const entries = new Map<string, OutboxView>(
       [
@@ -350,6 +356,44 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     project: { id: owner ? REMOTE_PROJECT : LOCAL_PROJECT, name: 'billing-svc' },
     ...(owner ? { machine: owner } : {}),
     ...extra,
+  });
+
+  test('a fresh tab learns the owner of the thread and its messages from the first read, before any list', async () => {
+    const message = 'msg_01KREMOTE0000000000000002';
+    const asked = await withFetch((url) => {
+      const remote = url.includes(REMOTE);
+      const response = json({ thread: { thread_id: remote ? REMOTE : LOCAL, messages: remote ? [{ id: message, body: 'Ready' }] : [] }, cursor: 1 });
+      if (remote) response.headers.set('X-Plannotator-Thread-Owner', MAC);
+      return response;
+    }, async () => {
+      for (const id of [REMOTE, LOCAL, REMOTE, LOCAL]) await inboxApi.thread(id);
+    });
+    expect(asked).toEqual([`/api/inbox/threads/${REMOTE}?machines=1`, `/api/inbox/threads/${LOCAL}?machines=1`, `/api/inbox/m/${MAC}/threads/${REMOTE}`, `/api/inbox/threads/${LOCAL}`]);
+    expect(machineOf(message)).toBe(MAC);
+    expect(isKnownLocal(REMOTE)).toBe(false);
+    expect(isKnownLocal(LOCAL)).toBe(true);
+  });
+
+  test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
+    const archived = 'msg_01KARCHIVED00000000000001';
+    const held = 'msg_01KHELD000000000000000001';
+    const model = {
+      ...listOf([ROW(REMOTE, MAC)]),
+      projects: [{ id: REMOTE_PROJECT, name: 'billing-svc', machine: MAC }],
+      coordinator_rows: [ROW(archived, MAC)],
+      agents: [{ agents: [] }, { machine: MAC, agents: [] }],
+      agents_more: {
+        [`${MAC}\nagent-1`]: { id: 'agent-1', first_thread: { id: REMOTE }, project: { id: REMOTE_PROJECT } },
+        '\nagent-2': { id: 'agent-2', first_thread: { id: held } },
+      },
+    };
+    await withFetch(() => json(model), () => inboxApi.list());
+    expect(machineOf(REMOTE)).toBe(MAC);
+    expect(machineOf(REMOTE_PROJECT)).toBe(MAC);
+    expect(machineOf(archived)).toBe(MAC);
+    // A first thread in the local group still belongs here, even if another machine later claims it.
+    rememberMachine([held], MAC);
+    expect(machineOf(held)).toBeNull();
   });
 
   test('a peer listing a local active id: the id stays local, and no later answer or frame from a linked machine claims it', async () => {

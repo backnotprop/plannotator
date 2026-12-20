@@ -68,9 +68,9 @@ test('the gated file waits like an open question; Approve in its header goes to 
   const primary = head().locator('[data-approval-decision] [data-decision-primary]');
   await expect(primary).toContainText('Approve');
   await expect(primary).not.toHaveAttribute('title', /.*/);
-  // The control sits after the view switch, right before ×.
-  const order = await head().evaluate((el) => [...el.children].map((child) => (child.matches('[data-approval-decision]') ? 'approve' : child.matches('[data-view-switch]') ? 'view' : child.querySelector('[aria-label^="Close"]') || child.matches('[aria-label^="Close"]') ? 'close' : '')).filter(Boolean));
-  expect(order).toEqual(['view', 'approve', 'close']);
+  // The decision stays visible just before Full screen and ×.
+  const order = await head().evaluate((el) => [...el.children].map((child) => (child.matches('[data-approval-decision]') ? 'approve' : child.matches('[data-full-screen-toggle]') ? 'view' : child.querySelector('[aria-label^="Close"]') || child.matches('[aria-label^="Close"]') ? 'close' : '')).filter(Boolean));
+  expect(order).toEqual(['approve', 'view', 'close']);
   await primary.click();
   const reply = await claude.nextReply(first.thread_id, 20);
   expect(String(reply.body)).toContain('I approved billing-retry-spec.md.');

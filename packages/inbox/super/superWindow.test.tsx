@@ -15,7 +15,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperSection, SUPER_OPEN_COOKIE } = (hasDom ? await import('./SuperSection') : {}) as typeof import('./SuperSection');
-const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as typeof import('./SuperDialogHost');
 const { useSuperLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');

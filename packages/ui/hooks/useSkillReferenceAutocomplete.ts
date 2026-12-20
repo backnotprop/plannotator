@@ -108,9 +108,10 @@ export function useSkillReferenceAutocomplete(options: {
    * Once a query character is typed, a row is active (opt-in; a one-line field where `/` only ever means a skill, the
    * Inbox's saved-emoji name): the row named exactly what was typed, else the first. Enter and Tab take it, the arrows
    * move from it; the list's order is unchanged. Typing re-filters and picks again. A bare trigger has no active row,
-   * so its Enter is the field's. Absent: the no-preselection invariant above, as before.
+   * so its Enter is the field's. `'unfinished'` (a box whose Enter sends): none once a skill's whole name is typed, which
+   * is a reference already, so Enter sends it. Absent: the no-preselection invariant above, as before.
    */
-  firstActive?: boolean;
+  firstActive?: boolean | 'unfinished';
 }): UseSkillReferenceAutocompleteResult {
   const { text, setText, textareaRef, enabled, bareEscapeDismisses = false, catalogFilter, commands, onCommand, hostRowsFirst = false, quietOnDelete = false, firstActive = false } = options;
   // Seed from the memory cache only when the surface opted in — a disabled
@@ -192,9 +193,10 @@ export function useSkillReferenceAutocomplete(options: {
   const defaultActive = useMemo(() => {
     if (!firstActive || !trigger || trigger.query.length === 0 || items.length === 0) return null;
     const exact = items.findIndex((row) => row.name === trigger.query);
+    if (firstActive === 'unfinished' && exact >= 0 && catalog.includes(items[exact]!)) return null;
     const folded = exact >= 0 ? exact : items.findIndex((row) => row.name.toLowerCase() === trigger.query.toLowerCase());
     return folded >= 0 ? folded : 0;
-  }, [firstActive, items, trigger]);
+  }, [catalog, firstActive, items, trigger]);
   const boundedActive =
     activeIndex !== null && activeIndex >= 0 && activeIndex < items.length ? activeIndex : defaultActive;
 

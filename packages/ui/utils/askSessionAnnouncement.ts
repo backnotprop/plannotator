@@ -73,8 +73,7 @@ export interface AskSessionAnnouncementGateState {
    */
   readonly connectedAgent: AskSessionAgent | null;
   /**
-   * Ask AI is actually reachable on this surface (the plan editor's canUseAI,
-   * not taken over by the annotate agent terminal; code review's AI button),
+   * Ask AI is actually reachable on this surface (the plan editor's canUseAI or code review’s AI button),
    * so "Open Ask AI to try it" never points at nothing.
    */
   readonly askAIUsable: boolean;

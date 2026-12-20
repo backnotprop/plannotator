@@ -14,9 +14,11 @@ import type { InboxComposioTriggerType, InboxSuperComposioTrigger, InboxSuperGro
 import { readComposioTriggers } from './composioApps';
 import { Icon } from '../icons';
 import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
-import { trySuperFilters, useSuperThreads, type SuperInput } from './superStore';
+import { trySuperFilters, useSuperSources, type SuperInput } from './superStore';
+import { useSuperDialogMachine } from './dialogState';
 import { curateInputOf, readerReady, type CurateReaderState, type ReaderPick } from './curateApi';
 import { BringMeValue, RunsAsValue } from './CurateRows';
+import { FocusApps } from './FocusApps';
 import { reasonsSaid, reposOf, SUPER_GROUPINGS, SUPER_REASONS, superErrorWords, superInputOf } from './superInput';
 import { reposProblem } from './githubWords';
 import { TriedList, type Tried } from './SuperGitHubLine';
@@ -47,6 +49,8 @@ export interface SuperDraft {
   watch?: { every: number; what: string } | null;
   /** A watch of something on this computer, no app and not GitHub ("On this computer"): Listen for offers only the schedule. */
   local?: true;
+  /** "Focused on" (FocusApps.tsx): the apps added beside the source's, which its agent is told of. */
+  apps?: readonly { slug: string; name: string }[];
 }
 
 /** The intervals Listen for's "On a schedule" offers; 10 is the default. */
@@ -58,7 +62,7 @@ export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && dra
 /** A watch waits for its words and for who checks. */
 export const watchHeld = (draft: SuperDraft): boolean => !!draft.watch && (!draft.watch.what.trim() || !readerReady(draft.reader));
 
-/** The agent mode waits for both of its rows: Runs as chosen (with a folder for a new agent), and Bring me said. */
+/** The agent mode waits for both of its rows: Runs as chosen, and Bring me said. */
 export const curateHeld = (draft: SuperDraft): boolean => draft.reach === 'needs_me' && (!readerReady(draft.reader) || !draft.prompt.trim());
 
 /** The repos with the field's text added, as the server would read them. */
@@ -75,7 +79,8 @@ export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draf
 
 /** `clear` (a Save): a model or effort set back to the default is sent as "" (curateApi.ts `curateInputOf`). */
 export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput => {
-  const github = superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
+  const apps = (draft.apps ?? []).map((a) => ({ toolkit: a.slug, toolkit_name: a.name }));
+  const github = { ...superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') }), ...(apps.length || clear ? { apps } : {}) };
   if (draft.watch) {
     const by = draft.reader?.kind === 'new' ? draft.reader : null;
     const trigger = { kind: 'watch' as const, what: draft.watch.what.trim(), every_minutes: draft.watch.every, ...(draft.app ? { toolkit: draft.app.slug, toolkit_name: draft.app.name } : {}) };
@@ -86,10 +91,10 @@ export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput 
   return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt, clear) } : input;
 };
 
-type Popup = { portal: HTMLElement | null; phone: boolean };
+export type Popup = { portal: HTMLElement | null; phone: boolean };
 
 /** A row's value: quiet words and a chevron; the menu opens under it. */
-function ValueMenu({ text, labelledBy, kind, wide, popup, children }: { text: ReactNode; labelledBy: string; kind: string; wide?: boolean; popup: Popup; children: ReactNode }) {
+export function ValueMenu({ text, labelledBy, kind, wide, popup, children }: { text: ReactNode; labelledBy: string; kind: string; wide?: boolean; popup: Popup; children: ReactNode }) {
   const valueId = useId();
   return (
     <Menu.Root>
@@ -124,10 +129,10 @@ const Tick = ({ on }: { on: boolean }) => <span className="sp-tick">{on && <Icon
  */
 export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerState = null, after }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup; tryIt?: boolean; readerState?: CurateReaderState | null; after?: ReactNode }) {
   const ids = useId();
-  const { curate } = useSuperThreads();
+  const { curate } = useSuperSources(useSuperDialogMachine());
   const agentMode = draft.reach === 'needs_me';
-  // A try's matches are for the filters it ran with (`key`): changing them puts the hint back.
-  const key = JSON.stringify(superInputOfDraft(draft).triggers);
+  // A try's matches are for the filters and mode it ran with (`key`): changing them puts the hint back.
+  const key = JSON.stringify([draft.reach, superInputOfDraft(draft).triggers]);
   const [tries, setTries] = useState<{ key: string; tried: Tried } | null>(null);
   const tried = tries?.key === key ? tries.tried : null;
   const tryIt = async () => {
@@ -206,6 +211,16 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
         </ValueMenu>
         )}
       </div>
+      {(watching || agentMode) && (
+        <>
+          <span className="sp-rl sp-rl-top sp-rl-apps" id={`${ids}-f`}>
+            {W.focusedOn}
+          </span>
+          <div className="sp-rv">
+            <FocusApps draft={draft} set={set} labelledBy={`${ids}-f`} popup={popup} />
+          </div>
+        </>
+      )}
       {draft.watch && (
         <>
           <span className="sp-rl sp-rl-top" id={`${ids}-w`}>
@@ -238,21 +253,25 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </div>
         </>
       )}
-      <span className="sp-rl" id={`${ids}-g`}>
-        {W.groupInto}
-      </span>
-      <div className="sp-rv">
-        <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
-          <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
-            {groupings.map((g) => (
-              <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
-                <ItemWords label={g.label} what={g.what} />
-                <Tick on={g.value === draft.grouping} />
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </ValueMenu>
-      </div>
+      {!watching && (
+        <>
+          <span className="sp-rl" id={`${ids}-g`}>
+            {W.groupInto}
+          </span>
+          <div className="sp-rv">
+            <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
+              <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
+                {groupings.map((g) => (
+                  <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
+                    <ItemWords label={g.label} what={g.what} />
+                    <Tick on={g.value === draft.grouping} />
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </ValueMenu>
+          </div>
+        </>
+      )}
       {after}
       {withTry && watching && (
         <div className="sp-rv sp-try">
@@ -270,7 +289,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </button>
           {!tried && <span className="sp-hint">{draft.app ? W.tryHintApp : agentMode ? W.tryHintAgent : W.tryHint}</span>}
         </span>
-        {tried && <TriedList tried={tried} />}
+        {tried && <TriedList tried={tried} source={draft.app?.name ?? 'GitHub'} />}
       </div>
       )}
     </div>

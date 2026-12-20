@@ -15,9 +15,11 @@
  * thread's artifacts (`inboxThreadArtifactRefs`, the same keys as packages/inbox/artifacts.ts `artifactKey`).
  */
 
+import { isPersonAuthor } from "./inbox-author";
 import type { InboxAttachment, InboxAttachmentKind, InboxAttachmentState, InboxInlineImage } from "./inbox-attachments";
 import { readInboxAttachmentKind, readInboxDiagramId } from "./inbox-attachments";
 import type { InboxAuthor, InboxGuideRef } from "./inbox-types";
+import type { InboxArtifactRowMark } from "./inbox-artifact-marks";
 import { inboxHtmlArtifactKey, inboxMessageHtmlBlocks, type InboxHtmlBlock } from "./inbox-html-blocks";
 
 /** One pinned artifact: its key (an attachment id, `guide:<message id>`, or `html:<message id>:<hash>`), its thread, and when it was pinned. */
@@ -80,7 +82,7 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
     const diagram = readInboxDiagramId(attachment.diagram_id);
     if (attachment.kind !== "plannotator-diagram" || !diagram || !attachment.path || !author) continue;
     if (author.kind === "agent" && !author.session) continue;
-    const sender = author.kind === "person" ? ["person"] : ["agent", author.host, author.session];
+    const sender = isPersonAuthor(author) ? ["person"] : ["agent", author.host, author.session];
     const path = JSON.stringify([sender, diagram, attachment.path]);
     const fileOwner = author.kind === "agent" && author.host ? ["agent", author.host] : sender;
     const file = attachment.diagram_file_id && /^[a-f0-9]{64}$/.test(attachment.diagram_file_id)
@@ -107,7 +109,7 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
  * and a file attached again by a later message (#4108), the same path on disk: agents re-send a plan or a mock as it
  * changes. An image a message's text shows is not folded this way (`inline`).
  */
-export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[]) {
+export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[], ends: ReadonlySet<string> = new Set()) {
   const editions = new Map(inboxDiagramRevisions(entries));
   const byPath = new Map<string, string[]>();
   for (const {attachment, inline} of entries) {
@@ -119,7 +121,19 @@ export function inboxArtifactEditions(entries: readonly {attachment: InboxAttach
   for (const ids of byPath.values()) {
     if (ids.length > 1) for (const id of ids) editions.set(id, ids);
   }
-  return editions;
+  if (ends.size === 0) return editions;
+  // A send that ends an artifact (its trash: core inbox-artifact-marks.ts `cut`) ends its family: a later send of the file is a new artifact.
+  const split = new Map<string, readonly string[]>();
+  for (const family of new Set(editions.values())) {
+    let part: string[] = [];
+    for (const [at, id] of family.entries()) {
+      part.push(id);
+      if (!ends.has(id) && at < family.length - 1) continue;
+      if (part.length > 1) for (const each of part) split.set(each, part);
+      part = [];
+    }
+  }
+  return split;
 }
 
 /**
@@ -136,7 +150,7 @@ export function inboxArtifactEditions(entries: readonly {attachment: InboxAttach
  */
 export function inboxThreadArtifactRefs<
   M extends { id: string; body?: string | null; author?: InboxAuthor | null; attachments?: readonly InboxAttachment[] | null; inline_images?: readonly InboxInlineImage[] | null; guide?: InboxGuideRef | null },
->(messages: readonly M[]): InboxArtifactRef<M>[] {
+>(messages: readonly M[], ends?: ReadonlySet<string>): InboxArtifactRef<M>[] {
   const out: InboxArtifactRef<M>[] = [];
   const placed = new Set<string>();
   for (const message of messages) {
@@ -166,7 +180,7 @@ export function inboxThreadArtifactRefs<
     }
     if (message.guide) out.push({ key: inboxGuideArtifactKey(message.id), message, attachment: null, inline: false, guide: message.guide, html: null, also: [] });
   }
-  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []));
+  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []), ends);
   return out.flatMap((ref) => {
     const family = revisions.get(ref.key);
     if (!family) return [ref];
@@ -196,6 +210,8 @@ export interface InboxArtifactRow {
   archived: boolean;
   /** When the person pinned it, or null. */
   pinned_at: string | null;
+  /** Key, archived, trash (inbox-artifact-marks.ts). Absent from an Inbox before them: it offers no Trash. */
+  mark?: InboxArtifactRowMark;
   /** The linked machine its thread lives on, in the merged read (`?machines=1`); absent for this Inbox's own. */
   machine?: string;
 }
@@ -220,3 +236,5 @@ export interface InboxArtifactsPage {
 /** The Wall's page size: the default and the most one read takes. */
 export const INBOX_ARTIFACTS_PAGE = 60;
 export const INBOX_ARTIFACTS_PAGE_MAX = 200;
+/** At most this many thread ids in the Wall read's `threads=` (a coordinator's newest; the address stays under the server's 16 KB line). */
+export const INBOX_ARTIFACTS_THREADS_MAX = 300;

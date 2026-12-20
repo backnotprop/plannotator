@@ -5,7 +5,7 @@
  * rows carry their own, from there). Runs after `last_sent` is on the row (`withActed`). A thread brought back reads
  * its own messages once more (`messagesOf`), for the agent message that brought it back (`back_at`).
  */
-import { inboxDoneBackAt, inboxDoneOf, type InboxDoneLogEntry } from "@plannotator/core/inbox-types";
+import { inboxDoneBackAt, inboxDoneOf, type InboxDoneLogEntry, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull } from "@plannotator/core/inbox-types";
 
 /** The thread's messages as the return reads them: agents' and the person's own, in order; the Inbox's notes left out. */
@@ -13,7 +13,7 @@ export function doneLogOf(messages: readonly InboxMessage[]): InboxDoneLogEntry[
   const out: InboxDoneLogEntry[] = [];
   for (const message of messages) {
     if (message.taken_back_at || isInboxNote(message) || isInboxActionReport(message) || isInboxRunDivider(message)) continue;
-    if (message.author.kind === "agent" || message.author.kind === "person") out.push({ by: message.author.kind, at: message.created_at });
+    if (message.author.kind === "agent" || isPersonAuthor(message.author)) out.push({ by: message.author.kind, at: message.created_at });
   }
   return out;
 }

@@ -19,10 +19,11 @@
  * answers 304 with the same headers. The phone door forwards here as is.
  */
 
+import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 
 /**
@@ -46,7 +47,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
  * (`inboxPersonTypedText`: never words the Inbox wrote in their name, which quote other authors); else the whole body.
  */
 export function inboxMessagePictureBody(message: InboxMessage): string {
-  return message.author.kind === "person" ? inboxPersonTypedText(message) : message.body;
+  return isPersonAuthor(message.author) ? inboxPersonTypedText(message) : message.body;
 }
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;
@@ -85,6 +86,8 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   // A picture sent as bytes, or a cloud agent's message (nothing else of it is read here, a sound or video included):
   // `messagePictureFromContent`. Every other picture is read live, as below.
   const src = url.searchParams.get("path");
+  const gone = src ? removedPicture(store, message, src) : null;
+  if (gone) return refuse(410, "attachment_removed", `${gone.name} was removed from the trash.`);
   const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
   if (fromContent) return inboxImageResponse(req, fromContent, inboxImageWidth(url));
 
@@ -113,6 +116,12 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const result = await readInboxMessageImageAsync(input);
   if (result.ok && input.path) shown?.(message.id, input.path);
   return inboxImageResponse(req, result, inboxImageWidth(url));
+}
+
+/** A picture of the message whose artifact was removed from the trash: never served again, by any route. */
+export function removedPicture(store: InboxStore, message: InboxMessage, src: string): InboxInlineImage | null {
+  const image = message.inline_images?.find((each) => each.ref === src);
+  return image && inboxFileTrashState(store, message.thread_id, image.id) === "removed" ? image : null;
 }
 
 /**

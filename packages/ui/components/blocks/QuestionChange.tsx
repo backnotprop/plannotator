@@ -29,6 +29,7 @@
  * No boxes, no left-edge accents, no uppercase labels, no outline rows. A
  * stylesheet (not Tailwind classes) for the reason `QuestionContext` gives.
  */
+import { lookIsPicture } from './QuestionLooks';
 import React, { useState } from 'react';
 import type { ParsedQuestion, QuestionChange, QuestionChangeGroup, QuestionChangeValue, QuestionChoice } from '@plannotator/core/question-block';
 import {
@@ -87,23 +88,27 @@ del.qc-del { color: inherit; text-decoration: line-through; text-decoration-thic
 .qc-place + .qc-place { margin-top: 6px; }
 .qc-place > .qc-grid { margin-top: 2px; }
 .qc-cw { display: block; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); }
-.qc-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 560px; }
+.qc-pair { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 880px; border-radius: 10px; overflow: hidden; border: 1px solid var(--qc-line); --qc-line: color-mix(in oklab, var(--foreground) 14%, transparent); }
 @container qcard (min-width: 480px) { .qc-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.qc-pair.qc-pair-sm { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 400px; margin-block: 6px 4px; }
+.qc-pair.qc-pair-sm { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 400px; margin-block: 6px 4px; }
 .qc-pair.qc-one { grid-template-columns: minmax(0, 1fr); max-width: 520px; }
 /* In a picture choice's tile: under its words, the tile's full width. */
 .qc-tile { display: block; padding-block: 0 9px; padding-inline: var(--qc-tile-indent, 33px) 10px; font-size: 12.5px; line-height: 1.45; color: color-mix(in oklab, var(--foreground) 88%, transparent); }
 .qc-tile .qc-grid { font-size: 12.5px; line-height: 1.45; column-gap: 8px; }
 .qc-tile .qc-k { font-size: 12px; }
 .qc-tile .qc-pair.qc-pair-sm { max-width: none; margin-block: 2px 0; }
-.qc-fig { margin: 0; min-width: 0; }
-.qc-pic { display: grid; place-items: center; width: 100%; min-height: 48px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: color-mix(in oklab, var(--muted) 45%, transparent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); cursor: zoom-in; }
+.qc-fig { display: flex; flex-direction: column; margin: 0; min-width: 0; }
+.qc-fig + .qc-fig { border-top: 1px solid var(--qc-line); }
+.qc-pair-sm .qc-fig + .qc-fig { border-top: 0; border-left: 1px solid var(--qc-line); }
+@container qcard (min-width: 480px) { .qc-fig + .qc-fig { border-top: 0; border-left: 1px solid var(--qc-line); } }
+.qc-pic { display: grid; place-items: start center; width: 100%; min-height: 48px; padding: 0; border: 0; background: color-mix(in oklab, var(--muted) 45%, transparent); cursor: zoom-in; }
 .qc-pic > img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
-.qc-pic:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.qc-pic-missing { min-height: 72px; padding: 10px; font-size: 12px; color: var(--muted-foreground); cursor: default; text-align: center; }
-.qc-cap { margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.qc-pic:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.qc-fig > .qc-v { padding: 6px 12px; }
+.qc-pic-missing { place-items: center; min-height: 72px; padding: 10px; font-size: 12px; color: var(--muted-foreground); cursor: default; text-align: center; }
+.qc-cap { order: -1; padding: 6px 12px; border-bottom: 1px solid var(--qc-line); background: var(--card); font-size: 12px; line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .qc-cap > b { font-weight: 600; color: color-mix(in oklab, var(--foreground) 80%, transparent); }
-.qc-pair-sm .qc-cap { font-size: 12px; }
+.qc-pair-sm .qc-cap { padding: 4px 8px; }
 .qc-cap-words { display: block; color: color-mix(in oklab, var(--foreground) 80%, transparent); }
 .qc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 `;
@@ -139,6 +144,55 @@ export interface QuestionChangeHost {
   onPictureError?: (url: string) => void;
   /** Opens a picture in the host's viewer. */
   onOpenPicture?: (url: string, alt: string) => void;
+  /** Given when the question has a before and after in two pictures: a picture of a place was pressed (`choice` -1: the question's own). */
+  onOpenPair?: (choice: number, place: number) => void;
+}
+
+/** One stop of a question's pictures in the host's viewer: a picture, or a before and after to compare. URLs are the loaded ones. */
+export interface QuestionPictureStep {
+  url: string;
+  alt: string;
+  /** Today's picture, when this stop compares it with `url`. */
+  before?: string;
+  /** The place it shows, in plain words; '' when none is written. */
+  where: string;
+  /** The choice it belongs to (its index); -1: the question's own. */
+  choice: number;
+  /** Its place in the question or the choice; -1: the choice's own picture, or one under "Based on". */
+  place: number;
+}
+/** What a card hands its host's viewer: the stops, the one pressed, and the choices' labels, for their names. */
+export interface QuestionPictureSet {
+  steps: QuestionPictureStep[];
+  index: number;
+  labels: string[];
+}
+
+/** A question's pictures in the order the card draws them: its places, each choice's places and picture, then what it is based on. */
+export function questionPictureSteps(question: Pick<ParsedQuestion, 'change' | 'choices' | 'looks'>, pictureSrc: (src: string) => string | null): QuestionPictureStep[] {
+  const out: QuestionPictureStep[] = [];
+  const plain = (where: string | undefined) => (where ? questionChangePlainText(where).replace(/[.\s]+$/, '') : '');
+  const add = (group: QuestionChangeGroup, where: string | undefined, choice: number, place: number) => {
+    const at = { where: plain(where), choice, place };
+    const [before, after] = [group.before, group.after].map((value) => {
+      const url = value?.kind === 'image' ? pictureSrc(value.src) : null;
+      return url ? { url, alt: (value as { alt: string }).alt } : null;
+    });
+    if (before && after) out.push({ ...at, ...after, before: before.url });
+    else if (before ?? after) out.push({ ...at, ...(before ?? after)! });
+  };
+  const groups = question.change?.groups ?? [];
+  groups.forEach((group, place) => add(group, group.where ?? question.change?.where, -1, place));
+  question.choices.forEach((c, choice) => {
+    questionChoicePlaces(c).forEach((p, place) => add(p, p.where ?? (groups.length > 1 ? groups[place]?.where : undefined), choice, place));
+    const url = c.image ? pictureSrc(c.image.src) : null;
+    if (url) out.push({ url, alt: c.image!.alt || c.label, where: '', choice, place: -1 });
+  });
+  for (const look of question.looks ?? []) {
+    const url = lookIsPicture(look) ? pictureSrc(look.src) : null;
+    if (url) out.push({ url, alt: look.label, where: '', choice: -1, place: -1 });
+  }
+  return out;
 }
 
 /** A choice's places: `places` when it has several, else its one Before / After, else none. */
@@ -346,12 +400,17 @@ function spoken(parts: { where?: string; now?: QuestionChangeValue; after?: Ques
   return out.join(' ');
 }
 
-/** A picture's alt without the side's own label written at its start ("Now: the row…" → "the row…"). */
+/** The words an alt may start with that name the side it is on: its label, or the line it was written on. */
+const SIDE_WORDS: Record<string, string> = { Now: 'now|before', After: 'after', New: 'new|after' };
+
+/** A picture's alt without the side's own name written at its start ("Now: the row…", "Before, the row…" → "the row…"). */
 const altWithout = (label: string, alt: string | undefined): string =>
-  (alt ?? '').replace(new RegExp(`^${label}\\s*[:·—–-]?\\s*`, 'i'), '').trim();
+  (alt ?? '').replace(new RegExp(`^(?:${SIDE_WORDS[label] ?? label})\\b\\s*[:,;.·—–-]?\\s*`, 'i'), '').trim();
 
 /** One picture: opens in the viewer; a held picture is the host's placeholder; a failed one says so. */
-function Picture({ value, label, name, caption, host }: {
+function Picture({ value, label, name, caption, host, onOpen }: {
+  /** Opens the pair this picture is a side of. */
+  onOpen?: () => void;
   value: Extract<QuestionChangeValue, { kind: 'image' }>;
   /** Its side: Now, After or New. */
   label: string;
@@ -372,7 +431,8 @@ function Picture({ value, label, name, caption, host }: {
           aria-label={`Open the picture: ${label}${name ? `, ${name}` : ''}`}
           onClick={(event) => {
             event.stopPropagation();
-            host.onOpenPicture?.(url, value.alt);
+            if (onOpen) onOpen();
+            else host.onOpenPicture?.(url, value.alt);
           }}
         >
           <img src={url} alt="" draggable={false} data-question-picture="" data-zoomable="" data-image-src={value.src} onError={() => host.onPictureError?.(url)} />
@@ -396,12 +456,12 @@ const captionOf = (label: string, alt: string | undefined, short: boolean) => {
 };
 
 /** A Now / After pair of which at least one side is a picture. `choiceLabel`: the choice it belongs to (its pictures' names). */
-function PicturePair({ before, after, host, small, choiceLabel }: { before?: QuestionChangeValue; after?: QuestionChangeValue; host: QuestionChangeHost; small?: boolean; choiceLabel?: string }) {
+function PicturePair({ before, after, host, small, choiceLabel, at }: { at: { choice: number; place: number }; before?: QuestionChangeValue; after?: QuestionChangeValue; host: QuestionChangeHost; small?: boolean; choiceLabel?: string }) {
   const figures: React.ReactNode[] = [];
   const side = (value: QuestionChangeValue, label: string, key: string) => {
     if (value.kind === 'image') {
       const name = choiceLabel ?? altWithout(label, value.alt);
-      figures.push(<Picture key={key} value={value} label={label} name={name} caption={captionOf(label, value.alt, !!small)} host={host} />);
+      figures.push(<Picture key={key} value={value} label={label} name={name} caption={captionOf(label, value.alt, !!small)} host={host} onOpen={host.onOpenPair && (() => host.onOpenPair!(at.choice, at.place))} />);
     } else if (value.kind === 'text') {
       figures.push(
         <figure key={key} className="qc-fig">
@@ -481,7 +541,7 @@ function GroupView({ question, index, group, heading, ownWhere, keep, host, plac
     return (
       <div className="qc-cmp" data-question-change-group="">
         {head}
-        <PicturePair before={group.before} after={group.after} host={host} />
+        <PicturePair before={group.before} after={group.after} host={host} at={{ choice: -1, place: index }} />
       </div>
     );
   }
@@ -711,7 +771,7 @@ export function QuestionChoiceChange({ question, choice, index, host, spokenId, 
           {pictures.map((place, k) => (
             <React.Fragment key={k}>
               {place.where ? <p className="qc-cw" dir="auto" aria-hidden="true">{place.where}</p> : null}
-              <PicturePair before={place.before} after={place.after} host={host} small choiceLabel={choice.label} />
+              <PicturePair before={place.before} after={place.after} host={host} small choiceLabel={choice.label} at={{ choice: index, place: Math.max(0, choice.places?.indexOf(place) ?? 0) }} />
             </React.Fragment>
           ))}
         </div>

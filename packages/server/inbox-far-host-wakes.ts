@@ -70,6 +70,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     },
     holder: (message) => store.handover.holder(message),
     handedTo: (session) => store.handover.handedTo(session),
+    handedVersion: store.handover.handedVersion,
   };
 
   const overrides: Partial<Record<keyof InboxStore, unknown>> = {

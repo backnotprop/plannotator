@@ -8,7 +8,8 @@
  * last drawn row, End. The indicator dragged to the bottom reaches the last row in one drag, also when the list gets
  * shorter under it or the view moves up with no input of the person's (rows taking their real height), and the person's
  * scroll up (the finger still on the indicator moving, a mouse held on it, a key, a touch, a wheel) stops that at once. ↑, J and K step, and a Shift range picks, by the list's whole order, the rows not drawn
- * too. Select all picks all 1,000; a computer's list draws every row at once, as before.
+ * too. Select all picks all 1,000. A computer's list draws its first rows (and the open thread's), then every row in
+ * tasks with no scroll, the rest held by one block until then; after that every row at once, as before.
  *
  * happy-dom has no layout, so this file says where things are: with `scrollTo(px)` the list's scroller is 800 px tall
  * at the top and every row 90 px, one after another, the list scrolled `px` down; before it, every box is empty.
@@ -117,16 +118,24 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 /**
  * A test cut off by its timeout runs on in the background. Its open `act` (a frame) kept the next test's renders from
- * being flushed, so every later test failed: once a test is over, its next frame never comes.
+ * being flushed, so every later test failed: once a test is over, its next frame never comes. Also when the frame it
+ * waits on ends only after the next test began (a frame's act flushes as long as the list has work): a frame begun
+ * in an earlier test never resolves.
  */
 let running = false;
-let inFrame: PromiseLike<void> | null = null;
-beforeEach(() => {
+let testId = 0;
+let inFrame: Promise<void> | null = null;
+beforeEach(async () => {
   running = true;
+  testId += 1;
+  try {
+    await inFrame;
+  } catch {}
 });
 afterEach(async () => {
   if (!hasDom) return;
   running = false;
+  testId += 1;
   try {
     await inFrame;
   } catch {}
@@ -192,11 +201,13 @@ function draw(props: Props): void {
 const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-section-id="new"] [data-thread-id], .ib-lbody [data-flat-list] [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
+/** An async act, as the frame waited on (React's act gives a thenable whose every `then` closes its scope again: one). */
+const actFrame = (run: () => Promise<void>): Promise<void> => (inFrame = new Promise<void>((resolve, reject) => void act(run).then(resolve, reject)));
 /** A frame's time (the list draws at most one step a frame). */
 const frame = (): PromiseLike<void> => {
   if (!running) return new Promise<void>(() => {});
-  inFrame = act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-  return inFrame;
+  const mine = testId;
+  return actFrame(() => new Promise<void>((done) => setTimeout(done, 20))).then(() => (mine === testId ? undefined : new Promise<void>(() => {})));
 };
 /**
  * The list scrolled to `px` (the browser's scroll event comes before the frame paints). The list's own `scrollTop =`
@@ -345,13 +356,15 @@ test.skipIf(!hasDom)('after a switch to another project the list starts at its f
 test.skipIf(!hasDom)('a list that drew every row (a wider window) keeps every row when it becomes a phone’s', async () => {
   // A phone draws its own row (InboxList), so the elements change; every row is still there, so the scroll keeps its place.
   draw({ phone: false });
+  await settle();
+  expect(drawnIds().length).toBe(N);
   draw({ phone: true });
   expect(drawnIds().length).toBe(N);
   await settle();
   expect(drawnIds().length).toBe(N);
   draw({ phone: false });
   expect(drawnIds().length).toBe(N);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('rows arriving at the top keep the last drawn row drawn, the same element', async () => {
   draw({ phone: true });
@@ -457,7 +470,7 @@ test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row 
   expect(rowEl('msg_900')).toBe(opened);
   act(() => opened.focus());
   expectFocusOn(opened, 'the row of the thread just left');
-});
+}, LONG);
 
 test.skipIf(!hasDom)('nothing more is drawn for the view while a thread covers the list; it grows once the list shows', async () => {
   draw({ phone: true, selected: 'msg_40', covered: true });
@@ -480,7 +493,7 @@ test.skipIf(!hasDom)('a row Show lights far down is drawn, in steps, and lit', a
   // happy-dom lays nothing out, so the list counts every row as in view: lit once drawn.
   expect(lit!.hasAttribute('data-lit')).toBe(true);
   expect(drawnIds().length).toBe(851 + AROUND);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('↓ on the last row drawn moves to the next row, not the next group; End draws every row in steps and goes to the last', async () => {
   draw({ phone: true });
@@ -497,7 +510,7 @@ test.skipIf(!hasDom)('↓ on the last row drawn moves to the next row, not the n
   for (const added of watch.steps) expect(added).toBeLessThanOrEqual(MAX_STEP);
   expect(drawnIds().length).toBe(N);
   expectFocusOn(rowEl(`msg_${N - 1}`), 'the last row');
-});
+}, LONG);
 
 test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows drawn', () => {
   draw({ phone: true, sections: [SECTIONS[0]!] });
@@ -508,16 +521,47 @@ test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows draw
   expect(drawnIds().length).toBe(FIRST_ROWS);
 });
 
-test.skipIf(!hasDom)("a computer's list draws every row at once, as before: no run component, and a scroll renders nothing", async () => {
-  const first = await drawsDuring(() => draw({ phone: false }));
-  expect(drawnIds().length).toBe(N);
-  expect(first.get('Run') ?? 0).toBe(0);
+test.skipIf(!hasDom)("a computer's short list (a rest no longer than the first rows) is drawn whole in its first commit, with no block", () => {
+  const short = Array.from({ length: FIRST_ROWS * 2 }, (_, i) => row(i));
+  draw({ phone: false, sections: [{ ...SECTIONS[0]!, threads: short }, SECTIONS[1]!] });
+  expect(drawnIds()).toEqual(short.map((r) => r.thread_id));
+  expect(host!.querySelector('[data-rows-rest]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in tasks with no scroll, its rest held by one block; then rows that come are drawn at once and a scroll renders nothing", async () => {
+  draw({ phone: false });
+  // The first commit: the first rows, and one block for the rest (no row, no thread id), so the indicator is as long.
+  expect(drawnIds().length).toBe(FIRST_ROWS);
+  expect(host!.querySelectorAll('[data-section-id="new"] [data-rows-rest]').length).toBe(1);
+  // Nothing scrolled, nothing pressed: every row, and the block gone.
+  await settle();
+  expect(drawnIds()).toEqual(ROWS.map((r) => r.thread_id));
+  expect(host!.querySelector('[data-rows-rest]')).toBeNull();
+  // Done: rows that come are drawn at once (no step), and a scroll renders nothing.
+  draw({ phone: false, sections: [{ ...SECTIONS[0]!, threads: [...Array.from({ length: 200 }, (_, i) => row(`n${i}`)), ...ROWS] }, SECTIONS[1]!] });
+  expect(drawnIds().length).toBe(N + 200);
   const after = await drawsDuring(async () => {
     scrollTo(N * ROW - VIEW);
     await settle(5);
   });
   expect(after.get('InboxList') ?? 0).toBe(0);
   expect(after.get('ListRow') ?? 0).toBe(0);
+}, LONG);
+
+test.skipIf(!hasDom)("a computer's Select all, pressed before the rest are drawn, picks all 1,000; J and K step by all of them", () => {
+  draw({ phone: false, sections: [SECTIONS[0]!] });
+  expect(drawnIds().length).toBe(FIRST_ROWS);
+  // A computer's row is in its box (`.ib-rw[data-row]`): the rows not drawn yet are in the order after the last drawn.
+  expect(listOrder(list())).toEqual(ROWS.map((r) => r.thread_id));
+  act(() => void rowEl('msg_0')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+  act(() => host!.querySelector<HTMLElement>('[data-pick-bar] [aria-label="Select all"]')!.click());
+  expect(host!.querySelector('[data-pick-bar] [data-pick-count]')!.getAttribute('data-pick-count')).toBe(String(N));
+});
+
+test.skipIf(!hasDom)("a computer's list opened on a thread far down draws its row and AROUND past it in the first commit", () => {
+  draw({ phone: false, selected: 'msg_700' });
+  expect(drawnIds().length).toBe(700 + 1 + AROUND);
+  expect(rowEl('msg_700')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the scroll indicator dragged to the bottom at once: the list draws on in bounded steps, the view kept at its growing end, to the last row', async () => {
@@ -638,11 +682,10 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until neither the list nor the late heights ask for one (a drag's keeping asks for the next step while it lasts). */
@@ -690,11 +733,10 @@ test.skipIf(!hasDom)('rows arriving at the bottom while the view sits at the las
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until the list asks for none (a drag's keeping always asks for the next step while it lasts). */

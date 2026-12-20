@@ -20,6 +20,7 @@ import type { ServerSyncFn } from './config/configStore';
 import type { ExternalAnnotationEvent, VaultNode } from './types';
 import { setComponentTooltips } from './components/HostTitle';
 import { setRichCopyEnabled } from './utils/richCopyPolicy';
+import { setCopyShimmer } from './utils/copyShimmer';
 import { setCommentCardEnabled, setVisibleCommentDrafts, type CommentCardLayout } from './utils/commentCardPolicy';
 import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
 import { setTouchSelectionAddressSwitch } from './utils/touchSelectionSwitch';
@@ -27,7 +28,7 @@ import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
 import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWithoutRepo } from './components/InlineMarkdown';
-import { setRefCardBitbucket, setRefCardTransport, type RefCardTransport } from './utils/refCard';
+import { setRefCardBitbucket, setRefCardForgejo, setRefCardTransport, type RefCardTransport } from './utils/refCard';
 import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
 import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
@@ -176,6 +177,16 @@ export interface PlannotatorUIConfig {
    */
   richCopy?: boolean;
   /**
+   * When the person copies selected text (Ctrl/Cmd+C, the browser's Copy), a
+   * soft band of light crosses the selection's highlight once: a pale tint of
+   * `--primary` in a dark theme, the highlight deepening in a light one, none
+   * with reduced motion (`utils/copyShimmer`). The copy itself
+   * is untouched and Copy buttons are not affected. Default: false, nothing
+   * new on copy. Plannotator's plan review, annotate, code review and Inbox
+   * pass true.
+   */
+  copyShimmer?: boolean;
+  /**
    * Draw `CommentPopover` as the small comment card (no header line, no
    * blurred page behind, a chevron that closes and keeps the words, a solid
    * "Comment" button at the row's right end). Import
@@ -255,6 +266,11 @@ export interface PlannotatorUIConfig {
    * they stay plain links. The Inbox turns it on: its server reads them.
    */
   refCardBitbucket?: boolean;
+  /**
+   * Forgejo and Gitea pull request links (`https://<host>/<owner>/<repo>/pulls/N`) get a hover card too. Default: off,
+   * so they stay plain links. The Inbox turns it on: its server reads them on a host the person holds a token for.
+   */
+  refCardForgejo?: boolean;
   /**
    * The host's own link on a ref card, left of "Open on GitHub" (`utils/refCardAction`): `(ref, result) => { label,
    * open } | null`, asked each time a card draws. Default: none, only the forge's link. The Inbox gives "Open in
@@ -353,6 +369,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.digitHexIssueRefs !== undefined) setDigitHexIssueRefs(config.digitHexIssueRefs);
   if (config.crossRepoRefsWithoutRepo !== undefined) setCrossRepoRefsWithoutRepo(config.crossRepoRefsWithoutRepo);
   if (config.richCopy !== undefined) setRichCopyEnabled(config.richCopy);
+  if (config.copyShimmer !== undefined) setCopyShimmer(config.copyShimmer);
   if (config.commentCard !== undefined) setCommentCardEnabled(config.commentCard);
   if (config.visibleCommentDrafts !== undefined) setVisibleCommentDrafts(config.visibleCommentDrafts);
   if (config.commentDraftStore !== undefined) setCommentDraftStore(config.commentDraftStore);
@@ -363,6 +380,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
   if (config.refCardTransport) setRefCardTransport(config.refCardTransport);
   if (config.refCardBitbucket !== undefined) setRefCardBitbucket(config.refCardBitbucket);
+  if (config.refCardForgejo !== undefined) setRefCardForgejo(config.refCardForgejo);
   if (config.refCardAction !== undefined) setRefCardAction(config.refCardAction);
   if (config.refCardClick !== undefined) setRefCardClick(config.refCardClick);
   if (config.deferOffscreenCodeHighlight !== undefined) setDeferOffscreenCodeHighlight(config.deferOffscreenCodeHighlight);

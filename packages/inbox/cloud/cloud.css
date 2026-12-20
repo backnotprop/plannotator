@@ -67,8 +67,104 @@
   .ib-cl-kind[data-on] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 @media (pointer: coarse) {
-  .pn-inbox [data-settings-cloud] .ib-btn, .ib-cl-kind, .pn-inbox .ib-cl-add { min-height: 44px; }
+  .pn-inbox :is([data-settings-cloud], [data-settings-cloud-accounts]) .ib-btn, .ib-cl-kind, .pn-inbox .ib-cl-add { min-height: 44px; }
+  .pn-inbox [data-settings-cloud-accounts] .ib-vkey { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-cl-kind { height: 44px; }
   .pn-inbox [data-settings-cloud] .ib-mfield .ib-fbk-contact, .pn-inbox [data-settings-cloud] .ib-cl-inline .ib-fbk-contact { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .pn-inbox [data-settings-cloud] .ib-del-l { min-height: 44px; padding: 0 4px; }
+}
+
+/* Settings → Cloud agents → "Start agents in the cloud" (CloudAccounts.tsx): a service's official mark on the 30 px
+   tile, its account after its name, what runs there now on its own line, and the service's words under the row. */
+.ib-cla-mk > svg, .ib-cla-mk > img { width: 18px; height: 18px; }
+.ib-cla-mk > img { border-radius: 4px; }
+.ib-cla-make { padding: 0 16px 14px; }
+.ib-cla-make > .ib-desc { margin: 8px 0 0; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-cla-make > .ib-desc > .ib-lnk { display: inline; margin: 0; font-size: inherit; }
+.ib-cla-how { white-space: nowrap; }
+.ib-cla-how > svg { display: inline; vertical-align: -1px; margin-left: 2px; }
+.ib-cla-how[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.ib-vkeyrow:has(+ .ib-cla-make) { border-bottom: 0; }
+.ib-cla-who { font-weight: 400; color: var(--muted-foreground); }
+.ib-cla-now { display: block; margin-top: 2px; color: var(--foreground); }
+.ib-cla-note { display: block; margin-top: 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
+/* boat's blue mark vanishes on a dark tile: in dark, the light chip of the approved dark drawing. */
+:root:not(.light) .pn-inbox .ib-cla-mk[data-provider="boat"] { background: #ededed; }
+
+/* The boat mark in an agent's ⋯ menu (Move to boat), the size of the menu's icons. */
+.ib-pmi-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.ib-pmi-mark > svg,
+.ib-pmi-mark > img {
+  width: 100%;
+  height: 100%;
+}
+:root:not(.light) .ib-pmi-mark:has(> svg) {
+  border-radius: 4px;
+  background: #ededed;
+}
+
+/* A move's line in the thread: boat's mark where the other lines have their icon. */
+.ib-tmove-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ib-tmove-mark > svg {
+  width: 100%;
+  height: 100%;
+}
+:root:not(.light) .ib-tmove-mark {
+  border-radius: 3px;
+  background: #ededed;
+}
+
+/* A move's lines (the Cloud agents proposal): left, the icon first and the time at the right, between rules. */
+.ib-cmoved,
+.ib-cmove {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+}
+.ib-cmoved {
+  margin: 12px 0;
+  padding: 10px 4px;
+  border-block: 1px solid var(--border);
+}
+.ib-cmoved .ib-tmove-t,
+.ib-cmove .ib-tmove-t {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+.ib-cmoved-tm {
+  flex: none;
+  margin-left: auto;
+}
+
+/* While a move runs, or after one stopped: a quiet box at the thread's end, its buttons at the right. */
+.ib-cmove {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+.ib-cmove-b {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--foreground);
+  background: transparent;
+}
+.ib-cmove-b:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }

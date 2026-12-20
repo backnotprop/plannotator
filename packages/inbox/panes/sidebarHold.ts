@@ -1,6 +1,8 @@
 import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { Route } from '../app/route';
 import { LIST_MIN_WIDTH, THREAD_BESIDE_FILE_WIDTH, paneGutters } from '../stack';
+import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
+import { COORDINATOR_SPLIT } from '../coordinator/coordinatorRoom';
 import { PANE_MIN_WIDTH } from './layoutModel';
 
 /**
@@ -26,8 +28,26 @@ export interface SidebarHold {
  * window widened, the second pane closed), when no thread is open, or when the person opens it. A sidebar the person
  * folded is theirs: it is never held, so nothing here opens it.
  */
-export function useSidebarHold(rootRef: RefObject<HTMLElement | null>, routeRef: RefObject<Route>, route: Route, threads: number, sidebarOpen: boolean): SidebarHold {
+export function useSidebarHold(rootRef: RefObject<HTMLElement | null>, routeRef: RefObject<Route>, route: Route, threads: number, sidebarOpen: boolean, phone = false): SidebarHold {
+  const coordinator = useIsCoordinatorChat(!phone && route.page === 'inbox' ? route.thread : null);
   const [held, setHeld] = useState(false);
+  // A coordinator has no list column. Make room for its chat and tabs without persisting a sidebar choice.
+  // An explicit reopen wins until the next resize. Returning to an ordinary thread releases this hold.
+  const [foldedFor, fold] = useState<string | null>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !coordinator || !sidebarOpen || !route.thread) {
+      fold(null);
+      return;
+    }
+    const measure = () => {
+      const sidebar = root.querySelector('.ib-sb-inner')?.getBoundingClientRect().width ?? 0;
+      fold(root.clientWidth - sidebar < COORDINATOR_SPLIT + 4 ? route.thread : null);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [coordinator, sidebarOpen, route.thread, rootRef]);
   useEffect(() => {
     if (!held) return;
     const check = () => {
@@ -53,5 +73,12 @@ export function useSidebarHold(rootRef: RefObject<HTMLElement | null>, routeRef:
     const room = listAndThreads(count, root);
     if (width >= room && width - sidebar < room) setHeld(true);
   };
-  return { held, setHeld, holdIfTight };
+  return {
+    held: held || (coordinator && foldedFor !== null && foldedFor === route.thread),
+    setHeld: (next) => {
+      fold(null);
+      setHeld(next);
+    },
+    holdIfTight,
+  };
 }

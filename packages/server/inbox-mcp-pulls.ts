@@ -75,6 +75,8 @@ export interface InboxPullsMcpContext {
    * line); null when the thread ships nothing. Absent: no Ship.
    */
   shipStep?: (threadId: string, step: InboxShipStep, session: string | null) => InboxShipStepResult;
+  /** Ship it on the thread (inbox-ship-it.ts `report`; `elsewhere`: no PR Ship here): its answer, or null when nothing ships it. */
+  shipItReport?: (threadId: string, kind: InboxShipStep["kind"], text: string, session: string | null, elsewhere?: boolean) => string | null;
 }
 
 /** The agent a call's filled fields name. */
@@ -241,15 +243,17 @@ export function registerInboxThreadPullsTool(server: McpServer, context: InboxPu
         }
         // Ship: the shipping agent's step, in the ship log (nothing when this thread ships nothing, or another session ships it).
         const shipped = input.ship && context.shipStep ? context.shipStep(root, { kind: input.ship.kind, text: input.ship.text, sha: input.ship.sha ?? null }, reader) : null;
+        // Ship it on the thread (inbox-ship-it.ts): `merged` archives it, `stuck` gives it back to the person.
+        const shipIt = input.ship && context.shipItReport ? context.shipItReport(root, input.ship.kind, input.ship.text, reader, !shipped) : null;
         const logged = !input.ship
           ? ""
           : shipped && "ship" in shipped
-            ? ` Logged in the ship log of ${shipped.ship.url}`
+            ? ` Logged in the ship log of ${shipped.ship.url}${shipIt ?? ""}`
             : shipped && "stopped" in shipped
-              ? ` ${shipStopLine(shipped.stopped)}`
+              ? ` ${shipStopLine(shipped.stopped)}${shipIt ?? ""}`
               : shipped
-                ? " Another session is shipping this pull request; nothing was logged."
-                : " Nothing is shipping in this thread; nothing was logged.";
+                ? ` Another session is shipping this pull request; nothing was logged.${shipIt ?? ""}`
+                : (shipIt ?? " Nothing is shipping in this thread; nothing was logged.");
         // The session has now seen the thread's PRs: the next wake says only what the person changed after this.
         noteSessionRead(store, reader, root, context.now?.() ?? Date.now());
         const lines = threadPullsText(context, root, reader);

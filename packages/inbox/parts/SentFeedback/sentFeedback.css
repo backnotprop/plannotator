@@ -4,9 +4,11 @@
 .ib-sf .ib-ic, .ib-sf-foot .ib-ic { flex: none; }
 
 .ib-sf-group + .ib-sf-group { margin-top: 8px; }
-.ib-sf-head { display: flex; align-items: baseline; gap: 6px; margin: 0; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
-.ib-sf-title { min-width: 0; overflow-wrap: anywhere; }
-.ib-sf-count { flex: none; font-weight: 400; }
+/* One line of text, not a row of boxes: a title that wraps (a phone's bubble) keeps its count right after its last
+   word, never alone at the far end with an orphan dot. */
+.ib-sf-head { margin: 0; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
+.ib-sf-title { overflow-wrap: anywhere; }
+.ib-sf-count { margin-inline-start: 6px; font-weight: 400; white-space: nowrap; }
 .ib-sf-count::before { content: "\00b7\00a0"; }
 
 .ib-sf-list { list-style: none; margin: 2px 0 0; padding: 0; }

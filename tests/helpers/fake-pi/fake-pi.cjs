@@ -51,7 +51,8 @@
  *
  * State in $FAKE_PI_STATE: config.json (read on each use), calls.jsonl (argv,
  * cwd, env names, the data dir and Inbox-tool values it got), pids.log,
- * delivered.log, dialogs.jsonl (each dialog and the answer it got), exits.jsonl.
+ * delivered.log, dialogs.jsonl (each dialog and the answer it got), exits.jsonl. As `omp`, `--help` and
+ * `models --json` answer at once (the model and thinking menus' lists; config `helpNoThinking`, `models`).
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -94,10 +95,37 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 
+// Oh My Pi's lists for the model and thinking menus, answered at once (no session): its help's `--thinking=<value>`
+// line, as Oh My Pi 19.5.1 prints it (pi-utils cli.ts), and `omp models --json` (models-cli.ts `toModelJson`, fewer
+// fields). Config `helpNoThinking` leaves the line out; `models: null` makes the list fail; `modelsMs` delays it.
+if (OMP && args[0] === "--help") {
+  const thinking = config().helpNoThinking ? "" : "      --thinking=<value>      Set thinking level: off, minimal, low, medium, high, xhigh, max, auto\n";
+  process.stdout.write(`FLAGS\n      --tools=<value>         Comma-separated built-in or extension tool names to enable\n${thinking}      --service-tier=<value>  OpenAI service tier for this session (none omits service_tier)\n`);
+  process.exit(0);
+}
+if (OMP && args[0] === "models" && args.includes("--json")) {
+  // Config `modelsMs`: a slow list (a cold cache loading extensions and asking providers).
+  if (config().modelsMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().modelsMs);
+  const models = config().models === undefined
+    ? [
+        { provider: "openai-codex", id: "gpt-5.5", selector: "openai-codex/gpt-5.5", thinking: ["low", "medium", "high", "xhigh"] },
+        { provider: "openrouter", id: "meta/llama-4", selector: "openrouter/meta/llama-4", thinking: null },
+      ]
+    : config().models;
+  if (models === null) {
+    process.stderr.write("Error: no models\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${JSON.stringify({ models })}\n`);
+  process.exit(0);
+}
+
 // Config `refuseArgs`: an older one that does not know these flags exits at once, as a CLI refusing an unknown option.
 const refused = (config().refuseArgs || []).find((name) => args.includes(name));
 if (refused) {
   process.stderr.write(`error: unknown option '${refused}'\n`);
+  // Config `refuseMs`: it exits that long after it started.
+  if (config().refuseMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().refuseMs);
   process.exit(1);
 }
 
@@ -290,7 +318,12 @@ if (terminal) {
  * `session_start` handlers are done (rpc-mode.ts `heldFrames`): a start dialog answered, Plannotator's extension's
  * bridge poll under way, and config `startMs` for other extensions' handlers. `get_state` waits with the rest.
  */
-let held = OMP && !terminal ? [] : null;
+/**
+ * Config `pollFirst`: Pi's own order (rpc-mode.ts attaches its stdin reader after `session_start`), with the extension's
+ * first poll winning: frames wait until that poll's run began, and a `prompt` during a run is its follow-up (one run).
+ */
+const pollFirst = !terminal && !!config().pollFirst;
+let held = (OMP || pollFirst) && !terminal ? [] : null;
 /** Bumped by `new_session`: a turn under way when it changes is cancelled (agent-session.ts newSession aborts the run). */
 let turnGeneration = 0;
 if (!terminal) process.stdin.on("data", (chunk) => {
@@ -318,6 +351,8 @@ function handle(command) {
   if (command.type === "prompt") {
     // A prompt over RPC: a turn of its own here (its dialog, if configured), with no Inbox answer.
     out({ id: command.id, type: "response", command: "prompt", success: true });
+    append("turns.jsonl", { sessionId, pid: process.pid, text: command.message, at: Date.now() });
+    if (pollFirst && busy) return;
     void localTurn();
     return;
   }
@@ -405,6 +440,9 @@ async function localTurn() {
   busy = true;
   out({ type: "agent_start" });
   await askDialog();
+  // Config `promptMs`: an RPC prompt's run works this long (`hold` too: until it is let go or the process ends).
+  for (const until = Date.now() + (config().promptMs ?? 0); !stopped && (Date.now() < until || config().hold); ) await sleep(50);
+  if (stopped) return;
   if (await errorEnd()) return;
   busy = false;
   out({ type: "agent_end", willRetry: false });
@@ -440,6 +478,8 @@ const on = (value) => ["1", "true", "on"].includes(String(value || "").toLowerCa
 /** The extension's `session_start` is done (its bridge poll under way, or it does not connect). */
 let extensionStarted;
 const extensionStart = new Promise((resolve) => (extensionStarted = resolve));
+let firstRunBegan;
+const firstRun = new Promise((resolve) => (firstRunBegan = resolve));
 /**
  * As Plannotator's Pi extension does on Oh My Pi (ompContinuesLine): the ids the session's header leads back to,
  * `continuationOf` else `parentSession`, each earlier header found by its id beside the file. The poll's `continues`.
@@ -530,13 +570,24 @@ async function extension() {
       return;
     }
     await delivered(command);
+    append("turns.jsonl", { sessionId, pid: process.pid, text: command.body.split("\n")[0], id: command.id, at: Date.now() });
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });
+    firstRunBegan();
     await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     writeLine({ type: "message", role: "user", text: command.body.split("\n")[0] });
     const generation = turnGeneration;
     const asked = terminal ? null : await askDialog();
+    // Config `steps`: the run's own RPC events, as Pi streams them while it works (the rolling lines), each
+    // `{ event, waitMs }`: wait, then write the event.
+    // `{ gate }`: wait there until config `open` names it (a spec looks at the lines midway).
+    for (const step of terminal ? [] : (config().steps ?? [])) {
+      if (stopped || generation !== turnGeneration) break;
+      while (step.gate && !(config().open ?? []).includes(step.gate) && !stopped) await sleep(100);
+      await sleep(step.waitMs ?? 0);
+      if (step.event) out(step.event);
+    }
     const until = Date.now() + (config().workMs ?? 600);
     while (!stopped && generation === turnGeneration && (Date.now() < until || config().hold)) await sleep(100);
     if (stopped) return;
@@ -605,7 +656,8 @@ const startDialog = !terminal && config().dialogOnStart ? askDialog() : Promise.
 // Every `session_start` handler done (the dialog answered, the extension's poll under way, config `startMs` for other
 // extensions'): the frames held meanwhile are handled, in the order they came.
 if (held) {
-  void Promise.all([startDialog, extensionStart, sleep(config().startMs ?? 0)]).then(() => {
+  // `pollFirst`: until a run the extension's poll handed began (at most 5 s).
+  void Promise.all([startDialog, pollFirst ? Promise.race([firstRun, sleep(5_000)]) : extensionStart, sleep(config().startMs ?? 0)]).then(() => {
     const frames = held;
     held = null;
     for (const command of frames) handle(command);

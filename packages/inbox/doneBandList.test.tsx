@@ -122,13 +122,17 @@ describe.skipIf(!hasDom)('Smart groups', () => {
     expect(rowsIn(el, 'quiet')).not.toContain('d-214');
   });
 
-  test('opened, its rows the latest to end first, the older ones below, each saying how it ended', () => {
+  test('opened, its rows the latest to end first, the older ones below, pull requests as the icon alone', () => {
     const el = render();
     act(() => band(el, 'done').click());
     expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
     const end = (id: string) => el.querySelector(`[data-thread-id="${id}"] [data-done-end] .ib-done-w`)?.textContent;
-    expect(end('d-214')).toBe('Merged #214');
     expect(end('d-steps')).toBe('3 of 3 steps');
+    // What ended through its PR shows the mark and nothing else: no number, no "Merged" (the owner, 2026-12-16).
+    expect(el.querySelector('[data-thread-id="d-214"] [data-pr-mark]')).not.toBeNull();
+    const seen = el.querySelector('[data-section-id="done"]')!.cloneNode(true) as HTMLElement;
+    for (const hidden of seen.querySelectorAll('.ib-sr')) hidden.remove();
+    expect(seen.textContent).not.toMatch(/Merged|Closed|#\d/);
     // A row that is not done keeps its place and its plain mark.
     expect(rowsIn(el, 'new')).toEqual(['news']);
   });

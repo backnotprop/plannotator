@@ -82,6 +82,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
   const far = farMachine();
   const here = tempDir("here");
   const changes: string[] = [];
+  const rereads: string[] = [];
   /** Each POST that reached that machine: its route and key. */
   const posts: { route: string; key: unknown; body: Record<string, unknown> }[] = [];
   const gets: string[] = [];
@@ -140,7 +141,10 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     createMachineDrafts({
       dataDir: here,
       peer: () => (unlinked ? undefined : peer),
-      onChange: (_m, threadId) => changes.push(threadId),
+      onChange: (_m, threadId, reread) => {
+        changes.push(threadId);
+        if (reread) rereads.push(threadId);
+      },
       retryMs: 60_000,
       replyState: (k) => (options.outbox ? heldReplyState(options.outbox.get(k)) : (replies.get(k) ?? "pending")),
       log: (line) => logged.push(line),
@@ -160,6 +164,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     far,
     peer,
     changes,
+    rereads,
     posts,
     gets,
     row,
@@ -317,7 +322,10 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     l.peer.state = "offline";
     const mine = await answerOf(await l.save({ body: "Shared start, typed on the Studio", base: start.body.draft.updated_at, base_body: "Shared start" }));
     l.far.store.saveReplyDraft(l.far.thread, { body: "Shared start, typed on the MacBook", base: start.body.draft.updated_at });
+    // An ordinary save can skip the echo. A held conflict may offer words alongside a version the pane already knows.
+    expect(l.rereads).toEqual([]);
     await l.back();
+    expect(l.rereads).toContain(l.far.thread);
     // Theirs stays theirs; mine are offered beside it, in every window, and through a restart.
     const theirs = l.far.store.replyDraft(l.far.thread)!;
     expect(theirs.body).toBe("Shared start, typed on the MacBook");
@@ -963,6 +971,24 @@ describe("a linked machine's reply draft, from this Inbox", () => {
       expect(l.far.store.replyDraft(l.far.thread)?.body).toBe("Something new");
       expect(l.far.store.replyDraft(l.far.thread)?.files ?? []).toEqual([]);
       expect(l.drafts.notLanded(MACHINE, l.far.thread)).toBeNull();
+    });
+  }
+
+  for (const asleep of [false, true]) {
+    test(`a file added here after a Send whose answer never came${asleep ? ", while that machine sleeps" : ""}: that Send landing late takes its words, and the file stays`, async () => {
+      const l = linked();
+      l.peer.state = "online";
+      const file = await receiveInboxUpload(l.far.store.dir, "late.txt", new Response("bytes").body, { at: new Date().toISOString() });
+      l.drafts.noteUpload(Response.json({ upload: file }));
+      const { draft } = (await answerOf(await l.save({ body: "Check the logs", base: null }))).body;
+      await Bun.sleep(5);
+      if (asleep) l.peer.state = "offline";
+      await answerOf(await l.save({ body: "Check the logs", base: draft.updated_at, files_add: [{ upload_id: file.upload_id }], files_remove: [], files_place: [], sent_as: draft.updated_at }));
+      if (asleep) await l.back();
+      expect(l.far.store.replyDraft(l.far.thread)?.files?.map((f) => f.name)).toEqual(["late.txt"]);
+      expect(l.far.store.clearSentReplyDraft(l.far.thread, draft.updated_at, "Check the logs", [])).toBe(true);
+      const left = l.far.store.replyDraft(l.far.thread)!;
+      expect([left.body, left.files?.map((f) => f.name)]).toEqual(["", ["late.txt"]]);
     });
   }
 

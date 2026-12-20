@@ -386,3 +386,57 @@ test('the stylesheet gives a face nothing of its own but which Transparent pictu
     expect({ selector: selector!.trim(), props }).toEqual({ selector: selector!.trim(), props: ['display'] });
   }
 });
+
+test.if(hasDom)('a linked launch past the cap has one place on its faces, including the old session and phone tiles', () => {
+  inbox();
+  const worker = agent({ id: 'lch_remote', session: 'ses_now', continues: ['ses_a'], boat: { machine: null } });
+  const host = mount(<><Surfaces sidebar={worker} /><icons.HostMark host="claude-code" agent="lch_remote" /></>);
+  expect(host.querySelector('.ib-place')).toBeNull();
+  act(() => setInboxAgents([{ machine: 'other', agents: [], boats: ['ses_now', 'ses_a', 'launch:lch_remote'] }]));
+  for (const surface of ['row', 'phone-row', 'header', 'author', 'recipient']) {
+    expect(at(host, surface)!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
+  }
+  expect(at(host, 'other-author')!.querySelector('.ib-place')).toBeNull();
+  expect(host.lastElementChild!.querySelector('.ib-place-boat')).toBeTruthy();
+  expect(host.querySelector('[data-place-alt]')).toBeNull();
+  act(() => setInboxAgents(listed({ ...worker, boat: { machine: 'boat-1' }, rex_mark: { state: 'working' } })));
+  expect(at(host, 'author')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
+  act(() => setInboxAgents(listed(agent({}))));
+  expect(host.querySelector('.ib-place')).toBeNull();
+});
+
+test.if(hasDom)('a Conductor session keeps one badge across a continuation, a move, and a linked list read', async () => {
+  inbox();
+  const { setInboxAgentsRead } = await import('../agentsList');
+  const worker = agent({ session: 'ses_now', id: 'ses_now', continues: ['ses_a'], runs_in: { in: 'conductor' } });
+  const host = mount(<Surfaces sidebar={worker} />);
+  const check = (label: string) => {
+    for (const surface of ['row', 'phone-row', 'header', 'author', 'recipient']) {
+      const badges = at(host, surface)!.querySelectorAll('.ib-place-mark');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]!.getAttribute('aria-label')).toBe(label);
+    }
+    expect(at(host, 'other-author')!.querySelector('.ib-place')).toBeNull();
+    expect(at(host, 'row')!.querySelector('[data-row-agents]')?.getAttribute('aria-label')).toContain(label);
+  };
+  act(() => setInboxAgents(listed(worker)));
+  check('In Conductor');
+  act(() => setInboxAgents(listed({ ...worker, boat: { machine: null } })));
+  check('On boat');
+  act(() => setInboxAgentsRead({ agents: [{ machine: 'other', agents: [], total: 41, ended_today: 0 }], agents_more: {}, places: { 'conductor-app': ['ses_now', 'ses_a'] } }));
+  check('In Conductor');
+  act(() => setInboxAgents([{ machine: 'other', agents: [agent({})] }]));
+  expect(host.querySelector('.ib-place')).toBeNull();
+});
+
+test.if(hasDom)('drawing a place badge by itself does not request agent refreshes', async () => {
+  const { inboxAgentsWatched } = await import('../agentsList');
+  const { AgentPlaceBadge, ListPlacesScope, useAgentPlace } = await import('./placeMark');
+  function Badge() {
+    return <AgentPlaceBadge place={useAgentPlace('ses_a')} />;
+  }
+  const host = mount(<><Badge /><ListPlacesScope><Badge /></ListPlacesScope></>);
+  act(() => setInboxAgents(listed(agent({ runs_in: { in: 'conductor' } }))));
+  expect(host.querySelectorAll('.ib-place-img')).toHaveLength(2);
+  expect(inboxAgentsWatched()).toBe(false);
+});

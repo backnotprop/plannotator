@@ -22,9 +22,19 @@ export function shownStepLists(lists: readonly InboxStepsWire[]): InboxStepsWire
   return lists.filter((list) => list.steps.length > 0);
 }
 
-/** The Board card the checklist head's Board icon opens: the first card (the Board's order) that links the thread, not a cancelled one. */
-export function threadBoardCard<T extends { threads: readonly string[]; column: string }>(cards: readonly T[], threadId: string): T | null {
-  return cards.find((card) => card.column !== 'dropped' && card.threads.includes(threadId)) ?? null;
+type BoardCardLike = { threads: readonly string[]; column: string; heard_at: string; agent: { kind: string; session?: string | null } | null };
+
+/**
+ * The Board card the checklist head's Board icon opens: of the cards that link the thread (not a cancelled one), the
+ * card of the session that keeps the checklist (`session`), the one it wrote to last when it has several. A thread can
+ * link several cards (#3113); with no card of that session, the only card that links the thread, else none: the icon
+ * never opens another task's card.
+ */
+export function threadBoardCard<T extends BoardCardLike>(cards: readonly T[], threadId: string, session: string | null): T | null {
+  const linked = cards.filter((card) => card.column !== 'dropped' && card.threads.includes(threadId));
+  const own = session ? linked.filter((card) => card.agent?.kind === 'agent' && card.agent.session === session) : [];
+  if (own.length > 0) return own.reduce((best, card) => (card.heard_at > best.heard_at ? card : best));
+  return linked.length === 1 ? linked[0]! : null;
 }
 
 /**
@@ -153,10 +163,4 @@ export function stepsButtonSig(lists: readonly InboxStepsWire[], answeredSince: 
   const shown = stepsButtonList(lists, answeredSince);
   if (!shown) return '';
   return [shown.id, stepsCount(shown).text, stepsButtonMark(shown, answeredSince) ?? 'pie', shown.presence === 'ended' ? 'asof' : '', lists.length].join(':');
-}
-
-/** The waiting step the button's name adds ("; waiting on you: Pick the window"), while its list waits; else "". */
-export function stepsWaitingNameTail(list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>, answeredSince: StepsAnsweredSince = nobodyAnswered): string {
-  const step = stepsListWaits(list, answeredSince) ? list.steps.find((one) => one.status === 'waiting') : undefined;
-  return step ? `; waiting on you: ${step.step}` : '';
 }

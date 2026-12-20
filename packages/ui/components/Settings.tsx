@@ -3,7 +3,6 @@ import { cookieHostDescription, type CookieHostSetting } from '../hooks/useCooki
 import type { PackageChangesSetting } from '../hooks/usePackageChangesSetting';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { AnnotateAgentTerminalSide } from '@plannotator/core/agent-terminal';
 import type { Origin } from '@plannotator/core/agents';
 import { basenameFromPath } from '@plannotator/core/source-save';
 import { configStore, useConfigValue } from '../config';
@@ -100,6 +99,7 @@ import { CLASSIC_REVIEW_SETTINGS_CONTROLS } from './settings/reviewSettingsContr
 import { SEM_DIFF_OPINION_SETTINGS_ROUTE } from './settings/PowerUpSettings';
 import { REVIEW_SETTINGS_TAB_LABEL } from './settings/reviewSettingsWords';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
+import { getCopyShimmerOffered } from '../utils/copyShimmer';
 
 // Kept for hosts that imported them from here; Settings → Reviews owns them now.
 export { TOKEN_HOVER_TRIGGER_OPTIONS, TOKEN_HOVER_DELAY_OPTIONS, type TokenHoverDelayOption } from './settings/reviewSettingsWords';
@@ -219,22 +219,11 @@ interface SettingsProps {
   isCompactTouchLayout?: boolean;
   /** Override Obsidian vault detection (default = GET /api/obsidian/vaults). */
   onDetectObsidianVaults?: () => Promise<string[]>;
-  /** This annotate session actually offers the Agent TUI, so its Position
-   *  setting is worth showing. Default false: the setting is the only way back
-   *  from a Hidden position, but offering it where no terminal can ever run
-   *  would just be a dead control. */
-  agentTerminalAvailable?: boolean;
   /** The browser exposes WebMCP (`document.modelContext`), so the "Agent
    *  tools" opt-out is worth showing. Default false: a browser without the
    *  API gets no row at all (the provider registers nothing there). */
   webmcpAvailable?: boolean;
 }
-
-const AGENT_TERMINAL_SIDE_OPTIONS: { value: AnnotateAgentTerminalSide; label: string }[] = [
-  { value: 'left', label: 'Left' },
-  { value: 'right', label: 'Right' },
-  { value: 'hidden', label: 'Hidden' },
-];
 
 function SegmentedControl<T extends string>({ options, value, onChange, disabled = false }: {
   options: { value: T; label: string }[];
@@ -679,7 +668,7 @@ function HtmlAnnotateStartupSetting() {
   );
 }
 
-export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange, onIdentityChange, origin, mode = 'plan', annotateParity = false, onUIPreferencesChange, onPermissionModeChange, externalOpen, externalTab, externalSection, onExternalClose, aiProviders = [], gitUser, autoUpdateSetting, updateCheckSetting, cookieHostSetting, packageChangesSetting, agentToolSetting, onAgentToolChange, sinceBaseUnavailable, isCompactTouchLayout = false, onDetectObsidianVaults, agentTerminalAvailable = false, webmcpAvailable = false, hideEnterSavesComment = false, hideRepoOwnerSetting = false, showDocumentTextSize = false, showDocumentFont = false, showHtmlAnnotateStartup = false }) => {
+export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange, onIdentityChange, origin, mode = 'plan', annotateParity = false, onUIPreferencesChange, onPermissionModeChange, externalOpen, externalTab, externalSection, onExternalClose, aiProviders = [], gitUser, autoUpdateSetting, updateCheckSetting, cookieHostSetting, packageChangesSetting, agentToolSetting, onAgentToolChange, sinceBaseUnavailable, isCompactTouchLayout = false, onDetectObsidianVaults, webmcpAvailable = false, hideEnterSavesComment = false, hideRepoOwnerSetting = false, showDocumentTextSize = false, showDocumentFont = false, showHtmlAnnotateStartup = false }) => {
   const webmcpTools = useWebMcpToolsEnabled();
   const autoUpdate = useConfigValue('autoUpdate');
   const updateChecksOn = updateCheckSetting ? updateCheckSetting.on : true;
@@ -724,9 +713,11 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
   const vimModeEnabled = useConfigValue('vimModeEnabled');
   const enterSavesComment = useConfigValue('enterSavesComment');
   const hideRepoOwner = useConfigValue('hideRepoOwner');
+  const copyShimmer = useConfigValue('copyShimmer');
+  // The switch only where the host plays the shimmer (not the share portal): elsewhere it would do nothing.
+  const copyShimmerOffered = getCopyShimmerOffered();
   const vimHudEnabled = useConfigValue('vimHudEnabled');
   const vimHudKeyPanelEnabled = useConfigValue('vimHudKeyPanelEnabled');
-  const agentTerminalSide = useConfigValue('agentTerminalSide');
   const [identity, setIdentity] = useState('');
   const [obsidian, setObsidian] = useState<ObsidianSettings>({
     enabled: false,
@@ -1210,6 +1201,23 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                       </>
                     )}
 
+                    {/* Copy shimmer (utils/copyShimmer): code review has no
+                        Display tab, so the switch plan review keeps in Display
+                        is here. One cookie for every surface. */}
+                    {mode === 'review' && copyShimmerOffered && (
+                      <>
+                        <div className="border-t border-border" />
+                        <div data-copy-shimmer-setting="true">
+                          <ToggleSwitch
+                            checked={copyShimmer}
+                            onChange={(v) => configStore.set('copyShimmer', v)}
+                            label="Copy shimmer"
+                            description="A band of light crosses the highlight when you copy."
+                          />
+                        </div>
+                      </>
+                    )}
+
                     {/* Update notices: on by default. Writes updateCheck to
                         ~/.plannotator/config.json; off makes no request to GitHub. */}
                     {updateCheckSetting && (
@@ -1429,37 +1437,6 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                                 ? 'Stay on current agent after approval'
                                 : `Switch to ${agent.switchTo} agent after approval`}
                           </div>
-                        </div>
-                      </>
-                    )}
-
-                    {/* Agent TUI position. The same control lives in the
-                        terminal's own Display popover, but that one is
-                        unreachable once the position is Hidden — this is the
-                        way back. Both write the same config value. Gated on the
-                        terminal actually being available in this session, so a
-                        remote or runtime-less annotate never offers a dead
-                        control. */}
-                    {mode === 'annotate' && agentTerminalAvailable && (
-                      <>
-                        <div className="border-t border-border" />
-                        <div className="space-y-2">
-                          <div>
-                            <div className="text-sm font-medium">Agent TUI Position</div>
-                            <div className="text-xs text-muted-foreground">
-                              Which side the agent terminal docks on, or Hidden to keep it out of the layout
-                            </div>
-                          </div>
-                          <SegmentedControl
-                            options={AGENT_TERMINAL_SIDE_OPTIONS}
-                            value={agentTerminalSide}
-                            onChange={(v) => configStore.set('agentTerminalSide', v)}
-                          />
-                          {agentTerminalSide === 'hidden' && (
-                            <div className="text-[10px] text-muted-foreground/70">
-                              You can still open it for this session from the sidebar rail.
-                            </div>
-                          )}
                         </div>
                       </>
                     )}
@@ -1797,6 +1774,38 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                     </div>
 
                     <div className="border-t border-border" />
+
+                    {/* Copy shimmer (utils/copyShimmer): on by default, cookie-only; not where the host has no shimmer (the share portal) */}
+                    {copyShimmerOffered && (
+                      <>
+                        <div className="flex items-center justify-between" data-copy-shimmer-setting>
+                          <div>
+                            <div className="text-sm font-medium">Copy shimmer</div>
+                            <div className="text-xs text-muted-foreground">
+                              A band of light crosses the highlight when you copy
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label="Copy shimmer"
+                            aria-checked={copyShimmer}
+                            onClick={() => configStore.set('copyShimmer', !copyShimmer)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              copyShimmer ? 'bg-primary' : 'bg-muted'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                copyShimmer ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="border-t border-border" />
+                      </>
+                    )}
 
                     {/* Tater Mode */}
                     <div className="flex items-center justify-between">

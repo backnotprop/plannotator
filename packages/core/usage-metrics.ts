@@ -41,10 +41,11 @@
  *  - 4: how the person keeps up with the Inbox (USAGE_KEEPING_UP_FACTS): open, waiting and idle threads, time to
  *    answer, how a card was answered, questions withdrawn, agent messages that ask nothing, hours with an answer.
  *    Worked out whole or not at all (`computed`): a report missing one is sent as version 3.
+ *  - 5: whether the person opens a thread's earlier messages (USAGE_EARLIER_FACTS).
  */
-export const USAGE_SCHEMA_VERSION = 4;
+export const USAGE_SCHEMA_VERSION = 5;
 /** Every version the Worker accepts, oldest first. */
-export const USAGE_SCHEMA_VERSIONS = [1, 2, 3, 4] as const;
+export const USAGE_SCHEMA_VERSIONS = [1, 2, 3, 4, 5] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -86,6 +87,19 @@ export function usageShareBand(part: number, whole: number): (typeof USAGE_SHARE
   if (share < 0.5) return "25-50%";
   if (share < 0.75) return "50-75%";
   return "75-100%";
+}
+
+/** A share of something rare, finer at the low end; `few` under USAGE_SHARE_MIN. `0%` is none; half-open like USAGE_SHARE_BANDS. */
+export const USAGE_RARE_SHARE_BANDS = ["few", "0%", "0-5%", "5-15%", "15-40%", "40-100%"] as const;
+
+/** A percentage (0 to 100; below 0: too few to say) as its band. */
+export function usageRareShareBand(percent: number): (typeof USAGE_RARE_SHARE_BANDS)[number] {
+  if (!(percent >= 0)) return "few";
+  if (percent === 0) return "0%";
+  if (percent < 5) return "0-5%";
+  if (percent < 15) return "5-15%";
+  if (percent < 40) return "15-40%";
+  return "40-100%";
 }
 
 /** A switch is sent as 0 or 1. */
@@ -224,6 +238,8 @@ export interface UsageFactDef {
    * worked out, the report is sent at the version before (`usageVersionFor`), never with a made-up zero.
    */
   readonly computed?: boolean;
+  /** Worked out by the sender from two of the day's counts, part and whole: their percentage, or too few to say. */
+  readonly share?: readonly [part: string, whole: string];
 }
 
 const fact = (path: string, kind: UsageFactKind, label: string, since = 1): UsageFactDef => ({ path, kind, label, since });
@@ -248,6 +264,18 @@ export const USAGE_KEEPING_UP_FACTS: readonly UsageFactDef[] = [
   keepingUp("inbox.questions.withdrawn", "Questions an agent replaced or withdrew"),
   keepingUp("inbox.messages.ask_nothing", "Share of agents' messages that asked nothing (few: under 10 messages)", USAGE_SHARE_BANDS),
   keepingUp("inbox.answer_hours", "Hours of the day (UTC) with an answer from the person", USAGE_HOUR_BUCKETS),
+];
+
+/**
+ * Whether the person opens a thread's earlier messages (version 5): the thread folds them to one-line rows and a
+ * "Show N earlier" step. Counted by the window, a count per press; never which thread or message.
+ */
+export const USAGE_EARLIER_FACTS: readonly UsageFactDef[] = [
+  fact("inbox.earlier.opens", "bucket", "Times a thread was shown with earlier messages folded", 5),
+  fact("inbox.earlier.row_opened", "bucket", "Folded earlier messages the person opened", 5),
+  fact("inbox.earlier.show_pressed", "bucket", "Presses of Show N earlier or Show all", 5),
+  fact("inbox.earlier.opens_looked_back", "bucket", "Of those times, the ones where the person opened an earlier message (a row, Show earlier or Show all)", 5),
+  { path: "inbox.earlier.looked_back_share", kind: "bucket", label: "The share of those times where the person opened an earlier message (few: under 10)", since: 5, values: USAGE_RARE_SHARE_BANDS, share: ["inbox.earlier.opens_looked_back", "inbox.earlier.opens"] },
 ];
 
 const CAP_LABELS: Record<UsageInboxCap, string> = {
@@ -363,6 +391,7 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.person.sends", "bucket", "Sends the person made (replies, answers, comments, new threads and messages)", 3),
   fact("inbox.person.threads_opened", "bucket", "Times the person opened a thread", 3),
   ...USAGE_KEEPING_UP_FACTS,
+  ...USAGE_EARLIER_FACTS,
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
 
@@ -391,6 +420,7 @@ export function usageValueOf(def: UsageFactDef, raw: number): UsageValue {
   if (def.values === USAGE_WIDE_BUCKETS) return usageWideBucket(raw);
   if (def.values === USAGE_HOUR_BUCKETS) return usageHourBucket(raw);
   if (def.values === USAGE_SHARE_BANDS) return raw >= 0 ? usageShareBand(raw, 100) : "few";
+  if (def.values === USAGE_RARE_SHARE_BANDS) return usageRareShareBand(raw);
   return usageBucket(raw);
 }
 
@@ -433,7 +463,7 @@ export function usageVersionFor(groups: readonly UsageGroup[], worked?: (path: s
 // ── The report ──
 
 /** One fact's value: 0 or 1 for a switch, a bucket string for a count. */
-export type UsageValue = UsageSwitch | UsageBucket | (typeof USAGE_WIDE_BUCKETS)[number] | (typeof USAGE_HOUR_BUCKETS)[number] | (typeof USAGE_SHARE_BANDS)[number];
+export type UsageValue = UsageSwitch | UsageBucket | (typeof USAGE_WIDE_BUCKETS)[number] | (typeof USAGE_HOUR_BUCKETS)[number] | (typeof USAGE_SHARE_BANDS)[number] | (typeof USAGE_RARE_SHARE_BANDS)[number];
 
 /** A report's facts, flat: path → value. */
 export type UsageFacts = Partial<Record<string, UsageValue>>;

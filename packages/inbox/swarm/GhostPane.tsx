@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxAuthorShownName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
@@ -13,6 +13,7 @@ import { GhostTo } from './GhostTo';
 import type { SwarmRead } from './swarmApi';
 import { swarmGhostApi, type GhostPaneApi } from './ghostApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
  * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, or the one of any
@@ -43,6 +44,7 @@ export function GhostPane({
   full: boolean;
   onClose: () => void;
 }) {
+  useCoversStrip(full);
   const [read, setRead] = useState<SwarmRead | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -165,13 +167,13 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
   // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
   const nameOf = useThreadAuthorName(threadId);
   const shared = nameOf(message as InboxMessageWire);
-  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : inboxAuthorShownName(author)));
   const to = ghostToWords(message, nameOf);
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
         {message.author.kind === 'agent' ? (
-          <AuthorMark author={message.author} />
+          <AuthorMark author={message.author} noStatus />
         ) : (
           <span className="ib-mk">
             <Icon name="reply" />

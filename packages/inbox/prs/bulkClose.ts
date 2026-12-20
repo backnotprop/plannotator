@@ -11,7 +11,15 @@ export type RunOutcome = { pull: InboxPull; ok: true } | { pull: InboxPull; ok: 
 /** What a run does, one PR at a time. */
 export type BulkVerb = 'merge' | 'close' | 'reopen' | 'approve';
 
-/** "Merging 2 of 3…", "Closing 2 of 3…", "Reopening 2 of 3…", "Approving 2 of 3…". */
+/** The picks Close sends, and the Bitbucket ones it leaves out (closed on Bitbucket; the server refuses them), in their words. */
+export function closePlan(picked: readonly InboxPull[]): { close: InboxPull[]; skip: RunOutcome[] } {
+  return {
+    close: picked.filter((pull) => pull.platform !== 'bitbucket'),
+    skip: picked.flatMap((pull) => (pull.platform === 'bitbucket' ? [{ pull, ok: false as const, why: 'Close it on Bitbucket.' }] : [])),
+  };
+}
+
+/** "Merging 2 of 3…","Closing 2 of 3…", "Reopening 2 of 3…", "Approving 2 of 3…". */
 export function runningWords(verb: BulkVerb, done: number, total: number): string {
   const ing = verb === 'merge' ? 'Merging' : verb === 'close' ? 'Closing' : verb === 'approve' ? 'Approving' : 'Reopening';
   return `${ing} ${done} of ${total}…`;

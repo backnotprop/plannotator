@@ -9,11 +9,13 @@
  * changed anywhere (`event: grid-seen`), and, while the page shows, when a PR's checks or review changed
  * (`event: thread-pulls`, which reads no list for the rows' marks).
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
-import { setCoordinatorSwitch } from '../coordinator/coordinatorStore';
+import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';
+import { setSubagentsSwitch } from '../data/subagents';
+import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
 let reader: (() => unknown) | null = null;
@@ -29,6 +31,10 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   // The `coordinator` switch (coordinator/coordinatorStore.ts), from the same settings: off, its record is never asked for.
   const coordinatorOn = settings?.experimental?.coordinator?.on === true;
   useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
+  const cloudAgentsOn = cloudAgentsOnOf(settings);
+  useEffect(() => setCloudAgentsSwitch(cloudAgentsOn), [cloudAgentsOn]);
+  const subagentsOn = settings?.experimental?.subagents?.on === true;
+  useEffect(() => setSubagentsSwitch(subagentsOn), [subagentsOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;
@@ -37,6 +43,14 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
       if (reader === read) reader = null;
     };
   }, [refreshList, on]);
+  // An archived worker can be adopted or released without a change to the thread itself.
+  const managed = useCoordinatorListIds();
+  // Adoption or release can also change which agents fit under the sidebar cap.
+  const previous = useRef(managed);
+  useEffect(() => {
+    if (coordinatorShown > 0 || previous.current !== managed) listAgain();
+    previous.current = managed;
+  }, [managed]);
   return on;
 }
 
@@ -62,7 +76,8 @@ function askGrid(): void {
   const ask = (isOn && shown > 0) || coordinatorShown > 0;
   if (ask === listGridAsked()) return;
   setListGrid(ask);
-  if (ask) listAgain();
+  // At once: the page that asked shows its counts only from this read.
+  if (ask) reader?.();
 }
 
 /** One list read for a burst of events. */

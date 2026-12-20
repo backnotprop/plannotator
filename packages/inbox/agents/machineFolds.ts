@@ -3,7 +3,8 @@
  * able to collapse agents machines ... I have to scroll down to get to the other machine list of agents"). Which
  * machines are folded is this browser's own choice, kept as the sections' folds are (sidebarSections.ts): a cookie
  * through `storage`, so it survives a reload and a restart on another port, and a phone and the Mac decide
- * separately. It names each folded machine by its id, never its name (a rename keeps the fold). A machine it does not
+ * separately. It names each folded machine by its id, never its name (a rename keeps the fold), and the Cloud agents
+ * group by `cloud` (the owner, 2026-12-13: cloud agents need to be collapsible as well). A machine it does not
  * name is open, so one that appears later starts open. Not a server setting, never synced.
  */
 import { useState, useSyncExternalStore } from 'react';

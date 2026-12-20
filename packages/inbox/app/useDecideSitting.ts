@@ -10,6 +10,7 @@ import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
+import { viewerGone } from './decideViewer';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
@@ -17,11 +18,16 @@ const SITTING_DECISIONS_RETRY_MS = 1_500;
 
 /** The sitting: its thread, open or tucked into its pill; `startNonce`: a new start while it is open moves it to that card. */
 export interface DecideSitting {
+  globalQueue?: boolean;
   thread: string;
   title: string | null;
   tucked: boolean;
   /** Tucked to show a file beside the thread (a card's attached file, or a file its message names): back once it closes. */
   file?: boolean;
+  /** Tucked under a picture's full screen viewer (decideViewer.ts): back once it closes, wherever that leaves. */
+  viewer?: boolean;
+  /** A coordinator disclosure requests just this worker question, even if more arrive while it is open. */
+  question?: string;
   start: string | null;
   startNonce: number;
 }
@@ -73,9 +79,10 @@ export function useDecideSitting({
     if (fileOpen) fileSeen.current = true;
     else if (fileSeen.current) {
       fileSeen.current = false;
-      if (route.page === 'inbox' && route.thread === decide.thread) setDecide((current) => (current ? { ...current, tucked: false, file: false } : current));
+      if (decide.viewer) viewerGone();
+      if (decide.viewer || (route.page === 'inbox' && route.thread === decide.thread)) setDecide((current) => (current ? { ...current, tucked: false, file: false, viewer: false } : current));
     }
-  }, [decide?.tucked, decide?.file, decide?.thread, fileOpen, route.page, route.thread]);
+  }, [decide?.tucked, decide?.file, decide?.viewer, decide?.thread, fileOpen, route.page, route.thread]);
   /**
    * The threads whose decisions this window draws (a pane asked for its "Decide these N", or the sitting's). A batch of
    * records reads the decisions (a scan of every open one) only when it touched one of them (`decisionsTouched`); a
@@ -91,11 +98,12 @@ export function useDecideSitting({
     queueMicrotask(() => void refreshDecisions());
   };
   const decisionsTouched = useCallback((records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }) => {
-    return decisionWatch.current.on && batchTouches(records, decisionWatch.current.threads);
+    const { on, threads, workers } = decisionWatch.current;
+    return on && (batchTouches(records, threads) || (workers.size > 0 && batchTouches(records, workers)));
   }, [decisionWatch]);
   // The sitting's thread is always one of them.
-  if (decisionModeOn && decide) watch(decide.thread);
-  /** A thread's "Decide these N": decision mode on, no sitting going, and two or more of its decisions waiting. */
+  if (decisionModeOn && decide && !decide.globalQueue && !decide.question) watch(decide.thread);
+  /** A thread's "Decide these N": decision mode on, no sitting going, and one or more of its decisions waiting. */
   const decideInThread = (threadId: string) => {
     if (decisionModeOn) watch(threadId);
     if (!decisionModeOn || !decisions || decide) return null;
@@ -104,8 +112,12 @@ export function useDecideSitting({
     return decideEntryShown(count) ? { count, onDecide: () => openDecide(threadId) } : null;
   };
   /** The sitting's queue: its thread's decisions only; null (loading) until a read has kept that thread's. */
-  const sittingHeld = useMemo(() => (decisions && decide ? threadDecisions(decisions, decide.thread) : null), [decisions, decide?.thread]);
-  const waiting = !!decide && !decisionWatch.current.readFor.has(decide.thread);
+  const sittingHeld = useMemo(() => {
+    if (!decisions || !decide || decide.globalQueue) return null;
+    const all = threadDecisions(decisions, decide.thread);
+    return decide.question ? all.filter((d) => d.id === decide.question) : all;
+  }, [decisions, decide?.thread, decide?.question, decide?.globalQueue]);
+  const waiting = !!decide && !decide.globalQueue && !decisionWatch.current.readFor.has(decide.thread);
   const sittingDecisions = waiting ? null : sittingHeld;
   /**
    * A sitting opened before its thread's read (its "Decide these N" came from the counts): the read goes again, a
@@ -127,27 +139,62 @@ export function useDecideSitting({
   // A sitting opened before its thread's read has no name yet: it takes its first decision's once the read lands.
   const named = sittingDecisions?.[0];
   useEffect(() => {
-    const title = named ? (named.thread.subject ?? named.thread.thread_name) : null;
+    const title = named ? (named.thread.thread_name ?? named.thread.subject) : null;
     if (named && title) setDecide((current) => (current && current.thread === named.thread.id && current.title === null ? { ...current, title } : current));
   }, [named]);
-  const openDecide = (threadId: string) => {
+  const workerDock = useRef<HTMLElement | null>(null);
+  const openDecide = (threadId: string, question?: string, opener?: HTMLElement) => {
     // Opened from the open-questions list, whose row goes with the list: focus comes back to its button.
-    decideOpener.current = document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
+    workerDock.current = opener?.closest<HTMLElement>('.ib-co-dock') ?? null;
+    decideOpener.current = opener ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
     const first = decisions ? threadDecisions(decisions, threadId)[0] : undefined;
-    setDecide((current) => ({ thread: threadId, title: first ? (first.thread.subject ?? first.thread.thread_name) : null, tucked: false, start: null, startNonce: (current?.startNonce ?? 0) + 1 }));
+    setDecide((current) => ({ thread: threadId, title: first ? (first.thread.thread_name ?? first.thread.subject) : null, tucked: false, question, start: question ?? null, startNonce: (current?.startNonce ?? 0) + 1 }));
     // Not read yet for this thread: the sitting's own reads above go.
     if (decisionWatch.current.readFor.has(threadId)) void refreshDecisions();
   };
+  const openQueue = useCallback((thread: string, opener?: HTMLElement) => {
+    workerDock.current = null;
+    decideOpener.current = opener ?? null;
+    setDecide(current => current?.globalQueue ? { ...current, tucked: false } : {
+      globalQueue: true, thread, title: null, tucked: false, start: null, startNonce: (current?.startNonce ?? 0) + 1,
+    });
+  }, [decideOpener, setDecide]);
   /** The sitting ended: focus back on what opened it, else on the thread's open-questions button. */
   const closeDecide = () => {
     setDecide(null);
     void refreshList(true);
     const opener = decideOpener.current;
+    // Sending can move the worker into a closed group and unmount its button.
+    const dock = workerDock.current;
+    workerDock.current = null;
     decideOpener.current = null;
     requestAnimationFrame(() => {
-      const target = (opener?.isConnected ? opener : null) ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
+      const fallback = dock?.querySelector<HTMLElement>('.ib-co-tabs [role="tab"]');
+      const target = (opener?.isConnected ? opener : null) ?? fallback ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
       target?.focus({ preventScroll: true });
     });
   };
-  return { decisionModeOn, decideInThread, sittingDecisions, sittingRead, closeDecide, decisionsTouched };
+  // A disclosure can coexist with a second pane and a tucked sitting, even for the same worker.
+  const watchWorker = useCallback((threadId: string) => {
+    const current = decisionWatch.current;
+    const count = current.workers.get(threadId) ?? 0;
+    current.workers.set(threadId, count + 1);
+    if (!count) void refreshDecisions();
+    return () => {
+      const left = (current.workers.get(threadId) ?? 1) - 1;
+      if (left) current.workers.set(threadId, left);
+      else {
+        current.workers.delete(threadId);
+        void refreshDecisions();
+      }
+    };
+  }, [decisionWatch, refreshDecisions]);
+  const worker = decide?.question ? decide.thread : null;
+  useEffect(() => worker ? watchWorker(worker) : undefined, [watchWorker, worker]);
+  const decideQuestion = decisionModeOn && !decide?.tucked ? {
+    watch: watchWorker,
+    available: (thread: string, id: string) => !!decisions?.some((d) => d.thread.id === thread && d.id === id),
+    open: openDecide,
+  } : undefined;
+  return { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched };
 }

@@ -76,17 +76,25 @@
 .pc-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .pc-confirm p { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; color: var(--muted-foreground); }
 
-/* Answered: the same frame, one line. */
-.pn-inbox .pc-rec-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 14px; border: 0; background: none; text-align: left; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); cursor: pointer; }
-.pn-inbox .pc-rec-line:hover { background: color-mix(in oklch, var(--muted) 35%, transparent); }
-.pc-rec-icon { display: inline-flex; flex: none; color: var(--muted-foreground); }
-.pc-rec-icon[data-kind="allow"] { color: var(--success); }
+/* Answered: past, so it looks like a finished item of the checklist: its mark, no frame, the whole line small and faded.
+   What was answered still reads (4.5:1 on the default theme); the command, time and arrow fade further. */
+.pc-card.pc-rec { --pc-past: color-mix(in oklch, var(--muted-foreground) 80%, var(--card)); --pc-past-dim: color-mix(in oklch, var(--muted-foreground) 62%, var(--card)); background: none; box-shadow: none; border-radius: var(--ib-lr-md, 9px); }
+.pn-inbox .pc-rec-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border: 0; border-radius: inherit; background: none; text-align: left; font-size: var(--ib-fs-12, 12px); color: var(--pc-past); cursor: pointer; }
+@media (hover: hover) { .pn-inbox .pc-rec-line:hover { background: color-mix(in oklch, var(--muted) 35%, transparent); } }
+.pc-rec-line > svg, .pc-rec-line .pc-time, .pc-rec-line .pc-more-lines { flex: none; font-size: inherit; color: var(--pc-past-dim); }
+.pc-rec-mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--pc-past-dim); color: var(--pc-past); }
+.pn-inbox .pc-rec-mark .ib-ic { width: 10px; height: 10px; stroke-width: 3; }
+.pc-rec-mark[data-mark="check"] { border-color: var(--success); background: var(--success); color: var(--background); }
+.pc-rec-mark[data-mark="none"] { border-style: dashed; }
 /* The verdict keeps its line: the path takes only the room left (basis 0) and truncates first; a verdict longer than the line wraps. */
-.pc-rec-verb { flex: 0 1 auto; font-weight: 500; }
+.pc-rec-verb { flex: 0 1 auto; }
 .pc-rec-line > .pc-sp { display: none; }
-.pc-rec-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-.pc-rec-reason { margin: -4px 0 0; padding: 0 14px 10px 60px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
-.pc-rec > .pc-body { border-top: 1px solid color-mix(in oklch, var(--border) 70%, transparent); }
+.pc-rec-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11-5, 11.5px); color: var(--pc-past-dim); }
+.pc-rec-what[data-kept] { font-family: inherit; font-size: inherit; }
+.pc-rec-what[data-kept] code { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11-5, 11.5px); }
+.pc-rec-reason { margin: 0; padding: 0 6px 6px 30px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.pc-rec > .pc-body { padding: 4px 6px 10px 30px; }
+.pc-rec > .pc-body .pc-title { font-size: var(--ib-fs-13, 13px); font-weight: 400; color: var(--muted-foreground); }
 
 /* Phone: the same card, its buttons stacked as 44 px targets. */
 @media (max-width: 640px) {
@@ -95,10 +103,44 @@
   .pc-row { flex-direction: column; align-items: stretch; }
   .pn-inbox .pc-row .ib-btn { min-height: 44px; justify-content: center; text-align: center; }
   .pc-modes > span:first-child { flex-basis: 100%; }
-  .pc-rec-reason { padding-left: 14px; }
+  .pn-inbox .pc-rec-line { min-height: 44px; }
 }
 
 /* After Approve in Terminal: the host's line, and on a phone Copy attach command beside it. */
 .pc-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 /* Approve in Terminal beside the allows: a quiet way to Claude's own dialog. */
 .pn-inbox .pc-link.pc-quiet { font-weight: 400; color: var(--muted-foreground); }
+
+/* The purpose and effects stay visible together. Narrow cards wrap before they clip a warning. */
+.pn-inbox .pc-command, .pn-inbox .pc-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.pn-inbox .pc-command { width: 100%; text-align: left; padding: 4px 0; }
+.pc-command-text { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pc-agent-words { flex: 0 0 100%; overflow-wrap: anywhere; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.pc-command-line { flex: 1 1 240px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
+.pc-command .pc-title { font-family: var(--font-mono, monospace); font-size: var(--ib-fs-13, 13px); font-weight: 500; margin: 0; white-space: pre-wrap; }
+.pc-more-lines, .pc-where, .pc-unknown { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.pc-more-lines { flex: none; white-space: nowrap; }
+.pc-where code { color: var(--foreground); }
+.pc-command svg { flex: none; color: var(--muted-foreground); }
+.pc-effects { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--destructive); }
+.pc-command + .pc-script { margin-top: 10px; }
+.pc-script .pc-file-head { align-items: center; }
+.pc-script .pc-path { flex: 1 1 160px; white-space: pre-wrap; }
+.pn-inbox .pc-copy { padding: 4px; color: var(--foreground); font: inherit; }
+.pc-script .pc-code { max-height: min(45vh, 440px); overflow-y: auto; tab-size: 4; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .pc-command:hover .pc-title, .pn-inbox .pc-copy:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (max-width: 640px) {
+  .pn-inbox .pc-command, .pn-inbox .pc-copy { min-height: 44px; }
+  .pc-unknown { flex-basis: 100%; }
+}

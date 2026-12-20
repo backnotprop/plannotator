@@ -84,8 +84,11 @@ test.skipIf(!hasDom)('two pages share nothing: a file landing and a Send on its 
   expect(b.drafts.get(THREAD)?.body).toBe('Said on two.');
   expect(a.saves).toEqual([]);
   finish({ upload_id: 'upl_01', name: 'export.csv', size: 2048, kind: 'file', sha256: 'a'.repeat(64), created_at: STAMP });
-  await landed;
+  await wait(30);
+  // The file waits for page one's Send too: the Send would clear it with the draft.
+  expect(a.saves).toEqual([]);
   ends();
+  await landed;
   expect(a.saves.map((s) => s.threadId)).toEqual([THREAD]);
   expect(one.replyDraftUnsaved()).toBe(false);
   expect(b.saves.length).toBe(1);
@@ -128,4 +131,72 @@ test.skipIf(!hasDom)('Send over a host\'s store: the waiting save goes first, no
   expect(saves.length).toBe(1);
   expect(drafts.has(THREAD)).toBe(false);
   expect(page.replyDraftUnsaved()).toBe(false);
+});
+
+test.skipIf(!hasDom)('two open pages typing over one revision retain both edits when the save echo arrives first', async () => {
+  const { store, drafts } = hostStore();
+  const read = store.read;
+  const save = store.save;
+  let reads = 0;
+  let release!: () => void;
+  const response = new Promise<void>((done) => { release = done; });
+  store.read = async (id) => { reads++; return read(id); };
+  store.save = async (id, input, options) => {
+    if (input.base !== (drafts.get(id)?.updated_at ?? null)) throw Object.assign(new Error('changed'), { code: 'draft_conflict' });
+    const answer = await save(id, input, options);
+    await response;
+    return answer;
+  };
+  const page = () => mount(createReplyDraftPage({ keepInBrowser: false }), store);
+  const phone = page();
+  const desktop = page();
+  await wait(20);
+  act(() => {
+    phone.current.save('From my phone');
+    desktop.current.save('From my desktop');
+    phone.current.flush();
+  });
+  await wait(10);
+  const version = drafts.get(THREAD)!.updated_at;
+  const before = reads;
+  await act(async () => {
+    const echo = phone.current.reload(() => null, version);
+    release();
+    await echo;
+  });
+  expect(reads).toBe(before);
+  await act(async () => {
+    await desktop.current.reload(() => ({ text: 'From my desktop', files: [] }), version);
+  });
+  await wait(20);
+  expect(desktop.current.conflict).toBe('From my desktop');
+  expect(desktop.current.draft?.body).toBe('From my phone');
+  expect(drafts.get(THREAD)?.body).toBe('From my phone');
+  const reopened = page();
+  await wait(20);
+  expect(reopened.current.draft?.body).toBe('From my phone');
+});
+
+test.skipIf(!hasDom)('a delayed echo of our own save cannot cancel a read of another window’s newer words', async () => {
+  const { store, drafts } = hostStore();
+  const original = { v: 1, thread_id: THREAD, body: 'Opening lines', created_at: STAMP, updated_at: STAMP } as const;
+  drafts.set(THREAD, original);
+  const page = mount(createReplyDraftPage({ keepInBrowser: false }), store);
+  await wait(20);
+  expect(page.current.draft?.body).toBe(original.body);
+  const newer = { ...original, body: 'Opening lines and a new paragraph', updated_at: '2026-11-02T10:11:00.000Z' };
+  const pending = Promise.withResolvers<InboxReplyDraft>();
+  const reading = Promise.withResolvers<void>();
+  store.read = () => {
+    reading.resolve();
+    return pending.promise;
+  };
+  await act(async () => {
+    const remote = page.current.reload(() => ({ text: original.body, files: [] }), newer.updated_at);
+    await reading.promise;
+    await page.current.reload(() => null, original.updated_at);
+    pending.resolve(newer);
+    expect(await remote).toMatchObject({ replaceBox: true, draft: newer });
+  });
+  expect(page.current.draft?.body).toBe(newer.body);
 });

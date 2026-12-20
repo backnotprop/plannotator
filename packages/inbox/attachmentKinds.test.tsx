@@ -160,10 +160,96 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
   );
   expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image`);
   expect(host!.querySelector('[data-image-composer] textarea')).not.toBeNull();
-  expect(host!.querySelector('[data-markup-open]')).not.toBeNull();
-  expect(host!.querySelector('[data-attachment-download]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${shot.id}/download`);
+  // Mark up is its pencil alone (the person, 2026-12-16): named for screen readers, no words drawn beside it.
+  const markupButton = host!.querySelector('[data-markup-open]')!;
+  expect([markupButton.getAttribute('aria-label'), markupButton.textContent, markupButton.querySelectorAll('svg').length]).toEqual(['Mark up', '', 1]);
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  expect(document.querySelector('[data-attachment-download]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${shot.id}/download`);
   // An image is never read as text.
   expect(fetched.filter((url) => url.includes('/view'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)('an open picture or film its mark trashes, then removes, is drawn no more and takes no comment; Restore draws it again in place', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const noop = () => {};
+  const cases = [
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTA', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTA', 'board.png', 'image', { media_type: 'image/png', width: 1280, height: 800 }), drawn: '.ib-imgstage' },
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTB', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTB', 'walkthrough.mp4', 'video', { media_type: 'video/mp4' }), drawn: 'video' },
+  ];
+  for (const { thread, file: shown, drawn } of cases) {
+    await render(
+      <AttachmentPane attachment={shown} attachments={[shown]} records={[]} agent="Claude Code" projectName="api" projectRoot="/work/api"
+        version="current" onVersion={noop} full={false} onToggleFull={noop} focusId={null} readOnly={false} onSaved={noop}
+        onRemoved={noop} onOpenAt={noop} onClose={noop} strip={{ picks: 0, annotations: 0, onWriteReply: noop }} />,
+    );
+    const mark = { key: shown.name, ids: [shown.id], also: [] };
+    const away = () => host!.querySelector('[data-file-away]')?.getAttribute('data-file-away') ?? null;
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
+    expect(host!.querySelector(drawn)).toBeNull();
+    expect(away()).toBe('trashed');
+    expect(host!.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+    expect(host!.querySelector('[data-image-composer], [data-fcomp-field], textarea')).toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
+    expect(away()).toBe('removed');
+    expect(host!.querySelector('[data-file-away] [data-file-mark]')?.textContent).toBe('Removed Dec 18');
+    expect(host!.querySelector('[data-file-away] .ib-removed .ib-nm')?.textContent).toBe(shown.name);
+    expect(host!.querySelector('[data-file-away] svg')).toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [mark] }));
+    expect(away()).toBeNull();
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
+test.skipIf(!hasDom)('a removed file is one struck line, with no frame, Open or menu; a file in the trash keeps its box and Restore', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const thread = 'thr_01K7RRRRRRRRRRRRRRRRRRRRRR';
+  const live = file('att_01K7RRRRRRRRRRRRRRRRRRRRRA', 'board.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const trashed = file('att_01K7RRRRRRRRRRRRRRRRRRRRRB', 'board-old.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const picture = file('att_01K7RRRRRRRRRRRRRRRRRRRRRC', 'night-shift.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const log = file('att_01K7RRRRRRRRRRRRRRRRRRRRRD', 'replay.log', 'file');
+  const film = file('att_01K7RRRRRRRRRRRRRRRRRRRRRE', 'walkthrough.mp4', 'video', { media_type: 'video/mp4' });
+  const at = '2026-12-18T10:00:00.000Z', gone = '2026-12-18T11:00:00.000Z';
+  noteThreadMarks(thread, { artifact_marks: [
+    { key: trashed.name, ids: [trashed.id], also: [], trashed_at: at },
+    ...[picture, log, film].map((f) => ({ key: f.name, ids: [f.id], also: [], trashed_at: at, removed_at: gone })),
+  ] });
+  const files = [live, trashed, picture, log, film];
+  const pinOf = (a: InboxAttachmentState) => ({ threadId: thread, key: a.name });
+  for (const placement of ['foot', 'header', 'coordinator'] as const) {
+    await render(<AttachmentTiles attachments={files} annotationCounts={new Map()} onOpen={() => {}} pinOf={pinOf} placement={placement} />);
+    for (const f of [picture, log, film]) {
+      const lines = host!.querySelectorAll(`[data-removed-line][data-attachment-id="${f.id}"]`);
+      expect(lines.length).toBe(1);
+      const line = lines[0]!;
+      expect(line.querySelector('.ib-nm')?.textContent).toBe(f.name);
+      expect(line.querySelector('[data-file-mark]')?.textContent).toBe('Removed Dec 18');
+      expect(line.querySelector('button, a, svg, img, .ib-open, .ib-gal-frame')).toBeNull();
+      expect(line.parentElement!.querySelector(`[aria-label="More: ${f.name}"]`)).toBeNull();
+      expect(host!.querySelector(`button[data-attachment-id="${f.id}"], a[data-attachment-id="${f.id}"], [data-open-in-tile="${f.id}"]`)).toBeNull();
+    }
+    const inGallery = host!.querySelector(`[data-gallery-image="${picture.id}"]`);
+    if (placement === 'coordinator') expect(inGallery?.hasAttribute('data-removed-line')).toBe(true);
+    else expect(inGallery).toBeNull();
+    if (placement !== 'header') {
+      const box = host!.querySelector(`[data-gallery-image="${trashed.id}"]`)!;
+      expect(box.hasAttribute('data-gallery-gone')).toBe(true);
+      expect(box.querySelector('.ib-gal-frame.ib-gal-gone')).not.toBeNull();
+      expect(box.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+    }
+    if (placement !== 'coordinator') {
+      expect(host!.querySelector(`.ib-att-gone[data-attachment-id="${trashed.id}"] [data-artifact-restore-line]`)?.textContent).toBe('Restore');
+      expect(host!.querySelector(`[data-open-in-tile="${trashed.id}"] [aria-label="More: ${trashed.name}"]`)).not.toBeNull();
+    }
+    expect(host!.querySelectorAll('[data-removed-line]').length).toBe(3);
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+  }
 });
 
 test.skipIf(!hasDom)('a text file too large to show (413 attachment_too_large) opens as the Download card', async () => {
@@ -269,8 +355,9 @@ test.skipIf(!hasDom)('a PDF has no comments panel or Comments button, unless oth
   expectFocusOn(button, 'the Comments button, after Escape');
 });
 
-// Row 52: a 1×1 image was blown up to a block of one colour; row 51: a panorama became a sliver.
-test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a panorama is cropped to 4:1 from the left', async () => {
+// Row 52: a 1×1 image was blown up to a block of one colour. A very wide picture shows whole, with no crop or fade, and
+// never past its own size (the person, 2026-12-15; it was cropped to 4:1).
+test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a very wide picture shows whole', async () => {
   const dot = file('att_01K7HHHHHHHHHHHHHHHHHHHHHH', 'dot.png', 'image', { media_type: 'image/png', width: 1, height: 1 });
   const pano = file('att_01K7JJJJJJJJJJJJJJJJJJJJJJ', 'pano.png', 'image', { media_type: 'image/png', width: 8000, height: 300 });
   await render(<AttachmentTiles attachments={[dot, pano, shot]} annotationCounts={new Map()} onOpen={() => {}} />);
@@ -279,7 +366,9 @@ test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a
   expect(thumb(shot).hasAttribute('data-small')).toBe(false);
   const frame = (a: InboxAttachmentState) => host!.querySelector<HTMLElement>(`[data-gallery-image="${a.id}"] .ib-gal-frame`)!;
   expect(frame(pano).classList.contains('ib-wide')).toBe(true);
-  expect(frame(pano).getAttribute('style')).toMatch(/aspect-ratio: 4( \/ 1)?;/);
+  expect(Number.parseFloat(frame(pano).style.aspectRatio)).toBeCloseTo(8000 / 300, 1);
+  expect(frame(pano).closest<HTMLElement>('.ib-gal-w')!.style.maxWidth).toBe('min(100%, 8000px)');
+  expect(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8')).not.toMatch(/ib-gal-frame\.ib-wide( img)?(::after)? \{[^}]*(cover|gradient)/);
   expect(frame(shot).classList.contains('ib-wide')).toBe(false);
 });
 

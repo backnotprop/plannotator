@@ -1,11 +1,19 @@
 name: Deploy
 
-# Deploys after the Test workflow passes on a push to main: workflow_run starts
-# this workflow when that Test run completes, so nothing waits on a runner.
-# Only a Test run for a push to main in this repository can deploy. A PR run of
-# Test (a fork's included, even from a branch named main) also completes and
-# starts this workflow, but every job below skips it, so no code from a PR ever
-# runs next to the deploy secrets.
+# What publishes when (no test workflow runs on a push since 2026-12-16):
+#  - A push to main that touches a service's own folder (apps/portal,
+#    apps/paste-service, apps/waitlist-service) deploys it after that
+#    service's own checks, in its deploy job (portal: its build; paste: its
+#    tests; waitlist: none of its own). detect-changes reads the push's own
+#    change (`before` to the pushed commit).
+#  - A heavy run on main (heavy.yml) whose Test suite passed (every `Test / `
+#    job; the browser suites do not count) deploys what changed since the
+#    last such run: shared packages the portal or the site read, and site
+#    changes the lane did not take. A Test run of a push to main still counts
+#    if one ever runs. No PR run (a fork's included) ever reaches a deploy job.
+#  - By hand: target marketing publishes after the site lane's checks in the
+#    same run (main only); any other target needs a passed Test run or a heavy
+#    run whose Test suite passed on the commit.
 #
 # The site lane: a push to main that touches apps/marketing/ also starts this
 # workflow (push, this repository only; never a PR). The site-lane job decides
@@ -33,13 +41,13 @@ name: Deploy
 # same commit or one with no change to what the site is built from again. A
 # manual run publishes what it is asked to.
 on:
-  workflow_run:  # zizmor: ignore[dangerous-triggers] Gated to push runs on main of this repository; PR runs skip every job.
-    workflows: [Test]
+  workflow_run:  # zizmor: ignore[dangerous-triggers] Gated to main runs of this repository (Test pushes, Heavy); PR runs skip every job.
+    workflows: [Test, Heavy]
     types: [completed]
     branches: [main]
   push:
     branches: [main]
-    paths: ['apps/marketing/**']
+    paths: ['apps/marketing/**', 'apps/portal/**', 'apps/paste-service/**', 'apps/waitlist-service/**']
   workflow_dispatch:
     inputs:
       target:
@@ -59,12 +67,14 @@ permissions:
 
 jobs:
   detect-changes:
-    # A manual run deploys the commit it runs on; it still needs a passed Test
-    # run there (checked below, no waiting).
+    # A push to main (a service's own folder), a heavy run on main (its Test
+    # suite is read below, whatever the browser suites say), a Test run of a
+    # push to main, or a manual run.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'backnotprop/plannotator') ||
+      (((github.event.workflow_run.name == 'Test' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event.workflow_run.name == 'Heavy' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))) &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -79,10 +89,12 @@ jobs:
       paste: ${{ steps.changes.outputs.paste }}
       waitlist: ${{ steps.changes.outputs.waitlist }}
     steps:
-      # A Test preview (a manual run given as_if_changed, named "Test preview: ...")
-      # runs only part of Test, so it does not count.
-      - name: Manual run needs a passed Test run on this commit
-        if: github.event_name == 'workflow_dispatch'
+      # target marketing: the site lane checks it in this run, nothing to wait
+      # for. Any other target: a passed Test run (a Test preview, named "Test
+      # preview: ...", runs only part of Test and does not count) or a heavy
+      # run whose Test suite passed, on this commit.
+      - name: Manual run needs a passed Test suite on this commit
+        if: github.event_name == 'workflow_dispatch' && inputs.target != 'marketing'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -90,10 +102,13 @@ jobs:
         run: |
           conclusion="$(gh api "repos/${REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${COMMIT_SHA}&per_page=100" \
             --jq '[.workflow_runs[] | select(.event == "push" or (.event == "workflow_dispatch" and ((.display_title // "") | startswith("Test preview:") | not)))] | sort_by(.created_at) | last | .conclusion // "missing"')"
-          if [[ "$conclusion" != "success" ]]; then
-            echo "The latest Test run on ${COMMIT_SHA} is ${conclusion}, not success. Run Test on this commit first." >&2
-            exit 1
-          fi
+          [[ "$conclusion" == "success" ]] && exit 0
+          for id in $(gh api "repos/${REPOSITORY}/actions/workflows/heavy.yml/runs?head_sha=${COMMIT_SHA}&status=completed&per_page=20" --jq '.workflow_runs[] | select((.display_title // "") | startswith("Heavy (partial") | not) | .id'); do
+            gh api --paginate "repos/${REPOSITORY}/actions/runs/${id}/jobs?per_page=100" --jq '.jobs[] | select(.name | startswith("Test / ")) | .conclusion' \
+              | awk '$0=="success"{ok=1} $0!="success" && $0!="skipped"{bad=1} END{exit !(ok && !bad)}' && exit 0
+          done
+          echo "No passed Test run and no heavy run whose Test suite passed on ${COMMIT_SHA}. Run heavy.yml on it, or deploy target marketing (its own checks run here)." >&2
+          exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,11 +127,14 @@ jobs:
           TARGET: ${{ inputs.target }}
           CURRENT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           TEST_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             echo "sha=$CURRENT_SHA" >> "$GITHUB_OUTPUT"
             for site in marketing portal paste waitlist; do
-              if [[ "$TARGET" == "all" || "$TARGET" == "$site" ]]; then
+              # target marketing publishes through the site lane in this run.
+              if [[ "$TARGET" == "all" || ( "$TARGET" == "$site" && "$site" != "marketing" ) ]]; then
                 echo "$site=true" >> "$GITHUB_OUTPUT"
               else
                 echo "$site=false" >> "$GITHUB_OUTPUT"
@@ -125,8 +143,52 @@ jobs:
             exit 0
           fi
 
+          # A push: the services whose own folder it changed. Their deploy jobs
+          # run their own checks; the website is the site lane's.
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            BEFORE_SHA="$PUSH_BEFORE"
+            if [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ || "$BEFORE_SHA" =~ ^0+$ ]] || ! git fetch --no-tags --depth=1 origin "$BEFORE_SHA"; then
+              BEFORE_SHA="${CURRENT_SHA}^1"
+            fi
+            CHANGED="$(git diff --no-renames --name-only "$BEFORE_SHA" "$CURRENT_SHA")"
+            changed() { grep -Eq "$1" <<< "$CHANGED" && echo true || echo false; }
+            {
+              echo "sha=$CURRENT_SHA"
+              echo "marketing=false"
+              echo "portal=$(changed '^apps/portal/')"
+              echo "paste=$(changed '^apps/paste-service/')"
+              echo "waitlist=$(changed '^apps/waitlist-service/')"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A heavy run deploys when its Test suite passed (every `Test / ` job
+          # success or skipped, one at least success), whatever the browser
+          # suites say. A partial run never deploys.
+          test_green() {
+            gh api --paginate "repos/${REPOSITORY}/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | select(.name | startswith("Test / ")) | .conclusion' \
+              | awk '$0=="success"{ok=1} $0!="success" && $0!="skipped"{bad=1} END{exit !(ok && !bad)}'
+          }
+          if [[ "$TRIGGER" == "Heavy" ]]; then
+            HEAVY="$(gh api "repos/${REPOSITORY}/actions/workflows/heavy.yml/runs?branch=main&status=completed&per_page=30" \
+              --jq '[.workflow_runs[] | select((.display_title // "") | startswith("Heavy (partial") | not)]')"
+            if ! jq -e --argjson id "$TEST_RUN_ID" 'any(.[]; .id == $id)' <<< "$HEAVY" >/dev/null || ! test_green "$TEST_RUN_ID"; then
+              echo "Heavy run ${TEST_RUN_ID}: a partial run, or its Test suite did not pass; nothing deploys."
+              for site in marketing portal paste waitlist; do echo "$site=false" >> "$GITHUB_OUTPUT"; done
+              exit 0
+            fi
+            # The base: the newest earlier heavy run whose Test suite passed.
+            RUNS='{"workflow_runs":[]}'
+            for row in $(jq -r --argjson id "$TEST_RUN_ID" '.[] | select(.id < $id) | "\(.id):\(.head_sha)"' <<< "$HEAVY"); do
+              if test_green "${row%%:*}"; then
+                RUNS="$(jq -n --argjson id "${row%%:*}" --arg sha "${row#*:}" '{workflow_runs: [{id: $id, head_sha: $sha}]}')"
+                break
+              fi
+            done
+          else
           # The passed Test runs of pushes to main, newest first (one call).
           RUNS="$(gh api "repos/${REPOSITORY}/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=50")"
+          fi
 
           # What changed since the last push to main that passed Test. Every
           # push to main runs Test, so that is where the last deploy came
@@ -171,19 +233,22 @@ jobs:
             echo "waitlist=$(changed '^apps/waitlist-service/')"
           } >> "$GITHUB_OUTPUT"
 
-  # A push to main that touches the site: did nothing the site is built from
-  # but the site change since the last passed Test run (scripts/site-lane.ts),
-  # and do the site's own checks pass? Then deploy-marketing publishes the
-  # pushed commit. No secrets and no environment here: the token reads Test's
+  # A push to main that touches the site: did the push itself change the site
+  # and nothing else it is built from (scripts/site-lane.ts)? Then the site's
+  # own checks build and test the whole tree at the pushed commit, and
+  # deploy-marketing publishes that tree, other merges' untested changes to
+  # what the site reads included (the heavy run checks those). No secrets and no environment here: the token reads Test's
   # runs and GitHub's compare, and only the deciding step gets it. Not
   # site-only ends green with a notice saying why; a failed check fails the run
   # and nothing is published.
   site-lane:
     name: Site lane (site-only push, the site's own checks)
+    # Also a manual run for target marketing on main: the site's own tests
+    # (no range to judge), then the publish, in minutes.
     if: >-
-      github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      github.repository == 'backnotprop/plannotator'
+      github.repository == 'backnotprop/plannotator' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'marketing'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -191,7 +256,7 @@ jobs:
       contents: read
     outputs:
       publish: ${{ steps.ready.outputs.publish }}
-      sha: ${{ steps.range.outputs.sha }}
+      sha: ${{ steps.range.outputs.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,19 +274,23 @@ jobs:
       - name: Generate Pi extension shared copies
         run: bash apps/pi-extension/vendor.sh
 
-      - name: Did only the site change, of what it is built from, since the last passed Test run?
+      - name: Did this push change only the site, of what it is built from?
         id: range
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          # The push's own change is what the lane judges (scripts/site-lane.ts laneBase).
+          PUSH_BEFORE: ${{ github.event.before }}
           SITE_LANE: ${{ vars.SITE_LANE }}
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
         run: bun run scripts/site-lane.ts range
 
       - name: Pick the site's tests
         id: tests
-        if: steps.range.outputs.eligible == 'true'
+        if: steps.range.outputs.eligible == 'true' || github.event_name == 'workflow_dispatch'
         env:
-          BASE: ${{ steps.range.outputs.base }}
+          # A manual run: no change to plan, so the site's own tests (laneTests).
+          BASE: ${{ steps.range.outputs.base || github.sha }}
         run: bun run scripts/site-lane.ts tests
 
       - name: Build marketing
@@ -362,7 +431,7 @@ jobs:
   # plannotator.ai are served from the dedicated plannotator-install-scripts
   # bucket, NOT the marketing bucket. That bucket is deliberately NOT writable
   # by the CI deploy role, so there is no auto-sync job here: after any change
-  # to scripts/install.*, sync BY HAND with local credentials (aws s3 cp each
+  # to scripts/install.*, ops syncs BY HAND with local credentials (aws s3 cp each
   # script with its content-type, then a CloudFront invalidation for the three
   # paths on E284ON0A27O2H6) and verify the served md5s match the repo. See the
   # release runbook's post-release checklist for the exact commands.

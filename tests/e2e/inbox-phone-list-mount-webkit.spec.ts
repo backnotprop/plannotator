@@ -10,6 +10,7 @@
  *    scroll indicator) ends at the very last row, with nothing more from the person;
  *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
  *    thread's row in view and every row still drawn.
+ *  - Settings and Usage keep the list position and mounted rows. Keyboard Back restores focus without jumping.
  *
  * The rules alone (first rows, each step, the open thread's row, Show's rows, Select all, a computer's list) are the
  * DOM test packages/inbox/phoneRowMount.test.tsx.
@@ -186,4 +187,105 @@ test('a thread opened near the bottom, then Back: the list is where it was, its 
   await expect(quietRows()).toHaveCount(QUIET);
   await row.focus();
   await expect(row).toBeFocused();
+});
+
+test('Back from Settings and Usage restores the last screen of a long list', async () => {
+  const before = await body().evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  for (const [hash, selector] of [['settings', '[data-settings-list]'], ['accounts', '[data-ov-refresh]']] as const) {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await expect(page.locator(selector)).toBeVisible();
+    await expect(body()).toBeHidden();
+    await page.goBack();
+    await expect(body()).toBeVisible();
+    await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+    await expect(quietRows().last()).toBeInViewport();
+    expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
+  }
+});
+
+test('keyboard Back from Settings restores the focused row without scrolling to the first one', async () => {
+  const row = quietRows().nth(QUIET - 3);
+  await row.focus();
+  await page.keyboard.press('Shift');
+  const top = await body().evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.locator('[data-settings-list] [data-settings-link]').first().focus();
+  await page.goBack();
+  await expect(body()).toBeVisible();
+  await expect(row).toBeFocused();
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+});
+
+test('Back without a chosen row gives focus to a visible row at the current scroll position', async () => {
+  const top = await body().evaluate((el) => {
+    el.scrollTop = 1650;
+    return el.scrollTop;
+  });
+  await page.locator('[data-list-refresh]').focus();
+  await page.keyboard.press('Shift');
+  await page.evaluate(() => { location.hash = 'accounts'; });
+  await expect(page.locator('[data-ov-refresh]')).toBeVisible();
+  // A gap or overlay at the middle of the scroller must not send focus back to the first row.
+  const cover = await page.addStyleTag({ content: '.ib-lbody::after { content: ""; position: fixed; inset: 35% 0; z-index: 100; }' });
+  await page.goBack();
+  await expect(body().locator('[data-thread-id]:focus')).toBeInViewport();
+  await cover.evaluate((style) => style.remove());
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+});
+
+test('the phone sidebar returns from Settings and Usage to the same rows', async () => {
+  const top = await body().evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(1000);
+  for (const hash of ['settings', 'accounts']) {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await expect(body()).toBeHidden();
+    await page.locator('.ib-main [data-sidebar="trigger"]:visible').tap();
+    await page.locator('[data-inbox-nav]:visible').tap();
+    await expect(body()).toBeVisible();
+    await expect(page.locator('[data-inbox-nav]:visible')).toHaveCount(0);
+    expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+  }
+});
+
+test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve a deep desktop list', async ({ browser }) => {
+  const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await desktop.goto(world.url);
+    const list = desktop.locator('#ib-list .ib-lbody');
+    const quiet = list.locator('[data-section-id="quiet"]');
+    await expect(quiet.locator('button.ib-band')).toBeVisible();
+    if (!(await quiet.locator('[data-thread-id]').count())) await quiet.locator('button.ib-band').click();
+    const row = quiet.locator(`[data-thread-id="${world.order[400]}"]`);
+    await desktop.evaluate(() => document.fonts.ready);
+    const painted = () => desktop.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    for (const action of ['Settings button', 'Usage sidebar', 'Settings Escape', 'Usage G I']) {
+      const settings = action.startsWith('Settings');
+      await row.evaluate((el) => { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); });
+      await painted();
+      await expect(row).toBeInViewport();
+      const top = await list.evaluate((el) => el.scrollTop);
+      // WebKit can change the heights of skipped rows above us. Measure where the reader sees the row.
+      const position = await row.evaluate((el) => el.getBoundingClientRect().top);
+      expect(top).toBeGreaterThan(10000);
+      await desktop.evaluate((hash) => { location.hash = hash; }, settings ? 'settings' : 'accounts');
+      await expect(list).toBeHidden();
+      const control = desktop.locator(settings ? '[data-settings-back]' : '[data-inbox-nav]');
+      await expect(control).toBeVisible();
+      if (action.endsWith('Escape')) await control.press('Escape');
+      else if (action.endsWith('G I')) {
+        await desktop.locator('[data-accounts-page] h1').focus();
+        await desktop.keyboard.press('g');
+        await desktop.keyboard.press('i');
+      } else await control.click();
+      await expect(list).toBeVisible();
+      await painted();
+      if (action.endsWith('Escape') || action.endsWith('G I')) await expect(row).toBeFocused();
+      await expect(row).toBeInViewport();
+      expect(Math.abs((await row.evaluate((el) => el.getBoundingClientRect().top)) - position), action).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    await desktop.close();
+  }
 });

@@ -249,13 +249,51 @@ test.skipIf(!hasDom)('every mark has a life of its own: an idle agent gestures b
   }
 });
 
+test.skipIf(!hasDom)('endless agent and crew tracks move or fade the art without changing paint or layout properties', async () => {
+  motion.agentMotionOptions.fidgets = false;
+  const { AGENT_RIGS } = await import('./rigs');
+  const rigs = Object.keys(AGENT_RIGS) as AgentRigKind[];
+  const marks = handSidebar([...rigs, null]).flatMap(loops);
+  const { TotRig } = await import('../coordinator/TotRig');
+  host = document.createElement('div');
+  host.dataset.size = '30';
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<><TotRig tot="classic-totman" signal="working" /><TotRig tot="artist" signal="ask" /></>));
+  const crew = loops(host);
+  expect(marks.length).toBeGreaterThan(0);
+  expect(crew.length).toBeGreaterThan(0);
+  const allowed = new Set(['transform', 'translate', 'rotate', 'scale', 'opacity', 'offset', 'easing', 'composite']);
+  for (const track of [...marks, ...crew]) {
+    expect(track.frames.length).toBeGreaterThan(0);
+    const keys = new Set(track.frames.flatMap(frame => Object.keys(frame)));
+    expect([...keys].filter(key => !allowed.has(key))).toEqual([]);
+  }
+});
+
+test.skipIf(!hasDom)('Pi keeps its rocking body and three moving blocks without animating opacity or changing transform lists mid-loop', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const [pi] = handSidebar(['pi']) as [HTMLElement];
+  const tracks = loops(pi);
+  expect(tracks.length).toBe(4);
+  for (const track of tracks) {
+    const body = track.target.getAttribute('data-p') === 'body';
+    const transforms = track.frames.map((frame) => String(frame.transform));
+    expect(new Set(transforms).size).toBeGreaterThan(10);
+    // The engine interpolates matching functions directly. A different list at a zero crossing can switch it to matrices.
+    const functions = transforms.map((value) => value.match(/[a-z]+(?=\()/gi)?.join(' '));
+    expect([...new Set(functions)]).toEqual([body ? 'rotate' : 'translate']);
+    expect(track.frames.some((frame) => frame.opacity !== undefined)).toBe(false);
+  }
+});
+
 test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it within the small bound, at its own pace, and its eyes look too', async () => {
   motion.agentMotionOptions.fidgets = false;
   // Slow enough that a busy machine still sees them on the way.
   motion.agentMotionOptions.clock = 2;
-  const [claude, codex, plain] = handSidebar(['claude', 'codex', null]) as [HTMLElement, HTMLElement, HTMLElement];
+  const [claude, opencode, plain] = handSidebar(['claude', 'opencode', null]) as [HTMLElement, HTMLElement, HTMLElement];
   expect(motion.agentPointerActivity().listening).toBe(true);
-  expect(atRest(codex)).toBe(true);
+  expect(atRest(opencode)).toBe(true);
   // Below and to the right of all three, inside the sidebar.
   pointerTo(200, 600);
   const seen: ReturnType<typeof lean>[] = [];
@@ -264,7 +302,7 @@ test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it with
     await wait(8);
     // The pointer stirs, so it is never taken for still.
     if (i % 20 === 19) pointerTo(200 + (i % 3), 600);
-    const now = [lean(claude), lean(codex), lean(plain)];
+    const now = [lean(claude), lean(opencode), lean(plain)];
     seen.push(...now);
     // On the way there they are not at the same place: each has its own lag.
     const flying = (y: number) => y > 0.1 && y < 1.3;
@@ -281,18 +319,18 @@ test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it with
   // Arrived (the pointer stirs, so it is not taken for still): toward it (right and down), by a pixel or so, the body
   // turned a little that way.
   pointerTo(201, 600);
-  await until(() => lean(codex).body.y > 1.2 && lean(claude).body.y > 1.2, 'the marks to arrive');
-  const there = lean(codex);
+  await until(() => lean(opencode).body.y > 1.2 && lean(claude).body.y > 1.2, 'the marks to arrive');
+  const there = lean(opencode);
   expect(there.body.x).toBeGreaterThan(0.3);
   expect(there.body.turn).toBeGreaterThan(0.5);
   expect(there.eyes.y).toBeGreaterThan(1);
   // The star turns anyway: it shifts and does not lean.
   expect(lean(claude).body.turn).toBe(0);
   // Its own life goes on under the lean: nothing was stopped for it.
-  expect(loops(codex).length).toBeGreaterThan(0);
+  expect(loops(opencode).length).toBeGreaterThan(0);
   // Right over a mark it looks straight ahead, while its neighbour looks up at the pointer.
   pointerTo(17 + 12, 100 + 36 + 12);
-  await until(() => lean(plain).body.y < -0.4 && Math.hypot(lean(codex).body.x, lean(codex).body.y) < 0.05, 'codex to look straight, its neighbour up');
+  await until(() => lean(plain).body.y < -0.4 && Math.hypot(lean(opencode).body.x, lean(opencode).body.y) < 0.05, 'opencode to look straight, its neighbour up');
   // Settled, no frame is left running.
   await until(() => !motion.agentPointerActivity().frame, 'the frames to stop');
 });
@@ -337,6 +375,46 @@ test.skipIf(!hasDom)('reduced motion: nothing follows the pointer and nothing li
   await until(() => lean(shown).body.y > 1, 'the shown mark to lean');
   expect(atRest(hidden)).toBe(true);
   expect(running(hidden)).toEqual([]);
+});
+
+test.skipIf(!hasDom)('returning to a tab resumes the same loops, except under another page or outside the viewport', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const original = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const hidden = (value: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  try {
+    const [visible, covered, outside] = handSidebar(['pi', 'codex', 'pi']) as [HTMLElement, HTMLElement, HTMLElement];
+    const initial = loops(visible);
+    expect(initial.length).toBeGreaterThan(0);
+    hidden(true);
+    expect(running(visible)).toEqual([]);
+    expect(motion.agentPointerActivity()).toMatchObject({ listening: false, frame: false });
+    const [arrived] = handSidebar(['pi']) as [HTMLElement];
+    expect(running(arrived)).toEqual([]);
+    motion.coverAgentMarks(covered, true);
+    const watch = watchers.find((w) => w.seen.has(outside))!;
+    const intersect = (isIntersecting: boolean) =>
+      watch.cb([{ target: outside, isIntersecting } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    intersect(false);
+    hidden(false);
+    expect(loops(visible)[0]).toBe(initial[0]);
+    expect(loops(arrived).length).toBeGreaterThan(0);
+    expect(running(covered)).toEqual([]);
+    expect(running(outside)).toEqual([]);
+    motion.coverAgentMarks(covered, false);
+    expect(loops(covered).length).toBeGreaterThan(0);
+    hidden(true);
+    intersect(true);
+    expect(running(outside)).toEqual([]);
+    hidden(false);
+    expect(loops(outside).length).toBeGreaterThan(0);
+  } finally {
+    if (original) Object.defineProperty(document, 'hidden', original);
+    else Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
 });
 
 test.skipIf(!hasDom)('unmount leaves nothing behind: no animation, no frame, no pointer listener, even in the middle of a lean and a gesture', async () => {
@@ -439,4 +517,28 @@ test.skipIf(!hasDom)('a Glass face keeps its rounded tile while it moves: every 
   }
   // It still dips and hops (a uniform scale), so the guard is not passing on a face that never scales.
   expect(squashes).toBeGreaterThan(0);
+});
+
+test.skipIf(!hasDom)('every crew portrait shares the visibility gate without installing agent pointer tracking', async () => {
+  const { TotRig } = await import('../coordinator/TotRig');
+  const { COORDINATOR_TOTS } = await import('../../shared/inbox/coordinator-tot');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (signal: 'idle' | 'working') => act(() => {
+    root!.render(<>{COORDINATOR_TOTS.map(tot => <TotRig key={tot} tot={tot} signal={signal} />)}</>);
+  });
+  show('idle');
+  expect([...host.children].filter(el => running(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  expect(loops(host)).toHaveLength(0);
+  await until(() => running(host!).length === 0, 'the crew to settle');
+  expect(motion.agentPointerActivity()).toEqual({ listening: false, frame: false });
+  motion.coverAgentMarks(host, true);
+  expect(running(host)).toEqual([]);
+  show('working');
+  expect(running(host)).toEqual([]);
+  motion.coverAgentMarks(host, false);
+  expect([...host.children].filter(el => loops(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  act(() => root!.render(null));
+  expect(made.filter(a => a.playState === 'running' || a.playState === 'paused')).toHaveLength(0);
 });

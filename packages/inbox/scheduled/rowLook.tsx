@@ -41,7 +41,7 @@ export function scheduledLook(row: InboxListRow, scheduled: readonly InboxSchedu
   const run = last?.run ?? null;
   // An agent's change line is the thread's latest: the row says that change, not the run.
   const change = from.last_change && from.last_change.at >= row.last_at ? from.last_change : null;
-  const preview = change ? row.latest_preview : running && from.running_since ? `Started at ${TIME.format(new Date(from.running_since))}.` : last?.outcome === 'didnt_start' ? "Didn't start." : failed ? 'The session ended without a reply.' : row.latest_preview;
+  const preview = change || row.latest_command ? row.latest_preview : running && from.running_since ? `Started at ${TIME.format(new Date(from.running_since))}.` : last?.outcome === 'didnt_start' ? "Didn't start." : failed ? 'The session ended without a reply.' : row.latest_preview;
   const title = change ? `${CHANGED[change.op]} by ${change.by}` : run ? `Run ${run}` : row.thread_name;
   const look: InboxListRow = { ...row, thread_name: title, latest_preview: preview, run: undefined, session_ended: undefined };
   marks.set(look, { name: from.name, run, state: running ? 'running' : last?.outcome === 'didnt_start' ? 'didnt_start' : failed ? 'failed' : 'other' });

@@ -49,7 +49,6 @@ export const LAZY_IMPORTS: readonly LazyImport[] = [
   { importer: APP, target: 'packages/ui/components/plan-diff/PlanDiffViewer.tsx', twin: EDITOR_LAZY, chunk: 'PlanDiffViewer' },
   { importer: APP, target: 'packages/ui/components/CodeFilePopout.tsx', twin: EDITOR_LAZY, chunk: 'CodeFilePopout' },
   { importer: APP, target: 'packages/ui/components/goal-setup/GoalSetupSurface.tsx', twin: EDITOR_LAZY, chunk: 'GoalSetupSurface' },
-  { importer: APP, target: 'packages/editor/components/AnnotateAgentTerminalPanel.tsx', twin: EDITOR_LAZY, chunk: 'AnnotateAgentTerminalPanel' },
   { importer: APP_HEADER, target: 'packages/ui/components/Settings.tsx', twin: EDITOR_LAZY, chunk: 'Settings' },
   { importer: VIEWER, target: 'packages/ui/components/ImageLightbox.tsx', twin: VIEWER_LAZY, chunk: 'ImageLightbox' },
   { importer: VIEWER, target: 'packages/ui/components/CommentPopover.tsx', twin: VIEWER_LAZY, chunk: 'CommentPopover' },
@@ -61,9 +60,9 @@ export const LAZY_IMPORTS: readonly LazyImport[] = [
 /**
  * Every chunk check-budgets.ts holds out of the first load: each lazy part
  * above, and the parts that load on first use without a redirect (the
- * diagram blocks, already lazy in every app).
+ * diagram blocks and the selection-to-Markdown converter, lazy in every app).
  */
-export const LAZY_CHUNKS: readonly string[] = [...new Set([...LAZY_IMPORTS.map((e) => e.chunk), 'MermaidBlock'])];
+export const LAZY_CHUNKS: readonly string[] = [...new Set([...LAZY_IMPORTS.map((e) => e.chunk), 'MermaidBlock', 'selectionMarkdownConvert'])];
 
 /** A file id with forward slashes and no query, as Vite spells ids (on Windows too). */
 export function slashed(id: string): string {

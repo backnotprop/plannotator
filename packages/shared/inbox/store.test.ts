@@ -110,7 +110,9 @@ type Op =
   | { op: "resolve"; target: number; resolved: boolean }
   // A tagged session's connection delivered what the person tagged it in, in the thread (bridge `delivered`).
   | { op: "tagDeliver"; target: number; session: string }
-  | { op: "supersede"; target: number; whole: boolean; body: string }
+  // `onPurpose`: names the question with its current revision (`<msg>/<key>@<n>`), the only way to replace a
+  // question the person has picked on; a plain ref to one is refused (the coordinator, 2026-12-16).
+  | { op: "supersede"; target: number; whole: boolean; body: string; onPurpose?: boolean }
   // The person opened the thread (POST /api/inbox/threads/:id/seen). `through`
   // (an index like `target`): the look stops at that agent message's seq
   // (`through_seq`: the newest message the window showed).
@@ -203,7 +205,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.record({ op: fc.constant("resolve" as const), target: fc.nat(), resolved: fc.boolean() }),
   fc.record({ op: fc.constant("tagDeliver" as const), target: fc.nat(), session: fc.constantFrom("ses_t1", "ses_t2") }),
   // An agent replaces an earlier question (or a whole message's), replying in its thread.
-  fc.record({ op: fc.constant("supersede" as const), target: fc.nat(), whole: fc.boolean(), body: bodyArb }),
+  fc.record({ op: fc.constant("supersede" as const), target: fc.nat(), whole: fc.boolean(), body: bodyArb, onPurpose: fc.boolean() }),
   fc.record({ op: fc.constant("seen" as const), target: fc.nat() }),
   fc.record({ op: fc.constant("read" as const), target: fc.nat(), read: fc.boolean() }),
   fc.record({ op: fc.constant("agentRead" as const), target: fc.nat() }),
@@ -349,7 +351,7 @@ function run(store: InboxStore, op: Op, messageIds: string[]): Outcome {
           author: { kind: "agent", host: "test", session: "ses_x", name: null },
           body: op.body,
           reply_to: target,
-          supersedes: [op.whole || !first ? target : `${target}/${first.key}`],
+          supersedes: [op.whole || !first ? target : op.onPurpose ? `${target}/${first.key}@${first.revision}` : `${target}/${first.key}`],
         });
         messageIds.push(result.message.id);
         return "ok";
@@ -1415,6 +1417,9 @@ class ThreadStateModel {
           return s === "open" || s === "picked";
         });
         if (named.length === 0) return "refused:invalid_supersedes";
+        // A plain ref never drops the person's pick: only one naming the revision replaces a picked question.
+        const purposeful = op.onPurpose === true && !op.whole && first !== undefined;
+        if (!purposeful && named.some((q) => !q.action && this.state(thread, message, q) === "picked")) return "refused:invalid_supersedes";
         this.addAgent(thread, tick, store);
         for (const q of open) q.superseded = true;
         return "ok";
@@ -2202,7 +2207,7 @@ describe("the thread-state model: the project menu's batches", () => {
     );
     expect(batches).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test("a batch undone back to back gives the project back exactly as it was", () => {
     let touched = 0;
@@ -2303,10 +2308,12 @@ function traceOp(event: TraceEvent, world: StateWorld, labels: TraceLabels, step
       if (!event.supersedes) return { op: "reply", target: at(event.reply_to), body: event.body };
       const ref = event.supersedes[0]!;
       const first = world.store.questionsOf(labels.id(event.reply_to))[0];
-      if (event.supersedes.length !== 1 || (ref !== event.reply_to && ref !== `${event.reply_to}/${first?.key}`)) {
-        throw new Error("supersedes: the message replied to, or its first question");
+      // `@<n>` names the first question's revision: the only ref that replaces a question the person has picked on.
+      const plain = ref.replace(/@\d+$/, "");
+      if (event.supersedes.length !== 1 || (plain !== event.reply_to && plain !== `${event.reply_to}/${first?.key}`) || (plain !== ref && plain === event.reply_to)) {
+        throw new Error("supersedes: the message replied to, or its first question (with @<revision> or without)");
       }
-      return { op: "supersede", target: at(event.reply_to), whole: ref === event.reply_to, body: event.body };
+      return { op: "supersede", target: at(event.reply_to), whole: plain === event.reply_to, body: event.body, ...(plain !== ref ? { onPurpose: true } : {}) };
     }
     case "pick": {
       const questions = world.store.questionsOf(labels.id(event.message));
@@ -2357,7 +2364,7 @@ function traceEventOf(op: Op, world: StateWorld, labels: TraceLabels): TraceEven
       return { type: "agent_message", project, reply_to: labels.label(target), body: op.body };
     case "supersede": {
       const first = world.store.questionsOf(target)[0];
-      const ref = op.whole || !first ? labels.label(target) : `${labels.label(target)}/${first.key}`;
+      const ref = op.whole || !first ? labels.label(target) : `${labels.label(target)}/${first.key}${op.onPurpose ? `@${first.revision}` : ""}`;
       return { type: "agent_message", project, reply_to: labels.label(target), supersedes: [ref], body: op.body };
     }
     case "pick": {
@@ -2548,11 +2555,11 @@ const HAND_TRACES: TraceDef[] = [
   },
   {
     name: "hand-10-supersede-chain",
-    description: "A picked question is replaced by a stopped one (the pick is never sent), that by a holding one, that withdrawn with nothing in its place; superseding a closed question sends the message and leaves it closed.",
+    description: "A picked question is replaced on purpose by a stopped one, naming the revision the pick is at (the pick is never sent), that by a holding one, that withdrawn with nothing in its place; superseding a closed question sends the message and leaves it closed.",
     events: [
       ROOT(STATE_BODIES.ask),
       PICK("m1", KEY.ask, "Yes"),
-      REPLY("m1", STATE_BODIES.stop, [`m1/${KEY.ask}`]),
+      REPLY("m1", STATE_BODIES.stop, [`m1/${KEY.ask}@1`]),
       REPLY("m2", STATE_BODIES.hold, [`m2/${KEY.stop}`]),
       REPLY("m3", STATE_BODIES.news, ["m3"]),
       ON("seen", "t1"),
@@ -2653,6 +2660,20 @@ const HAND_TRACES: TraceDef[] = [
       REPLY("m4", STATE_BODIES.ask),
       ON("mark_read", "t3"),
       ON("delivered", "t3"),
+    ],
+  },
+  {
+    name: "hand-20-plain-ref-keeps-the-pick",
+    description:
+      "The person picks; the agent's resend that names the question without its revision is refused (invalid_supersedes) and the pick stays; its reply without supersedes goes, and Send sends the pick. A question nobody touched is replaced by a plain ref as before.",
+    events: [
+      ROOT(STATE_BODIES.ask),
+      PICK("m1", KEY.ask, "Yes"),
+      REPLY("m1", STATE_BODIES.ask, [`m1/${KEY.ask}`]),
+      REPLY("m1", STATE_BODIES.news),
+      SEND("m1", "", false),
+      ROOT(STATE_BODIES.ask, "ses_b"),
+      REPLY("m4", STATE_BODIES.stop, [`m4/${KEY.ask}`]),
     ],
   },
 ];

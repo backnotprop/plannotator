@@ -301,8 +301,11 @@ export const BRIDGE_SCRIPT = `(function() {
   // same-origin wrapper page (LIVE.nested: the Inbox, whose own policy names
   // no proxy port) is the grandparent; everywhere else it is the parent.
   // (typeof: a harness that runs the bridge with no parent at all gets as far as the shim, as before.)
-  var EDITOR = typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
-  if (LIVE && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
+  // A host that is not a parent window (Plannotator Desktop's browser panel) hands the bridge a private channel
+  // instead (send, listen); the page's own scripts cannot reach it, so nothing rides the page's postMessage.
+  var CHANNEL = window.__plannotatorBridgeChannel || null;
+  var EDITOR = CHANNEL ? CHANNEL : typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
+  if (LIVE && !CHANNEL && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
   // The sandboxed frame's history and storage, made safe for a page that uses
   // them as it builds itself (sandboxShim.ts). A no-op when the inline path
   // already ran it first in <head>.
@@ -324,11 +327,18 @@ ${SANDBOX_SHIM_SCRIPT}
   function postToParent(msg) {
     if (LIVE) {
       msg.token = LIVE.token;
+      if (CHANNEL) { CHANNEL.send(msg); return; }
       var origins = LIVE.editorOrigins || [];
       for (var o = 0; o < origins.length; o++) EDITOR.postMessage(msg, origins[o]);
       return;
     }
     parent.postMessage(msg, '*');
+  }
+  function onEditorMessage(handler) {
+    if (!CHANNEL) { window.addEventListener('message', handler); return; }
+    CHANNEL.listen(function(data) {
+      handler({ source: EDITOR, origin: LIVE && LIVE.editorOrigins ? LIVE.editorOrigins[0] : '', data: data });
+    });
   }
 
   // --- Links go out through the link guard (linkGuard.ts; never live) ---
@@ -389,7 +399,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // The author owns this document. Unless it opted in to host theming
   // (hostTheme), only viewer-namespaced --pn-* properties may be written to its
   // root, and its class list is never touched.
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data) return;
@@ -840,7 +850,7 @@ ${SANDBOX_SHIM_SCRIPT}
   }, true);
 
   // --- Mark Creation ---
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data || !e.data.type) return;
@@ -986,6 +996,29 @@ ${SANDBOX_SHIM_SCRIPT}
         markersAbove = above;
         renderAnnotationOverlay();
       }
+    }
+
+    else if (type === PREFIX + 'set-marker-states') {
+      var rawStates = e.data.states;
+      var nextStates = null;
+      if (rawStates && typeof rawStates === 'object') {
+        nextStates = new Map();
+        var stateIds = Object.keys(rawStates).slice(0, MAX_SYNC_ANNOTATIONS);
+        for (var stateIndex = 0; stateIndex < stateIds.length; stateIndex++) {
+          var stateId = stateIds[stateIndex];
+          var stateValue = rawStates[stateId];
+          if (stateId.length > 256 || (stateValue !== 'selected' && stateValue !== 'resolved')) continue;
+          nextStates.set(stateId, stateValue);
+        }
+      }
+      markerStates = nextStates;
+      renderAnnotationOverlay();
+    }
+
+    else if (type === PREFIX + 'set-marker-layout') {
+      markerLayoutOn = e.data.active === true;
+      lastMarkerLayoutKey = '';
+      renderAnnotationOverlay();
     }
 
     else if (type === PREFIX + 'find-and-mark') {
@@ -1145,6 +1178,11 @@ ${SANDBOX_SHIM_SCRIPT}
       schedulePinpointReconcile();
     }
 
+    else if (type === PREFIX + 'pointer-left') {
+      // The host saw the pointer leave the frame.
+      clearHoverHighlight();
+      clearPinpointHover();
+    }
     else if (type === PREFIX + 'set-input-method') {
       // Live mode clamps the input method to pinpoint (what a plain click
       // does); text drag-selection commenting stays live regardless.
@@ -1244,7 +1282,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // CSS anchor for later restoration, and element-only pins (SVG, icon
   // buttons) get a numbered badge. The semantic target graph below survives
   // as the vim-navigation vocabulary only; the pointer path never builds it.
-  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-plannotator-vim-ui]';
+  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-pinpoint-ignore],[data-plannotator-vim-ui]';
 
   // Identity set of every overlay node the viewer creates inside the page
   // (pin badges, pinpoint box/label, vim UI). Hit-testing excludes overlay
@@ -1351,7 +1389,10 @@ ${SANDBOX_SHIM_SCRIPT}
     if (!node || node.nodeType !== 1) return null;
     if (node === document.documentElement || node === document.body) return null;
     if (isViewerOverlayNode(node)) return null;
-    if (node.closest && node.closest('script,style,noscript')) return null;
+    // Same opt-out the markdown surface uses: an element marked
+    // data-pinpoint-ignore, and everything under it, is viewer chrome, not
+    // document content. Scripts/styles are never annotatable either.
+    if (node.closest && node.closest(PINPOINT_SKIP_SELECTOR)) return null;
     // SVG shape primitives promote to their nearest group: a <g> is the
     // authored unit of an SVG diagram, and its <path> fragments are not
     // individually meaningful annotation targets.
@@ -1848,10 +1889,19 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
   var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  var MARKER_HALF_WIDTH = 12.5;    // a text highlight's marker starts where its last line ends, never over its words
   // The host's opt-in (set-markers-above): an element's marker sits on its
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
   var markersAbove = false;
+  // The host's look per comment (set-marker-states: 'selected' or 'resolved'):
+  // a selected comment's element keeps a ring while it stays selected.
+  var markerStates = null;
+  var MARKER_RING_GAP = 4;
+  // The host asked where the markers are (set-marker-layout): posted after a
+  // pass whose positions changed.
+  var markerLayoutOn = false;
+  var lastMarkerLayoutKey = '';
   var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
   var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
 
@@ -1868,8 +1918,13 @@ ${SANDBOX_SHIM_SCRIPT}
     '.pn-marker { position: fixed; width: 25px; height: 25px; border: 0; padding: 0; margin: 0; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.2s ease-out both; }',
     '.pn-marker[data-selected="true"] { transform: translate(-50%, -50%) scale(1.08); }',
     '.pn-marker-icon { pointer-events: none; display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }',
-    '.pn-marker-icon path { fill: var(--pn-accent, #d97757); stroke: #fff; stroke-width: 1.65; }',
-    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: #fff; font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker-icon path { fill: var(--pn-marker, var(--pn-accent, #d97757)); stroke: #fff; stroke-width: 1.65; }',
+    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: var(--pn-marker-ink, #fff); font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker[data-state="selected"] .pn-marker-icon path { fill: var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); }',
+    '.pn-marker[data-state="selected"] .pn-marker-num { color: var(--pn-marker-selected-ink, #fff); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-icon path { fill: var(--pn-marker-resolved, #8a8a8a); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-num { color: var(--pn-marker-resolved-ink, #fff); }',
+    '.pn-hl-ring { border: 2px solid var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); border-radius: 8px; }',
     '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
     '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
     ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
@@ -3170,6 +3225,7 @@ ${SANDBOX_SHIM_SCRIPT}
     clearHoverHighlight();
   });
 
+
   function makeMarkerButton(annId) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -3233,6 +3289,9 @@ ${SANDBOX_SHIM_SCRIPT}
       btn.style.left = marker.x + 'px';
       btn.style.top = marker.y + 'px';
       btn.setAttribute('data-selected', focusedAnnotationId === marker.id ? 'true' : 'false');
+      var markerState = markerStates ? markerStates.get(marker.id) : null;
+      if (markerState) btn.setAttribute('data-state', markerState);
+      else btn.removeAttribute('data-state');
       btn.setAttribute('aria-label', 'Comment ' + marker.number);
       var num = btn.querySelector('.pn-marker-num');
       if (num) num.textContent = String(marker.number);
@@ -3245,6 +3304,27 @@ ${SANDBOX_SHIM_SCRIPT}
     });
   }
 
+  // Each comment's first shown marker and the selected comment's box, in
+  // this window's pixels; posted only when they change.
+  function emitMarkerLayout(markers, selectedBox) {
+    if (!markerLayoutOn) return;
+    var placed = [];
+    var seenIds = new Set();
+    for (var i = 0; i < markers.length && placed.length < MAX_SYNC_ANNOTATIONS; i++) {
+      var m = markers[i];
+      if (m.hidden || seenIds.has(m.id)) continue;
+      seenIds.add(m.id);
+      placed.push([m.id, Math.round(m.x * 100) / 100, Math.round(m.y * 100) / 100]);
+    }
+    var selected = selectedBox
+      ? { left: selectedBox.left, top: selectedBox.top, width: rectRight(selectedBox) - selectedBox.left, height: rectBottom(selectedBox) - selectedBox.top }
+      : null;
+    var key = JSON.stringify([placed, selected]);
+    if (key === lastMarkerLayoutKey) return;
+    lastMarkerLayoutKey = key;
+    postToParent({ type: PREFIX + 'marker-layout', markers: placed, selected: selected });
+  }
+
   function renderAnnotationOverlay() {
     var hasDraftRange = !!(pendingSelection && pendingRange);
     if (!annRecords.length && !hasDraftRange && !overlayHostEl) {
@@ -3252,6 +3332,7 @@ ${SANDBOX_SHIM_SCRIPT}
       // a session whose only annotations failed to restore never builds the
       // overlay host, and silence here would hide exactly that case.
       emitUnanchored([]);
+      emitMarkerLayout([], null);
       return;
     }
     ensureOverlayHost();
@@ -3259,6 +3340,7 @@ ${SANDBOX_SHIM_SCRIPT}
     queuedHighlights.length = 0;
     var unanchoredThisPass = [];
     var markers = [];
+    var selectedBox = null;
     // Fallback numbering by first-seen registration order — used only until
     // the parent's ordered sync arrives. Numbering NEVER derives from target
     // count: every target of one annotation shares one number.
@@ -3289,6 +3371,7 @@ ${SANDBOX_SHIM_SCRIPT}
         ? annNumbers.get(record.id)
         : fallbackNumbers.get(record.id);
       var focused = focusedAnnotationId === record.id;
+      var held = !!markerStates && markerStates.get(record.id) === 'selected';
       // One PLACED marker per resolved element per record: two anchors of
       // one annotation re-resolving to the same element must not render two
       // coincident same-number markers that then spread apart. Dedup runs
@@ -3321,10 +3404,19 @@ ${SANDBOX_SHIM_SCRIPT}
             : (markersAbove && markerViewportPoint(visibleRect, markerX, rect.top - MARKER_ABOVE_LIFT))
               || markerViewportPoint(visibleRect, markerX, rect.top + point.y * (rect.height || 0));
           if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
+          if (held && !selectedBox && visibleRect) selectedBox = rect;
           if (placed) {
             seenRecordElements.push(el);
             markers.push({ key: markerKey, id: record.id, number: number, x: placed.x, y: placed.y });
-            if (focused) {
+            if (held) {
+              var ringRect = clipRect({
+                left: rect.left - MARKER_RING_GAP,
+                top: rect.top - MARKER_RING_GAP,
+                width: (rect.width || 0) + MARKER_RING_GAP * 2,
+                height: (rect.height || 0) + MARKER_RING_GAP * 2
+              }, clipBoundsFor(el));
+              if (ringRect) takeHighlightRect('pn-hl-ring', ringRect, '');
+            } else if (focused) {
               // The focus flash is a painted rect too: clip-test it like
               // every other highlight so it never flashes over content
               // outside the target's scroll container.
@@ -3348,20 +3440,23 @@ ${SANDBOX_SHIM_SCRIPT}
             }
           }
           var geometry = rangeVisualGeometry(target.range);
+          if (held && !selectedBox && geometry.vis) selectedBox = geometry.vis;
           for (var rectIndex = 0; rectIndex < geometry.paint.length; rectIndex++) {
             takeHighlightRect(
               record.annType === 'deletion' ? 'pn-hl-deletion' : 'pn-hl-comment',
               geometry.paint[rectIndex],
               record.id
             );
-            if (focused) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
+            if (focused || held) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
           }
           if (!target.markerless) {
             var rangePlaced = null;
             if (geometry.last && geometry.vis) {
+              // Beside the highlight's end on its last line, not centred on it: centred, the bubble's
+              // left half hid the last characters of the highlighted words.
               rangePlaced = markerViewportPoint(
                 geometry.vis,
-                rectRight(geometry.last),
+                rectRight(geometry.last) + MARKER_HALF_WIDTH,
                 geometry.last.top + (geometry.last.height || 0) / 2
               );
             }
@@ -3393,6 +3488,7 @@ ${SANDBOX_SHIM_SCRIPT}
     // record.
     flushQueuedHighlights();
     placeMarkers(markers);
+    emitMarkerLayout(markers, selectedBox);
     // Budget-starved passes reschedule below and may still revive targets,
     // so only a complete pass may update the unanchored report.
     if (!deadSearchSkipped) emitUnanchored(unanchoredThisPass);

@@ -70,6 +70,8 @@ export function createOpenCodePermissions(
   options: LaunchPermissionContext & {
     respond: (target: OpenCodeTarget, requestID: string, decision: "once" | "reject") => Promise<boolean>;
     tell: (target: OpenCodeTarget, text: string) => void;
+    /** True while asks made before this Inbox started may still come in (servers being adopted): no card is withdrawn yet. */
+    settling?: () => boolean;
   },
 ): LaunchHostPermissions & {
   asked(target: OpenCodeTarget, asked: OpenCodePermissionAsked): void;
@@ -79,7 +81,7 @@ export function createOpenCodePermissions(
   const { store } = options;
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending>();
-  const questions = createLaunchQuestions({ store, name: OPENCODE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
+  const questions = createLaunchQuestions({ store, name: OPENCODE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, remembered: options.remembered });
   const terms: InboxPermissionOptions = { ...OPENCODE_PERMISSION_TERMS, shownPath: options.displayFolder };
   const rootOf = (session: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === session && root.launch!.agent === OPENCODE) ?? null;
   const drop = (p: Pending) => {
@@ -106,6 +108,10 @@ export function createOpenCodePermissions(
         return;
       }
       const event = openCodePermissionEvent(asked, target.folder);
+      if (questions.allowedBefore(root, event, terms)) {
+        void options.respond(target, asked.id, openCodeDecision("once"));
+        return;
+      }
       const question = questions.questionFor(root, event, terms);
       const messageId = questions.ask(root, event, key, question);
       if (!messageId) return;
@@ -134,10 +140,11 @@ export function createOpenCodePermissions(
           options.onChange();
         });
       }
+      if (options.settling?.()) return;
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== OPENCODE) continue;
-        for (const { message } of openPermissionQuestions(store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        for (const { message } of openPermissionQuestions(store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

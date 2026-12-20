@@ -5,11 +5,12 @@
  * removing a file that is uploaded but not sent yet.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mp4 } from "../../../tests/helpers/video-fixtures";
 import { inboxBlobPath, inboxBlobsDir } from "./attachments";
+import { inboxBlobCopiesDir, inboxBlobCopyPath } from "./blob-copies";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
 import { INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, receiveInboxUpload, sweepInboxUploads } from "./uploads";
@@ -74,12 +75,33 @@ describe("uploads", () => {
       idempotency_key: "k",
       attachments: await inboxUploadAttachments(inbox, [sentBytes.upload_id], at(old)),
     });
-    const swept = sweepInboxUploads(inbox, { keep: new Set([drafted.upload_id]), usedBlobs: store.usedBlobs(), now });
+    const swept = sweepInboxUploads(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
     expect(swept.sort()).toEqual([forgotten.upload_id, sentBytes.upload_id].sort());
     expect(listInboxUploads(inbox).map((u) => u.upload_id).sort()).toEqual([drafted.upload_id, fresh.upload_id].sort());
     expect(existsSync(inboxBlobPath(inbox, forgotten.sha256))).toBe(false);
     expect(existsSync(inboxBlobPath(inbox, drafted.sha256))).toBe(true);
     expect(existsSync(inboxBlobPath(inbox, sentBytes.sha256))).toBe(true);
+  });
+
+  test("a sweep with nothing old enough to go reads no messages, and still removes a copy whose picture is gone", async () => {
+    const { store, inbox } = world();
+    const now = Date.parse("2026-10-14T12:00:00Z");
+    const fresh = await receiveInboxUpload(inbox, "a.txt", stream("fresh"), { at: at(now - INBOX_UPLOAD_KEEP_MS) });
+    mkdirSync(inboxBlobCopiesDir(inbox), { recursive: true });
+    const orphan = inboxBlobCopyPath(inbox, "a".repeat(64), 640);
+    writeFileSync(orphan, "copy");
+    const asked: string[] = [];
+    const sweep = (later: number, keep: string[]) =>
+      sweepInboxUploads(inbox, { keep: () => (asked.push("keep"), new Set(keep)), usedBlobs: () => (asked.push("blobs"), store.usedBlobs()), now: now + later });
+    expect(sweep(0, [])).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(existsSync(orphan)).toBe(false);
+    // Old enough now: what keeps it is read, and the messages' files only once it goes.
+    expect(sweep(1, [fresh.upload_id])).toEqual([]);
+    expect(asked).toEqual(["keep"]);
+    expect(sweep(1, [])).toEqual([fresh.upload_id]);
+    expect(asked).toEqual(["keep", "keep", "blobs"]);
+    expect(existsSync(inboxBlobPath(inbox, fresh.sha256))).toBe(false);
   });
 
   test("deleting a thread keeps uploads not sent yet and removes the sent upload's file with its message", async () => {

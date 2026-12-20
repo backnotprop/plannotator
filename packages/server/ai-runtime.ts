@@ -1,4 +1,5 @@
 import { childPath } from "@plannotator/shared/child-env";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import {
   createAIEndpoints,
   createPullSessionBridge,
@@ -186,7 +187,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
 
     try {
       await import("@plannotator/ai/providers/codex-app-server");
-      const codexPath = Bun.which("codex", { PATH: childPath() });
+      // On PATH, else the ChatGPT or Codex app's own CLI (its `app-server` is what those apps run).
+      const codexPath = findCodexCli(Bun.which("codex", { PATH: childPath() }));
       if (codexPath) {
         const provider = await createProvider({
           type: "codex-sdk",
@@ -262,8 +264,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   };
 
   // Off in remote mode, in-process or pulled: anyone who can reach the session
-  // URL could otherwise type into the agent session (same reasoning as the
-  // agent terminal). A remote session only SSH turned on keeps the bridge, and
+  // URL could otherwise type into the agent session. A session made remote
+  // by SSH detection keeps the bridge, and
   // answers it only for its own tunnel (`sshTunnelGate` below), so the rest of
   // the network gets exactly what remote mode gives.
   const sshOnly = isSshDetectedRemote();

@@ -141,6 +141,15 @@ describe("a reply that only comments on files", () => {
     expect(inboxRowPreview({ message: reply(`Answered 1 question.\n\n## Answers to your questions\n\n1. Yes\n\n${ONE}`), answered, comments: () => ["Crop the header."] })).toBe("You answered: Yes");
   });
 
+  test("an answer that is only a note reads as its note: no empty part between the others", () => {
+    const answered = [
+      { kind: "single", prompt: "Cache?", state: "sent", answer: { selected: [], note: "Ask ops first", skipped: false } },
+      { kind: "single", prompt: "Which?", state: "sent", answer: { selected: ["Shared cache"], skipped: false } },
+      { kind: "single", prompt: "Who?", state: "sent", answer: { selected: ["Bob Tully"], skipped: false } },
+    ] as never;
+    expect(inboxRowPreview({ message: reply("Answered 3 questions."), answered })).toBe("You answered: Note: Ask ops first; Shared cache; Bob Tully");
+  });
+
   test("the person's own heading, and the feedback heading inside their code fence, stay their words", () => {
     const own = "# Release plan\n\nShip Friday.";
     expect(replyWords(`${own}\n\n${ONE}`).trim()).toBe(own);

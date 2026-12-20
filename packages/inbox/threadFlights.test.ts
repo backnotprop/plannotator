@@ -5,7 +5,7 @@ import { inboxKeys } from './data/keys';
 import { putThread, staleThread } from './data/queries/thread';
 import { joinThreadRead, watchStaleOpen, type ThreadFlight } from './threadFlights';
 
-test('reads of one thread never overlap; a read asked while one is out gets the next read, which starts after it', async () => {
+test('reads of a responsive thread share one follow-up after the current read', async () => {
   const flights = new Map<string, ThreadFlight>();
   let out = 0;
   let most = 0;

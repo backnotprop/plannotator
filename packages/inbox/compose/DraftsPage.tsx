@@ -6,7 +6,7 @@ import { rowAgentName, rowWho } from '../scriptAuthor';
 import { AuthorMark, HostMark, Icon } from '../icons';
 import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
 import { countUsage } from '../usageApi';
 
@@ -60,7 +60,7 @@ export function DraftsPage({
   return (
     <section className="ib-dpage ib-drafts" aria-label="Drafts" data-drafts-page="">
       <div className="ib-dh">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 tabIndex={-1}>Drafts</h1>
         {phone && (
           <button type="button" className="ib-lhead-compose" aria-label="New message" aria-haspopup="dialog" onClick={(event) => onCompose(event.currentTarget)}>
@@ -104,7 +104,7 @@ export function DraftsPage({
           {list.length > 0 && <h2 className="ib-drafts-h">Messages</h2>}
         </>
       )}
-      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Closing a message you did not send asks whether to keep it here.</p>}
+      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Unsent messages and replies are saved here automatically.</p>}
       <div className="ib-drafts-list" role="list">
         {list.map((draft) => {
           const written = subjectPreview(draft.body);

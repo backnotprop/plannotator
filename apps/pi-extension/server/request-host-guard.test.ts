@@ -1,6 +1,6 @@
 /**
  * The Pi guard's WebSocket half: node:http hands an upgrade to every
- * `upgrade` listener (the annotate agent terminal attaches one), so the guard
+ * `upgrade` listener, so the guard
  * intercepts the event. A refused Host must never reach the listener.
  */
 import { afterEach, expect, test } from "bun:test";

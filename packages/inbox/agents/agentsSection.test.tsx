@@ -206,12 +206,45 @@ const surface = () => document.querySelector<HTMLElement>('[data-agents-surface]
 const names = (scope: ParentNode) => [...scope.querySelectorAll('.ib-name')].map((el) => el.textContent);
 const mark = (id: string) => document.querySelector<HTMLElement>(`[data-agent-mark="${id}"]`)!;
 
+const pressMenu = async (el: Element) => {
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    (el as HTMLElement).click();
+  });
+  await wait(20);
+};
+
+test.skipIf(!hasDom)('reordering Agents when Coordinators changes in another window keeps an unfinished agent rename', async () => {
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('../coordinator/coordinatorStore');
+  setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })])]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), onAgentRename: async () => true })} />);
+  await pressMenu(surface()!.querySelector('[data-agent-more]')!);
+  await pressMenu(document.querySelector('[data-agent-action="rename"]')!);
+  const field = () => surface()!.querySelector<HTMLInputElement>('[data-renaming] input');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'Unfinished edit');
+    field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    for (const on of [true, false]) {
+      act(() => setCoordinatorsForTest(on, []));
+      expect(Boolean(document.querySelector('[data-coordinator-group]'))).toBe(on);
+      expect(field()?.value).toBe('Unfinished edit');
+    }
+  } finally {
+    act(() => resetCoordinatorsForTest());
+  }
+});
+
 test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the keyboard meets them in that order', () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })], SELF)]);
   const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
   const release = { id: 'ini_release', name: 'Release', created_at: '2026-11-09T09:00:00.000Z', created_by: 'person', updated_at: '2026-11-09T09:00:00.000Z', deleted_at: null } as never;
   const tags = { tags: [release], waiting: new Map(), shown: true, tagId: null, onOpen: noop, onCreate: async () => null, onRename: async () => true, onDelete: noop };
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), pins: [pin], tags })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: machinesModel(null), pins: [pin], tags })} />);
   const headers = [...document.querySelectorAll<HTMLElement>('[data-sidebar-section]')];
   expect(headers.map((h) => h.getAttribute('data-sidebar-section'))).toEqual(['pinned', 'agents', 'tags', 'projects']);
   // Tab follows the page's order: every control of Agents comes before Tags' heading, and every one of Tags' before Projects'.
@@ -226,7 +259,7 @@ test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the
 test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine a quiet caption with its agents under it, no counts, no ended agent", () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Fix login redirect' }), agent('ses_s2', { host: 'codex', state: 'working' })], SELF), group([agent('ses_m1', { host: 'pi' }), agent('ses_m2', { state: 'ended', live: false })], MAC)]);
   const picked: string[] = [];
-  mount(<Sidebar {...sidebarProps({ machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
   const headers = [...document.querySelectorAll('[data-sidebar-section]')].map((h) => h.getAttribute('data-sidebar-section'));
   expect(headers).toContain('agents');
   expect(headers).not.toContain('machines');
@@ -247,6 +280,24 @@ test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine 
   expect(picked).toEqual([MAC]);
   mount(<Sidebar {...sidebarProps({ machines: three(), machineId: MAC })} />);
   expect(surface()!.querySelector(`[data-machine="${MAC}"]`)!.getAttribute('aria-current')).toBe('page');
+});
+
+test.skipIf(!hasDom)('a shared opening gives way to the differing words on local and linked agent rows', () => {
+  const shared = 'Check keyboard access for ';
+  const local = agent('ses_local', { label: shared + 'settings' });
+  const linked = agent('ses_linked', { label: shared + 'reports' });
+  setInboxAgents([group([local, agent('ses_other', { label: 'Fix login redirect' })], SELF), group([linked], MAC)]);
+  const draw = () => mount(<Sidebar {...sidebarProps({ machines: three() })} />);
+  draw();
+  const name = (id: string) => surface()!.querySelector(`[data-sidebar-agent="${id}"] .ib-name`)!;
+  expect(name('ses_local').textContent).toBe(shared + 'settings');
+  expect(name('ses_linked').textContent).toBe(shared + 'reports');
+  expect(name('ses_other').querySelector('[data-name-detail]')).toBeNull();
+  expect(name('ses_local').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('settings');
+  expect(name('ses_linked').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('reports');
+  // A rename elsewhere removes the collision even though the local agent hasn't changed.
+  act(() => setInboxAgents([group([local], SELF), group([{ ...linked, label: 'Reports' }], MAC)]));
+  expect(name('ses_local').querySelector('[data-name-detail]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('a list whose agent has a name that is not text (another machine, another version) still draws that row, by the next name', () => {
@@ -401,7 +452,7 @@ test.skipIf(!hasDom)('with no machine linked the agents are one flat list; an In
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(surface()!.querySelectorAll('[data-sidebar-agent]')).toHaveLength(2);
   act(() => setInboxAgents([group([])]));
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 test.skipIf(!hasDom)('Add machine and Add agent are the heading\'s buttons, each with its own route; an agent row filters the list, or messages a live agent with no thread', () => {
@@ -585,7 +636,7 @@ test.skipIf(!hasDom)("a machine's name shows only while agents show from more th
   draw([group([], SELF), group([], MAC), group([], MINI)]);
   expect(captions()).toEqual([]);
   expect(surface()!.querySelectorAll('.ib-agents-empty')).toHaveLength(1);
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 const HERE: InboxComposeLaunch = {
@@ -728,8 +779,9 @@ test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(cloudCap()!.textContent).toBe('Cloud agents');
   expect(groupOf(cloudCap()!)).toBe(groups[1]!);
-  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
-  expect(cloudCap()!.querySelector('button')).toBeNull();
+  // Plain words, as quiet as a machine's caption, and no filter to press (there is no machine to filter by): its one
+  // button is its fold (machineFolds.test.tsx).
+  expect([...cloudCap()!.querySelectorAll('button')].map((b) => b.getAttribute('data-agents-fold'))).toEqual(['cloud']);
   expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
   // Only cloud agents: the caption still says what they are.
   act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));
@@ -771,19 +823,9 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
   expect(row.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
   expect(row.querySelector('[data-picks="none"]')).not.toBeNull();
   // Its menu: Stop only (no Rename…, which that machine does not take, and no New message… to an away machine).
-  const press = async (el: Element) => {
-    await act(async () => {
-      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-      (el as HTMLElement).click();
-    });
-    await wait(20);
-  };
-  await press(row.querySelector('[data-agent-more]')!);
+  await pressMenu(row.querySelector('[data-agent-more]')!);
   const actions = [...document.querySelectorAll('[data-agent-action]')].map((el) => el.getAttribute('data-agent-action'));
   expect(actions).toEqual(['stop']);
-  await press(document.querySelector('[data-agent-action="stop"]')!);
+  await pressMenu(document.querySelector('[data-agent-action="stop"]')!);
   expect(stopped).toEqual([[id, MAC]]);
 });

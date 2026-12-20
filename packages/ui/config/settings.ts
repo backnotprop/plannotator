@@ -9,12 +9,7 @@
  * Add new settings here. Cookie-only settings omit serverKey.
  */
 
-import {
-  isAnnotateAgentTerminalSide,
-  type AnnotateAgentTerminalSide,
-} from '@plannotator/core/agent-terminal';
 import { parseFirstRunSeen, parsePermissionMode, type DiffLineBgIntensity, type FirstRunSeen, type PermissionMode, type ReviewDefaults } from '@plannotator/core/config-types';
-import { DEFAULT_FAVICON_STYLE, isFaviconStyle, type FaviconStyle } from '@plannotator/core/favicon-style';
 import {
   agentSwitchConfigValue,
   isAgentSwitchName,
@@ -225,20 +220,6 @@ export const SETTINGS = {
     },
     toServer: (v: ThemePair) => ({ theme: { mode: v.mode, light: v.light, dark: v.dark } }),
   },
-  faviconStyle: {
-    defaultValue: DEFAULT_FAVICON_STYLE as FaviconStyle,
-    fromCookie: () => {
-      const v = storage.getItem('plannotator-favicon');
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toCookie: (v: FaviconStyle) => storage.setItem('plannotator-favicon', v),
-    serverKey: 'favicon',
-    fromServer: (sc: Record<string, unknown>) => {
-      const v = sc.favicon;
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toServer: (v: FaviconStyle) => ({ favicon: v }),
-  },
 
   gridEnabled: {
     // Default OFF: plans open in the Clean look (the document edge to edge).
@@ -418,6 +399,22 @@ export const SETTINGS = {
     },
     toCookie: (value: boolean) =>
       storage.setItem('plannotator-document-source-line-numbers', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
+  /**
+   * Settings → Display → Copy shimmer (code review: General; the Inbox:
+   * General → Appearance): the band of light that crosses a selection's
+   * highlight when it is copied (`utils/copyShimmer`). Default ON. Off, the
+   * shimmer has no listener and draws nothing. Only where the host turned the
+   * shimmer on (`configurePlannotatorUI({ copyShimmer })`). Cookie-only, so one
+   * cookie covers plan review, annotate, code review and the Inbox in a
+   * browser, whatever their ports.
+   */
+  copyShimmer: {
+    defaultValue: true as boolean,
+    fromCookie: () => parseBooleanCookie('plannotator-copy-shimmer'),
+    toCookie: (value: boolean) => storage.setItem('plannotator-copy-shimmer', String(value)),
     serverKey: undefined, fromServer: undefined, toServer: undefined,
   },
 
@@ -1068,50 +1065,6 @@ export const SETTINGS = {
     toServer: (value: boolean) => ({ displayOptions: { htmlAnnotateOnStartup: value } }),
   },
 
-  /**
-   * Where the annotate-mode Agent TUI docks: 'left' (where it always docked),
-   * 'right', or 'hidden' (no slot until the user opens it for the session).
-   *
-   * Server-synced so the placement survives the random port every annotate
-   * session runs on — a cookie alone is per-origin, and each invocation is a
-   * new origin, so a cookie-only preference is effectively per-session.
-   *
-   * The cookie key is the pre-registry one, so a user who already picked a
-   * side keeps it across the upgrade.
-   */
-  agentTerminalSide: {
-    defaultValue: 'left' as AnnotateAgentTerminalSide,
-    fromCookie: () => {
-      const v = storage.getItem('plannotator-annotate-agent-terminal-side');
-      return isAnnotateAgentTerminalSide(v) ? v : undefined;
-    },
-    toCookie: (v: AnnotateAgentTerminalSide) =>
-      storage.setItem('plannotator-annotate-agent-terminal-side', v),
-    serverKey: 'agentTerminalSide',
-    fromServer: (sc: Record<string, unknown>) =>
-      isAnnotateAgentTerminalSide(sc.agentTerminalSide) ? sc.agentTerminalSide : undefined,
-    toServer: (v: AnnotateAgentTerminalSide) => ({ agentTerminalSide: v }),
-  },
-  /**
-   * Which agent the annotate-mode Agent TUI preselects. Empty string = no
-   * choice recorded yet, in which case the first available agent wins.
-   * Server-synced for the same reason as the placement above.
-   */
-  agentTerminalDefaultAgent: {
-    defaultValue: '' as string,
-    fromCookie: () =>
-      storage.getItem('plannotator-annotate-agent-terminal-default') || undefined,
-    toCookie: (v: string) => {
-      if (v) storage.setItem('plannotator-annotate-agent-terminal-default', v);
-      else storage.removeItem('plannotator-annotate-agent-terminal-default');
-    },
-    serverKey: 'agentTerminalDefaultAgent',
-    fromServer: (sc: Record<string, unknown>) =>
-      typeof sc.agentTerminalDefaultAgent === 'string' && sc.agentTerminalDefaultAgent
-        ? sc.agentTerminalDefaultAgent
-        : undefined,
-    toServer: (v: string) => ({ agentTerminalDefaultAgent: v }),
-  },
   /**
    * The permission mode last chosen on this computer (#1052; config.json `permissionMode`), or '' when none was. No
    * cookie of its own: the browser's own choice keeps its cookies, and it wins in that browser

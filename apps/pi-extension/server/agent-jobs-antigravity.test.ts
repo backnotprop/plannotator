@@ -23,6 +23,8 @@ import {
 } from "../generated/marker-review.ts";
 import { createAgentJobHandler } from "./agent-jobs.ts";
 import { requestUrl } from "./helpers.ts";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 const posix = process.platform !== "win32";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-pi-agy-review-")));
@@ -215,6 +217,34 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 			await until(() => !fake.alive(pid), 8000);
 		} finally {
 			await close(server);
+		}
+	});
+
+	test("agy gets none of an enclosing Antigravity session's variables; the person's own ANTIGRAVITY_* stay", async () => {
+		const names = ["ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_USER_CUSTOM"];
+		const saved = names.map((n) => process.env[n]);
+		Object.assign(process.env, { ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:43210", ANTIGRAVITY_CSRF_TOKEN: "parent-secret", ANTIGRAVITY_CONVERSATION_ID: "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b", ANTIGRAVITY_USER_CUSTOM: "keep-me" });
+		const nonce = makeMarkerNonce();
+		useFake({ configOptions: [MODELS], reply: `Done.\n${markerOpen(nonce)}\n${JSON.stringify(REVIEW)}\n${markerClose(nonce)}\n`, recordEnv: true });
+		const { server, base, handler } = await serve(nonce, new Map());
+		try {
+			expect((await fetch(`${base}/api/agents/engine-choices?engine=antigravity`, { method: "POST" })).status).toBe(200);
+			const res = await launch(base);
+			expect(res.status).toBe(201);
+			const { job } = (await res.json()) as { job: { id: string } };
+			await until(() => {
+				const j = handler.getJob(job.id);
+				return j && j.status !== "running" && j.status !== "starting";
+			});
+			const starts = fake.starts();
+			expect(starts.length).toBe(2);
+			for (const { env } of starts) {
+				expect([env.ANTIGRAVITY_LS_ADDRESS, env.ANTIGRAVITY_CSRF_TOKEN, env.ANTIGRAVITY_CONVERSATION_ID]).toEqual([undefined, undefined, undefined]);
+				expect(env.ANTIGRAVITY_USER_CUSTOM).toBe("keep-me");
+			}
+		} finally {
+			await close(server);
+			names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
 		}
 	});
 });

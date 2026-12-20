@@ -52,6 +52,7 @@
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -299,6 +300,10 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
+/** What the window says by itself while the person only looks (Review's seen): an `auto` write, so nobody is told it waits, or that an older computer refused it. */
+const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
+  /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
+
 export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
@@ -350,6 +355,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pulls": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
+  // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
+  // names its keys, so a copy empties what it named and nothing trashed after.
+  "POST artifact-marks": "set",
+  "POST trash/empty": "set",
   // A thread's canvas lives on the thread's machine (mark `canvas`). A save names only what the person changed
   // (`partial`), each element under its version, and the higher version wins there: a copy puts the same state again.
   // An Undo names the revision it takes back; a second one is answered `already` and changes nothing. A window holds
@@ -363,9 +372,17 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/picks": "set",
   "POST messages/:id/reopen": "set",
   "POST messages/:id/reply": "append",
+  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): the row on the thread's machine.
+  "POST messages/:id/action": "append",
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
+  // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
+  "POST messages/:id/look": "set",
+  // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
+  "POST messages/:id/look-seen": "set",
+  "POST messages/:id/approval": "set",
+  "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
@@ -376,6 +393,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
+  "POST cloud-moves/:id/move": "now",
+  "POST cloud-moves/:id/move-cancel": "now",
+  "POST cloud-moves/:id/bring-back": "now",
   // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
   "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
@@ -383,6 +404,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // press in a window there, or not at all (inbox-run-routes.ts).
   "POST messages/:id/run": "now",
   "POST messages/:id/secret": "now",
+  // "Don't ask again" (mark `rules`): the person's rules change on the thread's machine now, while they look at it, or
+  // not at all; a second copy is refused there (one rule per card).
+  "POST messages/:id/questions/:id/dont-ask": "now",
   "POST threads/:id/delete": "set",
   // A reply draft of the machine's thread (mark `reply-drafts`): draft text, so never in this outbox or the door's log.
   "POST threads/:id/draft": "draft",
@@ -400,6 +424,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST projects/:id/read": "set",
   "POST projects/:id/unread": "set",
   "POST projects/:id/resolve": "set",
+  // A linked machine's project (mark `project-writes`): Rename… and Reset name, Combine and its Undo, its picture or
+  // icon, on the machine whose project it is. Each says a state there; a second copy changes nothing. A picture past
+  // the outbox's bound goes now, while that machine is online, or not at all. Delete goes now from a press, or not at
+  // all: held, it would also delete the threads written there after the press.
+  "POST projects/:id/name": "set",
+  "POST projects/:id/combine": "set",
+  "POST projects/:id/picture": "set",
+  "POST projects/:id/delete": "now",
   "POST uploads/reuse": "local",
   "POST uploads": "file",
   "POST markups": "file",
@@ -418,15 +450,36 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/retry": "set",
   "POST launch/:id/trust": "set",
   "POST launch/:id/delete": "set",
+  // Opens Terminal there at the press; held for later it would open when nobody asked.
+  "POST launch/:id/open": "now",
+  // Full permissions from a linked computer's coordinator card: held for days it would change how agents start with nobody looking.
+  "POST launch/settings": "now",
+  // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
+  "POST threads/:id/subagents/stop": "now",
+  // Another agent's words by command (inbox-agent-command.ts): sent now or refused, never held for an agent to read hours later.
+  "POST threads/:id/tell": "now",
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",
+  // A thread's side chat (inbox-machine-ask.ts): sent now from this window, never held; the route keeps its own turns.
+  "POST threads/:id/ask": "now",
+  "POST threads/:id/ask/seen": "now",
+  "POST threads/:id/ask/stop": "now",
+  "POST ask/ai/session": "now",
+  "POST ask/ai/query": "now",
+  "POST ask/ai/abort": "now",
   // Tag an agent on another computer (inbox-far-tags.ts), each sent by the Inbox itself, never the person and never
   // through the forward: a wake kept once per reply and session, an answer written under its idempotency key (its
   // files sent to `uploads` just before it, by the sender loop: inbox-outbox-files.ts), a delivery.
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
+  // one can never end an agent that has new work since.
+  "POST agent-close": "now",
+  // A coordinator's start, act or read there (inbox-coordinator-linked.ts): now or not at all, as a late start would
+  // begin work with nobody looking.
+  "POST coordinator-linked": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",
@@ -440,6 +493,12 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
   // person's words to the agents, or "looked at", as Swarm's pane.
   "POST threads/:id/ghost": "now",
+  // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
+  "POST threads/:id/ship-it": "now",
+  // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or
+  // not at all. Held here while it is away, it would wait on this computer and could reach it after its time.
+  "POST later": "now",
+  "POST later/:id": "now",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -456,8 +515,39 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
   // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
+  // A super thread on a linked computer (mark `super`, inbox-super-door.ts), from a press in a window here. An edit, a
+  // turn and a delete put a state, held while that computer is away and laid on its rows (inbox-super-machines.ts).
+  // A create, Try it, a dry run, Read them now, Ask now, Bring to Inbox and an app's Connect link are wanted at the
+  // press or not at all: each reads that computer's sources or starts an agent, and the window shows its answer.
+  "POST super": "now",
+  "POST super/try": "now",
+  "POST super/sources/composio/connect/:id": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/on": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/off": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/test": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/read-now": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/poll": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/quiet/:id/bring": "now",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
+  // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its
+  // answer at once (the coordinator as it is after), and a Switch or Restart starts an agent there: now or not at all.
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/files": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",
+  // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
+  // key (`created.jsonl`, the space's `keys.jsonl`), so a second copy answers the first.
+  "POST spaces": "append",
+  "POST spaces/:id/events": "append",
   "POST link-back": "set",
   "POST unlink": "set",
   // Link two computers through a third (inbox-link-through.ts), each sent by the Inbox itself, never through the
@@ -466,6 +556,15 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST link-through-ask": "set",
   "POST link-through-offer": "now",
   "POST link-through-introduce": "now",
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts), sent by the Inbox itself, never
+  // through the forward: a sign-in is live, and a sign-out held to run days later would surprise the person.
+  "POST accounts-claude-add": "now",
+  "POST accounts-claude-code": "now",
+  "POST accounts-claude-remove": "now",
+  "POST accounts-codex-add": "now",
+  "POST accounts-codex-remove": "now",
+  // The person's press on a banked limit reset there: never held to run when they are not looking.
+  "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };
@@ -492,6 +591,9 @@ export interface DoorWritePolicy {
 export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas": { fold: true, refreshList: false, oversizeDirect: true },
   "POST threads/:id/canvas/undo": { refreshList: false },
+  "POST spaces": { refreshList: false },
+  "POST spaces/:id/events": { refreshList: false },
+  "POST projects/:id/picture": { oversizeDirect: true },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
@@ -532,6 +634,25 @@ export function writeOfThread(entry: Pick<OutboxEntry, "route" | "thread">, thre
  */
 export function forwardsNow(route: string, body: Record<string, unknown>): boolean {
   return doorWriteKind(route) === "now" || (route === "tidy" && inboxTidyWords(body.words) !== "");
+}
+
+/**
+ * The send-now writes a command makes on a linked computer: `plannotator inbox projects delete` and `threads delete`;
+ * `agents stop|resume|delete` and `subagents stop`; `files attach`; `routines stop|restore`; `cloud-agents move|move-cancel|bring-back`; `agents start|message` and `subagents message` (`messages`, `threads/:id/tell`).
+ * Held while that computer is away, a delete would also take what was written there after the command said it was done,
+ * and a stop or a start would act hours later with nobody looking.
+ */
+const COMMAND_NOW = /^(?:(?:projects|threads)\/[^/]+\/delete|launch\/[^/]+\/(?:stop|retry|delete)|open-in\/file\/attach|scheduled\/sch_[^/]+\/(?:stop|restore)|cloud-moves\/[^/]+\/(?:move|move-cancel|bring-back)|threads\/[^/]+\/subagents\/stop|messages|threads\/[^/]+\/tell)$/;
+
+/**
+ * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of
+ * `COMMAND_NOW`, with the agent mark every command sends (inbox-route-fetch.ts), no page's Origin, and the caller it
+ * names (`by`, kept there with this computer's name). A paired cloud agent never reaches the forward: the agent door
+ * carries none of its routes (inbox-agent-routes.ts).
+ */
+export function commandSendsNow(req: Request, route: string, body: Record<string, unknown>): boolean {
+  const by = body.by;
+  return COMMAND_NOW.test(route) && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER && !req.headers.get("origin") && !!by && typeof by === "object" && !Array.isArray(by);
 }
 
 /**
@@ -717,6 +838,7 @@ export class InboxOutbox {
       }
       return { entry: existing, fresh: false };
     }
+    auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({

@@ -44,13 +44,15 @@ export function listStops(body: ParentNode): HTMLElement[] {
  */
 export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {
   const to = keyStop(body, from, key);
-  // A phone's list grows as it is scrolled (components/phoneRowMount.tsx). ↑ and K onto the last row drawn of a group
-  // drawn only in part go to that group's last row, drawn first, as on a computer.
+  // A phone's list grows as it is scrolled (components/phoneRowMount.tsx), a computer's draws its rest just after it
+  // opens. ↑ and K onto the last row drawn of a group drawn only in part go to that group's last row, drawn first.
   const id = (key === 'up' || key === 'k') && to?.matches(LIST_ROWS) ? to.getAttribute('data-thread-id') : null;
   const end = id ? runEndPast(body, id) : null;
   if (!end) return to;
   drawListRows(body, [end]);
-  return body.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(end)}"]`) ?? to;
+  // A phone's row, or a computer's in its box (rowParts.tsx `.ib-rw`), whose list draws its rest in the first moments.
+  const at = CSS.escape(end);
+  return body.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${at}"], .ib-group > [data-row="${at}"] [data-thread-id="${at}"]`) ?? to;
 }
 
 function keyStop(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {

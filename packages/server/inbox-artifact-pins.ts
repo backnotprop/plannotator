@@ -22,6 +22,7 @@ import {
   INBOX_ARTIFACT_TYPES,
   INBOX_ARTIFACTS_PAGE,
   INBOX_ARTIFACTS_PAGE_MAX,
+  INBOX_ARTIFACTS_THREADS_MAX,
   inboxArtifactTypeOf,
   type InboxArtifactPin,
   type InboxArtifactRef,
@@ -29,7 +30,9 @@ import {
   type InboxArtifactsPage,
   type InboxArtifactType,
 } from "@plannotator/core/inbox-artifact-pins";
-import { displayInboxSubject, inboxRowArchived, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_ARTIFACTS_VIEWS, inboxRowMark, type InboxArtifactMark, type InboxArtifactsView } from "@plannotator/core/inbox-artifact-marks";
+import type { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
+import { displayInboxSubject, inboxRowArchived, isInboxId, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxAttachmentState } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -45,6 +48,18 @@ interface WallEntry {
   type: InboxArtifactType;
   archived: boolean;
   pinnedAt: string | null;
+  mark?: InboxArtifactMark;
+}
+
+/** Whether a row belongs in a view: none is the default (all but archived and trashed), `all` leaves key out too. */
+function inView(view: InboxArtifactsView | null, mark: InboxArtifactMark | undefined): boolean {
+  if (mark?.removed) return false;
+  if (view === "trash") return !!mark?.trashed;
+  if (mark?.trashed) return false;
+  if (view === "archived") return !!mark?.archived;
+  if (mark?.archived) return false;
+  if (view === "key") return !!mark?.key_set;
+  return view !== "all" || !mark?.key_set;
 }
 
 /** `?name=` one of `values`, or null when absent; anything else is refused. */
@@ -68,18 +83,18 @@ function whole(url: URL, name: string, min: number, max: number): number | null 
  * a message, its own order (the thread grid's order, artifacts.ts
  * `artifactsNewestFirst`). Archived threads only with `archived`.
  */
-export function inboxWallEntries(store: InboxStore, includeArchived: boolean): WallEntry[] {
+export function inboxWallEntries(store: InboxStore, includeArchived: boolean, marks?: InboxArtifactMarkBook, only?: ReadonlySet<string> | null): WallEntry[] {
   const pinned = new Map(store.artifactPins().map((pin) => [pin.key, pin.pinned_at]));
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
-  for (const threadId of store.threadIds()) {
+  for (const threadId of only ?? store.threadIds()) {
     const row = store.listRow(threadId);
     if (!row) continue;
     const archived = inboxRowArchived(row);
     if (archived && !includeArchived) continue;
     for (const ref of store.threadArtifactRefs(threadId)) {
       const type = inboxArtifactTypeOf(ref.attachment ? ref.attachment.kind : ref.html ? "html" : "guide");
-      out.push({ entry: { ref, row, type, archived, pinnedAt: pinned.get(ref.key) ?? null }, at: ref.message.created_at, order: order++ });
+      out.push({ entry: { ref, row, type, archived, pinnedAt: pinned.get(ref.key) ?? null, mark: marks?.get(ref.key) }, at: ref.message.created_at, order: order++ });
     }
   }
   // Newest message first; the same moment keeps reading order.
@@ -87,8 +102,19 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean): W
   return out.map((x) => x.entry);
 }
 
-/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `cursor=`, `limit=`). */
-export async function inboxArtifactsPage(store: InboxStore, url: URL): Promise<InboxArtifactsPage> {
+/** `?threads=` a comma list of thread ids: only their artifacts (a coordinator's strip). Null when absent. */
+function threadsOf(url: URL): Set<string> | null {
+  const value = url.searchParams.get("threads");
+  if (value === null || value === "") return null;
+  const ids = value.split(",");
+  if (ids.length > INBOX_ARTIFACTS_THREADS_MAX || !ids.every((id) => isInboxId("msg", id))) {
+    throw new InboxError("validation_error", `threads: up to ${INBOX_ARTIFACTS_THREADS_MAX} thread ids (msg_), comma separated.`, { field: "threads" });
+  }
+  return new Set(ids);
+}
+
+/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `threads=`, `cursor=`, `limit=`). */
+export async function inboxArtifactsPage(store: InboxStore, url: URL, marks?: InboxArtifactMarkBook): Promise<InboxArtifactsPage> {
   const pinnedOnly = (() => {
     const value = url.searchParams.get("pinned");
     if (value === null || value === "" || value === "0") return false;
@@ -99,20 +125,26 @@ export async function inboxArtifactsPage(store: InboxStore, url: URL): Promise<I
   const archived = oneOf(url, "archived", ["include", "exclude"] as const) ?? "exclude";
   const cursor = whole(url, "cursor", 0, Number.MAX_SAFE_INTEGER) ?? 0;
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
-  const entries = inboxWallEntries(store, archived === "include");
+  const view = marks ? oneOf(url, "view", INBOX_ARTIFACTS_VIEWS) : null;
+  // A trashed or archived file of an archived thread is still in Trash and Archived; the newest trashed first.
+  const entries = inboxWallEntries(store, archived === "include" || view === "trash" || view === "archived", marks, threadsOf(url));
+  if (view === "trash") entries.sort((a, b) => (b.mark?.trashed?.at ?? "").localeCompare(a.mark?.trashed?.at ?? ""));
+  const counted = view === "key" || view === "all" ? null : view;
+  const now = Date.now();
   const types = Object.fromEntries(INBOX_ARTIFACT_TYPES.map((t) => [t, 0])) as Record<InboxArtifactType, number>;
   let all = 0;
   let pinned = 0;
   const shown: WallEntry[] = [];
   for (const entry of entries) {
+    if (!inView(counted, entry.mark)) continue;
     if (!pinnedOnly || entry.pinnedAt !== null) types[entry.type] += 1;
     if (type !== null && entry.type !== type) continue;
     all += 1;
     if (entry.pinnedAt !== null) pinned += 1;
-    if (!pinnedOnly || entry.pinnedAt !== null) shown.push(entry);
+    if ((!pinnedOnly || entry.pinnedAt !== null) && inView(view, entry.mark)) shown.push(entry);
   }
   const page = shown.slice(cursor, cursor + limit);
-  const artifacts = await Promise.all(page.map((entry) => wallRow(entry)));
+  const artifacts = await Promise.all(page.map((entry) => wallRow(entry, marks ? now : null)));
   return {
     artifacts,
     next_cursor: cursor + limit < shown.length ? String(cursor + limit) : null,
@@ -121,7 +153,7 @@ export async function inboxArtifactsPage(store: InboxStore, url: URL): Promise<I
   };
 }
 
-async function wallRow({ ref, row, type, archived, pinnedAt }: WallEntry): Promise<InboxArtifactRow> {
+async function wallRow({ ref, row, type, archived, pinnedAt, mark }: WallEntry, now: number | null): Promise<InboxArtifactRow> {
   return {
     key: ref.key,
     thread_id: row.thread_id,
@@ -139,6 +171,7 @@ async function wallRow({ ref, row, type, archived, pinnedAt }: WallEntry): Promi
     ...(ref.html ? { html: { title: ref.html.title, size: ref.html.size } } : {}),
     archived,
     pinned_at: pinnedAt,
+    ...(now !== null ? { mark: inboxRowMark(mark, now) } : {}),
   };
 }
 
@@ -147,18 +180,20 @@ export interface ArtifactPinMachines {
   /** Each linked machine's pins as its list last said, from a machine that takes the mark. */
   pinLists: () => { machine: string; pins: readonly InboxArtifactPin[] }[];
   /** Each linked machine's Wall page that takes the mark, asked with its own search. */
-  walls: (searchOf: (machine: string) => string) => Promise<FarWall[]>;
+  walls: (searchOf: (machine: string) => string, mark?: string) => Promise<FarWall[]>;
 }
 
 /** The Wall across linked machines: this Inbox's page from its own offset, and each machine's from its own. */
-async function mergedArtifactsPage(store: InboxStore, url: URL, machines: ArtifactPinMachines): Promise<InboxArtifactsPage> {
+async function mergedArtifactsPage(store: InboxStore, url: URL, machines: ArtifactPinMachines, marks?: InboxArtifactMarkBook): Promise<InboxArtifactsPage> {
   const cursor = readWallCursor(url.searchParams.get("cursor"));
   if (!cursor) throw new InboxError("validation_error", "cursor: the next_cursor of the page before.", { field: "cursor" });
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
   const ownUrl = new URL(url);
   ownUrl.searchParams.set("cursor", String(cursor.own));
-  const own = await inboxArtifactsPage(store, ownUrl);
-  const far = await machines.walls((machine) => farWallSearch(url, cursor.far.get(machine) ?? 0, limit));
+  const own = await inboxArtifactsPage(store, ownUrl, marks);
+  // Key, Archived and Trash only from a linked Inbox that keeps them: an older one answers every row to any view.
+  const view = url.searchParams.get("view");
+  const far = await machines.walls((machine) => farWallSearch(url, cursor.far.get(machine) ?? 0, limit), view && view !== "all" ? "artifact-marks" : undefined);
   return mergeWall(own, far, cursor, limit, (threadId) => store.message(threadId) !== null);
 }
 
@@ -168,8 +203,9 @@ export function createInboxArtifactPins(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   machines?: ArtifactPinMachines;
+  marks?: InboxArtifactMarkBook;
 }) {
-  const { store, serverSession, json, machines } = options;
+  const { store, serverSession, json, machines, marks } = options;
   const wire = artifactPinsWire;
   const merged = (url: URL) => machines !== undefined && url.searchParams.get("machines") === "1";
 
@@ -177,7 +213,7 @@ export function createInboxArtifactPins(options: {
     if (url.pathname === INBOX_ARTIFACTS_PATH) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      return json({ serverSession, ...(merged(url) ? await mergedArtifactsPage(store, url, machines!) : await inboxArtifactsPage(store, url)) });
+      return json({ serverSession, ...(merged(url) ? await mergedArtifactsPage(store, url, machines!, marks) : await inboxArtifactsPage(store, url, marks)) });
     }
     if (url.pathname !== INBOX_ARTIFACT_PINS_PATH) return null;
     if (req.method === "GET") {

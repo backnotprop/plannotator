@@ -27,6 +27,8 @@ import {
 } from "./inbox-antigravity-handovers";
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
 const OTHER = "6640fa39-c263-49df-b314-312ed85b242f";

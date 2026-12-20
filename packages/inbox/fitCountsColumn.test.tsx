@@ -17,6 +17,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -247,12 +248,19 @@ test.skipIf(!hasDom)('a row whose counts are not drawn: the next alike row is re
   expect(column()).not.toBe('');
 });
 
-test.skipIf(!hasDom)('a long list reads one cell for each different counts, never one per row', () => {
+test.skipIf(!hasDom)('a long list reads one cell for each different counts, never one per row, and is fitted for its widest at once', async () => {
   setUp();
   const counts = Array.from({ length: 300 }, (_, i): [number, number] => (i % 3 === 0 ? [2, 1] : i % 3 === 1 ? [12, 0] : [0, 0]));
   counts[150] = [130, 101];
   draw(read(counts));
+  // A computer's list draws its first rows, and a row of each counts with them (phoneRowMount.tsx `first`): the
+  // widest counts, far down, is drawn and the column fitted for it before the rest come; it never widens after.
+  expect(list().querySelectorAll('.ib-row > .ib-cq').length).toBeLessThan(300);
+  expect(host!.querySelector('[data-thread-id="msg_150"]')).not.toBeNull();
+  const first = column();
+  await listFilled(host!);
   expect(list().querySelectorAll('.ib-row > .ib-cq').length).toBe(300);
+  expect(column()).toBe(first);
   expect(column()).toBe(expected());
   // Three different counts drawn (the rows with none draw nothing): three cells read.
   expect(reads.size).toBe(3);

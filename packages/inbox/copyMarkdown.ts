@@ -28,7 +28,7 @@ import { INBOX_REPLY_SENTENCE_LINE, parseInboxQuestionBlocks, splitInboxReplyBod
 import { parseInboxActionBlocks, withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { skillReactionText } from '@plannotator/core/inbox-folding';
-import { isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { chatMarkdownToHtml } from '@plannotator/ui/utils/aiChatFormat';
 import { copyRichTextToClipboard, plainTextClipboardHtml, sanitizeRichHtml } from '@plannotator/ui/utils/richClipboard';
 import { pickWords } from './components/ReplacedQuestion';
@@ -42,7 +42,7 @@ export const threadCopyCount = (thread: InboxThread) => withoutUndrawnNotes(thre
 
 /** The message's author as the thread names it: the agent, or "You". */
 export function copyAuthor(message: InboxMessageWire): string {
-  return message.author.kind === 'agent' ? agentName(message.author) : 'You';
+  return message.author.kind === 'agent' ? agentName(message.author) : inboxAuthorShownName(message.author);
 }
 
 /**

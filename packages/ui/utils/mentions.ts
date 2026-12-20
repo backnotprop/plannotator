@@ -150,7 +150,16 @@ export function mentionTrigger(text: string, caret: number): MentionTrigger | nu
     const prior = before.charAt(from - 1);
     if (!/\s/u.test(prior)) return null;
   }
-  return { query: match[0].slice(1).trim().toLowerCase(), from, to: caret };
+  // `from`/`to` are offsets into the text as typed; only the query is normalized.
+  return { query: foldMentionText(match[0].slice(1).trim()), from, to: caret };
+}
+
+/**
+ * Text as a query compares it: lowercased and in NFC, so a name typed with a
+ * decomposed accent ("Rene" + U+0301) finds the stored "René", and back.
+ */
+function foldMentionText(text: string): string {
+  return text.toLowerCase().normalize('NFC');
 }
 
 /**
@@ -167,15 +176,17 @@ export function mentionMatches(
   matchDetail = true,
 ): readonly MentionPerson[] {
   const seen = new Set<string>();
+  // A trigger built by hand (not by `mentionTrigger`) compares the same way.
+  const query = foldMentionText(trigger.query);
   return people.filter((person) => {
     if (!kinds.includes(person.kind)) return false;
     if (alreadyTagged.has(person.id) || seen.has(person.id)) return false;
     seen.add(person.id);
-    if (trigger.query === '') return true;
+    if (query === '') return true;
     return (
-      person.label.toLowerCase().includes(trigger.query) ||
-      (person.alsoKnownAs ?? []).some((name) => name.toLowerCase().includes(trigger.query)) ||
-      (matchDetail && (person.detail ?? '').toLowerCase().includes(trigger.query))
+      foldMentionText(person.label).includes(query) ||
+      (person.alsoKnownAs ?? []).some((name) => foldMentionText(name).includes(query)) ||
+      (matchDetail && foldMentionText(person.detail ?? '').includes(query))
     );
   });
 }

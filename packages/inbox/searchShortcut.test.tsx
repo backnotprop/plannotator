@@ -29,6 +29,7 @@ const shortcut = (hasDom ? await import('./search/searchShortcut') : {}) as type
 const { validateShortcutRegistry } = (hasDom ? await import('@plannotator/ui/shortcuts') : {}) as typeof import('@plannotator/ui/shortcuts');
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const prefs = (hasDom ? await import('./shortcuts/prefs') : {}) as typeof import('./shortcuts/prefs');
 
 let root: Root | null = null;
 afterEach(() => {
@@ -168,10 +169,15 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
       </SidebarProvider>,
     ),
   );
-  const entry = host.querySelector<HTMLButtonElement>('.ib-sp-entry')!;
+  const entry = host.querySelector<HTMLButtonElement>('.ib-side [data-open-search]')!;
   // The chord, and `/` (an extra, on).
   expect(entry.getAttribute('aria-keyshortcuts')).toBe(`${shortcut.openSearchAriaKeys()} /`);
-  const hint = entry.querySelector('[data-shortcut-hint="inbox-search.openSearch"]')!;
-  expect(hint.getAttribute('data-keycap')).toBe(shortcut.openSearchHint());
-  expect(hint.getAttribute('aria-hidden')).toBe('true');
+  expect(entry.getAttribute('aria-label')).toBe('Search');
+  // An icon: its keys are in its tip, never a keycap beside it, even with Show keys on buttons on.
+  act(() => prefs.setKeyHints(true));
+  try {
+    expect(entry.querySelector('[data-shortcut-hint]')).toBeNull();
+  } finally {
+    act(() => prefs.setKeyHints(false));
+  }
 });

@@ -8,6 +8,7 @@ export const inboxKeys = {
   thread: (threadId: string) => ['inbox', 'thread', threadId] as const,
   rowWrites: () => ['inbox', 'row-write'] as const,
   pickSave: () => ['inbox', 'pick-save'] as const,
-  sendDraw: () => ['inbox', 'send-draw'] as const,
+  sendDraws: () => ['inbox', 'send-draw'] as const,
+  sendDraw: (threadId: string) => ['inbox', 'send-draw', threadId] as const,
   send: () => ['inbox', 'send'] as const,
 };

@@ -213,6 +213,50 @@
       "parts": [],
       "source": "packages/core/inbox-run-line.ts INBOX_TURN_FAILED_WORDS"
     },
+    "run.waiting": {
+      "text": "Waiting",
+      "parts": [],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, 0, null).short"
+    },
+    "run.waiting_time": {
+      "text": "Waiting · {minutes} min",
+      "parts": [
+        "minutes"
+      ],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, 0, minutes).short"
+    },
+    "run.waiting_on": {
+      "text": "Waiting on {what}",
+      "parts": [
+        "what"
+      ],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, 0, null).long"
+    },
+    "run.waiting_on_time": {
+      "text": "Waiting on {what} · {minutes} min",
+      "parts": [
+        "what",
+        "minutes"
+      ],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, 0, minutes).long"
+    },
+    "run.waiting_on_more": {
+      "text": "Waiting on {what} and {more} more",
+      "parts": [
+        "what",
+        "more"
+      ],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, more, null).long"
+    },
+    "run.waiting_on_more_time": {
+      "text": "Waiting on {what} and {more} more · {minutes} min",
+      "parts": [
+        "what",
+        "more",
+        "minutes"
+      ],
+      "source": "packages/core/inbox-waiting.ts inboxWaitingLine(what, more, minutes).long"
+    },
     "feedback.files_title": {
       "text": "Feedback on the attached files",
       "parts": [],
@@ -328,10 +372,20 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES hermes"
     },
+    "host.amp": {
+      "text": "Amp",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES amp"
+    },
     "host.orca": {
       "text": "Orca",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES orca"
+    },
+    "host.conductor": {
+      "text": "Conductor",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES conductor"
     },
     "host.cloud": {
       "text": "Cloud agent",
@@ -367,6 +421,41 @@
       "text": "ChatGPT dot",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-dot"
+    },
+    "host.cloud-devin": {
+      "text": "Devin",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-devin"
+    },
+    "host.cloud-capy": {
+      "text": "Capy",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-capy"
+    },
+    "host.cloud-manus": {
+      "text": "Manus",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-manus"
+    },
+    "host.kiro": {
+      "text": "Kiro",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES kiro"
+    },
+    "host.copilot": {
+      "text": "Copilot CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES copilot"
+    },
+    "host.devin": {
+      "text": "Devin CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES devin"
+    },
+    "host.droid": {
+      "text": "Droid",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES droid"
     }
   }
 }
