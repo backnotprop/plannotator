@@ -130,7 +130,7 @@ test.skipIf(!hasDom)('a Trash the linked machine refuses brings the tile back, a
   ]);
   rememberMachine([FAR, 'att_far'], MAC);
   const shown: { icon?: string; lead: string }[] = [];
-  const stop = sayArtifactMarks(() => {}, (cause, words) => shown.push(errorToast(cause, words?.fallback ?? 'The thread did not change.', words?.gone)));
+  const stop = sayArtifactMarks(() => {}, (cause, words) => shown.push(errorToast(cause, words?.fallback ?? 'The thread did not change.', { gone: words?.gone, plain: true })));
   try {
     const reads = heldReads();
     const el = mount(reads.read);
