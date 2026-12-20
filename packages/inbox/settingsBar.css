@@ -8,13 +8,13 @@
 .pn-inbox .ib-setrow > .ib-nav > svg { flex: none; }
 .pn-inbox .ib-setrow-l { flex: none; white-space: nowrap; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
-@container ib-setbar (width < 210px) {
+@container ib-setbar (max-width: 209.5px) {
   .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { gap: 4px; }
   .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { padding-right: 5px; }
   .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { width: 28px; }
 }
 /* 138 px: the glyph and its gaps (34), the gap to "?" (9), three 28 px targets 4 px apart (92) and 3 px to spare. */
-@container ib-setbar (width < calc(138px + 4em)) {
+@container ib-setbar (max-width: calc(137.5px + 4em)) {
   .pn-inbox .ib-setrow[data-keys][data-theme]:has(.ib-usage-tg) .ib-setrow-l { display: none; }
 }
 .pn-inbox .ib-usage-tg { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); }
