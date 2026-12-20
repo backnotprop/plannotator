@@ -130,6 +130,7 @@ export function syncSection<T>(name: string, fn: () => T): T {
  * handler; `last`, when no section ran, the one entered last; `cpu_ms`, the process's CPU time over the late tick
  * (`ms` + `INBOX_LOOP_TICK_MS` of wall time): close to it, the Inbox's own work held the loop (GC included); far below
  * it, the machine did not give the Inbox the CPU. It counts every thread of the process, so it can exceed the wall time.
+ * `heap_mb` and `rss_mb`: the process's memory at the stall (a large heap makes collections long).
  */
 export interface StallCause {
   in: string | null;
@@ -139,6 +140,8 @@ export interface StallCause {
   handler_route?: string;
   last?: string | null;
   cpu_ms?: number;
+  heap_mb?: number;
+  rss_mb?: number;
 }
 
 function takeStallCause(): StallCause {
@@ -283,7 +286,8 @@ export function watchLoopStalls(onStall: (ms: number, cause: StallCause) => void
     cpuAt = process.cpuUsage();
     if (late >= INBOX_LOOP_STALL_MS) {
       try {
-        onStall(Math.round(late), { ...cause, cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+        const memory = process.memoryUsage();
+        onStall(Math.round(late), { ...cause, cpu_ms: Math.round((cpu.user + cpu.system) / 1000), heap_mb: Math.round(memory.heapUsed / 1048576), rss_mb: Math.round(memory.rss / 1048576) });
       } catch {
         // Never in the way.
       }

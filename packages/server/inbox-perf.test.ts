@@ -214,7 +214,7 @@ test("watchLoopStalls hears a blocked event loop, and stops", async () => {
   expect(stalls.length).toBe(seen);
 });
 
-test("a stall carries the CPU the Inbox used over it, in ms", async () => {
+test("a stall carries the CPU the Inbox used over it and its memory", async () => {
   const stalls: { ms: number; cause: StallCause }[] = [];
   const stop = watchLoopStalls((ms, cause) => stalls.push({ ms, cause }));
   try {
@@ -224,6 +224,8 @@ test("a stall carries the CPU the Inbox used over it, in ms", async () => {
     const own = await firstStall(stalls);
     expect(Number.isFinite(own!.cause.cpu_ms)).toBe(true);
     expect(own!.cause.cpu_ms!).toBeGreaterThan(STALL_BUSY_MS / 10);
+    expect(own!.cause.heap_mb!).toBeGreaterThan(0);
+    expect(own!.cause.rss_mb!).toBeGreaterThan(0);
   } finally {
     stop();
   }
