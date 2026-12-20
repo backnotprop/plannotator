@@ -83,7 +83,7 @@ export function useRecentViewLeaves(place: string | null): void {
 /**
  * The list with the view on: of `kept` (what the filter's picks keep of `listed`), only the threads acted in lately,
  * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The folded Snoozed and
- * Done bands keep the filter's rows, so their counts are never the view's. `now`: the clock at the last whole sort (`RecentActivity.at`).
+ * Done bands keep the filter's rows, so their counts are never the view's. `now`: the clock now, which the age reaches back from.
  */
 export function recentViewSections(
   listed: readonly InboxListSection[],

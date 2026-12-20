@@ -7,7 +7,7 @@ import { htmlArtifactName } from '../artifacts';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { rowTimeIso } from '../rowDelivery';
 import { usePdfPages, WallFace } from '../components/WallFace';
-import { wallArtifact } from '../components/ArtifactsWall';
+import { wallArtifact } from '../components/wallRows';
 import { Tip } from '../components/Tip';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
