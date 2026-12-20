@@ -417,6 +417,8 @@ test('full-window layers clear the height, their controls click and their band d
       await page.locator(first).first().waitFor();
       await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'hidden');
       expect(await tabReachesStrip(page), `${name} ${shut}`).toBe(false);
+      // The probe's last Tab can rest on "Skip to the list", drawn over the review's Back: each way out starts from no key focus.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const back = page.locator('.ib-review .ib-vhead .ib-back[aria-label="Thread"]');
       if (shut === 'back-key') {
         await back.focus();
