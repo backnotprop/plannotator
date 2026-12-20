@@ -139,7 +139,8 @@ async function drag(page: Page, from: string, to: string | 'LAST_CODE') {
 
 const SELECTIONS: { name: string; from: string; to: string | 'LAST_CODE' }[] = [
   { name: 'a: inside bold ("retry fix")', from: 'retry fix', to: 'retry fix' },
-  { name: 'b: heading..list..table', from: 'Release checklist', to: 'Ana' },
+  { name: 'b: heading..paragraph..bullets', from: 'Release checklist', to: 'Second bullet item' },
+  { name: 'b2: heading..lists..quote..table', from: 'Release checklist', to: 'Ana' },
   { name: 'c: whole document', from: 'Release checklist', to: 'LAST_CODE' },
 ];
 
@@ -168,6 +169,38 @@ async function selectionPaths(page: Page, surface: string, sels = SELECTIONS) {
     } catch (error) {
       record({ surface, selection: sel.name, error: String(error).slice(0, 300) });
     }
+    await nativeCopy(page, surface, sel);
+  }
+}
+
+/** The browser's own copy: a selection made by script (no mouse, so no highlighter), then Cmd/Ctrl+C. */
+async function nativeCopy(page: Page, surface: string, sel: { name: string; from: string; to: string | 'LAST_CODE' }) {
+  try {
+    await page.mouse.click(5, 5).catch(() => {});
+    await page.keyboard.press('Escape').catch(() => {});
+    const ok = await page.evaluate(({ from, to }) => {
+      const root = document.querySelector('[data-probe-root]');
+      if (!root) return false;
+      const texts: Text[] = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) texts.push(n as Text);
+      const a = texts.find((t) => t.data.includes(from));
+      let b: Text | undefined; let bo = 0;
+      if (to === 'LAST_CODE') { const c = texts.filter((t) => t.parentElement?.closest('pre')); b = c[c.length - 1]; if (b) bo = b.data.trimEnd().length; }
+      else { b = [...texts].reverse().find((t) => t.data.includes(to)); if (b) bo = b.data.lastIndexOf(to) + to.length; }
+      if (!a || !b) return false;
+      const r = document.createRange(); r.setStart(a, a.data.indexOf(from)); r.setEnd(b, bo);
+      const s = window.getSelection()!; s.removeAllRanges(); s.addRange(r);
+      return true;
+    }, sel);
+    if (!ok) throw new Error('no range');
+    await seed(page);
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.waitForTimeout(300);
+    record({ surface, path: 'browser native copy (script selection)', selection: sel.name, clip: await readClip(page) });
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  } catch (error) {
+    record({ surface, path: 'browser native copy (script selection)', selection: sel.name, error: String(error).slice(0, 200) });
   }
 }
 
@@ -185,11 +218,11 @@ async function button(page: Page, surface: string, path: string, act: () => Prom
 async function blockButtons(page: Page, surface: string) {
   const root = page.locator('[data-probe-root]');
   await button(page, surface, 'code block Copy code', async () => {
-    await root.locator('pre').first().hover();
+    await root.locator('pre').first().hover({ timeout: 5000 });
     await root.locator('[data-code-copy]').first().click({ timeout: 5000, force: true });
   });
   await button(page, surface, 'table Copy as markdown', async () => {
-    await root.locator('table').first().hover();
+    await root.locator('table').first().hover({ timeout: 5000 });
     await page.locator('button[title="Copy as markdown"]').first().click({ timeout: 5000, force: true });
   });
 }
@@ -256,9 +289,9 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
     try {
       const project = scratchProject(join(root, 'src'), 'billing');
       writeFileSync(join(project, 'release.md'), DOC + '\n');
-      const sent = await claude.send({ project_path: project, subject: 'Release checklist', thread: 'probe', body: DOC });
-      const ask = await claude.send({ project_path: project, subject: 'Release checklist', thread: 'probe', body: QUESTION });
       const withFile = await claude.send({ project_path: project, subject: 'Release checklist', thread: 'probe', body: 'The checklist as a file.', attachments: ['release.md'] });
+      const ask = await claude.send({ project_path: project, subject: 'Release checklist', thread: 'probe', body: QUESTION });
+      const sent = await claude.send({ project_path: project, subject: 'Release checklist', thread: 'probe', body: DOC });
       const id = sent.message_id as string;
       const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, colorScheme: 'light' });
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
@@ -266,7 +299,8 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
       await page.goto(`${url}#thread=${sent.thread_id}`);
       await expect(page.locator(`[data-message-id="${id}"]`)).toContainText('Second bullet item', { timeout: 30_000 });
       await page.waitForTimeout(800);
-      await markRoot(page, `[data-message-id="${id}"]`, 'Release checklist', 'Quoted line here');
+      await markRoot(page, `[data-message-id="${id}"]`, 'Second bullet item', 'Quoted line here');
+      record({ surface: 'Inbox message', note: 'root', html: (await page.evaluate(() => document.querySelector('[data-probe-root]')?.outerHTML.slice(0, 400) ?? 'none')) });
       await selectionPaths(page, 'Inbox message');
       await blockButtons(page, 'Inbox message');
       await button(page, 'Inbox message', 'message ⋯ Copy message', async () => {
@@ -284,7 +318,10 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
       // Question card context.
       try {
         const askId = ask.message_id as string;
-        await markRoot(page, `[data-message-id="${askId}"]`, 'every failed payout', 'every failed payout');
+        const folded = page.locator(`[data-message-article="${askId}"]`);
+        if (!(await folded.getByText('failed payout').first().isVisible().catch(() => false))) await folded.click({ position: { x: 300, y: 12 }, timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(600);
+        await markRoot(page, `[data-message-article="${askId}"]`, 'every failed payout', 'every failed payout');
         await selectionPaths(page, 'Inbox question card', [{ name: 'a: inside bold ("failed payout")', from: 'failed payout', to: 'failed payout' }, { name: 'context line', from: 'The worker retries', to: 'retry_count' }]);
       } catch (error) {
         record({ surface: 'Inbox question card', error: String(error).slice(0, 300) });
