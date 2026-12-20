@@ -153,8 +153,8 @@ const view = (page: Page) => page.locator('[data-co-artifacts]');
 const tile = (page: Page, name: string) => view(page).locator('button.ib-wall-tile', { has: page.locator(`[data-wall-name="${name}"]`) });
 const dock = (page: Page) => page.locator('.ib-co-dock');
 
-async function shot(page: Page, name: string): Promise<void> {
-  await page.mouse.move(960, 6);
+async function shot(page: Page, name: string, pointed = false): Promise<void> {
+  if (!pointed) await page.mouse.move(960, 6);
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(shots, `${name}.png`) });
 }
@@ -193,7 +193,7 @@ test('a computer: Artifacts after Questions holds every artifact of the chat and
     if (m === studio) {
       await shot(page, '02-control');
       await button(page).hover();
-      await shot(page, '02b-control-pointed');
+      await shot(page, '02b-control-pointed', true);
     }
 
     await button(page).click();
