@@ -364,32 +364,35 @@ test.skipIf(!hasDom)('a Send after a pause save that landed without its answer s
 });
 
 const kept = () => [...drafts.values()].map((d) => d.body);
+const close = async () => {
+  act(() => root?.unmount());
+  root = null;
+  await wait(COMPOSE_AUTOSAVE_MS + 100);
+};
 
-test.skipIf(!hasDom)('closing never deletes words: unmounted (a view switch) or StrictMode\'s double mount, after a save or with one on its way', async () => {
-  for (const strict of [false, true]) {
-    drafts.clear();
-    deletes = [];
+for (const strict of [false, true]) {
+  test.skipIf(!hasDom)(`unmounted after a save (a view switch${strict ? ', StrictMode' : ''}): the words stay`, async () => {
     await open({}, strict);
     await type('Keep me.');
     await until(() => kept().includes('Keep me.'), 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
-    act(() => root?.unmount());
-    await wait(COMPOSE_AUTOSAVE_MS + 100);
+    await close();
     expect([deletes, kept()]).toEqual([[], ['Keep me.']]);
-    host?.remove();
-  }
+  }, 10_000);
+}
+
+test.skipIf(!hasDom)('unmounted with a save on its way: the words land and stay', async () => {
   let letGo!: () => void;
   savesHeld = new Promise<void>((done) => (letGo = done));
   await open();
-  const before = saves.length;
   await type('On its way.');
-  await until(() => saves.length === before + 1, 'the save on its way', COMPOSE_AUTOSAVE_MS + 1500);
+  await until(() => saves.length === 1, 'the save on its way', COMPOSE_AUTOSAVE_MS + 1500);
   act(() => root?.unmount());
+  root = null;
   savesHeld = null;
   letGo();
   await wait(COMPOSE_AUTOSAVE_MS + 100);
-  expect(deletes).toEqual([]);
-  expect(kept()).toContain('On its way.');
-});
+  expect([deletes, kept()]).toEqual([[], ['On its way.']]);
+}, 10_000);
 
 test.skipIf(!hasDom)('typed and the page went at once: the words are kept after the dialog goes', async () => {
   await open();
@@ -397,10 +400,9 @@ test.skipIf(!hasDom)('typed and the page went at once: the words are kept after 
   act(() => {
     window.dispatchEvent(new Event('pagehide'));
   });
-  act(() => root?.unmount());
-  await wait(COMPOSE_AUTOSAVE_MS + 100);
+  await close();
   expect([deletes, kept()]).toEqual([[], ['Typed, then reload.']]);
-});
+}, 10_000);
 
 test.skipIf(!hasDom)('typed, emptied after a pause, typed again and closed at once: the new words are kept', async () => {
   await open();
@@ -410,16 +412,14 @@ test.skipIf(!hasDom)('typed, emptied after a pause, typed again and closed at on
   await until(() => drafts.size === 0, 'the draft deleted', COMPOSE_AUTOSAVE_MS + 1500);
   await type('Second.');
   await escape();
-  act(() => root?.unmount());
-  await wait(COMPOSE_AUTOSAVE_MS + 100);
+  await close();
   expect([deletes.length, kept()]).toEqual([1, ['Second.']]);
-});
+}, 10_000);
 
 test.skipIf(!hasDom)('a reopened draft emptied and closed at once stays as it was', async () => {
   drafts.set('drf_old', { v: 1, id: 'drf_old', created_at: 'x', updated_at: 'x', body: 'Older words.', to: null, project: null, files: [], status: 'none' } as unknown as DraftView);
   await open({ draft: drafts.get('drf_old')! });
   await type('');
-  act(() => root?.unmount());
-  await wait(COMPOSE_AUTOSAVE_MS + 100);
+  await close();
   expect([deletes, kept()]).toEqual([[], ['Older words.']]);
-});
+}, 10_000);
