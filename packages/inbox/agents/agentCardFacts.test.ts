@@ -1,5 +1,5 @@
 /**
- * A thread row's agent card (agents/agentCard.ts): what it says of an agent, and what it leaves out when the window
+ * A thread row's agent card (agents/agentCardFacts.ts): what it says of an agent, and what it leaves out when the window
  * does not know it. Catches a card that prints a model or a place it does not have, loses the linked computer, says a
  * linked computer that is asleep is working, or finds the wrong agent for a row.
  */
@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import { machinesModel } from '../machines';
-import { agentCardFacts, findListedAgent, type AgentWho } from './agentCard';
+import { agentCardFacts, findListedAgent, type AgentWho } from './agentCardFacts';
 
 const NOW = new Date('2026-12-20T18:40:00');
 const STARTED = new Date('2026-12-20T18:38:00').toISOString();

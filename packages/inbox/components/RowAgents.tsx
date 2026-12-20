@@ -1,7 +1,7 @@
 import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
 import { cloneElement, memo, useContext, useRef, type ReactElement, type ReactNode, type Ref } from 'react';
 import { AgentCards } from '../agents/AgentCard';
-import type { AgentWho } from '../agents/agentCard';
+import type { AgentWho } from '../agents/agentCardFacts';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';

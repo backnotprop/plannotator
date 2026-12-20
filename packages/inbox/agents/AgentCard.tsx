@@ -3,7 +3,7 @@ import { useInboxAgents } from '../agentsList';
 import { HostMark } from '../icons';
 import { useAgentStatusOn } from './agentStatus';
 import type { MachinesModel } from '../machines';
-import { agentCardFacts, findListedAgent, type AgentCardFacts, type AgentWho } from './agentCard';
+import { agentCardFacts, findListedAgent, type AgentCardFacts, type AgentWho } from './agentCardFacts';
 
 export const CardMachines = createContext<MachinesModel | null>(null);
 
