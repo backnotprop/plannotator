@@ -241,7 +241,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const threads = studio.server.store.listRows().length;
     const machines = boat.machines.size;
     const asked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO1", { start_in: "boat" }), coordinator: {} });
-    expect(asked.status).toBe(400);
+    expect(asked.status).toBe(422);
     expect(((await asked.json()) as Json).error).toContain("A coordinator runs on a computer, not on boat.");
     const unpicked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO2"), coordinator: {} });
     expect(unpicked.ok).toBe(false);
