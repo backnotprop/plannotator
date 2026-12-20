@@ -754,10 +754,10 @@ export function Sidebar(props: SidebarProps) {
       {IN_DESKTOP ? (
         <b className="ib-brand-desk">Plannotator Desktop</b>
       ) : (
-        <>
+        <div className="ib-brand-name">
           <b>Plannotator</b>
           <span>Inbox</span>
-        </>
+        </div>
       )}
       {headActs && (
         <div className="ib-head-acts">
