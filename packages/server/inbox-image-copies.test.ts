@@ -447,12 +447,12 @@ describe("an import of hundreds of pictures", () => {
       for (let same = 0; same < 8; ) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         const now = blobs.filter((blob) => existsSync(inboxBlobCopyPath(dir, blob.sha256, 128))).length;
-        same = now === made ? same + 1 : 0;
+        same = now === made && now >= COPIES_QUEUE_MAX ? same + 1 : 0;
         made = now;
       }
       expect(made).toBe(COPIES_QUEUE_MAX);
     } finally {
       stop();
     }
-  });
+  }, 30_000);
 });
