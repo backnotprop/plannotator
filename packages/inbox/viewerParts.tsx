@@ -43,11 +43,10 @@ export const ImageLightbox = warmed(() => import('@plannotator/ui/components/Ima
 export const VimModeOverlay = warmed(() => import('@plannotator/ui/components/VimModeOverlay').then((mod) => mod.VimModeOverlay), Later.VimModeOverlay);
 export const TablePopout = warmed(() => import('@plannotator/ui/components/blocks/TablePopout').then((mod) => mod.TablePopout), Later.TablePopout);
 
-/** Pressed before it is warm: the share portal's way (ui's lazyPart), from the same import. */
-function later<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
-  return warmed(load, lazyPart(lazy(async () => ({ default: await load() }))));
-}
-
-export const AnnotationToolbar = later(() => import('@plannotator/ui/components/AnnotationToolbar').then((mod) => mod.AnnotationToolbar));
-export const TouchSelectionToolbar = later(() => import('@plannotator/ui/components/TouchSelectionToolbar').then((mod) => mod.TouchSelectionToolbar));
-export const AttachmentsButton = later(() => import('@plannotator/ui/components/AttachmentsButton').then((mod) => mod.AttachmentsButton));
+// Pressed before it is warm: the share portal's way (ui's lazyPart), from the same import.
+const annotationToolbar = () => import('@plannotator/ui/components/AnnotationToolbar').then((mod) => mod.AnnotationToolbar);
+const touchSelectionToolbar = () => import('@plannotator/ui/components/TouchSelectionToolbar').then((mod) => mod.TouchSelectionToolbar);
+const attachmentsButton = () => import('@plannotator/ui/components/AttachmentsButton').then((mod) => mod.AttachmentsButton);
+export const AnnotationToolbar = warmed(annotationToolbar, lazyPart(lazy(async () => ({ default: await annotationToolbar() }))));
+export const TouchSelectionToolbar = warmed(touchSelectionToolbar, lazyPart(lazy(async () => ({ default: await touchSelectionToolbar() }))));
+export const AttachmentsButton = warmed(attachmentsButton, lazyPart(lazy(async () => ({ default: await attachmentsButton() }))));
