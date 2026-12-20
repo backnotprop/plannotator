@@ -268,6 +268,7 @@ export class PeerLink {
   agentAsked: { from: string | null; at: number; thread: string | null; agent: string } | null = null;
   private cursor: number | null = null;
   private running = false;
+  private stopped = false;
   private stream: AbortController | null = null;
   private wake: (() => void) | null = null;
   // Keep the accepted wire model for deltas. PeerList has already flattened sections
@@ -368,11 +369,13 @@ export class PeerLink {
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.stopped = false;
     void this.loop();
   }
 
   stop(): void {
     this.running = false;
+    this.stopped = true;
     this.leftOnline();
     if (this.stepTimer) clearTimeout(this.stepTimer);
     this.stepTimer = null;
@@ -729,6 +732,8 @@ export class PeerLink {
             continue;
           }
           const text = await readCapped(response, FAR_READ_MAX_BYTES);
+          // A read that lands after stop is dropped: its rules and settings would be written for a link that is gone.
+          if (this.stopped) return false;
           if (text === null) {
             // The same list would come again: the next event asks for it, not a retry.
             failed = false;

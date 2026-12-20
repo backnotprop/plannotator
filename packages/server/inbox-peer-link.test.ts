@@ -407,6 +407,21 @@ describe("the list (rule 5)", () => {
     expect(d.stats.threads).toBe(3);
   });
 
+  test("a list read still on its way when the link stops is dropped: nothing of it is taken or acted on", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const d = door({ threads: async () => (await held, Response.json({ cursor: 1, sections: [{ threads: [{ thread_id: "msg_late" }] }], projects: [], rules: { shared: "Be brief." } })) });
+    let changes = 0;
+    const { peer } = link(d.url, { onChange: () => void changes++ });
+    const read = peer.refreshList();
+    await until("the read reached the door", () => d.stats.threads === 1);
+    peer.stop();
+    answer();
+    expect(await read).toBe(false);
+    expect(changes).toBe(0);
+    expect(peer.list).toBeNull();
+  });
+
   test("the peer requests changes from its accepted version and restores rows, pins and held agents", async () => {
     const kept = { thread_id: "msg_keep", latest_preview: "unchanged" };
     const agent = { id: "agt_1", session: "ses_1", state: "idle" };
