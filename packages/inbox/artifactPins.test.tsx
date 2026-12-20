@@ -2,7 +2,7 @@
  * Artifact pins in the window (approval "inbox-artifact-stars"; the word is Pin). DOM-gated (DOM_TESTS=1).
  * What would regress: the thread grid's Pinned group (its order, the newest pin first; "Everything else" after it;
  * the grid as it always was with nothing pinned in this thread), a card's pin and the viewer's pin not saving on the
- * server or not showing at once, a refused pin staying shown, and the Wall's filters not reaching its read; on a
+ * server or not showing at once, a refused pin staying shown or unsaid, and the Wall's filters not reaching its read; on a
  * linked machine's thread, the pin missing (or offered by an older machine that would refuse it), the press going to
  * this machine instead of the thread's, its answer wiping this machine's pins, and a held press lost or unsaid.
  */
@@ -19,7 +19,8 @@ const { FullScreenMore } = (hasDom ? await import('./components/OpenIn') : {}) a
 const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
 const { ArtifactsWall } =(hasDom ? await import('./components/ArtifactsWall') : {}) as typeof import('./components/ArtifactsWall');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { readArtifactPins, resetArtifactPinsForTest, sayArtifactPinHeld } =(hasDom ? await import('./artifactPins') : {}) as typeof import('./artifactPins');
+const { readArtifactPins, resetArtifactPinsForTest, sayArtifactPin } =(hasDom ? await import('./artifactPins') : {}) as typeof import('./artifactPins');
+const { errorToast } = (hasDom ? await import('./toastError') : {}) as typeof import('./toastError');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
 const THREAD = 'msg_01M6XV5A40WH334FPF7KQQH5S5';
@@ -32,6 +33,8 @@ let savedFetch: typeof fetch;
 let serverPins: InboxArtifactPin[] = [];
 let posts: { thread_id: string; key: string; pinned: boolean }[] = [];
 let refuse = false;
+/** What a refusal says; the default is a file no longer in its thread. */
+let refusal = { error: 'No.', code: 'artifact_not_found' };
 /** Every URL a POST went to; `held`: a linked machine's door is away, so this Inbox holds the write (202). */
 let postedTo: string[] = [];
 let held = false;
@@ -41,6 +44,7 @@ beforeEach(() => {
   serverPins = [];
   posts = [];
   refuse = false;
+  refusal = { error: 'No.', code: 'artifact_not_found' };
   postedTo = [];
   held = false;
   savedFetch = globalThis.fetch;
@@ -55,7 +59,7 @@ beforeEach(() => {
         const outbox = { key: 'k1', machine: MAC, route: 'artifact-pins', state: 'queued', queued_at: '2026-11-20T10:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false };
         return new Response(JSON.stringify({ outbox, machine: { id: MAC, name: 'MacBook', state: 'offline' } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
       }
-      if (refuse) return new Response(JSON.stringify({ error: 'No.', code: 'artifact_not_found' }), { status: 404 });
+      if (refuse) return new Response(JSON.stringify(refusal), { status: 404 });
       serverPins = body.pinned ? [...serverPins.filter((p) => p.key !== body.key), { key: body.key, thread_id: body.thread_id, pinned_at: '2026-11-08T12:00:00.000Z' }] : serverPins.filter((p) => p.key !== body.key);
     }
     return new Response(JSON.stringify({ pins: serverPins }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -148,14 +152,41 @@ test.skipIf(!hasDom)('a card’s pin saves on the server and moves the card at o
   expect(el.querySelector('[data-artifacts-group]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a pin the server refuses is taken back', async () => {
+/** What App's pin toast shows (the refused-save toast, as for saved emoji), while `run` runs. */
+async function toastsOf(run: () => Promise<void>): Promise<{ icon?: string; lead: string }[]> {
+  const shown: { icon?: string; lead: string }[] = [];
+  const stop = sayArtifactPin((cause) => shown.push(errorToast(cause, 'The pin did not change.', { gone: 'This file is no longer in its thread. The pin did not change.', plain: true })));
+  try {
+    await run();
+  } finally {
+    stop();
+  }
+  return shown;
+}
+
+test.skipIf(!hasDom)('a pin the server refuses is taken back and the toast says why', async () => {
   resetArtifactPinsForTest([]);
   refuse = true;
-  const el = grid();
-  act(() => el.querySelector<HTMLButtonElement>('[data-artifact-pin="guide:msg_2"]')!.click());
-  expect(el.querySelector('[data-artifacts-group="pinned"]')).not.toBeNull();
-  await settle();
-  expect(el.querySelector('[data-artifacts-group]')).toBeNull();
+  const shown = await toastsOf(async () => {
+    const el = grid();
+    act(() => el.querySelector<HTMLButtonElement>('[data-artifact-pin="guide:msg_2"]')!.click());
+    expect(el.querySelector('[data-artifacts-group="pinned"]')).not.toBeNull();
+    await settle();
+    expect(el.querySelector('[data-artifacts-group]')).toBeNull();
+  });
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'This file is no longer in its thread. The pin did not change.' }]);
+});
+
+test.skipIf(!hasDom)('a refusal worded with ids and a path shows none of them, only the plain words', async () => {
+  resetArtifactPinsForTest([]);
+  refuse = true;
+  refusal = { error: 'Cannot pin att_01K7GGGGGGGGGGGGGGGGGGGGGG in msg_01M6XV5A40WH334FPF7KQQH5S5 (/Users/charlie/harbor/shot.png).', code: 'validation_error' };
+  const shown = await toastsOf(async () => {
+    const el = grid();
+    act(() => el.querySelector<HTMLButtonElement>('[data-artifact-pin="guide:msg_2"]')!.click());
+    await settle();
+  });
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'The pin did not change.' }]);
 });
 
 test.skipIf(!hasDom)('the viewer bar’s pin reads and saves the same pins as the grid', async () => {
@@ -378,12 +409,28 @@ test.skipIf(!hasDom)('a linked machine’s thread shows the pin; the press goes 
   expect(button('att_here')!.getAttribute('aria-pressed')).toBe('true');
 });
 
+test.skipIf(!hasDom)('MacBook refuses the pin: it is taken back here and the toast says why', async () => {
+  linkMachines();
+  resetArtifactPinsForTest([]);
+  refuse = true;
+  const shown = await toastsOf(async () => {
+    const el = mount(<ArtifactPinButton threadId={FAR} artifactKey="att_far" name="far.png" surface="wall" />);
+    const button = el.querySelector<HTMLButtonElement>('[data-artifact-pin="att_far"]')!;
+    act(() => button.click());
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    await settle();
+    expect(postedTo).toEqual([`/api/inbox/m/${MAC}/artifact-pins`]);
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+  });
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'This file is no longer in its thread. The pin did not change.' }]);
+});
+
 test.skipIf(!hasDom)('MacBook asleep: the press is held for it, the clock words say so, and the pin shows once MacBook has it', async () => {
   linkMachines();
   resetArtifactPinsForTest([]);
   held = true;
   const said: string[] = [];
-  const stop = sayArtifactPinHeld((cause) => said.push(cause.message));
+  const stop = sayArtifactPin((cause) => said.push((cause as Error).message));
   try {
     const el = mount(<ArtifactPinButton threadId={FAR} artifactKey="att_far" name="far.png" surface="wall" />);
     const button = el.querySelector<HTMLButtonElement>('[data-artifact-pin="att_far"]')!;

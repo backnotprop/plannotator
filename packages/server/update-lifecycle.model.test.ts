@@ -155,8 +155,8 @@ const canAcquire = (m: Model) => !lockHeldView(m);
 
 function uiState(m: Model): string {
   if (!m.ib.alive) return "none";
-  if (m.ib.onDisk && m.ib.onDisk !== m.ib.runs) return "ready";
   if (lockHeldView(m)) return "updating";
+  if (m.ib.onDisk && m.ib.onDisk !== m.ib.runs) return "ready";
   if (m.pendingPerson && m.pendingV > m.ib.runs && m.resultV === m.pendingV && m.resultCode !== 0) return "failed";
   // Checks off stop only the automatic checks: a known release is still offered.
   if (!m.latest || m.latest <= m.ib.runs) return "none";

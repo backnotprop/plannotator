@@ -30,7 +30,7 @@ import {
   type PluginHost,
 } from '../connectSteps';
 import { CodeBox, ConnectPicker, CopyButton } from './ConnectPicker';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 
 /** A live session of one of Plannotator's hosts, for "Message <host>". */
 interface LiveHost {
@@ -507,7 +507,7 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
   return (
     <section className="ib-listcol" aria-label="Inbox">
       <div className="ib-lhead">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1>Inbox</h1>
       </div>
       <div className="ib-lbody">

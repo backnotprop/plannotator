@@ -323,7 +323,7 @@ interface Memo {
    * message in this thread the failed turn was for, which Try again sends again; null when it was for none (a Ship
    * note, another thread's item, nothing the host could name): no Try again. Absent: the host can't tell (Claude Code).
    */
-  turnError?: { key: string; at: number; item?: string | null; limit?: boolean } | null;
+  turnError?: { key: string; at: number; item?: string | null; limit?: boolean; line?: string } | null;
   turnErrorNoted?: string | null;
   turnErrorTried?: string | null;
   /**
@@ -1362,6 +1362,7 @@ export function createInboxLaunch(options: {
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       turnErrorNoRetry: memo.turnError?.item === null,
+      turnErrorLine: memo.turnError?.line ?? null,
       // On boat it runs on that machine's own login, whose resets are not this computer's.
       turnErrorLimit: memo.turnError?.limit === true && !launch.boat && (launch.agent === "codex" || launch.agent === "claude-code") ? launch.agent : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
@@ -1506,7 +1507,7 @@ export function createInboxLaunch(options: {
       memo.turnError = null;
       return;
     }
-    memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
+    memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.line ? { line: found.line } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
     // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
     if (found && memo.turnErrorNoted !== found.key && !found.noted) {
       memo.turnErrorNoted = found.key;
@@ -3358,7 +3359,7 @@ ${result.text}`);
     async prepare(
       target: InboxLaunchTarget,
       // `ownBranch`: a coordinator's; on boat it works on a branch of its own. `startAt`: the branch or commit that starts from.
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean; startAt?: string },
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean; startAt?: string; notOnBoat?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -3372,8 +3373,10 @@ ${result.text}`);
       // own is needed on this computer: it runs on its machine, so its install and sign-in here are never asked about.
       const boatLinked = !!options.boat && options.boatLinked?.() === true;
       const boatAsked = target.start_in === "boat";
+      // A coordinator's own agent (the owner, 2026-12-20): it waits on this computer's Inbox, so boat only adds sleeps and wakes.
+      if (boatAsked && input.notOnBoat) throw new InboxError("validation_error", "A coordinator runs on a computer, not on boat. Its workers can still start on boat.", { field: "to.launch.start_in" });
       if (boatAsked && !boatLinked) throw boatNotLinked(input.from ? (options.machineName?.() ?? null) : null);
-      const boatFits = !("resume" in target && target.resume) && !inOrca && (boatAsked || input.background !== true);
+      const boatFits = !input.notOnBoat && !("resume" in target && target.resume) && !inOrca && (boatAsked || input.background !== true);
       let onBoat = boatFits && startsOnBoat(target.start_in, startInSet(), host.agent, boatLinked);
       // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
       // below, once the project's drive answered, before anything is written.

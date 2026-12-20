@@ -9,7 +9,7 @@ import { DroppedList, PhoneBoard } from './PhoneBoard';
 import { useBoardSelect } from './useBoardSelect';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { pageInFront } from '../sound';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { hostLabel } from '../compose/model';
@@ -718,7 +718,7 @@ export function BoardPage(props: BoardPageProps) {
     <BoardColumnsContext.Provider value={columns.layout}>
     <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined} data-picking={select.sheet ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         {view !== 'lanes' && !phone ? (
           <>
             <button type="button" className="ib-bback" data-board-back="" onClick={() => props.onView('lanes')}>

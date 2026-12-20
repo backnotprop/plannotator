@@ -99,11 +99,11 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
   await settled();
   const docked = page.locator('.ib-sb');
   const isDocked = (await docked.count()) > 0;
-  // The list's own toggle first: a layer on the route may cover the window's.
+  // The window strip's toggle.
   if (isDocked && (await docked.getAttribute('data-state')) !== wanted) {
     // The peek, out over the toggle, would take the click.
     await clearSidebarPeek(page);
-    await page.locator('.ib-lhead .ib-sb-trigger').click({ timeout: 10_000 });
+    await page.locator('[data-window-strip] .ib-sb-trigger').click({ timeout: 10_000 });
     await settled();
   }
   if (hash) {

@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import type { InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { InboxApiError } from '../api';
+import { errorText as wordsOf } from '../toastError';
 
 export type Fresh = { setup: InboxCloudSetup | null };
 
@@ -44,7 +45,7 @@ const WAKE_HINTS: Partial<Record<InboxCloudPreset, WakeHint>> = {
 
 export const wakeHintOf = (preset: InboxCloudPreset): WakeHint => WAKE_HINTS[preset] ?? OTHER_HINT;
 
-export const errorText = (cause: unknown) => (cause instanceof InboxApiError ? cause.message : 'The Inbox did not answer. Try again.');
+export const errorText = (cause: unknown) => (cause instanceof InboxApiError ? wordsOf(cause, 'That did not work; try again.') : 'The Inbox did not answer. Try again.');
 
 export const noEnter = (event: KeyboardEvent) => {
   if (event.key === 'Enter') event.preventDefault();

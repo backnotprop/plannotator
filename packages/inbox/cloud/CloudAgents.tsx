@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_PRESET_LABELS, INBOX_CLOUD_PRESETS, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { CloudAgentCard } from './CloudAgentCard';
@@ -8,6 +8,9 @@ import type { Fresh } from './cloudShared';
 
 const LIVE_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
+const EXAMPLES = new Intl.ListFormat('en', { type: 'disjunction' }).format(
+  INBOX_CLOUD_PRESETS.filter((id) => id !== 'other').map((id) => (id === 'claude-routine' ? 'a Claude Code routine' : INBOX_CLOUD_PRESET_LABELS[id])),
+);
 
 /** `grouped`: under its own heading, below "Start agents in the cloud". Alone on the page it has none. */
 export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
@@ -50,7 +53,7 @@ export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
       {grouped && (
         <>
           <h2>Paired agents</h2>
-          <p>An agent in the cloud or on a server, such as a Claude Code routine, Grok Bot, Muse, Hermes Agent or OpenClaw, that reads and writes across this Inbox.</p>
+          <p>An agent in the cloud or on a server, such as {EXAMPLES}, that reads and writes across this Inbox.</p>
         </>
       )}
       <div className="ib-agents ib-cl-card">

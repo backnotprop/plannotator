@@ -1,8 +1,21 @@
 /* The sidebar's foot bar (components/Sidebar.tsx, `settings`): Settings, the wide target at the left, then Usage, "?" and
-   light/dark at the right, 32 px targets in a 44 px row. A phone's sheet keeps its own 44 px row (inbox.css). */
-.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; }
+   light/dark at the right, 32 px targets in a 44 px row. Narrower than the default sidebar the icons close up to 28 px
+   targets 4 px apart (the gap plus a margin: the row is the container and cannot restyle itself); only where the whole
+   word still cannot fit is it hidden (its glyph and tip stay), never cut. The queries' em is the word's size, so they
+   follow the text size. A phone's sheet keeps its own 44 px row (inbox.css). */
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { container: ib-setbar / inline-size; font-size: var(--ib-fs-14, 14px); display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; padding-right: 9px; }
+.pn-inbox .ib-setrow > .ib-nav > svg { flex: none; }
+.pn-inbox .ib-setrow-l { flex: none; white-space: nowrap; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
+@container ib-setbar (max-width: 209.5px) {
+  .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { padding-right: 5px; }
+  .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { width: 28px; margin-left: 2px; }
+}
+/* 138 px: the glyph and its gaps (34), the gap to "?" (9), three 28 px targets 4 px apart (92) and 3 px to spare. */
+@container ib-setbar (max-width: calc(137.5px + 4em)) {
+  .pn-inbox .ib-setrow[data-keys][data-theme]:has(.ib-usage-tg) .ib-setrow-l { display: none; }
+}
 .pn-inbox .ib-usage-tg { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); }
 .pn-inbox .ib-usage-tg:focus-visible { outline-offset: 0; }
 @media (hover: hover) {
