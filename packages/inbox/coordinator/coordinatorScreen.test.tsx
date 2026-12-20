@@ -509,7 +509,8 @@ for (const phone of [false, true]) {
         expect(content().hidden).toBe(false);
         await act(async () => toggle().click());
         expect(toggle().getAttribute('aria-label')).toBe('Show panel');
-        for (let i = 0; i < 120 && !content().hidden; i++) await frame();
+        // The sidebar's spring runs on the clock (half a second), not on a count of frames.
+        for (let i = 0; i < 60 && !content().hidden; i++) await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
         expect(content().hidden).toBe(true);
         expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
         await act(async () => toggle().click());
