@@ -203,7 +203,7 @@ test.skipIf(!hasDom)('conversion with no source: headings, nested and numbered l
   const el = await mount(CONV);
   expect(lib!.rangeToMarkdown(rangeOf(el, 'Second level', 'Four'))).toBe(CONV.split('\n').slice(0, 12).join('\n'));
   lib!.setMarkdownSource(el, 'unrelated');
-  const md = lib!.rangeToMarkdown(rangeOf(el, 'Second level', 'inner'))!;
+  const md = lib!.rangeToMarkdown(rangeOf(el, 'Second level', '```'))!;
   for (const part of ['## Second level', '###### Sixth level', '1. Nested parent\n   - Child under ordered\n2. Next',
     '3. Three\n4. Four', 'Has ``a`b`` and ~~gone~~ and [paren](https://example.com/Foo_(bar)) and ![alt text](https://example.com/i.png) end.',
     '> - quoted item\n> - second quoted', '| A | B |\n| --- | --- |\n| `x\\|y` | p \\| q |', '````md\n```inner\n```\n````']) {
