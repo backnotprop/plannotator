@@ -358,10 +358,33 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
       const chapter = root.querySelector(`[data-guide-section="${index}"]`);
       const files = chapter && !chapter.matches(FOLDED_CHAPTER) ? fileShells(chapter) : [];
       const shell = direction === 'next' ? files[0] : files[files.length - 1];
-      if (shell) land(shell);
-      else if (frames++ < MAX_UNFOLD_FRAMES) requestAnimationFrame(look);
+      if (shell) {
+        land(shell);
+        settle(shell, files, token);
+      } else if (frames++ < MAX_UNFOLD_FRAMES) requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
+  };
+
+  /** An unfolded chapter's files draw after the landing and can give the scroll more room: land again when the room or the file moves, until they are drawn, unless a key or a scroll moved on. */
+  const settle = (shell: HTMLElement, files: readonly HTMLElement[], token: number) => {
+    const scroller = scrollerOf(shell);
+    let at = scroller.scrollTop;
+    let room = scroller.scrollHeight;
+    let top = shell.getBoundingClientRect().top;
+    let frames = 0;
+    const again = () => {
+      if (token !== seek.current || !shell.isConnected || Math.abs(scroller.scrollTop - at) > 1) return;
+      if (scroller.scrollHeight !== room || Math.abs(shell.getBoundingClientRect().top - top) > LANDED_SLACK) {
+        reach(shell);
+        top = shell.getBoundingClientRect().top;
+        landed.current = { shell, top };
+        room = scroller.scrollHeight;
+        at = scroller.scrollTop;
+      }
+      if (!files.every(drawn) && frames++ < MAX_UNFOLD_FRAMES) requestAnimationFrame(again);
+    };
+    requestAnimationFrame(again);
   };
 
   /** The file X and V act on: the top-most on screen, as the review app's active file. */

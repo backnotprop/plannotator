@@ -17,13 +17,19 @@ const NETWORK = /failed to fetch|load failed|networkerror|network request failed
 /** Words written for logs, not people: an id (`att_01K…`, `msg_…`, `prj_…`, `sch_…`) or a file path. */
 const RAW_WORDS = /\b(?:att|msg|prj|sch)_[0-9A-Za-z]+|(?:^|[\s"'(])~?\.{0,2}\/[\w.-]/;
 
-/** The words for `cause`, or `fallback` when it has none fit to show; `gone`: the words for an artifact no longer there. */
+/** A refusal that carried only its status (`readJson`'s "The Inbox answered 404."): a number is plumbing, never words. */
+const STATUS_ONLY = /\banswered \d+|\bHTTP \d{3}\b/i;
+
+/** The line for a refusal with no words fit to show, when the caller gave none of its own. */
+export const NOT_SAVED = "That didn't save.";
+
+/** The words for `cause`, or `fallback` (else `NOT_SAVED`) when it has none fit to show; `gone`: the words for an artifact no longer there. */
 export function errorText(cause: unknown, fallback: string, gone = fallback): string {
   if (cause instanceof InboxApiError && cause.code === 'artifact_not_found') return gone;
   if (cause instanceof Error && NETWORK.test(cause.message)) return INBOX_UNREACHABLE;
   // A program's own error (a TypeError, a SyntaxError from a garbled answer): its words mean nothing to the person.
   const words = cause instanceof InboxApiError || (cause instanceof Error && cause.name === 'Error') ? cause.message.trim() : '';
-  return words && !RAW_WORDS.test(words) ? words : fallback;
+  return words && !RAW_WORDS.test(words) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
 }
 
 /** The window's error toast for `cause` (a held write's clock toast too): what to do, its last sentence, always shows whole. */
