@@ -4,7 +4,6 @@ import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
 import { AgentCards } from '../agents/AgentCard';
-import { rowAgentSession } from '../agentsView/model';
 import { RowTip } from '../components/RowTip';
 import { useKeyboardOn } from '../components/keyboardOn';
 import { Icon } from '../icons';
@@ -63,8 +62,7 @@ const Direct = createContext<string | undefined>(undefined);
 
 function LineAgentCard({ line }: { line: CoordinatorLine }) {
   const agent = line.thread.agent!;
-  const session = rowAgentSession(line.row)?.session ?? null;
-  return <AgentCards who={[{ key: agent.key, name: agent.name, host: agent.host, cloud: agent.cloud, runsIn: agent.runsIn, app: agent.app, session, machine: line.machineId ?? null, computer: line.machine, away: line.machineAway, project: line.row.project?.name ?? null }]} />;
+  return <AgentCards who={[{ key: agent.key, name: agent.name, host: agent.host, cloud: agent.cloud, runsIn: agent.runsIn, app: agent.app, machine: line.machineId ?? null, computer: line.machine, away: line.machineAway, project: line.row.project?.name ?? null }]} />;
 }
 
 function CoordinatorAgentMark({ line }: { line: CoordinatorLine }) {
