@@ -4,14 +4,15 @@
  * frames on a slow link), copies left behind on disk once their picture is gone, or copies made for pictures that
  * gain nothing (small ones, GIFs, SVGs). No Inbox is started: the store's own functions on a temp folder.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import * as realFsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
-import { inboxBlobPath, recordInboxAttachments, removeUnusedInboxBlobs } from "@plannotator/shared/inbox/attachments";
+import { inboxAttachmentCurrentInfo, inboxBlobPath, recordInboxAttachments, removeUnusedInboxBlobs } from "@plannotator/shared/inbox/attachments";
 import { inboxBlobCopiesDir, inboxBlobCopyPath, inboxImageBlobStored, onInboxImageBlobStored, removeOrphanInboxBlobCopies, type StoredImageBlob } from "@plannotator/shared/inbox/blob-copies";
 import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -241,6 +242,34 @@ describe("the image route's copies and their cache", () => {
     expect(original.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     // The guards are the hash's: a file the route refuses is refused with a valid hash too.
     await expect(get(`?h=${sha}`, "att_01K7M1NNNNNNNNNNNNNNNNNNNN")).rejects.toThrow();
+  });
+
+  test("a file rewritten between its hash and its open is served without that hash, never kept for good under it", async () => {
+    const { dir, work } = world({ "live.png": png(400, 300) });
+    const [record] = await recordInboxAttachments(dir, ["live.png"], { base: work, at: "2026-12-08T10:00:00.000Z" });
+    const sha = record!.sent_sha256;
+    const known = await inboxAttachmentCurrentInfo(record!, { hash: "always" });
+    expect(known.ok && known.sha256).toBe(sha);
+    const next = png(500, 300);
+    const later = new Date(Date.now() + 60_000);
+    const promises = { ...realFsPromises };
+    let rewritten = false;
+    mock.module("node:fs/promises", () => ({
+      ...promises,
+      open: (path: string, ...rest: unknown[]) => {
+        if (!rewritten && path === record!.path) (rewritten = true, writeFileSync(path, next), utimesSync(path, later, later));
+        return (promises.open as (...args: unknown[]) => unknown)(path, ...rest);
+      },
+    }));
+    try {
+      const answer = (await routes(dir, [record!])(`?h=${sha}`))!;
+      expect(rewritten).toBe(true);
+      expect(new Uint8Array(await answer.arrayBuffer())).toEqual(next);
+      expect(answer.headers.get("cache-control")).toBe("private, no-cache");
+      expect(answer.headers.get("etag")).not.toBe(`"${sha}"`);
+    } finally {
+      mock.module("node:fs/promises", () => promises);
+    }
   });
 
   test.skipIf(!hasImage)("a picture that cannot be scaled is the original, kept for good when asked for by its hash", async () => {
