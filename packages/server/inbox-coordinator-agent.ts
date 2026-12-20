@@ -722,7 +722,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const why = cleanLine(ask.keep, COORDINATOR_CAPS.status_line)!;
         const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact: flag.fact, why, at: new Date(t).toISOString() })!;
         deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Kept "${item.name}" open: ${why}` }, new Date(t));
-        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} It is named again when something new happens.`, json: goalOf(item, nameIn(rows())) };
+        const noNow = item.now ? "" : `\n--keep is not shown on the Goal page. To set what the person sees: plannotator inbox coordinator ask ${item.key} --now "…"`;
+        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} It is named again when something new happens.${noNow}`, json: goalOf(item, nameIn(rows())) };
       }
       if (ask.pause !== undefined) {
         const goal = c.asks?.find((one) => one.key === ask.key);
