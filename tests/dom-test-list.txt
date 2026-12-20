@@ -233,6 +233,7 @@ packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
 packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
+packages/inbox/foldPreview.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
 packages/inbox/threadReturnPill.test.tsx
