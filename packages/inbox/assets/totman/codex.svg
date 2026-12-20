@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+<defs>
+<linearGradient id="tot_13_hat" x1=".22" x2=".54" y2="1">
+<stop offset="0" stop-color="#b9ccff"/>
+<stop offset="0.5" stop-color="#6684fe"/>
+<stop offset="1" stop-color="#4334c8"/>
+</linearGradient>
+<linearGradient id="tot_13_rim" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#6684fe"/>
+<stop offset="0.5" stop-color="#4334c8"/>
+<stop offset="1" stop-color="#232267"/>
+</linearGradient>
+<linearGradient id="tot_13_metal" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#c7e5f5"/>
+<stop offset="1" stop-color="#94b3d3"/>
+</linearGradient>
+<clipPath id="tot_13_cut">
+<path d="M8 63Q16 42 27 38H101Q112 42 120 63V128H8Z"/>
+</clipPath>
+<linearGradient id="tot_13_brass" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fff2a2"/>
+<stop offset="0.5" stop-color="#ffd45e"/>
+<stop offset="1" stop-color="#f69726"/>
+</linearGradient>
+<linearGradient id="tot_13_porcelain" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fffffd"/>
+<stop offset="0.5" stop-color="#f1f3ff"/>
+<stop offset="1" stop-color="#c5d4ef"/>
+</linearGradient>
+<linearGradient id="tot_13_satin" x2="0" y2="1">
+<stop offset="0" stop-color="#fffbef"/>
+<stop offset="0.5" stop-color="#fff4db"/>
+<stop offset="1" stop-color="#f1c998"/>
+</linearGradient>
+<linearGradient id="tot_13_cloud" x1=".44" x2=".31" y2="1">
+<stop offset="0" stop-color="#cbbdfb"/>
+<stop offset="0.5" stop-color="#779cf8"/>
+<stop offset="1" stop-color="#4436e7"/>
+</linearGradient>
+</defs>
+<g clip-path="url(#tot_13_cut)">
+<path d="M64 5C72 1 80 4 85 10C94 8 101 13 103 20C112 21 117 29 116 38C122 42 123 51 119 57C126 65 124 74 119 80C123 89 117 99 111 102C110 111 102 117 93 116C86 123 78 124 70 122Q63 127 55 122C46 125 37 122 33 116C23 116 16 110 15 102C7 97 6 88 9 80Q1 69 9 57C4 51 6 42 13 37C11 29 17 21 25 20Q29 8 43 10Q51 0 64 5Z" fill="#fc9417" stroke="#d76b21" stroke-width="2"/>
+</g>
+<rect x="3" y="52" width="122" height="21" rx="6" fill="#4334c8"/>
+<path d="M12 62C12 54 15 52 24 51C44 47 84 47 104 51C113 52 116 55 116 63L116 73C115 85 108 89 87 89C73 89 74 78 64 78C54 78 55 89 41 89C21 89 13 84 12 73Z" fill="#d8efff" stroke="#4334c8" stroke-width="6"/>
+<path d="M16 65Q14 54 27 55Q29 55 17 67Z" fill="#fffdf3"/>
+<path d="M96 84 110 71Q111 84 96 84" fill="#b9ccff"/>
+<g transform="translate(-11.1 15) scale(1.24 1.28)">
+<g transform="translate(44 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+<g transform="translate(77 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+</g>
+<g transform="translate(-11 23) scale(1.25 1.22)">
+<path d="M52 58Q60 62.5 68 58" fill="none" stroke="#1d1927" stroke-width="2.85"/>
+</g>
+<path d="M13 46C1 40 4 22 20 21C22 10 36 6 47 11C55 2 74 2 83 11C96 7 108 13 110 23C125 23 128 42 115 47Q65 39 13 46Z" fill="url(#tot_13_cloud)" stroke="#232267" stroke-width="4"/>
+<path d="M10 43Q10 38 17 37C43 31 85 31 111 37Q118 38 118 43V50Q118 55 112 54Q64 46 16 54Q10 55 10 50Z" fill="url(#tot_13_rim)" stroke="#232267" stroke-width="4"/>
+<path d="M46 16 53 26 46 36M66 35H82" fill="none" stroke="#232267" stroke-width="10"/>
+<path d="M46 15 53 25 46 35M66 34H82" fill="none" stroke="#fffdf3" stroke-width="7.5"/>
+</svg>

@@ -24,9 +24,9 @@
 /* An open group's box, over its heading's left in the rows' box column; its label then starts where the titles do. */
 .ib-prlist[data-reviews-picking] .ib-rvr-grp { position: relative; }
 .ib-rvr-grp > .ib-pick-box { position: absolute; left: var(--ib-rvr-pad, 12px); top: 6px; z-index: 3; width: 15px; height: 15px; }
-.ib-rvr-grp:has(> .ib-pick-box) > .ib-rvr-gl { padding-left: calc(var(--ib-rvr-pad, 12px) + 24px); }
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-rvr-gl,
 .pn-inbox .ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldbtn,
-.ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldhead > .ib-pr-foldbtn { padding-left: calc(var(--ib-rvr-pad, 12px) + 21px); }
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldhead > .ib-pr-foldbtn { padding-left: calc(var(--ib-rvr-pad, 12px) + 24px); }
 
 /* The bar: the list header's place and height, one row ("4", Docket, Approve, Merge, ⋯, Done). */
 .ib-prlist .ib-lhead.ib-rvpick { position: relative; gap: 6px; }

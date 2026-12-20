@@ -60,6 +60,8 @@ export interface InboxThreadPull {
 
 /** A PR as the window and the tools show it: the record plus its parts and what the reader knows now. */
 export interface InboxThreadPullWire extends InboxThreadPull {
+  /** First stable Plannotator tag containing the merge, or "next" for a merge after the latest tag. */
+  release?: string;
   platform: ForgeRef["platform"];
   host: string;
   /** `owner/repo` (GitLab: the project's full path). */
@@ -170,8 +172,8 @@ export function inboxThreadPullRefOfKey(key: string, url: string): ForgeRef | nu
   const match = /^([a-z0-9.-]+(?::\d+)?)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match) return null;
   // The key is lowercased; the URL keeps the forge's own spelling, so the parts come from it when they agree.
-  const fromUrl = parseForgePullRef(url);
-  if (fromUrl && forgeRefKey(fromUrl) === key) return fromUrl;
+  const fromUrl = parseForgeRefUrl(url);
+  if (fromUrl?.kind === "pull" && forgeRefKey(fromUrl) === key) return fromUrl;
   const path = match[2]!;
   const at = path.lastIndexOf("/");
   if (at <= 0) return null;

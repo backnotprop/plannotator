@@ -4,6 +4,7 @@ import { holdView, restoreView, type ViewHold } from '../holdView';
 import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { countLine, type NewsLine } from '../newsWords';
 import { isTextCut, Tip } from './Tip';
+import { HeldTip, type HeldTipHost } from '../app/heldTip';
 
 /** The mark in front of a held line's words. */
 type NoticeIcon = 'inbox' | 'refresh';
@@ -17,6 +18,8 @@ export interface ListNotice {
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */
   elsewhere?: NewsLine | null;
+  /** The one-time "straight into the list" tip's host (app/heldTip.tsx `useNoticeWithHeldTip`): absent, no tip. */
+  tip?: HeldTipHost;
 }
 
 /** The bar's lines: here while threads are held (`held`), elsewhere when the list can leave its view; the words said. */
@@ -76,13 +79,15 @@ function lineCut(button: Element): boolean {
  * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged. `icon`: the mark in
  * front of the words (Reviews draws the footer's refresh mark, its line quiet: inbox.css `.ib-prlist .ib-notice`).
  */
-export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox' }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon }) {
+export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox', tip }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon; tip?: HeldTipHost }) {
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
     <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
       {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
       {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
+      {/* The one-time "straight into the list" tip (app/heldTip.tsx), hanging from this line's Show. */}
+      {here && tip && <HeldTip host={tip} onShow={onShow} />}
     </div>
   );
 }

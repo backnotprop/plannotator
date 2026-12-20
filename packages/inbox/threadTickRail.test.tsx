@@ -15,6 +15,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const pref = (hasDom ? await import('./thread/tickRailPref') : {}) as typeof import('./thread/tickRailPref');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-11-28T09:00:00.000Z' };
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
@@ -87,6 +88,10 @@ function stub<T extends object>(target: T, key: string, descriptor: PropertyDesc
 
 beforeEach(() => {
   if (!hasDom) return;
+  // The rail is off until the person shows it (thread/tickRailPref.ts): this browser's copy says they did.
+  localStorage.setItem(pref.TICK_RAIL_SHOWN_KEY, '1');
+  pref.resetTickRailForTests();
+  restore.push(() => localStorage.removeItem(pref.TICK_RAIL_SHOWN_KEY));
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);

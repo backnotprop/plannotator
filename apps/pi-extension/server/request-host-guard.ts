@@ -3,9 +3,8 @@
  * (packages/shared/request-host.ts, vendored to generated/request-host.ts).
  * Mirrors packages/server/request-host-guard.ts: every Pi server (plan,
  * review, annotate) builds one guard at start, refuses a disallowed Host
- * before any route, and guards WebSocket upgrades too (the annotate agent
- * terminal attaches its own `upgrade` listener, which never sees a refused
- * request). Pi has no `--tailscale`, so there are no served hostnames here.
+ * before any route, and guards WebSocket upgrades too. Pi has no
+ * `--tailscale`, so there are no served hostnames here.
  */
 
 import type { IncomingMessage, Server, ServerResponse } from "node:http";

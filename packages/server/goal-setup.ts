@@ -32,7 +32,6 @@ import {
 } from "./shared-handlers";
 import { detectGitUser, getServerConfig, parseDisplayOptionsConfig, saveConfig, saveFirstRunSeen } from "./config";
 import { agentToolHostForServer } from "./ai-runtime";
-import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { isWSL } from "./browser";
 import { takePresentation } from "@plannotator/shared/presenter";
 import type { ServerReadyOptions } from "./shared-handlers";
@@ -163,7 +162,7 @@ export async function startGoalSetupServer(
                 diffOptions?: Record<string, unknown>;
                 displayOptions?: unknown;
                 theme?: Record<string, unknown>;
-                favicon?: FaviconStyle;
+               
                 conventionalComments?: boolean;
                 conventionalLabels?: unknown[] | null;
                 quickLabels?: unknown[] | null;
@@ -184,9 +183,6 @@ export async function startGoalSetupServer(
               }
               if (body.theme !== undefined) {
                 toSave.theme = body.theme;
-              }
-              if (isFaviconStyle(body.favicon)) {
-                toSave.favicon = body.favicon;
               }
               if (body.conventionalComments !== undefined) {
                 toSave.conventionalComments = body.conventionalComments;

@@ -233,6 +233,8 @@ export class AutoReload {
   /** Every answered poll: the Inbox's current word (null: up to date, or an older Inbox). */
   setOffer(offer: InboxReloadOfferView | null): void {
     const target = reloadTarget(offer)
+    // A newer version gets a try of its own: an idle session nobody writes to would otherwise wait on the refusal for good.
+    if (target !== null && target !== this.offer) this.heldForInput = false
     if (target !== this.offer) this.deps.debug(`auto-reload: the Inbox says ${target ? `a reload loads ${target}` : 'no reload is needed'}`)
     this.offer = target
   }

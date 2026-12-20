@@ -16,22 +16,45 @@ name: Heavy
 #  - By hand on any branch: `gh workflow run heavy.yml --ref <branch>`, e.g. a
 #    PR someone chooses to check in full, main before a release, or a release
 #    tag whose commit main has left (`--ref vX.Y.Z`).
+#  - A partial run, by hand: `-f lanes="Test / Unit tests (unit-4)"` (job
+#    names as a run shows them, comma-separated) runs only the suites those
+#    jobs are in, each suite in full. Its pick job runs, its check is named
+#    `Heavy CI (partial run)`, and it never counts as a heavy run that passed:
+#    not for the release gate's first rule, the 3-hourly skip or the release's
+#    test reuse.
 #  - A release (release.yml, heavy-gate) refuses to attest, release or publish
 #    unless a heavy run passed on the tagged commit: on main, or dispatched on
-#    the tag itself.
+#    the tag itself. Or, when a full run on an earlier commit failed in one
+#    lane only (one job) and every change since is a test file, a partial run
+#    on the tagged commit re-ran that lane's suite green (the owner, asked on
+#    2026-12-14 "When a full run fails in one lane and the fix touches only
+#    test files, may I re-run just that lane and release?", answered "Yes";
+#    scripts/release-gate-rerun.ts).
 #
 # The heavy-ci job is the one check to read. When a suite fails it fails, and
 # its summary names the first failing job (`<suite> / <job>`, for example
 # `Test / Unit tests (unit-3)`) and the commits on main since the last green
 # heavy run (the range a breaking merge is in). No notification and no issue:
-# whoever watches main reads it there. The Inbox window e2e's own blame job
-# (inbox-e2e.yml) also bisects a red e2e run to the merge. scripts read the
-# runs by these names: the job `Heavy CI (all green)`, and inside a suite
+# whoever watches main reads it there. It reports, and the run ends, as soon
+# as every suite's jobs have ended, so `gh run rerun <id> --failed` can start
+# at once. When the Inbox window e2e failed on main, the hunt for the merge
+# that turned it red starts after this run ends, in a workflow of its own
+# (e2e-blame.yml, a run titled `Inbox window e2e blame: heavy run <id>`; the
+# red summary says so). Nothing here waits for it. scripts read the runs by
+# these names: the job `Heavy CI (all green)`, and inside a suite
 # `<this file's job name> / <the suite's job name>`.
 on:
   schedule:
     - cron: "41 */3 * * *"
   workflow_dispatch:
+    inputs:
+      lanes:
+        description: "Partial run: only the suites of these jobs (comma-separated, as a run names them, e.g. 'Test / Unit tests (unit-4)'). Empty runs everything."
+        required: false
+        default: ""
+        type: string
+
+run-name: "${{ inputs.lanes && format('Heavy (partial: {0})', inputs.lanes) || '' }}"
 
 permissions:
   contents: read
@@ -70,12 +93,80 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun run scripts/ci-e2e-main.ts head
 
+  # A partial run only (`lanes` given): the suites of the named jobs.
+  pick:
+    name: "Heavy (partial run: which suites?)"
+    if: ${{ inputs.lanes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      suites: ${{ steps.pick.outputs.suites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: The suites of the named jobs
+        id: pick
+        env:
+          LANES: ${{ inputs.lanes }}
+        run: bun run scripts/ci-heavy.ts pick
+
+  # The apps (review, hook, the Inbox window), built once for the suites that
+  # compile the binary or serve the pages from them: each downloads this
+  # artifact (its `apps` input) instead of building them again. The browser
+  # suite (inbox-e2e.yml) keeps its own: its build runs beside its shard plan
+  # on the run's critical path, so waiting for this job would make the whole
+  # run longer. Test keeps its own too: only its OpenCode 2 job builds the
+  # apps, and its plan, Checks and lanes must not wait for this job. It runs whenever the suites can (a
+  # partial run too), so a heavy run never has it skipped.
+  apps:
+    name: Heavy (build the apps once)
+    needs: [head, pick]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the apps
+        run: bun run build:review && bun run build:hook
+
+      - name: Keep the built apps for the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heavy-apps
+          path: |
+            apps/hook/dist/
+            apps/review/dist/
+            apps/inbox/dist/
+          if-no-files-found: error
+          retention-days: 1
+
   # Each suite: its workflow, called. The permissions are the most any of its
-  # jobs asks for (a called job cannot have more than its caller grants).
+  # jobs asks for (a called job cannot have more than its caller grants). In a
+  # partial run a suite runs only when the pick job picked it.
   test:
     name: Test
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'test')) }}
     permissions:
       contents: read
       actions: read
@@ -84,80 +175,77 @@ jobs:
 
   inbox-e2e:
     name: Inbox window e2e
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-e2e')) }}
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/inbox-e2e.yml
 
   browser-smoke:
     name: Browser smoke
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick, apps]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'browser-smoke')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/browser-smoke.yml
+    with:
+      apps: heavy-apps
 
   windows:
     name: Windows
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'windows')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/windows.yml
 
   inbox-pi:
     name: Inbox Pi connection
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick, apps]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-pi')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/inbox-pi.yml
+    with:
+      apps: heavy-apps
 
   inbox-claude-code:
     name: Inbox Claude Code connection
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick, apps]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-claude-code')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/inbox-claude-code.yml
-
-  relay:
-    name: Inbox relay
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/relay.yml
-
-  inbox-login-session:
-    name: Inbox login session
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/inbox-login-session.yml
+    with:
+      apps: heavy-apps
 
   dast:
     name: ZAP DAST
-    needs: [head]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    needs: [head, pick, apps]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'dast')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/dast.yml
+    with:
+      apps: heavy-apps
 
   # The one check of a heavy run. Passes only when every suite above ran and
-  # succeeded (a skipped suite is a failure here); on a red run it fails and
+  # succeeded (a skipped suite is a failure here) and no browser test was flaky
+  # (passed only on its retry) both in this run and in the previous finished
+  # full heavy run on main (scripts/e2e-flaky.ts); on a red run it fails and
   # names the first failing job and the commits on main since the last green
-  # heavy run (scripts/ci-heavy.ts summary). It does not run in a scheduled run
+  # heavy run (scripts/ci-heavy.ts summary), and where the hunt for the
+  # breaking merge will appear when the browser suite failed (it never waits
+  # for that hunt: no suite runs it). It does not run in a scheduled run
   # that skipped (main's head already had one) or in a cancelled run, which is
   # how release.yml's gate and scripts/release-test-reuse.ts tell those from a
-  # real one: neither ever counts as green.
+  # real one: neither ever counts as green. In a partial run it is named
+  # `Heavy CI (partial run)` and passes when every suite the run picked passed,
+  # so nothing that reads `Heavy CI (all green)` can take it for a full run.
   heavy-ci:
-    name: Heavy CI (all green)
-    needs: [head, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, relay, inbox-login-session, dast]
+    name: "${{ inputs.lanes && 'Heavy CI (partial run)' || 'Heavy CI (all green)' }}"
+    needs: [head, pick, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, dast]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -176,8 +264,60 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Every suite passed (or which one failed first, and since when)
+      # The flaky browser tests (failed, then passed on their one retry) of every
+      # shard and the smoke, each shard's latest attempt (scripts/e2e-flaky.ts).
+      - name: Get this run's flaky test records
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # By run id, so the records of every attempt are listed: a shard that
+          # a re-run did not run again keeps its first attempt's.
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: e2e-flaky-*
+          path: .local/e2e-flaky/records
+
+      # This run's own earlier attempts' records: a re-run is judged against
+      # the previous run its first attempt read.
+      - name: Get this run's earlier flaky verdicts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: heavy-flaky-*
+          path: .local/e2e-flaky/own
+
+      # One "Flaky: passed on the second try" list across the run, on a green
+      # run too. Fails when a test was also flaky in the previous finished full
+      # heavy run on main (its heavy-flaky-* record). The release gate reads
+      # this step by its name (FLAKY_STEP in scripts/ci-heavy.ts): keep it.
+      - name: No browser test flaky twice in a row
+        id: flaky
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
+          LANES: ${{ inputs.lanes }}
+        run: bun run scripts/e2e-flaky.ts heavy .local/e2e-flaky/records .local/e2e-flaky/own .local/e2e-flaky/heavy/flaky.json
+
+      # This run's record, which the next heavy run on main compares with.
+      - name: Keep this run's flaky test record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heavy-flaky-${{ github.run_attempt }}
+          path: .local/e2e-flaky/heavy/flaky.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Every suite passed (or which one failed first, and since when)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          LANES: ${{ inputs.lanes }}
+          FLAKY_OUTCOME: ${{ steps.flaky.outcome }}
+          FLAKY_VERDICT: ${{ steps.flaky.outputs.verdict }}
         run: bun run scripts/ci-heavy.ts summary

@@ -9,7 +9,6 @@
  *   pn:list-back       a thread closed (the route's hashchange) → the list drawn beside no thread
  *   pn:record-refresh  an event from the server → the list and the open thread read again and drawn
  *   pn:theme           the light/dark switch → the next frame (pn:theme-settled: → the main thread is free again)
- *   pn:expand-all      "Expand all messages" → drawn
  *   pn:keystroke       a key in the reply box → the next frame; only noted when ≥ 50 ms
  *   pn:send            a Send pressed → its box cleared → its reply drawn → the main thread free again
  *
@@ -27,7 +26,7 @@
 import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
 import { breakdownSpent, noteRecordHeard, startBreakdown, writeSlowMoment } from './perfBreakdown';
 
-export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
+export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'keystroke' | 'send';
 /** The moments whose slow line perfBreakdown.ts writes, with its breakdown, instead of the measure observer. */
 const BROKEN_DOWN = new Set<string>(['record-refresh', 'thread-open', 'send']);
 
@@ -185,16 +184,13 @@ function sendSettled(send: Sending): void {
 }
 
 /** An interaction that starts now: to the next frame, then (theme only) to the first idle moment after it. */
-export function perfInteraction(what: 'theme' | 'expand-all', messages?: number): void {
+export function perfInteraction(what: 'theme'): void {
   const start = perfStart();
   if (!start) return;
-  const detail = messages === undefined ? undefined : { messages };
   afterNextFrame(what, start, () => {
-    perfMeasure(what, start.at, detail);
-    if (what === 'theme') {
-      const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-      if (idle) idle(() => start.hides === hiddenTimes && perfMeasure('theme-settled', start.at), { timeout: 5000 });
-    }
+    perfMeasure(what, start.at);
+    const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (idle) idle(() => start.hides === hiddenTimes && perfMeasure('theme-settled', start.at), { timeout: 5000 });
   });
 }
 
@@ -262,10 +258,16 @@ export function perfListBack(): void {
 }
 
 let firstListDone = false;
+let listDrawn = () => {};
+/** The window's first list is in hand and drawing: what waits for it (useOverview.tsx's first usage read, which then waits for idle time) starts after it. */
+export const firstListDrawn = new Promise<void>((done) => {
+  listDrawn = done;
+});
 /** The first list drawn after the page started (time 0 is the navigation's start). */
 export function perfFirstList(sections: readonly { threads: readonly unknown[] }[]): void {
   if (firstListDone) return;
   firstListDone = true;
+  listDrawn();
   const start = perfStart(0);
   if (start) perfUntilNextFrame('first-list', start, { rows: sections.reduce((n, section) => n + section.threads.length, 0) });
 }

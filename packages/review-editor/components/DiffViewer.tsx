@@ -770,6 +770,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const handledScrollTargetRef = useRef<AnnotationScrollTarget | null>(null);
+  // A jump to a comment or lines glides, unless the reader asked for reduced motion.
+  const jumpBehavior = (): ScrollBehavior =>
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
   useEffect(() => {
     if (!scrollTargetAnnotation || !containerRef.current) return;
     if (handledScrollTargetRef.current === scrollTargetAnnotation) return;
@@ -801,12 +804,13 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     // retry for a moment before giving up.
     let attempts = 0;
     let timeoutId: ReturnType<typeof setTimeout>;
+    const behavior = jumpBehavior();
     const tryScroll = () => {
       const annotationEl = containerRef.current?.querySelector(
         `[data-annotation-id="${targetId}"]`
       );
       if (annotationEl) {
-        annotationEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        annotationEl.scrollIntoView({ behavior, block: 'center' });
         return;
       }
       attempts += 1;
@@ -866,6 +870,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     let cancelled = false;
     let attempts = 0;
     const MAX_ATTEMPTS = 30;
+    const behavior = jumpBehavior();
 
     const tryScroll = () => {
       if (cancelled) return;
@@ -877,7 +882,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         const viewRect = container.getBoundingClientRect();
         const fullyVisible = targetRect.top >= viewRect.top && targetRect.bottom <= viewRect.bottom;
         if (!fullyVisible) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          target.scrollIntoView({ behavior, block: 'center', inline: 'nearest' });
         }
         return;
       }

@@ -1,11 +1,17 @@
-import { inboxCommentPicture, inboxCommentPictureUploads, readInboxAttachmentKind, type InboxAnnotationRecord, type InboxUpload } from '@plannotator/core/inbox-types';
+import { inboxCommentPicture, inboxCommentPictureUploads, isInboxAttachmentId, readInboxAttachmentKind, type InboxAnnotationRecord, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { inboxUrl, machineOf } from './inboxUrl';
+import { attachmentUrl, inboxUrl, machineOf } from './inboxUrl';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
 
 export function commentPictureUrl(path: string): string | null {
   const picture = inboxCommentPicture(path);
   return picture ? inboxUrl(`/uploads/${picture.upload_id}/image`, undefined, machineOf(picture.upload_id)) : null;
+}
+
+/** A picture in a question's answer: its pending upload's bytes, or once sent the reply's attachment it became. */
+export function answerPictureUrl(path: string): string | null {
+  const [id] = path.split('/');
+  return id && isInboxAttachmentId(id) ? attachmentUrl(id, '/image') : commentPictureUrl(path);
 }
 
 export function commentPictureUploads(records: readonly InboxAnnotationRecord[]): string[] {

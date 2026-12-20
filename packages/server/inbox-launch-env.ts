@@ -112,7 +112,8 @@ export function launchStartOf(input: {
 /**
  * `env` without Plannotator's names, Claude's per-session ones and the skip-permissions export: never
  * passed, a full launch included (its bypass is `--permission-mode bypassPermissions`; the export would be
- * inert anyway, as Claude ignores it while any PermissionRequest hook exists, the plugin's included).
+ * inert anyway, as Claude ignores it while any PermissionRequest hook exists, the plugin's included). What it asks
+ * for is kept on the launch's record (`skip_rm_prompts`), where the Claude Code mod asks the Inbox for it.
  */
 export function launchSpawnEnv(env: Readonly<LaunchEnv>, platform: NodeJS.Platform = process.platform): LaunchEnv {
   // Windows: PATH under the one key `PATH`, whatever its spelling (`Path`), so a later copy that sets it is the one used.
@@ -121,16 +122,16 @@ export function launchSpawnEnv(env: Readonly<LaunchEnv>, platform: NodeJS.Platfo
 
 /**
  * `env` without the names Rex's terminal gives what runs in one of its panes (`REX_SESSION`, `REX_BLOCK`,
- * `REX_SERVER`, `REX_BIN_DIR`, and `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` while they say `rex`). `REX_RUNTIME_DIR` stays:
- * the person sets it, and it says where this computer's Rex server is (inbox-rex-where.ts). An Inbox started from a Claude Code
- * in a Rex pane has them; an agent it starts in the background must not, or it reports that pane as its own place
+ * `REX_SERVER`, `REX_BIN_DIR`), Herdr's (`HERDR_*`), Conductor's workspace, or the terminal's own name
+ * (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`): what runs in the background is in none of them. `REX_RUNTIME_DIR` stays:
+ * the person sets it, and it says where this computer's Rex server is (inbox-rex-where.ts). An Inbox started from a
+ * Claude Code in such a pane has them; an agent it starts in the background must not, or it reports that pane as its own place
  * (its place line, marks and Show would be the person's pane). An agent started in a Rex tab gets them from Rex.
  */
 export function withoutRexPane<T extends Readonly<Record<string, string | undefined>>>(env: T): T {
-  const rex = env.TERM_PROGRAM === "rex";
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !REX_PANE_NAMES.test(name) && !(rex && (name === "TERM_PROGRAM" || name === "TERM_PROGRAM_VERSION")))) as T;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !REX_PANE_NAMES.test(name))) as T;
 }
-const REX_PANE_NAMES = /^REX_(SESSION|BLOCK|SERVER|BIN_DIR)$/;
+const REX_PANE_NAMES = /^(?:TERM_PROGRAM(?:_VERSION)?|CONDUCTOR_WORKSPACE_ID|REX_(?:SESSION|BLOCK|SERVER|BIN_DIR)|HERDR_(?:ENV|PANE_ID|TAB_ID|WORKSPACE_ID|SOCKET_PATH))$/;
 
 /** The Inbox's own env for the calls that are not a start: the same filter, `extraPath` after its PATH (`;`-joined on Windows). */
 export function launchPlainEnv(own: Readonly<Record<string, string | undefined>>, extraPath: readonly string[] = [], platform: NodeJS.Platform = process.platform): LaunchEnv {

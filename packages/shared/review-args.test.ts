@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REVIEW_OPEN_DIFF_TYPES, formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory } from "./review-args";
+import { parseAnnotateArgs } from "./annotate-args";
+import { resolveMarkdownFile } from "./resolve-file";
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
@@ -420,5 +422,147 @@ describe("review directory targets", () => {
     expect(withReviewDirectory("Fix this", "/other/repo")).toContain("/other/repo\n\nFix this");
     expect(withReviewDirectory("", "/other/repo")).toBe("");
     expect(withReviewDirectory("Fix this")).toBe("Fix this");
+  });
+
+  function captureError(run: () => unknown): string {
+    try {
+      run();
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    throw new Error("Expected call to throw");
+  }
+
+  // #5438: harness `@`-prefixed path references strip one leading `@` first,
+  // with fallback to literal `@`-prefixed files and folders.
+  test("strips @ reference prefix for directories, files, and missing-folder errors (#5438)", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "review-at-ref-")));
+    try {
+      mkdirSync(join(root, "repo with spaces"));
+      mkdirSync(join(root, "backend"));
+      mkdirSync(join(root, "myproject"));
+      mkdirSync(join(root, "docs", "superpowers", "plans"), { recursive: true });
+      writeFileSync(join(root, "file"), "not a directory");
+      writeFileSync(join(root, "docs", "superpowers", "plans", "plan.md"), "# Plan");
+
+      // Exact repro: @-prefixed file resolves to the stripped file and recommends annotate without @.
+      const planErr = captureError(() => target("@docs/superpowers/plans/plan.md", root));
+      expect(planErr).toContain(join(root, "docs", "superpowers", "plans", "plan.md"));
+      expect(planErr).toContain("plannotator annotate docs/superpowers/plans/plan.md");
+      expect(planErr).not.toContain("@docs/");
+
+      const fileErr = captureError(() => target("@file", root));
+      expect(fileErr).toContain(join(root, "file"));
+      expect(fileErr).toContain("plannotator annotate file");
+
+      // @-prefixed directories resolve to the stripped path.
+      expect(target("@docs/superpowers/plans", root)).toEqual({
+        directory: join(root, "docs", "superpowers", "plans"),
+        ignored: [],
+      });
+      expect(target("@backend", root)).toEqual({ directory: join(root, "backend"), ignored: [] });
+      expect(target('"@repo with spaces"', root)).toEqual({
+        directory: join(root, "repo with spaces"),
+        ignored: [],
+      });
+      expect(target("@~", root)).toEqual({ directory: homedir(), ignored: [] });
+
+      // Missing @-prefixed target reports the stripped path and suggests close folders.
+      const typoErr = captureError(() => target("@myproj", root));
+      expect(typoErr).toContain('"myproj"');
+      expect(typoErr).toContain("plannotator review myproject");
+
+      const missingHome = join(homedir(), "plannotator-missing-dir-xyz");
+      expect(captureError(() => target("@~/plannotator-missing-dir-xyz", root))).toContain(missingHome);
+      // Lone "@" has no stripped path to name and must not report an empty folder name.
+      expect(captureError(() => target("@", root))).toContain('"@"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("respects literal @-prefixed folders and files and emits ./ recovery commands (#5438)", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "review-at-literal-")));
+    try {
+      mkdirSync(join(root, "backend"));
+      mkdirSync(join(root, "backend-a"));
+      mkdirSync(join(root, "backend-b"));
+      writeFileSync(join(root, "file"), "not a directory");
+      writeFileSync(join(root, "notes.md"), "# Plain notes");
+      mkdirSync(join(root, "@scope", "pkg"), { recursive: true });
+      mkdirSync(join(root, "@special"));
+      mkdirSync(join(root, "@backend"));
+      mkdirSync(join(root, "@backend-a"));
+      mkdirSync(join(root, "@backend-b"));
+      mkdirSync(join(root, "@file"));
+      writeFileSync(join(root, "@scope", "pkg", "README.md"), "# Pkg");
+      writeFileSync(join(root, "@notes.md"), "# Literal notes");
+
+      // Scoped-package-style literal folders and files resolve when stripped path does not exist.
+      expect(target("@scope/pkg", root)).toEqual({ directory: join(root, "@scope", "pkg"), ignored: [] });
+      expect(target("@special", root)).toEqual({ directory: join(root, "@special"), ignored: [] });
+
+      const scopedFileErr = captureError(() => target("@scope/pkg/README.md", root));
+      expect(scopedFileErr).toContain(join(root, "@scope", "pkg", "README.md"));
+      expect(scopedFileErr).toContain("plannotator annotate ./@scope/pkg/README.md");
+
+      // When both notes.md and @notes.md exist, @@notes.md targets @notes.md and
+      // recommends ./@notes.md so re-running annotate does not strip @ and open notes.md.
+      const shadowedFileErr = captureError(() => target("@@notes.md", root));
+      expect(shadowedFileErr).toContain(join(root, "@notes.md"));
+      expect(shadowedFileErr).toContain("plannotator annotate ./@notes.md");
+      expect(shadowedFileErr).not.toContain("plannotator annotate @notes.md");
+      expect(resolveMarkdownFile(parseAnnotateArgs("./@notes.md").filePath, root)).toEqual({
+        kind: "found",
+        path: join(root, "@notes.md"),
+      });
+
+      // Already-prefixed ./@notes.md is not double-prefixed.
+      const prefixedFileErr = captureError(() => target("./@notes.md", root));
+      expect(prefixedFileErr).toContain("plannotator annotate ./@notes.md");
+      expect(prefixedFileErr).not.toContain("././@notes.md");
+
+      // When both backend and @backend exist, @@backnd suggests ./@backend so
+      // re-running review opens @backend rather than stripping @ to open backend.
+      const shadowedDirErr = captureError(() => target("@@backnd", root));
+      expect(shadowedDirErr).toContain("plannotator review ./@backend");
+      expect(shadowedDirErr).not.toContain("plannotator review @backend");
+      expect(target("./@backend", root).directory).toBe(join(root, "@backend"));
+
+      // Multiple literal @ folder suggestions are each prefixed with ./.
+      const multiDirErr = captureError(() => target("@@backnd-", root));
+      expect(multiDirErr).toContain("./@backend-a");
+      expect(multiDirErr).toContain("./@backend-b");
+
+      // Reference-mode primacy when both folders exist; @@ or ./ selects the literal @ folder.
+      expect(target("@backend", root)).toEqual({ directory: join(root, "backend"), ignored: [] });
+      expect(target("@@backend", root)).toEqual({ directory: join(root, "@backend"), ignored: [] });
+      expect(target("./@backend", root)).toEqual({ directory: join(root, "@backend"), ignored: [] });
+
+      // When stripped is a file and literal is a folder, review opens the literal folder.
+      expect(target("@file", root)).toEqual({ directory: join(root, "@file"), ignored: [] });
+
+      // Multi-word prose: @-prefixed path-shaped dirs select; bare @mentions and files stay prose.
+      expect(target("look at @./backend please", root)).toEqual({
+        directory: join(root, "backend"),
+        ignored: ["look", "at", "please"],
+      });
+      expect(target("look at @scope/pkg please", root)).toEqual({
+        directory: join(root, "@scope", "pkg"),
+        ignored: ["look", "at", "please"],
+      });
+      expect(target("look at @. please", root)).toEqual({
+        directory: root,
+        ignored: ["look", "at", "please"],
+      });
+      expect(target("look at @scope/pkg/README.md please", root)).toEqual({
+        ignored: ["look", "at", "@scope/pkg/README.md", "please"],
+      });
+      expect(target("cc @backend please review", root)).toEqual({
+        ignored: ["cc", "@backend", "please", "review"],
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

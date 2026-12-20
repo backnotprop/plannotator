@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { inboxOwnRunWords, inboxOwnStopTip, type InboxRun } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Icon } from '../icons';
-import { Tip } from './Tip';
+import { RunStop } from './RunStop';
 import { useHeldWrite } from './heldWrite';
 
 /**
@@ -46,11 +46,7 @@ export function OwnRunLine({ run, own, machine, onChanged }: { run: InboxRun; ow
       </span>
       {live && (
         <span className="ib-run-acts">
-          <Tip content={inboxOwnStopTip(own.name, own.stop_command)}>
-            <button type="button" className="ib-run-btn" disabled={busy || held.waiting} onClick={() => void stop()} data-run-stop="">
-              Stop
-            </button>
-          </Tip>
+          <RunStop tip={inboxOwnStopTip(own.name, own.stop_command)} disabled={busy || held.waiting} onStop={() => void stop()} />
         </span>
       )}
       {held.view(error, (text) => (

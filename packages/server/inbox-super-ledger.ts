@@ -177,7 +177,8 @@ export interface InboxSuperEventLedger {
   allCounts(): Record<string, InboxSuperCountEntry>;
   sourceCursor(sourceKey: string): InboxSuperSourceCursor;
   saveSourceCursor(sourceKey: string, patch: Partial<InboxSuperSourceCursor>): InboxSuperSourceCursor;
-  prune(retentionDays?: number): number;
+  /** `gone`: a super thread whose whole ledger goes (deleted a while ago). */
+  prune(retentionDays?: number, gone?: (superThreadId: string) => boolean): number;
   subscribe(listener: (superThreadId: string, counts: InboxSuperCountEntry) => void): () => void;
 }
 
@@ -291,6 +292,7 @@ export function createDayFileSuperLedger(
       state.today_day = day;
       state.counts.today = 0;
       state.counts.quiet_today = 0;
+      state.counts.brought_today = 0;
     }
   };
 
@@ -334,6 +336,7 @@ export function createDayFileSuperLedger(
               deduped: typeof c.deduped === "number" ? c.deduped : 0,
               today: typeof c.today === "number" ? c.today : 0,
               quiet_today: typeof c.quiet_today === "number" ? c.quiet_today : 0,
+              brought_today: typeof c.brought_today === "number" ? c.brought_today : 0,
               waiting: typeof c.waiting === "number" ? c.waiting : 0,
               curating: typeof c.curating === "number" ? c.curating : 0,
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
@@ -477,7 +480,10 @@ export function createDayFileSuperLedger(
         if (todayLocal() === state.today_day) state.counts.quiet_today += n;
       } else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
         state.counts.surfaced += n;
-        if (todayLocal() === state.today_day) state.counts.today += n;
+        if (todayLocal() === state.today_day) {
+          state.counts.today += n;
+          if (rec.by) state.counts.brought_today = (state.counts.brought_today ?? 0) + n;
+        }
       }
       if (!state.counts.last_event_at || rec.occurred_at > state.counts.last_event_at) {
         state.counts.last_event_at = rec.occurred_at;
@@ -777,13 +783,18 @@ export function createDayFileSuperLedger(
       return { ...next };
     },
 
-    prune(retentionDays = DEFAULT_RETENTION_DAYS) {
+    prune(retentionDays = DEFAULT_RETENTION_DAYS, gone) {
       if (!existsSync(rootDir)) return 0;
       const cutoff = now() - Math.max(1, retentionDays) * 24 * 60 * 60 * 1000;
       let removed = 0;
       for (const entry of readdirSync(rootDir)) {
         if (!SAFE_ID.test(entry)) continue;
         const dir = join(rootDir, entry);
+        if (gone?.(entry)) {
+          states.delete(entry);
+          rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
         let files: string[];
         try {
           files = readdirSync(dir).filter((name) => DAY_FILE.test(name));

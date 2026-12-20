@@ -54,8 +54,8 @@ export function useReplyText(store: ReplyText): string {
 const holdsWords = (text: string) => text.trim() !== '';
 
 /** Whether the words are more than spaces: re-renders the caller only when that flips. */
-export function useReplyHasWords(store: ReplyText): boolean {
-  const read = () => holdsWords(store.get());
+export function useReplyHasWords(store: ReplyText, enabled = true): boolean {
+  const read = () => enabled && holdsWords(store.get());
   return useSyncExternalStore(store.subscribe, read, read);
 }
 

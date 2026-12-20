@@ -22,8 +22,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -32,8 +33,6 @@ const { SIDEBAR_CLOSED_COOKIE } = await import('./sidebarSections');
 const { storage, setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 // Which sidebar sections are closed persists through Plannotator's storage (cookies in the app); a map stands in here.
 const stored = new Map<string, string>();
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -254,7 +253,7 @@ test('the order a move makes, the state a pinned row shows, and the toast words'
   expect(pinnedState(row({ section: 'new', unread: false, unseen: 2 }))).toMatchObject({ kind: 'new', words: 'New', calm: false });
   // Archived is the list's own rule: a thread that came back is placed as an open one.
   expect(pinnedState(row({ section: 'new', resolved_at: 'x', back_from_archive: true }))).toMatchObject({ kind: 'new' });
-  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Read', calm: true });
+  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Quiet', calm: true });
   expect(pinnedState(row({ section: 'quiet', unread: false, resolved_at: 'x' }))).toMatchObject({ kind: 'archived', words: 'Archived', calm: true });
   expect(unpinnedWhere(row({}))).toBe('Still in Waiting on you');
   expect(unpinnedWhere(row({ resolved_at: 'x' }))).toBe('Still in Archived');

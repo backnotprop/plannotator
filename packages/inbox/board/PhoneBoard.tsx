@@ -1,7 +1,7 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { INBOX_CARD_COLUMN_LABELS, type InboxCardColumn, type InboxCardWire } from '@plannotator/core/inbox-types';
 import { formatCount, whenTime } from '../format';
-import { Icon } from '../icons';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { OnceButton } from './OnceButton';
 import { StatusMark } from './StatusMark';
@@ -159,14 +159,13 @@ export function PhoneBoard({
         return (
           <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
             <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
-              <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
+              <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-fold-row="" data-board-fold={group.key}>
                 <StatusMark column={group.column} tone={group.tone} />
                 <span className="ib-lane-l" dir="auto">
                   {group.label}
                 </span>
                 <span className="ib-lane-n">{formatCount(group.count)}</span>
-                <span className="ib-bsp" />
-                <Icon name={opened ? 'chevU' : 'chevD'} size={16} />
+                <FoldChev open={opened} />
               </button>
             </h2>
             <div id={bodyId} hidden={!opened}>

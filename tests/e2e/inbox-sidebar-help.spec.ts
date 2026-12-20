@@ -70,8 +70,14 @@ async function pick(page: Page, item: string): Promise<void> {
   await help(page).focus();
   await page.keyboard.press('Enter');
   await expect(menu(page)).toBeVisible();
-  for (let i = 0; i < 8 && (await focused(page)) !== item; i++) await page.keyboard.press('ArrowDown');
-  expect(await focused(page)).toBe(item);
+  // Each press waits for focus to land on the next row: read at once, a slow move looked like no move and the loop ran past.
+  for (let i = 0; i < 8; i++) {
+    const at = await focused(page);
+    if (at === item) break;
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => focused(page)).not.toBe(at);
+  }
+  await expect.poll(() => focused(page)).toBe(item);
   await page.keyboard.press('Enter');
 }
 
@@ -89,16 +95,18 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot row is Settings, "?", light/dark; the menu opens on Enter, holds its rows in order, and Escape puts focus back on "?"', async ({ browser }) => {
+test('the foot row is Settings, Usage, "?", light/dark; the menu opens on Enter, holds its rows in order, and Escape puts focus back on "?"', async ({ browser }) => {
   const page = await world(browser);
   const row = side(page).locator('.ib-setrow');
-  await expect(row.getByRole('button')).toHaveCount(3);
+  await expect(row.getByRole('button')).toHaveCount(4);
   await expect(help(page)).toHaveAccessibleName('Help');
   // No Feedback row any more, and no keyboard button.
   await expect(side(page).locator('.ib-side-foot').getByRole('button', { name: 'Feedback', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-shortcut-map-button]')).toHaveCount(0);
 
   await row.getByRole('button', { name: 'Settings' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(row.locator('[data-accounts-nav]')).toBeFocused();
   await page.keyboard.press('Tab');
   expect(await focused(page)).toBe('?');
   await page.keyboard.press('Tab');

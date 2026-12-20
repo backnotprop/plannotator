@@ -10,6 +10,7 @@
  *
  * DOM-gated (DOM_TESTS=1, happy-dom), from tests/dom-test-list.txt.
  */
+import type { LightboxPicture } from './choicePictures';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -75,6 +76,8 @@ const BODY = [
   ':::',
 ].join('\n');
 const KEYS = parseInboxQuestionBlocks(BODY).map((q) => q.key);
+/** The message as the store sends it, with its questions (the lightbox reads a question's choices from them). */
+const withQuestions = (m: InboxMessageWire) => ({ ...m, questions: parseInboxQuestionBlocks(BODY).map((q) => ({ key: q.key, choices: q.parsed.choices })) }) as unknown as InboxMessageWire;
 
 function picture(id: string, ref: string): InboxInlineImage {
   return { id, ref, path: `/work/harbor/${ref}`, named_path: null, name: ref.split('/').pop()!, kind: 'image', sent_sha256: 'a'.repeat(64), size: 10, sent_at: '', sent_mtime: '', media_type: 'image/png' } as InboxInlineImage;
@@ -136,12 +139,14 @@ interface Heard {
   sets: [string, number][];
   protos: string[];
   actions: string[];
-  /** Pictures the dialog's own viewer was asked to show. */
+  /** Pictures the dialog's own lightbox was asked to show. */
   images: string[];
+  /** The last set of them, with each one's Open in viewer. */
+  shown: LightboxPicture[];
 }
 
 async function mount(decision: InboxDecision, withBody = true, body: InboxMessageWire = message): Promise<Heard> {
-  const heard: Heard = { picks: [], sets: [], protos: [], actions: [], images: [] };
+  const heard: Heard = { picks: [], sets: [], protos: [], actions: [], images: [], shown: [] };
   setImageSrcResolver(inboxImageSrcResolver);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -157,8 +162,12 @@ async function mount(decision: InboxDecision, withBody = true, body: InboxMessag
         onOpenThread={() => {}}
         onOpenMessage={() => {}}
         onOpenFileRef={() => {}}
-        onImage={(pictures, index) => heard.images.push(pictures[index]!.src)}
-        onOptionSet={(key, _image, choice) => heard.sets.push([key, choice])}
+        onImage={(pictures, index) => {
+          heard.images.push(pictures[index]!.src);
+          heard.shown = pictures;
+        }}
+        onPicture={() => {}}
+        onOptionSet={(key, choice) => heard.sets.push([key, choice])}
         onTryPrototype={(key) => heard.protos.push(key)}
         fieldOpenRef={{ current: null }}
       />,
@@ -197,13 +206,20 @@ describe.skipIf(!hasDom)("decision mode's card is the thread's card", () => {
     expect(pointer).toBe(true);
   });
 
-  test("the second question: picture tiles whose zoom opens the dialog's viewer on that choice, and Try prototypes", async () => {
-    const heard = await mount(decisionFor(KEYS[1]!));
+  test("the second question: picture tiles whose zoom opens the dialog's lightbox over the choices, on that one; Open in viewer opens the viewer on it; and Try prototypes", async () => {
+    const heard = await mount(decisionFor(KEYS[1]!), true, withQuestions(message));
     expect([...host!.querySelectorAll('fieldset[data-question-key]')].map((c) => c.getAttribute('data-question-key'))).toEqual([KEYS[1]!]);
     const tiles = [...host!.querySelectorAll<HTMLElement>('[data-question-tile]')];
     expect(tiles).toHaveLength(2);
     await act(async () => tiles[1]!.querySelector<HTMLButtonElement>('[data-question-zoom]')!.click());
+    expect(heard.shown.map((p) => p.name)).toEqual(['A · Total on top', 'B · Total pinned']);
+    expect(heard.images).toEqual([heard.shown[1]!.src]);
+    expect(heard.sets).toEqual([]);
+    await act(async () => heard.shown[1]!.open!());
     expect(heard.sets).toEqual([[KEYS[1]!, 1]]);
+    // The tile's own Open in viewer, on its hover.
+    await act(async () => tiles[0]!.querySelector<HTMLButtonElement>('[data-question-view]')!.click());
+    expect(heard.sets).toEqual([[KEYS[1]!, 1], [KEYS[1]!, 0]]);
     // A zoom never answers.
     expect(heard.picks).toHaveLength(0);
     const tab = host!.querySelector<HTMLButtonElement>('button[data-try-prototype]')!;
@@ -212,22 +228,21 @@ describe.skipIf(!hasDom)("decision mode's card is the thread's card", () => {
     expect(heard.protos).toEqual([KEYS[1]!]);
   });
 
-  test("a picture the store never captured opens in the dialog's own viewer, never the page's lightbox behind the modal dialog", async () => {
-    // No `inline_images`: the zoom has no captured file, so it falls back; that fallback is the dialog's viewer.
-    const heard = await mount(decisionFor(KEYS[1]!), true, { ...message, inline_images: [] } as InboxMessageWire);
+  test("a picture the store never captured opens in the dialog's own lightbox, over the question's choices, with no Open in viewer, never the page's lightbox behind the modal dialog", async () => {
+    const heard = await mount(decisionFor(KEYS[1]!), true, withQuestions({ ...message, inline_images: [] } as InboxMessageWire));
     const tiles = [...host!.querySelectorAll<HTMLElement>('[data-question-tile]')];
     expect(tiles).toHaveLength(2);
     await act(async () => tiles[0]!.querySelector<HTMLButtonElement>('[data-question-zoom]')!.click());
-    expect(heard.images).toHaveLength(1);
-    expect(heard.images[0]).toContain('a.png');
-    expect(heard.sets).toHaveLength(0);
+    expect(heard.shown.map((p) => p.name)).toEqual(['A · Total on top', 'B · Total pinned']);
+    expect(heard.shown.some((p) => p.open)).toBe(false);
+    expect(heard.sets).toEqual([]);
     expect(document.querySelector('[data-image-lightbox]')).toBeNull();
     expect(heard.picks).toHaveLength(0);
   });
 
   test('read only once its reply is on its way: no pick reaches the draft', async () => {
     host = null;
-    const heard: Heard = { picks: [], sets: [], protos: [], actions: [], images: [] };
+    const heard: Heard = { picks: [], sets: [], protos: [], actions: [], images: [], shown: [] };
     setImageSrcResolver(inboxImageSrcResolver);
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -245,6 +260,7 @@ describe.skipIf(!hasDom)("decision mode's card is the thread's card", () => {
           onOpenMessage={() => {}}
           onOpenFileRef={() => {}}
           onImage={() => {}}
+          onPicture={() => {}}
           onOptionSet={() => {}}
           onTryPrototype={() => {}}
           fieldOpenRef={{ current: null }}

@@ -14,13 +14,13 @@
  *    window's stream, landing as current; an older answer replacing a newer copy on screen;
  *  - a held copy drawn as current while its machine is away or not heard yet, after a gap, or past 5 minutes.
  */
-import { afterEach, expect, jest, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxEvent, type ListModel, type MachineView, type ThreadModel } from '../api';
 import { THREAD_KEEP_MS } from '../data/client';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
-import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, showableThread, staleThread, staleThreads } from '../data/queries/thread';
+import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, resetThreadReadsForTests, showableThread, staleThread, staleThreads } from '../data/queries/thread';
 import { staleMachineRecord } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { newRecordBatch, noteRecord } from '../openThreadReads';
@@ -58,11 +58,14 @@ const settle = async () => {
 };
 
 let stops: (() => void)[] = [];
+// Reads, misses and marks are module-level: start from none whatever ran before in this process.
+beforeEach(resetThreadReadsForTests);
 afterEach(() => {
   for (const stop of stops) stop();
   stops = [];
   resetMachineRoutes();
   resetMachineStates();
+  resetThreadReadsForTests();
   jest.useRealTimers();
 });
 
@@ -382,7 +385,7 @@ test("an answer older than the copy on screen (that machine's cursor) never repl
   expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_7']);
 });
 
-test('a second read of the thread while one is out waits for it (threadFlights.ts), so a slow read never lands after a newer one', async () => {
+test('a second read of a responsive linked thread waits for the first answer', async () => {
   rememberMachine(['thr_m'], STUDIO);
   const w = window(listOf('thr_m'));
   hearMachines(w.client, machine('online'));
@@ -396,6 +399,33 @@ test('a second read of the thread while one is out waits for it (threadFlights.t
   w.pending.shift()!.answer(9, threadOf('thr_m', [2, 8, 9]));
   await settle();
   expect(heldThread(w.client, 'thr_m')?.cursor).toBe(9);
+});
+
+test('a linked thread keeps drawing arrivals during a ten-second stall and ignores the late answer', async () => {
+  jest.useFakeTimers();
+  rememberMachine(['thr_m'], STUDIO);
+  const list = listOf('thr_m');
+  const w = window(list);
+  hearMachines(w.client, machine('online'));
+  w.open('thr_m');
+  const held = w.pending.shift()!;
+  const shown = createShownReads({ reads: w.reads, latest: () => list, filesSignals: createKeyedSignal(), split: () => false, open: () => 'thr_m' });
+  stops.push(shown.stop);
+  for (let seq = 1; seq <= 40; seq++) {
+    shown.machineFrame(STUDIO, msg('thr_m', seq));
+    jest.advanceTimersByTime(250);
+    if (seq < 4) expect(w.pending).toHaveLength(0);
+    else {
+      expect(w.pending).toHaveLength(1);
+      w.pending.shift()!.answer(seq, threadOf('thr_m', [1, seq]));
+      await settle();
+      expect(heldThread(w.client, 'thr_m')?.cursor).toBe(seq);
+    }
+  }
+  held.answer(1, threadOf('thr_m', [1]));
+  await settle();
+  expect(heldThread(w.client, 'thr_m')?.cursor).toBe(40);
+  expect(w.pending).toHaveLength(0);
 });
 
 test('a newer read that lands after the person left the thread marks its older held copy stale (a reply carries the newest cursor read)', async () => {

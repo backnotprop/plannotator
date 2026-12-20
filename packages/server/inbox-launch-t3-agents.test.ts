@@ -19,6 +19,8 @@ import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { CAPABILITIES, commandOf, t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { T3_LAUNCH_INTERRUPTED, t3AdoptableOf, t3LaunchWriterOf, t3StartUncertain, type T3StartAttempt } from "./inbox-launch-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -387,5 +389,30 @@ describe("a T3 whose CLI has no --option", () => {
     expect(t.store.message(root.id)!.launch).toMatchObject({ t3: { declined_effort: "high" }, inner: { model: "haiku" } });
     expect(t.store.message(root.id)!.launch!.t3!.declined).toBeUndefined();
     expect(t.background).toEqual([]);
+  });
+});
+
+describe("settling a finished thread (a coordinator's `close`)", () => {
+  test("T3 is asked to settle that thread, never to archive it, under a token of two scopes revoked at once", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    expect(await t.launch.t3Thread.settle(thread)).toBe("settled");
+    expect(t.mcp.organized).toEqual([{ threadId: thread, action: "settle" }]);
+    const [issued] = t.t3!.issued();
+    expect(issued!.scope).toBe("orchestration:read orchestration:operate");
+    await until("the token revoked", () => t.t3!.revoked().includes(issued!.sessionId));
+  });
+
+  test("T3's refusal, and T3 not open: never read as settled", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    t.mcp.state.deny = { code: "capability_denied", message: "read-only" };
+    expect(await t.launch.t3Thread.settle(thread)).toBe("refused");
+    t.t3!.setState("down");
+    expect(await t.launch.t3Thread.settle(thread)).toBe("no_answer");
   });
 });

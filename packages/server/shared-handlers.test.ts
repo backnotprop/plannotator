@@ -13,7 +13,7 @@ import {
 } from "./shared-handlers";
 import { saveConfig } from "./config";
 import { dismissPresentation } from "@plannotator/shared/presenter";
-import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
+import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
 
 function saveNotesRequest(body: unknown): Request {
   return new Request("http://localhost/api/save-notes", {
@@ -597,58 +597,22 @@ describe("handleFavicon", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("serves the Glass PNG when no style is persisted", async () => {
-    const response = handleFavicon();
-    expect(response.headers.get("content-type")).toBe("image/png");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    expect(bytes).toEqual(FAVICON_PNG_BYTES);
+  test("/favicon.png and /favicon.ico answer the one icon, uncached", async () => {
+    const png = handleFavicon();
+    expect(png.headers.get("content-type")).toBe("image/png");
+    expect(png.headers.get("cache-control")).toBe("no-cache");
+    expect(new Uint8Array(await png.arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+    const ico = handleFavicon("/favicon.ico");
+    expect(ico.headers.get("content-type")).toBe("image/x-icon");
+    expect(new Uint8Array(await ico.arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
   });
 
-  test("serves each persisted style's own PNG: glass, yellow, totman (Face); classic (the removed P) the default", async () => {
-    for (const [style, expected] of [
-      ["glass", FAVICON_PNG_BYTES],
-      ["yellow", YELLOW_FAVICON_PNG_BYTES],
-      ["totman", FACE_FAVICON_PNG_BYTES],
-      ["classic", FAVICON_PNG_BYTES],
-    ] as const) {
-      saveConfig({ favicon: style as never });
-      const response = handleFavicon();
-      // The entry HTML's <link> declares no type, so the header is all the browser has.
-      expect(response.headers.get("content-type"), style).toBe("image/png");
-      expect(new Uint8Array(await response.arrayBuffer()), style).toEqual(expected);
+  test("a style an older release saved in config.json (Face, Yellow, Glass, the P) changes nothing", async () => {
+    for (const style of ["totman", "yellow", "glass", "classic"]) {
+      saveConfig({ favicon: style });
+      expect(new Uint8Array(await handleFavicon().arrayBuffer()), style).toEqual(FAVICON_PNG_BYTES);
+      expect(new Uint8Array(await handleFavicon("/favicon.ico").arrayBuffer()), style).toEqual(FAVICON_ICO_BYTES);
     }
-  });
-
-  test("/favicon.ico, what every page links: Glass's and Yellow's multi-size .ico, Face its PNG", async () => {
-    const glass = handleFavicon("/favicon.ico");
-    expect(glass.headers.get("content-type")).toBe("image/x-icon");
-    expect(glass.headers.get("cache-control")).toBe("no-cache");
-    expect(new Uint8Array(await glass.arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
-    for (const [style, expected] of [
-      ["glass", FAVICON_ICO_BYTES],
-      ["yellow", YELLOW_FAVICON_ICO_BYTES],
-      ["totman", FACE_FAVICON_PNG_BYTES],
-      ["classic", FAVICON_ICO_BYTES],
-    ] as const) {
-      saveConfig({ favicon: style as never });
-      const response = handleFavicon("/favicon.ico");
-      expect(response.headers.get("content-type"), style).toBe(style === "totman" ? "image/png" : "image/x-icon");
-      expect(new Uint8Array(await response.arrayBuffer()), style).toEqual(expected);
-    }
-  });
-
-  test("ignores an unknown persisted style and falls back to the PNG", async () => {
-    saveConfig({ favicon: "totmn" as never });
-    const response = handleFavicon();
-    expect(response.headers.get("content-type")).toBe("image/png");
-  });
-
-  // One URL, two possible bodies: a long-lived cache would re-paint the old icon
-  // on the next session after a switch.
-  test("does not let either payload be cached under the shared URL", () => {
-    expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
-    saveConfig({ favicon: "totman" });
-    expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
   });
 });
 

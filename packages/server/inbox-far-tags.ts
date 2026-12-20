@@ -22,7 +22,7 @@ import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -79,7 +79,7 @@ export interface FarReplyInput {
  * names a path there); farSendMessage makes it `approval` again. A field not listed here is dropped, so an older
  * Plannotator, which lists none of this, shows that file as an ordinary attachment.
  */
-const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "supersedes", "done", "answered_in_reply", "priority", "pulls", "steps", "branch"] as const;
+const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "reason", "done", "answered_in_reply", "priority", "pulls", "steps", "branch", "key", "archive"] as const;
 
 const isMachineId = (value: unknown): value is string => typeof value === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
 const shortText = (value: unknown, max: number): string | null => (typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null);
@@ -254,7 +254,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
     // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
-    if (record.author.kind !== "person" && !store.isGhostSay(record)) return;
+    if (!isPersonAuthor(record.author) && !store.isGhostSay(record)) return;
     const members = store.farSessions(record.thread_id);
     for (const [session, member] of members) {
       // This reply's own change after its wake went: taken back (not handed there), or Send now (into the running turn).

@@ -192,26 +192,26 @@ const landed = () => frames(LANDED_QUIET_MS * 2 + 80);
 
 type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
 
-function pane(t: InboxThread, landing: Landing = null, lookSeq = 4) {
+function pane(t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) {
   return (
     <div className="pn-inbox">
-      <ThreadPane thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} lookSeq={lookSeq} seenThrough={4} onSeen={() => {}} landing={landing} onLanded={() => {}} />
+      <ThreadPane coordinatorChat={coordinatorChat} thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} lookSeq={lookSeq} seenThrough={4} onSeen={() => {}} landing={landing} onLanded={() => {}} />
     </div>
   );
 }
 
-async function render(t: InboxThread, landing: Landing = null, lookSeq = 4) {
+async function render(t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(t, landing, lookSeq));
+    root.render(pane(t, landing, lookSeq, coordinatorChat));
   });
   await frames();
   return host;
 }
-const rerender = async (t: InboxThread, landing: Landing = null, lookSeq = 4) => {
-  act(() => root!.render(pane(t, landing, lookSeq)));
+const rerender = async (t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) => {
+  act(() => root!.render(pane(t, landing, lookSeq, coordinatorChat)));
   await frames();
 };
 /** A link to a message of this thread, as the window hands it to the pane (`msg=` in the address). */
@@ -574,4 +574,40 @@ test.skipIf(!hasDom)('after another thread in the same pane, a jump in this one 
   await landed();
   expect(scrolled()).toBe(0);
   expect(pillSays()).toBe('down:Back');
+});
+
+test.skipIf(!hasDom)('Back from a coordinator reply jump restores the preview and keyboard focus', async () => {
+  const chat = thread({ root: { author: { kind: 'person' } } });
+  for (const m of chat.messages) SHORT.add(m.id);
+  const el = await render(chat, null, 4, true);
+  // Follow a different preview first, without pressing Back. The next preview needs its own return place.
+  act(() => el.querySelector<HTMLButtonElement>('[data-message-article="msg_A4"] [data-sent-quote]')!.click());
+  // A burst of arrivals is on screen at the destination, not there since the jump.
+  const burst = Array.from({ length: 12 }, (_, i) => message('msg_B' + i, 5 + i, 'Update ' + i));
+  await rerender({ ...chat, messages: [...chat.messages, ...burst] }, null, 4, true);
+  scrollTo(columnEnd());
+  const start = scrolled();
+  const quote = el.querySelector<HTMLButtonElement>('[data-message-article="msg_B11"] [data-sent-quote]')!;
+  act(() => quote.click());
+  await landed();
+  expect(scrolled()).toBe(0);
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(start);
+  expectFocusOn(quote, 'the preview that opened the original');
+});
+
+test.skipIf(!hasDom)('Back to a folded batch in a coordinator chat opens the comments', async () => {
+  const chat = thread();
+  chat.messages[3] = message('msg_A4', 4, 'Check the totals.', { author: { kind: 'person' }, sent_annotations: 6 });
+  const el = await render(chat, null, 4, true);
+  const batch = el.querySelector<HTMLDetailsElement>('[data-message-article="msg_A4"] details')!;
+  expect(batch.open).toBe(false);
+  scrollTo(2000);
+  await rerender(chat, linkTo(ROOT), 4, true);
+  await landed();
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(batch.open).toBe(true);
+  expect(scrolled()).toBe(2000);
 });

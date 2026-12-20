@@ -26,6 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { openOptionInFileViewer } from './option-viewer';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { png } from './phone-touch';
@@ -150,9 +151,8 @@ const caption = (page: Page) => page.locator('[data-option-caption]');
 async function open(page: Page, url: string, thread: string, letter: string) {
   await page.goto('about:blank');
   await page.goto(`${url}#thread=${thread}`);
-  const zoom = page.getByRole('button', { name: `Zoom: Option ${letter}` }).first();
-  await zoom.scrollIntoViewIfNeeded();
-  await zoom.click();
+  await expect(page.locator('[data-question-zoom]').first()).toBeVisible();
+  await openOptionInFileViewer(page, thread, `Option ${letter}`);
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
   await expect(caption(page)).toHaveAttribute('data-option-caption', letter);
   await expect(pane(page).locator('[data-image-zoom]')).toBeVisible();
@@ -652,9 +652,7 @@ test('on a tablet (touch, wider than a phone) the arrows are 44 px and the pictu
     const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await page.goto(`${url}#thread=${thread}`);
-    const zoom = page.getByRole('button', { name: 'Zoom: Option B' }).first();
-    await zoom.scrollIntoViewIfNeeded();
-    await zoom.tap();
+    await openOptionInFileViewer(page, thread, 'Option B');
     await expect(caption(page)).toHaveAttribute('data-option-caption', 'B');
     await atRest(page);
     for (const dir of ['prev', 'next']) {

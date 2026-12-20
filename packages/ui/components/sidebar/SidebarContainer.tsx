@@ -17,7 +17,6 @@ import { ArchiveBrowser, type ArchivedPlan } from "./ArchiveBrowser";
 import { MessagesBrowser, type PickerMessage } from "./MessagesBrowser";
 import { MessagesIcon } from "../icons/MessagesIcon";
 import { OverlayScrollArea } from "../OverlayScrollArea";
-import { ReviewAgentsIcon } from "../ReviewAgentsIcon";
 import { Tooltip } from "../Tooltip";
 import { observeWidth } from "../../utils/textFit";
 
@@ -31,10 +30,6 @@ interface SidebarContainerProps {
   onTabChange: (tab: SidebarTab) => void;
   onClose: () => void;
   width: number | string;
-  showAgentTerminalButton?: boolean;
-  isAgentTerminalOpen?: boolean;
-  isAgentTerminalRunning?: boolean;
-  onToggleAgentTerminal?: () => void;
   // TOC props
   showContentsTab?: boolean;
   blocks: Block[];
@@ -91,10 +86,6 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
   onTabChange,
   onClose,
   width,
-  showAgentTerminalButton,
-  isAgentTerminalOpen,
-  isAgentTerminalRunning,
-  onToggleAgentTerminal,
   showContentsTab = true,
   blocks,
   annotations,
@@ -140,7 +131,6 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
   const tabBarRef = React.useRef<HTMLDivElement>(null);
   const tabsKey = [
-    showAgentTerminalButton && onToggleAgentTerminal ? "agent" : "",
     showContentsTab ? "toc" : "",
     showVersionsTab ? "versions" : "",
     showMessagesTab ? "messages" : "",
@@ -230,16 +220,6 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
         ? "flex min-h-11 items-center gap-1 overflow-x-auto border-b border-border/50 px-2 py-1"
         : "flex h-10 items-center border-b border-border/50 px-2 gap-0.5 flex-shrink-0 overflow-hidden min-w-0"}
       >
-        {!compact && showAgentTerminalButton && onToggleAgentTerminal && (
-          <ActionButton
-            active={!!isAgentTerminalOpen}
-            running={!!isAgentTerminalRunning}
-            onClick={onToggleAgentTerminal}
-            icon={<ReviewAgentsIcon className="w-3 h-3" />}
-            label="Agent"
-            iconOnly={tabIconsOnly}
-          />
-        )}
         {showContentsTab && (
           <TabButton
             active={activeTab === "toc"}
@@ -507,31 +487,4 @@ const TabButton: React.FC<{
       )}
     </button>
   </Tooltip>
-);
-
-const ActionButton: React.FC<{
-  active: boolean;
-  running?: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-  iconOnly?: boolean;
-}> = ({ active, running, onClick, icon, label, iconOnly = false }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    aria-pressed={active}
-    title={running ? "Agent running" : label}
-    className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0${iconOnly ? " flex-1 justify-center" : " shrink-0"} ${
-      active || running
-        ? "bg-primary/10 text-primary"
-        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-    }`}
-  >
-    {icon}
-    <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
-    {running && (
-      <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-primary" />
-    )}
-  </button>
 );

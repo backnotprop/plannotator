@@ -523,6 +523,7 @@ test.skipIf(!hasDom)('everything in Earlier: unfiltered it says no work in fligh
   // Earlier opened by itself; the person can still close it, and it stays closed until the filter changes.
   const door = () => host.querySelector<HTMLButtonElement>('[data-grid-earlier] .ib-grid-door')!;
   expect(door().getAttribute('aria-expanded')).toBe('true');
+  expect(door().lastElementChild?.matches('.ib-fold-chev[data-open]')).toBe(true);
   await press(door());
   expect(door().getAttribute('aria-expanded')).toBe('false');
   expect(earlierIds(host)).toEqual([]);

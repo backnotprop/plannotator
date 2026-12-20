@@ -13,10 +13,11 @@ import {
   REF_TIMEOUT_MS,
   refRunnerKill,
   type BitbucketRefReader,
+  type ForgejoRefReader,
   type RefCards,
   type RefRunner,
 } from "@plannotator/shared/ref-cards";
-import { fetchBbPRCard } from "@plannotator/shared/pr-provider";
+import { fetchBbPRCard, fetchFjPRCard, type PRRuntime } from "@plannotator/shared/pr-provider";
 import { prCommandRuntime } from "./pr";
 
 import { childEnv } from "@plannotator/shared/child-env";
@@ -110,6 +111,17 @@ export const refCliRunner: RefRunner = createBunRefCliRunner();
 
 /** Bitbucket Cloud pull requests through the review app's provider and credentials (the Inbox passes it). */
 export const bitbucketRefReader: BitbucketRefReader = (ref, signal) => fetchBbPRCard(prCommandRuntime, { platform: "bitbucket", host: "bitbucket.org", ...ref }, signal);
+
+/**
+ * Forgejo and Gitea pull requests through the review app's provider and its token (the Inbox passes it): only a host
+ * `hosts` names (one with a token, `forgejoTokenHosts`) is ever asked, always over https.
+ */
+export function createForgejoRefReader(hosts: () => ReadonlySet<string>, runtime: PRRuntime = prCommandRuntime): ForgejoRefReader {
+  return {
+    hosts,
+    read: (ref, signal) => fetchFjPRCard(runtime, { platform: "forgejo", ...ref }, signal),
+  };
+}
 
 /** `createRefCards` with the Bun runner by default (tests pass their own). */
 export function createRefCards(options: Partial<Parameters<typeof createSharedRefCards>[0]> = {}): ReturnType<typeof createSharedRefCards> {

@@ -8,7 +8,7 @@
  * the line and the heading (markdown; an HTML page has no blocks). Either: a
  * comment the person already has on those words.
  */
-import { inboxAgentName } from '@plannotator/core/inbox-types';
+import { describeAuthorForAgent, inboxAgentName, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from '../api';
 import type { DiagramThreadReply } from './diagramThreadReply';
 import type { CommentAskAIContext, CommentAskAIHandler } from '@plannotator/ui/components/CommentPopover';
@@ -59,7 +59,7 @@ interface Where {
 }
 
 export function messageSideSource(message: { id: string; created_at: string; author: { kind: string; host?: string | null; name?: string | null } }, where: Where): string {
-  const sender = message.author.kind === 'agent' ? `${inboxAgentName(message.author)}'s message` : 'the person\'s message';
+  const sender = message.author.kind === 'agent' ? `${inboxAgentName(message.author)}'s message` : isPersonAuthor(message.author) ? 'the person\'s message' : `the message of ${describeAuthorForAgent(message.author)}`;
   const heading = where.blockId ? headingBefore(where.blocks, where.blockId) : null;
   const under = heading ? `, under "${heading}"` : '';
   return `[Quoted from ${sender} ${message.id} (${sideTime(message.created_at)})${under}.${commentsOn(where.annotations, where.selected).join('')}]`;

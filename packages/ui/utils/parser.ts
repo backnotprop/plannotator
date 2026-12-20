@@ -447,6 +447,14 @@ const lineLabelForAnnotation = (blocks: Block[], ann: any): string | null => {
   if (typeof ann.blockId === 'string' && ann.blockId.startsWith('diff-block-')) return null;
   const block = blocks.find(b => b.id === ann.blockId);
   if (!block || typeof block.startLine !== 'number') return null;
+  const tableRange = ann.type === 'COMMENT' && block.type === 'table' ? ann.tableRowLineRange : undefined;
+  if (tableRange && tableRange.first <= tableRange.last
+    && block.tableRowLineOffsets?.includes(tableRange.first)
+    && block.tableRowLineOffsets.includes(tableRange.last)) {
+    const first = block.startLine + tableRange.first;
+    const last = block.startLine + tableRange.last;
+    return first === last ? `line ${first}` : `lines ${first}–${last}`;
+  }
   const quoted = quoteLinesInContent(block, ann.originalText, ann.startOffset);
   if (quoted) return quoted.first === quoted.last ? `line ${quoted.first}` : `lines ${quoted.first}–${quoted.last}`;
   const end = blockEndLine(block);

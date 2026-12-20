@@ -1,19 +1,17 @@
 /**
  * A link to a thread in an agent's message, drawn as the thread it names (marked by threadRefs/text.ts): a chip in a
- * sentence, a card when the link stands on a line of its own.
+ * sentence, a card for an address alone on its line.
  *
  * - Chip, in the words: the person's own mention chip (threadRefs.css paints it exactly as inbox.css paints a sent
- *   mention: the thread mark and the tint), holding the thread's name as the list shows it now, then its state
+ *   mention: the thread mark and the tint), holding the label or current list name, then its state
  *   (threadRefs/state.ts) as a small mark with a few words. Its tooltip (ui's `Tip`) gives the state in full, the
  *   project and the computer.
  * - Card, for a link alone on its line: one compact row with the thread mark, the name and the state, then the project
  *   (and the computer when another one) and the first line of the thread's latest message. The whole card is the link.
  *
  * Both are plain links to `#thread=<id>`: App.tsx's link handler opens the thread in the window as a row does, and a
- * ⌘/Ctrl-click or a middle click opens a new tab, as every thread link does. The name is always the thread's own (so a
- * rename shows at once); the agent's link text shows only while the thread is looked up and when it is not found.
- * Not found: on this Inbox, a quiet chip with the agent's words (or "Thread not found"); at another address (another
- * Inbox altogether), the link exactly as the agent wrote it.
+ * ⌘/Ctrl-click or a middle click opens a new tab. Keep an agent's label when supplied. A bare id or hash is text
+ * until the window knows that thread. An explicit link still reaches archived threads outside the current list.
  */
 import type { ReactNode } from 'react';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
@@ -22,10 +20,9 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useRelativeClock } from '../relativeTime';
 import { threadRefState, type ThreadRefState } from './state';
-import { threadRefOfHref, type ThreadRefTarget } from './text';
+import { useMessageLink } from './messageLink';
+import { messageRefOfHref, threadRefOfHref, type ThreadRefTarget } from './text';
 import { useThreadRef } from './useThreadRef';
-
-const NOT_FOUND = 'Thread not found';
 
 /**
  * As ui draws a full URL: a plain click is App.tsx's (in place); what it leaves to the browser (an Alt click, a click in
@@ -114,26 +111,32 @@ function AsWritten({ target }: { target: ThreadRefTarget }) {
   return <InlineMarkdown text={target.said ? `[${target.said.replace(/[[\]]/g, '\\$&')}](${from})` : from} />;
 }
 
+function MessageRef({ id, said }: { id: string; said: string | null }) {
+  const { data: thread } = useMessageLink(id);
+  if (!thread) return <>{said ?? `#msg=${id}`}</>;
+  return <ThreadRefChip target={{ id: thread, msg: id, kind: 'chip', said, from: null }} />;
+}
+
 export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
-  const now = useRelativeClock(found.status === 'found' && !!found.row?.steps_progress?.doing);
-  if (found.status === 'missing' && target.from) return <AsWritten target={target} />;
+  const now = useRelativeClock(found.status === 'found' && !!(found.row?.steps_progress?.doing || found.row?.waiting_on));
+  if (found.status !== 'found' && target.from) return <AsWritten target={target} />;
   // A clean thread link, so Copy link address gives the thread's address and nothing of the window's own.
   const href = hashOf(target);
   if (found.status !== 'found') {
-    const words = target.said ?? (found.status === 'missing' ? NOT_FOUND : 'Thread');
-    const chip = (
+    if (target.kind === 'id') return <>{target.id}</>;
+    if (target.kind === 'hash') return <>{href}</>;
+    return (
       <a href={href} {...BROWSER_OWN} className="ib-tref" data-tref-chip={target.id} data-tref-state={found.status}>
-        <ChipName name={words} state={null} />
+        <ChipName name={target.said ?? target.id} state={null} />
       </a>
     );
-    return found.status === 'missing' ? <Tip content="This thread is not in this Inbox">{chip}</Tip> : chip;
   }
   const state = found.row ? threadRefState(found.row, now, found.agentWorking) : null;
   return (
     <Tip content={<ChipTip name={found.name} state={state} project={found.project} machine={found.machine} />}>
       <a href={href} {...BROWSER_OWN} className="ib-tref" data-tref-chip={target.id} data-tref-state={state?.kind ?? 'found'} data-unread={found.row?.unread ? '' : undefined}>
-        <ChipName name={found.name} state={state && state.kind !== 'calm' ? state : null} />
+        <ChipName name={target.said ?? found.name} state={state && state.kind !== 'calm' ? state : null} />
         {state && <span className="ib-sr">{`, ${state.words}`}</span>}
       </a>
     </Tip>
@@ -142,12 +145,12 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
 
 export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
-  const now = useRelativeClock(found.status === 'found' && !!found.row?.steps_progress?.doing);
-  if (found.status === 'missing' && target.from) return <AsWritten target={target} />;
+  const now = useRelativeClock(found.status === 'found' && !!(found.row?.steps_progress?.doing || found.row?.waiting_on));
+  if (found.status !== 'found' && target.from) return <AsWritten target={target} />;
   const href = hashOf(target);
   const state = found.status === 'found' && found.row ? threadRefState(found.row, now, found.agentWorking) : null;
-  const name = found.status === 'found' ? found.name : (target.said ?? (found.status === 'missing' ? NOT_FOUND : 'Thread'));
-  const where = found.status === 'found' ? [found.project, found.machine].filter(Boolean).join(' · ') : found.status === 'missing' ? 'Not in this Inbox' : '';
+  const name = target.said ?? (found.status === 'found' ? found.name : target.id);
+  const where = found.status === 'found' ? [found.project, found.machine].filter(Boolean).join(' · ') : '';
   const preview = found.status === 'found' ? (found.row?.latest_preview ?? '').split('\n').find((line) => line.trim() !== '')?.trim() : undefined;
   const second: ReactNode = (
     <>
@@ -173,7 +176,7 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
             </span>
           )}
         </span>
-        {/* Always there (a blank line while the thread is looked up), so the card keeps its height when it arrives. */}
+        {/* Reserve the preview line even before the list arrives so the card keeps its height. */}
         <span className="ib-tref-cl2">{where || preview ? second : ' '}</span>
       </span>
       <span className="ib-tref-cgo" aria-hidden="true">
@@ -188,6 +191,8 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
  * a card in place of the link ui would draw.
  */
 export function threadRefResolution(href: string): LocalLinkResolution | null {
+  const message = messageRefOfHref(href);
+  if (message) return { kind: 'open', href: `#msg=${message.id}`, open: () => {}, wrap: () => <MessageRef {...message} /> };
   const target = threadRefOfHref(href);
   if (!target) return null;
   const drawn = target.kind === 'card' ? <ThreadRefCard target={target} /> : <ThreadRefChip target={target} />;

@@ -24,6 +24,7 @@ export function ackPillLine(
   time: (iso: string) => string = whenTime,
   connection?: RecipientConnection | null,
   now: number = Date.now(),
+  shipping = false,
 ): { state: AckPillState; text: string } {
   if (ack.delivered_at) {
     // Marked by the Inbox to go in by itself: say how it went in (into the running turn, or when it ended).
@@ -38,6 +39,8 @@ export function ackPillLine(
   // The window ended after the person replied, or the agent wrote again: it was not sent.
   if (ack.not_sent === 'replied') return { state: 'not-sent', text: 'not sent: you replied' };
   if (ack.not_sent === 'wrote_again') return { state: 'not-sent', text: `not sent: ${agent} wrote again` };
+  // A Ship it reaction from before `/ship` sent the instruction instead of its own words: "Shipping" only while the thread ships.
+  if (ack.not_sent === 'shipping') return { state: 'not-sent', text: shipping ? 'Shipping' : 'Ship it sent' };
   const you = `You, ${time(ack.at)} · `;
   if (ack.settled_seq == null) return { state: 'pending', text: `${you}goes to ${agent} in a few seconds` };
   // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read. An agy conversation

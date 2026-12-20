@@ -117,7 +117,7 @@ export function PullThreadStart({
   // A thread that started before and isn't tied yet: said at once; Send only ties it, and needs no agent.
   const [untied, setUntied] = useState(() => untiedPullStart(pr.key));
   const [error, setError] = useState<string | null>(() => (untied ? PULL_THREAD_UNTIED : null));
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `pull:${pr.key}`);
   // The reply box's own Send keys (the thread's registry), named for screen readers as every Send names them.
   const sendAria = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   const labels = useMemo(() => Object.fromEntries((model?.projects ?? []).flatMap((g) => g.sessions.filter((s) => s.label).map((s) => [s.session, s.label!] as const))), [model]);

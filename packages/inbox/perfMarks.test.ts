@@ -88,7 +88,6 @@ test.skipIf(!hasDom)('debug off: no measure, no frame asked for, no overlay', as
   expect(marks.perfOn()).toBe(false);
   marks.perfFirstList([{ threads: [1, 2] }]);
   marks.perfInteraction('theme');
-  marks.perfInteraction('expand-all', 40);
   marks.perfKeystroke();
   marks.perfThreadOpenStart('msg_a');
   marks.perfThreadReadLanded('msg_a', 12, true);
@@ -105,12 +104,12 @@ test.skipIf(!hasDom)('debug off: no measure, no frame asked for, no overlay', as
 test.skipIf(!hasDom)('debug on: each interaction leaves its pn: measure, and the asked-for overlay shows', async () => {
   debugOn = true;
   expect(marks.perfOn()).toBe(true);
-  marks.perfInteraction('expand-all', 40);
+  marks.perfInteraction('theme');
   marks.perfThreadOpenStart('msg_b');
   marks.perfThreadReadLanded('msg_b', 12, true);
   marks.perfUntilNextFrame('record-refresh', marks.perfStart());
   await drawn();
-  expect(named('pn:expand-all').map((m) => m.detail)).toEqual([{ messages: 40 }]);
+  expect(named('pn:theme')).toHaveLength(1);
   expect(named('pn:thread-open').map((m) => m.detail)).toEqual([{ messages: 12 }]);
   expect(named('pn:record-refresh')).toHaveLength(1);
   expect(frames).toBeGreaterThan(0);

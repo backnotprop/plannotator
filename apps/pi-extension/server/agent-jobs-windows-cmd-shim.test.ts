@@ -20,6 +20,8 @@ import { fakePiCmdPath, HOSTILE_MODEL, HOSTILE_PROMPT, writeFakeCmdShim, writeFa
 import { buildMarkerCommand, MARKER_ENGINES } from "../generated/marker-review.ts";
 import { createAgentJobHandler } from "./agent-jobs.ts";
 import { requestUrl } from "./helpers.ts";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 const SANDBOX_KEYS = ["PATH", "HOME", "USERPROFILE", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_CONNECT", "NO_BROWSER"];
 

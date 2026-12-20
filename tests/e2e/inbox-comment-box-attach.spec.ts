@@ -145,7 +145,7 @@ test.afterAll(async () => {
   }
 });
 
-test('the Comment tab has the reply box’s paperclip after the pencil, at the pencil’s size', async () => {
+test('the Comment tab has the reply box’s paperclip after the pencil and Box, at the pencil’s size', async () => {
   const page = world.page;
   await page.goto(fileUrl('board.png'));
   await expect(pane()).toHaveAttribute('data-full-view', '');
@@ -154,11 +154,14 @@ test('the Comment tab has the reply box’s paperclip after the pencil, at the p
   await expect(clip).toBeVisible();
   await expect(clip).toHaveAttribute('aria-label', 'Attach files');
   const pencil = (await card().locator('[data-markup-open]').boundingBox())!;
+  const boxTool = (await card().locator('[data-image-box]').boundingBox())!;
   const box = (await clip.boundingBox())!;
-  // On the pencil's row, just after it, the same 30 px.
-  expect(Math.abs(box.y + box.height / 2 - (pencil.y + pencil.height / 2))).toBeLessThan(2);
-  expect(box.x).toBeGreaterThan(pencil.x + pencil.width - 1);
-  expect(box.x - (pencil.x + pencil.width)).toBeLessThan(12);
+  // On the pencil's row, after the pencil and Box, the same 30 px.
+  for (const b of [boxTool, box]) expect(Math.abs(b.y + b.height / 2 - (pencil.y + pencil.height / 2))).toBeLessThan(2);
+  expect(boxTool.x).toBeGreaterThan(pencil.x + pencil.width - 1);
+  expect(boxTool.x - (pencil.x + pencil.width)).toBeLessThan(12);
+  expect(box.x).toBeGreaterThan(boxTool.x + boxTool.width - 1);
+  expect(box.x - (boxTool.x + boxTool.width)).toBeLessThan(12);
   expect(Math.round(box.height)).toBe(Math.round(pencil.height));
   await page.mouse.move(200, 300);
   await shot(page, '01-comment-box-light', ['light']);
@@ -179,8 +182,13 @@ test('a picture chosen with the paperclip shows as the reply box’s tile before
   await card().locator('[data-image-comment-save]').click();
   await expect(commentTiles()).toHaveCount(0);
   await expect(field).toHaveValue('');
+  await expect(pane().locator('[data-full-view-comments]')).toHaveText('1');
   // Beside the thread, the file's comments: the card shows the picture, from the upload it names.
   await page.goto(fileUrl('board.png', false));
+  const comments = pane().locator('[data-annotations-sheet]');
+  await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  await expect(comments).toHaveText('1');
+  await comments.click();
   const comment = pane().locator('[data-annotation-id]').filter({ hasText: 'The Bob Tully column should be this colour.' });
   await expect(comment).toBeVisible();
   const picture = comment.locator('img[src*="/uploads/upl_"]');

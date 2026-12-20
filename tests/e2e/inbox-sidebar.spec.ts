@@ -27,7 +27,7 @@ const repo = resolve(__dirname, '../..');
 const builtBinary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'sidebar');
 const WIDTH = 232;
-// The panes float on the ground (inbox.css --ib-gutter): the list starts one 4px gutter past the sidebar.
+// The panes stand on the ground (inbox.css --ib-gutter): the list starts one 4px gutter past the sidebar.
 const GUTTER = 4;
 
 interface World {
@@ -150,7 +150,7 @@ test('the toggle closes and opens the sidebar on the spring, and the list takes 
   await expect.poll(() => list.evaluate((el) => el.getBoundingClientRect().left)).toBe(WIDTH + GUTTER);
   await shot('open');
 
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   const closing = await sampleWidth(page, () => trigger.click());
   curves.close = closing;
   expect(closing[0]?.[1]).toBe(WIDTH);
@@ -315,7 +315,7 @@ test('the edge: a click collapses, a drag resizes, past half the minimum it clos
 
 test('reduced motion: the toggle lands without travel', async () => {
   const { page } = world;
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const closing = await sampleWidth(page, () => trigger.click(), 400);
   expect(closing.at(-1)?.[1]).toBe(0);

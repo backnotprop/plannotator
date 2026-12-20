@@ -255,3 +255,29 @@ test.skipIf(!hasDom)('a phone: the sheet has the same part; a tap adds the agent
   await send();
   expect(replyPost().body.tags).toEqual([{ host: 'claude-code', session: 'ses_fern', label: expect.any(String), mode: 'add' }]);
 });
+
+// The owner's case (0.29.33): an added agent picked, the thread's agent unticked or removed. The added agent is live,
+// so the first Send gives it the words; before, the untick did nothing and every Send opened the list, posting nothing.
+const chosenOf = (el: Element | null) => el?.getAttribute('data-recipient-chosen');
+async function pickFernAlone(phone: boolean, drop: string) {
+  await openReply(phone);
+  const control = () => q(phone ? '[data-reply-row] [data-recipient]' : '[data-recipient-chip]');
+  await until(() => control() !== null, 'the control');
+  await click(control());
+  await until(() => addRows().length > 0, 'the add part');
+  await click(q(`[data-recipient-add="ses_fern"]${phone ? '' : ' .ib-rpick-name'}`));
+  await click(control());
+  await until(() => q(drop) !== null, 'the list again');
+  await click(q(drop));
+  await until(() => chosenOf(control()) === 'ses_fern', 'the added agent alone');
+  if (list()) act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await until(() => list() === null, 'the list closed');
+  await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Send') ?? null);
+  await until(() => posted.some((p) => p.path.endsWith('/reply')) || list() !== null, 'the reply');
+  expect(list()).toBeNull();
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map((p) => p.body.to)).toEqual([{ host: 'claude-code', session: 'ses_fern' }]);
+}
+
+test.skipIf(!hasDom)('a computer: the added agent picked and the other unticked, the first Send goes to it alone', () => pickFernAlone(false, '[data-recipient-tick="ses_pi"]'));
+test.skipIf(!hasDom)('a computer: the added agent picked and the thread\'s agent removed, the first Send goes to it', () => pickFernAlone(false, '[data-recipient-remove="ses_pi"]'));
+test.skipIf(!hasDom)('a phone: the added agent picked and the other unticked, the first Send goes to it alone', () => pickFernAlone(true, '[data-recipient-tick="ses_pi"]'));

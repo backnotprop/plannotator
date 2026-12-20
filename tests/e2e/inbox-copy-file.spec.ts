@@ -11,7 +11,7 @@
  * toolbar (top right on a desktop, bottom right on a phone); a press puts the
  * file's exact text on the clipboard (read back from the system clipboard),
  * says Copied and tells the live region, then goes back; a file changed since
- * it was sent shows the changed note in full screen and the row starts below
+ * it was sent shows the saved copy notice in full screen and the row starts below
  * it on a desktop and a phone, so neither Copy file nor the hint is covered;
  * the sent version copies the sent text; a phone's button is a 44 px target;
  * an image gets no Copy file.
@@ -128,10 +128,10 @@ async function open(page: Page, name: string, view: 'full' | 'side' | null) {
   await expect(page.locator(`[data-attachment-pane="${world.ids[name]}"]`)).toBeVisible();
 }
 
-/** The changed note covers no part of the hint (it did before the row grew under it). */
+/** The saved copy notice covers no part of the hint (it did before the row grew under it). */
 async function expectHintClear(page: Page, note: Locator) {
   const hint = (await row(page).locator('.ib-codehint-t').boundingBox())!;
-  expect(apart(hint, (await note.boundingBox())!), 'the changed note covers the hint').toBe(true);
+  expect(apart(hint, (await note.boundingBox())!), 'the saved copy notice covers the hint').toBe(true);
 }
 
 /** Two boxes share no pixel. */
@@ -268,6 +268,9 @@ test('a wide window: Copy file leads the row side by side and in full screen; a 
       await page.reload();
       await clearSidebarPeek(page);
       const note = page.locator('[data-full-view-changed]');
+      await expect(note).toHaveCount(0);
+      await page.locator('[data-full-view-more]').click();
+      await page.locator('[data-full-view-version]').click();
       await expect(note).toBeVisible();
       await expectClear(page, [note, page.locator('[data-full-view-bar]')]);
       await expectHintClear(page, note);
@@ -288,20 +291,22 @@ test('an image gets no Copy file', async () => {
   await expect(copyButton(page)).toHaveCount(0);
 });
 
-test('a changed file in full screen: the row starts below the changed note; the sent version copies the sent text', async () => {
+test('a changed file in full screen: the row starts below the saved copy notice; the sent version copies the sent text', async () => {
   const page = world.page;
   writeFileSync(join(world.project, 'slack', 'manifest.yaml'), CHANGED);
   try {
     await open(page, 'manifest.yaml', 'full');
     const note = page.locator('[data-full-view-changed]');
-    await expect(note).toBeVisible();
-    await expectClear(page, [note, page.locator('[data-full-view-bar]')]);
-    await expectHintClear(page, note);
+    await expect(note).toHaveCount(0);
+    await expectClear(page, [page.locator('[data-full-view-bar]')]);
     await page.mouse.move(700, 700);
     await shot(page, 'changed');
     await pressAndRead(page, CHANGED, 'changed');
-    // The version it sent: the clipboard gets that text.
-    await note.getByRole('button', { name: 'View sent version' }).click();
+    await page.locator('[data-full-view-more]').click();
+    await page.locator('[data-full-view-version]').click();
+    await expect(note).toBeVisible();
+    await expectClear(page, [note, page.locator('[data-full-view-bar]')]);
+    await expectHintClear(page, note);
     await expect(page.locator('[data-attachment-pane]')).toHaveAttribute('data-version', 'sent');
     await expect(copyButton(page)).toHaveText('Copy file');
     await pressAndRead(page, MANIFEST);
@@ -310,7 +315,7 @@ test('a changed file in full screen: the row starts below the changed note; the 
   }
 });
 
-test('on a phone: Copy file is a 44 px target at the top left, clear of the toolbar and of the changed note', async ({ browser }: { browser: Browser }) => {
+test('on a phone: Copy file is a 44 px target at the top left, clear of the toolbar and of the saved copy notice', async ({ browser }: { browser: Browser }) => {
   const { defaultBrowserType: _ignored, ...device } = devices['iPhone 15'];
   const context = await browser.newContext({ ...device });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(world.url).origin });
@@ -330,10 +335,16 @@ test('on a phone: Copy file is a 44 px target at the top left, clear of the tool
       await page.reload();
       await clearSidebarPeek(page);
       const note = page.locator('[data-full-view-changed]');
+      await expect(note).toHaveCount(0);
+      await page.locator('[data-full-view-more]').click();
+      await page.locator('[data-full-view-version]').click();
       await expect(note).toBeVisible();
       await expectClear(page, [note, page.locator('[data-full-view-bar]')]);
       await expectHintClear(page, note);
       await shot(page, 'phone-changed');
+      await pressAndRead(page, MANIFEST);
+      await note.getByRole('button', { name: 'View current file' }).click();
+      await expect(note).toHaveCount(0);
       await pressAndRead(page, CHANGED, 'phone-changed');
     } finally {
       writeFileSync(join(world.project, 'slack', 'manifest.yaml'), MANIFEST);

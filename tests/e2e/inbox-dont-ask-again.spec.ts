@@ -87,6 +87,18 @@ test('tick, send, the agent saves the rule, and the card says "Added to your rul
   expect(added.rule).toBe(RULE);
   await expect(card().locator('[data-dont-ask-added]')).toContainText('Added to your rules');
   await expect(card().locator('[data-dont-ask-rule]')).toHaveText(RULE);
-  // The request is spent: a second rule on the same reply is refused.
-  await expect(claude.addRule('Another rule.', String(reply.id))).rejects.toThrow('add_rule: nothing to save.');
+  // A second rule from the person's words is saved at once and draws nothing in the thread; the card keeps its own.
+  expect((await claude.addRule('Bring pictures before UI decisions.', String(reply.id))).rule).toBe('Bring pictures before UI decisions.');
+  await expect(card().locator('[data-dont-ask-rule]')).toHaveText(RULE);
+});
+
+test('Settings lists every rule as its own line; remove takes one out at once', async () => {
+  await page.goto(new URL('#settings/prompts', page.url()).href);
+  const lines = page.locator('[data-rules-text="shared"] [data-rule]');
+  await expect(lines).toHaveText([RULE, 'Bring pictures before UI decisions.']);
+  await page.locator('[data-rules-section]').screenshot({ path: test.info().outputPath('rules-settings.png') });
+  await lines.nth(1).locator('[data-rule-remove]').click();
+  await expect(lines).toHaveText([RULE]);
+  await page.reload();
+  await expect(page.locator('[data-rules-text="shared"] [data-rule]')).toHaveText([RULE]);
 });

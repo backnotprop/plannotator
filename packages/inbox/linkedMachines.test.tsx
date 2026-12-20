@@ -188,7 +188,7 @@ test.skipIf(!hasDom)('never linked: no machine label, no away line, no greyed ro
   act(() => root?.unmount());
   host?.remove();
   host = null;
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [PROJECTS[0]] as never, machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
   expect(document.querySelector('[data-sidebar-section="agents"]')).toBeNull();
   expect(document.querySelector('[data-machine]')).toBeNull();
   expect(document.querySelector('[data-sidebar-section="projects"]')).not.toBeNull();
@@ -331,7 +331,7 @@ test.skipIf(!hasDom)("the sidebar's Agents names the machines before Projects, t
   const picked: string[] = [];
   const model = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'offline')]);
   agentsOnBoth();
-  mount(<Sidebar {...sidebarProps({ machines: model, machineCounts: new Map([[SELF, 1], [MAC, 2]]), onMachine: (id) => picked.push(id) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [PROJECTS[0]] as never, machines: model, machineCounts: new Map([[SELF, 1], [MAC, 2]]), onMachine: (id) => picked.push(id) })} />);
   const headers = [...document.querySelectorAll('[data-sidebar-section]')].map((h) => h.getAttribute('data-sidebar-section'));
   expect(headers.indexOf('agents')).toBeGreaterThanOrEqual(0);
   expect(headers.indexOf('agents')).toBeLessThan(headers.indexOf('projects'));

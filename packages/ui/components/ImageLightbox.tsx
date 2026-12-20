@@ -140,11 +140,12 @@ const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke
  * from the pill under the image. No pen, no comments: there the person
  * annotates the document itself. Without `images` it is the single image
  * overlay on a dark veil: Escape, a click beside the image, a drag down (with
- * `swipe`) closes it. On a phone (under 768 px, `useIsMobile`) it also has a
- * Close button: the framed viewer's round control (same look and name, first in
- * the tab order) at the foot, where a thumb reaches it (Fit keeps the picture
- * above it), and the caption sits just under the picture. Wider, it is exactly
- * the overlay it always was: no button, the caption at the window's foot.
+ * `swipe`) closes it, and so does its Close button (first in the tab order).
+ * On a computer the button is the framed viewer's square × at the top right,
+ * out of the picture's way: the picture and the caption stay where they were.
+ * On a phone (under 768 px, `useIsMobile`) it is the framed viewer's round
+ * control at the foot, where a thumb reaches it (Fit keeps the picture above
+ * it), and the caption sits just under the picture.
  *
  * Both zoom (#2067, `ImageZoomStage`): Ctrl/⌘ + wheel and a trackpad pinch
  * zoom about the pointer, a plain wheel scrolls an image larger than the
@@ -176,7 +177,11 @@ export const ImageLightbox: React.FC<{
    * image is `src`. Additive: absent, the first image that is `src` opens.
    */
   at?: number;
-}> = ({ src, alt, onClose, images, regions, swipe, at }) => {
+  /** The place in the set ("1 of 2") stands only under the image, with its name. Additive: absent, in the header too. */
+  countUnder?: boolean;
+  /** A click beside the image closes a set too, as it closes one image. Additive: absent, only one image's. */
+  closeBeside?: boolean;
+}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder, closeBeside }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -210,7 +215,7 @@ export const ImageLightbox: React.FC<{
   // --- Region comments (#2100) -------------------------------------------
   const phone = useIsMobile();
   const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId;
-  const framed = stepping || regionsOn;
+  const framed = stepping || regionsOn || !!current.stage;
   const canDraw = regionsOn && regions!.canCreate;
   const [tool, setTool] = useState<'move' | 'region'>('move');
   const [draft, setDraft] = useState<NaturalBox | null>(null);
@@ -513,6 +518,14 @@ export const ImageLightbox: React.FC<{
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     overlayRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Listening from the commit that shows it: a passive effect can run after the paint (the chunk's first
+  // arrival), and an Escape in between closes what is under the picture.
+  useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // The peek owns the keys while it is open (it is inside this modal, so they reach it from here).
       if (peekOpenRef.current) {
@@ -533,6 +546,18 @@ export const ImageLightbox: React.FC<{
       // the drawer's cards take Enter / Space. Escape climbs the ladder below.
       const inOwnUi = target?.closest('[data-region-strip], [data-region-drawer]');
       if (inOwnUi && (isTextField(target) || (e.key !== 'Escape' && !(e.key === 'Enter' && (e.metaKey || e.ctrlKey))))) return;
+      // An image's own menu, and the slider over two compared pictures, take their keys.
+      const menu = overlayRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
+      if (menu && e.key !== 'Escape') return;
+      if (menu) {
+        // Escape closes the menu, wherever focus is, and nothing else.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        menu.click();
+        menu.focus({ preventScroll: true });
+        return;
+      }
+      if (target?.closest('[role="slider"], input[type="range"]') && /^(Arrow|Page|Home$|End$)/.test(e.key)) return;
       e.stopImmediatePropagation();
       if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
         e.preventDefault();
@@ -589,10 +614,7 @@ export const ImageLightbox: React.FC<{
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, []);
 
   // Ctrl + wheel (a pinch in Chrome and Firefox) and Safari's gesture events
@@ -640,21 +662,24 @@ export const ImageLightbox: React.FC<{
         data-image-lightbox=""
         className="fixed inset-0 z-[200] bg-black/80 text-white backdrop-blur-sm outline-none"
       >
-        {/* Phone only: the framed viewer's round control (its look, name and place in the tab order, first) at the foot, where a thumb reaches it. Wider, the overlay is as it always was. */}
-        {phone && (
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            data-lightbox-close=""
-            className={`absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`}
-          >
-            <svg {...ICON}>
-              <path d="M6 18 18 6M6 6l12 12" />
-            </svg>
-          </button>
-        )}
+        {/* First in the tab order. Phone: the round control at the foot, in thumb reach. Computer: the framed viewer's × at the top right, over a light picture too. */}
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          data-lightbox-close=""
+          className={
+            phone
+              ? `absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`
+              : 'absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card text-foreground shadow-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          }
+        >
+          <svg {...ICON}>
+            <path d="M6 18 18 6M6 6l12 12" />
+          </svg>
+        </button>
+        {current.tools && !phone && <div className="absolute right-14 top-3 z-10 flex items-center gap-2">{current.tools}</div>}
         {tracked(
           <>
             <ImageZoomStage
@@ -701,6 +726,8 @@ export const ImageLightbox: React.FC<{
   const first = index === 0;
   const last = index === total - 1;
   const circle = CIRCLE;
+  /** A pair on a phone takes the arrows' room: the pill under it steps too. */
+  const wide = phone && !!current.stage;
   const drawing = canDraw && tool === 'region';
   const pendingNumber = here.length + 1;
   const strip = regionsOn ? (
@@ -808,9 +835,9 @@ export const ImageLightbox: React.FC<{
       // the drawer) still never reach the page behind.
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="flex h-14 flex-none items-center gap-3 px-5">
-        {stepping ? (
-          <span className="text-[15px] font-semibold tabular-nums" data-lightbox-count="">
+      <div className={`flex h-14 flex-none items-center ${wide ? 'gap-2 px-3' : 'gap-3 px-5'}`}>
+        {stepping && countUnder ? null : stepping ? (
+          <span className="whitespace-nowrap text-[15px] font-semibold tabular-nums" data-lightbox-count="">
             {index + 1} of {total}
           </span>
         ) : (
@@ -824,7 +851,8 @@ export const ImageLightbox: React.FC<{
           </span>
         )}
         <span className="flex-1" />
-        {scale !== null && (
+        {current.tools}
+        {scale !== null && !wide && (
           <span className="text-[13px] tabular-nums text-muted-foreground" data-lightbox-zoom="">
             <span className="sr-only">Zoom </span>
             {Math.round(scale * 100)}%
@@ -839,7 +867,7 @@ export const ImageLightbox: React.FC<{
         >
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </button>
-        <button type="button" className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
+        <button type="button" className="flex h-9 w-9 flex-none items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
           <svg {...ICON}>
             <path d="M6 18 18 6M6 6l12 12" />
           </svg>
@@ -848,7 +876,7 @@ export const ImageLightbox: React.FC<{
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 items-center gap-3 px-4">
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(-1)} aria-label="Previous image" aria-disabled={first || undefined} data-lightbox-prev="">
                 <svg {...ICON}>
                   <path d="m15.75 19.5-7.5-7.5 7.5-7.5" />
@@ -856,7 +884,7 @@ export const ImageLightbox: React.FC<{
               </button>
             )}
             <div ref={swipeAreaRef} className="relative min-h-0 min-w-0 flex-1 self-stretch" data-lightbox-swipe={swipe ? '' : undefined}>
-              {tracked(
+              {tracked(current.stage ? <div key={index} className="absolute inset-0">{current.stage({ stageRef, mode: zoomMode, onModeChange: setZoomMode, onScaleChange: setScale, onImageLoad: setDims, wheelHint })}</div> :
                 <ImageZoomStage
                   ref={stageRef}
                   key={`${index}:${current.src}`}
@@ -871,7 +899,7 @@ export const ImageLightbox: React.FC<{
                   // A single image keeps #2067's tap beside the image to close
                   // (its click swallowed so the page beneath never gets it), in
                   // Move only: in Region a press there may start a box.
-                  onBackgroundTap={!stepping && !drawing ? onClose : undefined}
+                  onBackgroundTap={(!stepping || closeBeside) && !drawing ? onClose : undefined}
                   onViewChange={regionsOn ? (v, stage, eased) => setView({ view: v, stage, eased }) : undefined}
                   drawing={drawing}
                   onDraw={drawing ? onDraw : undefined}
@@ -908,7 +936,7 @@ export const ImageLightbox: React.FC<{
                 </div>
               )}
             </div>
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(1)} aria-label="Next image" aria-disabled={last || undefined} data-lightbox-next="">
                 <svg {...ICON}>
                   <path d="m8.25 4.5 7.5 7.5-7.5 7.5" />
@@ -937,7 +965,7 @@ export const ImageLightbox: React.FC<{
                     data-peek-opener=""
                     data-lightbox-pill=""
                   >
-                    <span className="tabular-nums text-muted-foreground">
+                    <span className="flex-none whitespace-nowrap tabular-nums text-muted-foreground">
                       {index + 1} of {total}
                     </span>
                     <span className="text-muted-foreground" aria-hidden="true">

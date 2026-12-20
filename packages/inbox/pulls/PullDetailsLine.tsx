@@ -4,7 +4,7 @@
  * exact text the agent got, as plain text; another folds it. A disclosure button, reachable with Tab.
  */
 import { useId, useState } from 'react';
-import { Icon } from '../icons';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 
 export const PULL_DETAILS_SENT_WITH = 'Sent with: this PR’s details';
 
@@ -13,9 +13,9 @@ export function PullDetailsLine({ details }: { details: string }) {
   const id = useId();
   return (
     <div className="ib-pdet" data-pull-details="">
-      <button type="button" className="ib-pdet-b" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} data-pull-details-toggle="">
-        <Icon name={open ? 'chevD' : 'chevR'} size={12} />
+      <button type="button" className="ib-pdet-b" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} data-fold-row="" data-pull-details-toggle="">
         {PULL_DETAILS_SENT_WITH}
+        <FoldChev open={open} />
       </button>
       {open && (
         <pre id={id} className="ib-pdet-t" dir="auto" data-pull-details-text="">

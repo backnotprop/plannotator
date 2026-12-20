@@ -20,6 +20,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -221,7 +222,9 @@ test('opened, the thread lands at "New since you looked" with the last read line
   const { page, ids } = world;
   await page.goto(world.url);
   await page.locator(`.ib-lbody [data-thread-id="${world.threadId}"]`).click();
-  await expect(pane().locator('[data-thread-meta]')).toContainText(/^7 messages.*1 new since you looked$/);
+  // The count of new is the divider's and the pill's, never the top's.
+  await expect(pane().locator('[data-thread-meta]')).toHaveText(/^7 messages, /);
+  await expect(pane().locator('[data-thread-meta]')).not.toContainText('new since you looked');
   const divider = pane().locator('[data-new-divider]');
   await expect(divider).toHaveText('New since you looked');
   // The last read line just above the divider, both in view; the title in the header, as always.
@@ -229,10 +232,9 @@ test('opened, the thread lands at "New since you looked" with the last read line
   await expect(divider).toBeInViewport();
   await expect(pane().locator('[data-header-subject]')).toBeVisible();
   await expect(pane().locator('[data-header-subject]')).toHaveText('Search for the docs site');
-  // The new message is open with its New pill and its question card; it is the last, so the pill is off.
-  await expect(article(ids[6]!)).toHaveAttribute('data-new', '');
+  // The new message is open with its question card; it is the last, so the pill is off.
   await expect(article(ids[6]!)).toHaveAttribute('data-open', '');
-  await expect(article(ids[6]!).locator('.ib-newtag')).toHaveText('New');
+  await expect(article(ids[6]!)).toHaveAttribute('data-new', '');
   await expect(article(ids[6]!).getByText('When should the search index build?')).toBeVisible();
   await expect(pane().locator('[data-new-pill]')).toHaveAttribute('data-off', '');
   await shot('1-opened-at-new');
@@ -343,10 +345,9 @@ test('keys: n goes to the first new message, Shift+K and Shift+J move between me
   await pane().locator('.ib-pfoot [data-reply-close]').click();
 });
 
-test("Expand all gives back today's fully open thread; scrolled up past the new message already read, no pill comes back; n goes down to it", async () => {
+test("every message opened by hand; scrolled up past the new message already read, no pill comes back; n goes down to it", async () => {
   const { page, ids } = world;
-  await pane().locator('[data-expand-all]').click();
-  await expect(pane().locator('[data-expand-all]')).toHaveAttribute('aria-label', 'Fold the earlier messages');
+  await openEveryMessage(pane());
   for (const id of ids) await expect(article(id)).toHaveAttribute('data-open', '');
   await expect(pane().locator('[data-folded]')).toHaveCount(0);
   await expect(pane().locator('[data-middle-fold]')).toHaveCount(0);
@@ -369,11 +370,6 @@ test("Expand all gives back today's fully open thread; scrolled up past the new 
   await page.keyboard.press('n');
   await expect(pane().locator('[data-new-divider]')).toBeInViewport();
   await expect(pill).toHaveAttribute('data-off', '');
-  // Fold all: back to lines, the new message's included; the last stays open.
-  await pane().locator('[data-expand-all]').click();
-  await expect(pane().locator('[data-expand-all]')).toHaveAttribute('aria-label', 'Expand all messages');
-  await expect(article(ids[6]!)).toHaveAttribute('data-open', '');
-  await expect(pane().locator('[data-middle-fold]')).toHaveText('Show 3 earlier');
   expect(world.errors).toEqual([]);
 });
 
@@ -392,7 +388,7 @@ test('a pick folded says it is not sent; the reply that sends it is a look, so n
   await pane().locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
   await expect(pane().locator('[data-thread-meta]')).toHaveText(/^8 messages/);
   await expect(pane().locator('[data-message-article][data-new]')).toHaveCount(0);
-  await expect(pane().locator('.ib-newtag')).toHaveCount(0);
+  await expect(pane().locator('[data-new]')).toHaveCount(0);
   await expect(pane().locator('[data-new-divider]')).toHaveCount(0);
   await expect(pane().locator('[data-new-pill]')).toHaveCount(0);
   await expect(pane().locator('[data-thread-meta]')).not.toContainText('new since you looked');

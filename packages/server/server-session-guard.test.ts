@@ -30,6 +30,8 @@ import { SERVER_SESSION_MISMATCH_CODE } from "@plannotator/shared/server-session
 import { setPRCommandRuntimeForTests as setBunPRCommandRuntime } from "./pr";
 import { setPRCommandRuntimeForTests as setPiPRCommandRuntime } from "../../apps/pi-extension/server/pr";
 import { createFakePRRuntime } from "../../tests/helpers/fake-pr-runtime";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
 const PATCH = "diff --git a/src/parse.ts b/src/parse.ts\n@@ -1 +1 @@\n-a\n+b\n";

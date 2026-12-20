@@ -99,8 +99,8 @@ test('a day after: the pill has left through its own switch, Customize shows it 
   const { dataDir, page } = await world(browser, '2');
   await expect(foot(page).locator('.ib-setrow')).toBeVisible();
   await expect(page.locator('[data-connect-prompt]')).toHaveCount(0);
-  // Nothing else moved: the foot is the default's without the pill (Usage shows only where a `cswap` is on the PATH,
-  // as the runner's stub is: agent-cli-stubs.ts).
+  // Nothing else moved: the foot is the default's without the pill (the usage item is left out: whether it shows hangs
+  // on what the runner's PATH holds, its stubs: agent-cli-stubs.ts).
   expect((await footItems(page)).filter((item) => item !== 'usage')).toEqual(['settings']);
   const stamp = savedConfig(dataDir).inboxSidebarConnectOff;
   expect(stamp).toEqual({ at: expect.stringMatching(/^\d{4}-/), rev: 1, first: true });

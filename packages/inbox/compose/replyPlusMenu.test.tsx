@@ -129,3 +129,21 @@ test.skipIf(!hasDom)('the keys are the menu\'s own: Attach a file first, ↓ mov
   await until(() => menu() === null, 'the menu to close');
   await until(() => document.activeElement === plus(), 'focus back on +');
 });
+
+test.skipIf(!hasDom)('Skills from Add leaves focus with the field so its picker stays open', async () => {
+  const field = document.createElement('textarea');
+  document.body.appendChild(field);
+  mount({ onSkills: () => field.focus(), onCanvas: () => {} });
+  await press(plus());
+  await until(() => rows().length === 3, 'all the chat tools');
+  await until(() => menu()!.contains(document.activeElement), 'focus in Add');
+  const skills = rows().find((row) => row.textContent?.trim() === 'Skills');
+  expect(!!skills).toBe(true);
+  await act(async () => skills!.click());
+  await until(() => menu() === null, 'the menu to close');
+  await until(() => document.activeElement === field, 'focus in the field');
+  await press(plus());
+  await until(() => !!menu()?.contains(document.activeElement), 'the chat menu to reopen');
+  await key('Escape');
+  await until(() => document.activeElement === plus(), 'Escape to restore focus to Add');
+});

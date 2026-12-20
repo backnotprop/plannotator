@@ -8,8 +8,9 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
-import { hasDom, M3, press, render, rerender, settle, setUp, tearDown, thread, toggle, view } from './questionsOnly.fixtures';
+import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
+import type { InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { hasDom, M1, M3, msg, press, PROSE, render, rerender, settle, setUp, tearDown, thread, toggle, view } from './questionsOnly.fixtures';
 
 beforeEach(setUp);
 afterEach(tearDown);
@@ -35,6 +36,20 @@ test.skipIf(!hasDom)('every question answered: no switch; one opens: the switch,
   await rerender(oneOpen());
   expect(switchOf(el)!.getAttribute('aria-label')).toBe('Only questions, 1 open');
   expect(switchOf(el)!.getAttribute('aria-pressed')).toBe('false');
+});
+
+test.skipIf(!hasDom)('no question and no action item: no switch; an action item alone opens: the switch, no figure, and the view lists it', async () => {
+  const plain: InboxThread = { ...thread(), messages: [msg(M1, PROSE, '2026-12-08T07:00:00.000Z')] };
+  const el = await render(plain);
+  expect(switchOf(el)).toBeNull();
+  const ACTION = [':::action', 'Approve the staging deploy', ':::'].join('\n');
+  const parsed = parseInboxActionBlocks(ACTION)[0]!;
+  const item = { key: parsed.key, position: 0, kind: 'action', prompt: parsed.prompt, context: parsed.why, choices: [], stopped: parsed.stopped, holds_up: parsed.holds_up, state: 'open', answer: null, revision: 0, sent_revision: 0, message_id: M4, action: parsed.action, action_result: null } as unknown as InboxQuestion;
+  await rerender({ ...plain, messages: [...plain.messages, { ...msg(M4, ACTION, '2026-12-08T07:30:00.000Z'), actions: [item] }] });
+  expect(switchOf(el)!.getAttribute('aria-label')).toBe('Only questions, 1 open');
+  expect(switchOf(el)!.textContent).toBe('');
+  await toggle(el);
+  expect(view(el)!.querySelector(`[data-qo-message="${M4}"] [data-action-card="${parsed.key}"]`)).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the last open one answered in the view: the switch stays, pressed; turned off, it is gone until a new question comes', async () => {
@@ -75,13 +90,13 @@ test.skipIf(!hasDom)("the phone's ⋯ sheet offers the switch only when the bar 
     await settle();
   };
   // A bar short of room (headFit.ts `questions`; happy-dom lays nothing out, so the step is set by hand).
-  head.setAttribute('data-fit', 'tight count questions');
+  head.setAttribute('data-fit', 'tight questions');
   await press(more());
   expect(document.querySelector('[data-thread-menu]')).not.toBeNull();
   expect(item()).toBeNull();
   await close();
   await rerender(oneOpen(), true);
-  head.setAttribute('data-fit', 'tight count questions');
+  head.setAttribute('data-fit', 'tight questions');
   await press(more());
   expect(item()!.getAttribute('aria-label')).toBe('Only questions, 1 open');
 });

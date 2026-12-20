@@ -232,6 +232,8 @@ export interface InboxReplyDraftInput {
   quote?: unknown;
   /** The threads mentioned in the words, `{ thread_id, title, label, at, … }` each; absent, the draft keeps those of its own still standing. */
   mentions?: unknown;
+  /** The version a Send of these same words, its answer not read, carries (`clear_draft`): this save only adds to it (store.ts `replyDraftSentAs`). */
+  sent_as?: unknown;
   /** The save's key (a linked machine's, through the door): kept on the draft it makes, so a replay of it writes nothing. */
   idempotency_key?: unknown;
 }

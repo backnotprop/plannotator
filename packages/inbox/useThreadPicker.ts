@@ -61,8 +61,10 @@ export function useThreadPicker(options: {
   replace: (ref: MentionRef, from: number, to: number, typed: string) => void;
   /** The mentions standing in the words (the reply's own, `useReplyMentions`): the trigger's rules and the picks read them. */
   mentions: readonly InboxReplyMention[];
+  /** Once a letter is typed the first row is active (a box whose Enter sends), so Enter picks it. */
+  firstActive?: boolean;
 }) {
-  const { text, fieldRef, replyThread, replace, mentions } = options;
+  const { text, fieldRef, replyThread, replace, mentions, firstActive = false } = options;
   const client = useInboxQueryClient();
   const [caret, setCaret] = useState<number | null>(null);
   // The row arrowed onto, by thread: a list that changes under it (a read landing) never moves the pick to another.
@@ -130,7 +132,7 @@ export function useThreadPicker(options: {
   useEffect(() => setActiveId(null), [triggerStart, triggerQuery]);
   // The arrowed thread's place now; gone from the list (archived, or another read): nothing is active.
   const activeAt = activeId === null ? -1 : picks.findIndex((p) => p.thread.id === activeId);
-  const active = activeAt >= 0 ? activeAt : null;
+  const active = activeAt >= 0 ? activeAt : firstActive && triggerQuery && picks.length > 0 ? 0 : null;
 
   const readCaret = useCallback(() => {
     const el = fieldRef.current;

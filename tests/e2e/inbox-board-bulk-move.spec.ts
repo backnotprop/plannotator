@@ -106,6 +106,25 @@ test.afterAll(async () => {
   }
 });
 
+test("the List: every group's mark stands over its cards' marks, an empty group's too, and hovering moves nothing", async () => {
+  const { page, ids } = world;
+  await page.locator('[data-board-layout-pick="list"]').click();
+  await expect(page.locator(`.ib-brow[data-card-id="${ids.march}"]`)).toBeVisible();
+  const lefts = (selector: string) => page.locator(selector).evaluateAll((marks) => marks.map((mark) => Math.round(mark.getBoundingClientRect().left)));
+  const cards = new Set(await lefts('.ib-brow .ib-smark'));
+  const headings = await lefts('[data-list-group] .ib-blgroup-h .ib-smark');
+  expect(cards.size).toBe(1);
+  expect(headings.length).toBeGreaterThan(2);
+  expect(await page.locator('[data-board-list-empty]').count()).toBeGreaterThan(0);
+  expect(new Set(headings)).toEqual(cards);
+  const fold = page.locator('[data-board-list-fold="todo"]');
+  await fold.hover();
+  await expect(fold.locator('.ib-fold-chev')).toBeVisible();
+  expect(await lefts('[data-list-group] .ib-blgroup-h .ib-smark')).toEqual(headings);
+  await page.locator('[data-board-layout-pick="board"]').click();
+  await expect(laneCard(page, 'todo', ids.march)).toBeVisible();
+});
+
 test('three cards across two lanes move to In review together; the mode ends on Select; Undo puts each back', async () => {
   const { page, ids } = world;
   await expect(page.locator('[role="checkbox"]')).toHaveCount(0);

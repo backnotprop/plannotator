@@ -78,7 +78,9 @@ test.skipIf(!hasDom)('available: the filled Update button, named for the version
   expect(button.getAttribute('aria-label')).toBe('Update to 0.28.12');
   expect(button.disabled).toBe(false);
   expect(button.classList.contains('ib-outline')).toBe(false);
-  expect(el.querySelector('#ib-upd-tip')?.textContent).toBe('Plannotator 0.28.12 is available');
+  // No tooltip saying the same again.
+  expect(el.querySelector('[role="tooltip"]')).toBeNull();
+  expect(button.hasAttribute('aria-describedby')).toBe(false);
   act(() => button.click());
   expect(pressed).toBe(1);
 });

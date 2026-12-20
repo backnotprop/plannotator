@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 
@@ -24,7 +25,7 @@ export function recordMovesGhost(messages: readonly InboxMessageWire[], record: 
 /** One message's effect on the present agents, as the read's scan has it. */
 function visit(present: Set<string>, m: InboxMessageWire, byId: ReadonlyMap<string, InboxMessageWire>): void {
   for (const tag of m.tags ?? []) if (tag.handed_away && tag.session) present.delete(tag.session);
-  const asked = m.author.kind === 'person' && m.to && m.reply_to ? byId.get(m.reply_to) : undefined;
+  const asked = isPersonAuthor(m.author) && m.to && m.reply_to ? byId.get(m.reply_to) : undefined;
   if (asked && asked.author.kind === 'agent' && asked.author.session && asked.author.session !== m.to!.session) present.delete(asked.author.session);
   const named: (string | null | undefined)[] = m.author.kind === 'agent' ? [m.author.session] : [m.to?.session, ...(m.tags ?? []).filter((tag) => !tag.handed_away).map((tag) => tag.session)];
   for (const session of named) if (session && !isInboxPermissionSession(session)) present.add(session);

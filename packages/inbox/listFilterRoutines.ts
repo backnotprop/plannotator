@@ -11,17 +11,18 @@
  */
 import { useMemo } from 'react';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
-import type { ListFilter, RowIsRoutine } from './listFilter';
+import { routineOfSuperPick, type ListFilter, type RowIsRoutine } from './listFilter';
 import { farRoutinesOn, useScheduled, type ScheduledSnapshot } from './scheduled/store';
 
-export type RoutineThreads = { state: 'off' } | { state: 'pending' } | { state: 'ready'; test: RowIsRoutine };
+export type RoutineThreads = { state: 'off' } | { state: 'pending' } | { state: 'ready'; test: RowIsRoutine; ids: ReadonlySet<string> };
 
 export function routineThreadTest(scheduled: readonly InboxScheduledRow[] | null): RowIsRoutine | null {
   if (scheduled === null) return null;
-  return testOf(new Set(scheduled.flatMap((s) => (s.thread_id ? [s.thread_id] : []))));
+  return testOf(new Map(scheduled.flatMap((s) => (s.thread_id ? [[s.thread_id, s.id] as const] : []))));
 }
 
-const testOf = (threads: ReadonlySet<string>): RowIsRoutine => (row) => threads.has(row.thread_id);
+/** `id`: that routine's thread only (a routine pressed in the Super threads group, `ListFilter.supers`). */
+const testOf = (threads: ReadonlyMap<string, string>): RowIsRoutine => (row, id) => (id === undefined ? threads.has(row.thread_id) : threads.get(row.thread_id) === id);
 
 export function routineThreadsState(snap: Pick<ScheduledSnapshot, 'on' | 'rows' | 'error'> & Partial<Pick<ScheduledSnapshot, 'computers'>>): RoutineThreads['state'] {
   if (snap.on === false && !farRoutinesOn({ computers: snap.computers ?? [] })) return 'off';
@@ -29,16 +30,24 @@ export function routineThreadsState(snap: Pick<ScheduledSnapshot, 'on' | 'rows' 
   return snap.on === true && snap.error !== null ? 'off' : 'pending';
 }
 
-/** The routines' thread ids, sorted, as one key: a read that changes none of them keeps the same test. */
-const threadKey = (rows: readonly InboxScheduledRow[]) => [...new Set(rows.flatMap((s) => (s.thread_id ? [s.thread_id] : [])))].sort().join('\n');
+/** The routines' threads (empty when none yet) and ids, sorted, as one key: a read that changes none of them keeps the same test. */
+const threadKey = (rows: readonly InboxScheduledRow[]) => [...new Set(rows.map((s) => `${s.thread_id ?? ''}\t${s.id}`))].sort().join('\n');
 
 /** The window's state, from the routines store (read only while Routines are on). */
 export function useRoutineThreads(): RoutineThreads {
   const snap = useScheduled();
   const state = routineThreadsState(snap);
   const key = state === 'ready' && snap.rows ? threadKey(snap.rows) : null;
-  return useMemo<RoutineThreads>(() => (state === 'ready' ? { state, test: testOf(new Set(key ? key.split('\n') : [])) } : { state }), [state, key]);
+  return useMemo<RoutineThreads>(() => {
+    if (state !== 'ready') return { state };
+    const pairs = key ? key.split('\n').map((pair) => pair.split('\t') as [string, string]) : [];
+    return { state, test: testOf(new Map(pairs.filter(([thread]) => thread))), ids: new Set(pairs.map(([, id]) => id)) };
+  }, [state, key]);
 }
 
-/** The Routine picks wait for the routines: the list is held, no row drawn, until they are read. */
-export const routineHold = (routines: RoutineThreads, applied: Pick<ListFilter, 'routines'>): boolean => routines.state === 'pending' && applied.routines.length > 0;
+/** The routines' ids once read (`appliedFilter`'s `routineIds`), else null. */
+export const routineIdsOf = (routines: RoutineThreads): ReadonlySet<string> | null => (routines.state === 'ready' ? routines.ids : null);
+
+/** The Routine picks, and a routine picked in the Super threads group, wait for the routines: the list is held, no row drawn, until they are read. */
+export const routineHold = (routines: RoutineThreads, applied: Pick<ListFilter, 'routines' | 'supers'>): boolean =>
+  routines.state === 'pending' && (applied.routines.length > 0 || !!applied.supers?.some((pick) => routineOfSuperPick(pick) !== null));

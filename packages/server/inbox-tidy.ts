@@ -15,6 +15,7 @@
  * refused here, as the other read routes do).
  */
 
+import { commandAsk, commandByOf } from "./inbox-command-by";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -187,6 +188,7 @@ export function createInboxTidy(deps: InboxTidyDeps) {
     const wanted = new Set(body.sessions as string[]);
     const threadIds = pickedOf(body.thread_ids);
     const words = inboxTidyWords(body.words);
+    const by = commandByOf(body);
     const found = planFor(scopeOf(body.project), surfaceOf(body.surface), reachOf, threadIds);
     const run = inboxId("tdy");
     const asked: string[] = [];
@@ -195,11 +197,14 @@ export function createInboxTidy(deps: InboxTidyDeps) {
       const wake = inboxTidyWakeThread(store, agent);
       if (!wake) continue;
       const threads = [wake, ...agent.items.flatMap((item) => (item.thread_id ? [item.thread_id] : []))];
-      store.sendTidy({ run, to: { host: agent.host ?? "agent", session: agent.session }, threadIds: threads, body: inboxTidyBody(agent, { picked: threadIds !== null, words }), idempotency_key: key });
+      // Asked by command: said as that agent's, never as the person's (inbox-command-by.ts).
+      const text = inboxTidyBody(agent, { picked: threadIds !== null, words });
+      store.sendTidy({ run, to: { host: agent.host ?? "agent", session: agent.session }, threadIds: threads, body: by ? commandAsk(text, by) : text, idempotency_key: key });
       asked.push(agent.session);
     }
     if (asked.length === 0) throw new InboxError("nothing_to_tidy", "None of those sessions has anything to tidy now.");
-    if (words) writeTidyWords(store.dir, [...readTidyWords(store.dir), { run, words, at: new Date(now()).toISOString() }].slice(-TIDY_WORDS_KEPT));
+    // Recent keeps the person's own words, never a command's.
+    if (words && !by) writeTidyWords(store.dir, [...readTidyWords(store.dir), { run, words, at: new Date(now()).toISOString() }].slice(-TIDY_WORDS_KEPT));
     return { run: runNow(reachOf), asked };
   };
 

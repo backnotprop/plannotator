@@ -16,7 +16,7 @@
  *    carrying the skip and the words, to the message that asked;
  *  - a words-only reply left as it is keeps every question open, and the
  *    agent's read_thread gets the words plus the still-open line;
- *  - Mark read moves a thread to Quiet ("Read"), and an agent's new message
+ *  - Mark read moves a thread to Quiet (its row writes no words), and an agent's new message
  *    brings it back to the top;
  *  - Mark read on a thread an agent is stopped on warns, and Z undoes it;
  *  - the row's hover action, and its Undo; on a touch tablet (no hover) no
@@ -135,6 +135,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  // Show keys on buttons on (off by default): the toast's Z hint and how it gives way are part of what this checks.
+  await context.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -299,7 +301,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await expect(pane).toHaveCount(0);
 });
 
-test('the foot after a pick: the buttons on the left, the draft status at the row\'s right end; on a phone no status, the draft\'s count on Edit draft', async () => {
+test('the foot after a pick: the buttons on the left, the draft status right after them; on a phone no status, the draft\'s count on Edit draft', async () => {
   const { page, agents, project } = world;
   const asked = await agents.pi.send({ project_path: project, subject: 'Refunds page: a few calls', thread: 'refunds', body: INVOICES.replace('invoice list', 'refunds page') });
   await page.goto(`${world.url}#thread=${asked.thread_id as string}`);
@@ -315,14 +317,17 @@ test('the foot after a pick: the buttons on the left, the draft status at the ro
   const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
   const send = async () => box('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri');
   const reask = async () => box('.ib-pfoot [data-foot-buttons] [data-open-questions]');
-  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), ending at the row's end,
-  // in full words at this width (narrower, the row shortens before it wraps: inbox-thread-foot.spec.ts).
+  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), packed
+  // left a group's space after them (no line between), in full words at this width (narrower, the row shortens before
+  // it wraps: inbox-thread-foot.spec.ts).
   await page.setViewportSize({ width: 1920, height: 1000 });
   await expect.poll(async () => Math.round((await box('.ib-pfoot [data-foot-status]')).y - (await send()).y)).toBeLessThan(10);
-  const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), send: await send(), reask: await reask() };
+  const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), words: await box('.ib-pfoot [data-foot-status] [data-draft-foot]'), send: await send(), reask: await reask() };
   expect(Math.abs(wide.status.y + wide.status.height / 2 - (wide.send.y + wide.send.height / 2))).toBeLessThan(2);
-  expect(wide.status.x).toBeGreaterThan(wide.reask.x + wide.reask.width);
-  expect(Math.abs(wide.status.x + wide.status.width - (wide.row.x + wide.row.width))).toBeLessThan(2);
+  // What the eye reads: the note's words begin a group's space after the button ends (12 px, then the note's 11 px).
+  expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeGreaterThan(20);
+  expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeLessThan(32);
+  expect(wide.status.x + wide.status.width).toBeLessThan(wide.row.x + wide.row.width + 1);
   await shot('04d-foot-status-right');
   // A phone: no status; Send, then Edit draft carrying the draft's count ("Draft 1"), then the open questions, on one line.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -342,7 +347,7 @@ test('the foot after a pick: the buttons on the left, the draft status at the ro
   await expect(pane).toHaveCount(0);
 });
 
-test('Mark read moves the thread to Quiet ("Read"); a new agent message brings it back to the top', async () => {
+test('Mark read moves the thread to Quiet (no words on its row); a new agent message brings it back to the top', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.search}"]`).click();
   expect(await readAction(page)).toBe('Mark read');
@@ -355,7 +360,8 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   await page.keyboard.press('Escape');
   await openQuiet(page);
   await expect.poll(() => sectionOf(page, threads.search)).toBe('quiet');
-  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] .ib-c .ib-cs`)).toHaveText('Read');
+  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] [data-count-words]`)).toHaveCount(0);
   await shot('06-list-read-in-quiet', ['light', 'dark']);
 
   // The agent writes again: the thread waits behind the line ("Codex asked in …"), then is back on top.

@@ -40,6 +40,18 @@ function door(answer: () => Response) {
   return { devices, handed, pair, read };
 }
 
+test("a paired phone can't open Terminal here: 404 on the door and through the relay, and the window's route never hears of it", async () => {
+  const d = door(() => Response.json({ ok: true }));
+  const made = (await (await d.devices.windowRoute(new Request("http://127.0.0.1/api/inbox/pairing", { method: "POST", body: "{}" }), new URL("http://127.0.0.1/api/inbox/pairing")))!.json()) as Json;
+  const phone = await d.pair({ code: made.offer.code, name: "iPhone", platform: "ios" });
+  const path = "/api/inbox/device/launch/lch_01M4H6G73M9H3Z32T859E72DPY/open";
+  const url = new URL(`http://127.0.0.1${path}`);
+  const pressed = await d.devices.door(new Request(url, { method: "POST", headers: { Authorization: `Bearer ${phone.token}` }, body: JSON.stringify({ idempotency_key: "k-open" }) }), url);
+  expect([pressed.status, ((await pressed.json()) as Json).code]).toEqual([404, "device_route_not_found"]);
+  expect((await d.devices.asDevice(phone.device.id, { method: "POST", path, body: { idempotency_key: "k-open-2" } } as Parameters<typeof d.devices.asDevice>[1])).status).toBe(404);
+  expect(d.handed).toEqual([]);
+});
+
 describe("reported branches on the device door", () => {
   test("a paired phone gets 404, on the door and through the relay; nothing is handed to the window", async () => {
     const d = door(() => Response.json({ reports: [] }));

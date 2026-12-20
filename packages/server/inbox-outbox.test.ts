@@ -191,17 +191,17 @@ describe("Cancel: a write still waiting that never left (a launch held for a mac
 });
 
 describe("remote launch: which forwarded writes start, stop or trust an agent", () => {
-  test("a new message or a reply that starts an agent, and a launch's Stop, Try again, Trust folder and Delete; nothing else", () => {
+  test("a new message or a reply that starts an agent, and a launch's Stop, Try again, Trust folder and Delete, and full permissions; nothing else", () => {
     expect(startsAgentThere("messages", { to: { launch: { agent: "claude-code", project_id: "prj_1" } } })).toBe(true);
     expect(startsAgentThere("messages", { to: { launch: { agent: "claude-code", scratch: true } } })).toBe(true);
     for (const action of ["stop", "retry", "trust", "delete"]) expect(startsAgentThere(`launch/lch_1/${action}`, {})).toBe(true);
+    expect(startsAgentThere("launch/settings", { full_permissions: true })).toBe(true);
     expect(startsAgentThere("messages", { to: { host: "claude-code", session: "ses_1" } })).toBe(false);
     // A reply sent to a new session in place of one that ended starts an agent there; a reply to a session does not.
     expect(startsAgentThere("messages/m1/reply", { to: { launch: { agent: "claude-code", project_id: "prj_1" } } })).toBe(true);
     expect(startsAgentThere("messages/m1/reply", { to: { host: "claude-code", session: "ses_1" } })).toBe(false);
     expect(startsAgentThere("messages/m1/reply/extra", { to: { launch: {} } })).toBe(false);
     expect(startsAgentThere("launch/lch_1/open", {})).toBe(false);
-    expect(startsAgentThere("launch/settings", {})).toBe(false);
   });
 });
 
@@ -576,6 +576,11 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(forwardsNow("combine/cmb_01M7EQBR93W3RGJF4AA831AJ12/undo", {})).toBe(false);
     expect(doorWriteKind("combine/cmb_01M7EQBR93W3RGJF4AA831AJ12/cancel")).toBe("set");
     expect(forwardsNow("open-in/file/attach", {})).toBe(true);
+    // A press on a linked computer's coordinator goes now from the window or not at all (its answer is drawn at once; a
+    // Switch or Restart starts an agent there). Making one there is not forwarded.
+    for (const action of ["end", "instructions", "settings", "clear", "restart", "switch"]) expect(doorWriteKind(`coordinators/coo_01KBZ0000000000000000000AB/${action}`)).toBe("now");
+    expect(doorWriteKind("coordinators")).toBeNull();
+    expect(doorWriteKind("coordinators/coo_01KBZ0000000000000000000AB/flags")).toBeNull();
   });
 
   test("the receiving door refuses a Combine or a worded Tidy without the window's mark, and nothing else", () => {

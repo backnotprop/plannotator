@@ -14,6 +14,8 @@
  *   lands on the row now in the read row's slot, and the agent's message
  *   still waits for Show.
  * - Reduced motion: the close settles in one frame with no animation.
+ * - Closed before its look has landed (the look's answer held back): the row,
+ *   settled in New from the read before the look, goes to Quiet once it lands.
  * - A phone (WebKit, iPhone 15) and a stacked window (Chromium, 900 px):
  *   Back shows the list exactly as it was left, with focus on the row read;
  *   it settles while the next thread covers it.
@@ -45,7 +47,7 @@ const BEAT_MS = 160;
 
 const NEWS = ['Search index built', 'Install page links fixed', 'Changelog drafted', 'Docs deploy finished'];
 
-type ProjectKey = 'desk' | 'reduce' | 'phone' | 'stacked' | 'framesDark' | 'framesLight' | 'mouse' | 'held' | 'seen' | 'phoneAsks' | 'stackedAsks' | 'stackedSeen' | 'resized';
+type ProjectKey = 'desk' | 'reduce' | 'phone' | 'stacked' | 'framesDark' | 'framesLight' | 'mouse' | 'held' | 'seen' | 'phoneAsks' | 'stackedAsks' | 'stackedSeen' | 'resized' | 'late';
 
 interface World {
   root: string;
@@ -84,7 +86,7 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const projects = {} as World['projects'];
-  for (const key of ['desk', 'reduce', 'phone', 'stacked', 'framesDark', 'framesLight', 'mouse', 'held', 'seen', 'phoneAsks', 'stackedAsks', 'stackedSeen', 'resized'] as const) {
+  for (const key of ['desk', 'reduce', 'phone', 'stacked', 'framesDark', 'framesLight', 'mouse', 'held', 'seen', 'phoneAsks', 'stackedAsks', 'stackedSeen', 'resized', 'late'] as const) {
     const path = scratchProject(join(root, 'src'), key === 'desk' ? 'docs-site' : `docs-${key}`);
     const threads = await seed(agent, path, key);
     if (key === 'held') {
@@ -530,6 +532,33 @@ test('a thread opened wide, its window narrowed to stacked while it is open: Bac
   } finally {
     await context.close();
   }
+});
+
+test('desktop: a thread closed before its look lands leaves New once it lands, as the close would have moved it', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  const { id, threads } = world.projects.late;
+  const opened = threads[0]!;
+  // The look's answer waits until the close has settled from the read before it (a slow link, a linked machine's frame).
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route((url) => url.pathname.endsWith(`/threads/${opened}/seen`), async (route) => {
+    held = true;
+    await released;
+    await route.continue();
+  });
+  await page.goto(`${world.url}/#project=${id}`);
+  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+  await page.locator(`.ib-lbody [data-thread-id="${opened}"]`).click();
+  await expect.poll(() => held).toBe(true);
+  await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
+  await expect(page.locator('section.ib-pane')).toHaveCount(0);
+  await page.waitForTimeout(BEAT_MS + 600);
+  expect(await sectionOf(page, opened)).toBe('new');
+  release();
+  await expect.poll(() => sectionOf(page, opened)).toBeNull();
+  await context.close();
 });
 
 test('desktop, the mouse: a close hands no row focus, no Mark read action shows, and E marks nothing', async ({ browser }: { browser: Browser }) => {

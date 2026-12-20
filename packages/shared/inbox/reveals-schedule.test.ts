@@ -78,13 +78,13 @@ test("the grill-me tip is registered beside the line, waiting for every other ca
   expect(INBOX_REVEALS[after]).toEqual({ id: GRILL_ME, kind: "offer", tenureMs: 0, minThreads: 0, aside: true, lastResort: true, enabled: true });
 });
 
-test("the same-day group, in the owner's order (2026-11-10): the tab icon, themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
+test("the same-day group, in the owner's order (2026-11-10; the tab icon dialog retired 2026-12-16): themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
   const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review" && entry.id !== "review_welcome").map((entry) => entry.id);
-  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
+  expect(ids).toEqual(["theme_chooser", VIEW_CHOICE, "simple_intro", "smart_suggest", "deep_inbox", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
   const tenure = (id: RevealId) => INBOX_REVEALS.find((entry) => entry.id === id)!.tenureMs;
-  expect(ids.slice(0, 7).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0]);
-  expect(ids.slice(7).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
-  expect(INBOX_REVEALS.find((entry) => entry.id === "tab_icon")).toEqual({ id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true });
+  expect(ids.slice(0, 9).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(ids.slice(9).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
+  expect(INBOX_REVEALS.some((entry) => (entry.id as string) === "tab_icon")).toBe(false);
 });
 
 type Dialog = RevealId | "agent_note";
@@ -161,7 +161,8 @@ function simulate(user: User, days = 30, table: readonly RevealEntry[] = TABLE):
           table.map((entry) => [
             entry.id,
             // The code-review-only welcome: open only in that mode (docs/agent-guides/inbox-review-only.md), which no one here is in.
-            !done.has(entry.id) && entry.id !== "review_welcome" && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true && user.update : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.id === "thread_pane" ? user.paneUndecided === true : entry.kind === "offer" || user.update),
+            // Simple list's two dialogs (`simple_intro`, `deep_inbox`): who they are for is the page's (a browser's view, the list's count); none of these people.
+            !done.has(entry.id) && entry.id !== "review_welcome" && entry.id !== "simple_intro" && entry.id !== "smart_suggest" && entry.id !== "deep_inbox" && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true && user.update : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.id === "thread_pane" ? user.paneUndecided === true : entry.kind === "offer" || user.update),
           ]),
         ),
         waitingSince: saved.waitingSince,
@@ -320,8 +321,8 @@ describe("30 days of a heavy user", () => {
     const stuck = (id: RevealId, day: number) => id !== VIEW_CHOICE && id !== "voice" && UPGRADER.moment(id, day);
     const shown = simulate({ ...UPGRADER, grillMeGap: 0, moment: stuck }, 40);
     expect(shown.some((s) => s.id === VIEW_CHOICE || s.id === "voice")).toBe(false);
-    // First armed ahead on day 0 (beside Rows, at 13:00): 14 days on, at the first load after that hour.
-    expect(shown.filter((s) => s.id === GRILL_ME).map((s) => [s.day, s.at.getHours()])).toEqual([[14, 13]]);
+    // First armed ahead on day 0 (at its first load, 9:00): 14 days on, at the first load after that hour.
+    expect(shown.filter((s) => s.id === GRILL_ME).map((s) => [s.day, s.at.getHours()])).toEqual([[14, 9]]);
     expect(when(shown.filter((s) => s.id !== GRILL_ME))).toEqual(when(simulate({ ...UPGRADER, moment: stuck }, 40)));
     expectSpaced(shown);
   });
@@ -432,8 +433,8 @@ describe("Code review's offer (approval \"code-review-offer-card\": show up abou
   test("Not now on it is final, and the next offer waits three days", () => {
     const shown = simulate({ ...UPGRADER, codeReviewOff: true, notNow: ["code_review"] }, 30, OFFER_ON);
     expect(shown.filter((s) => s.id === "code_review")).toHaveLength(1);
-    // The agent note is setup: it does not wait for the Not now. The next dialog of the line (the tab icon) does.
-    expect(days(shown)).toMatchObject({ code_review: 0, agent_note: 0, tab_icon: 3 });
+    // The agent note is setup: it does not wait for the Not now. The next dialog of the line (the view choice) does.
+    expect(days(shown)).toMatchObject({ code_review: 0, agent_note: 0, [VIEW_CHOICE]: 3 });
   });
 
   test("an update day with Code review off: the offer first, on the first load, then the same-day group in its order, one on each load after it", () => {
@@ -441,10 +442,10 @@ describe("Code review's offer (approval \"code-review-offer-card\": show up abou
     expect(when(shown.slice(0, 6))).toEqual([
       ["code_review", 0, 9],
       ["agent_note", 0, 11],
-      ["tab_icon", 0, 13],
-      [VIEW_CHOICE, 0, 15],
-      ["list_intro", 0, 17],
-      ["sound", 1, 9],
+      [VIEW_CHOICE, 0, 13],
+      ["list_intro", 0, 15],
+      ["sound", 0, 17],
+      ["voice", 1, 9],
     ]);
     // The first load of day 0 shows it: about immediately.
     expect(shown[0]!.at).toEqual(at(0, UPGRADER.loads(0)[0]!));
@@ -475,10 +476,10 @@ describe("Code review's offer switched off (as from 0.29.6)", () => {
     const shown = simulate({ ...UPGRADER, codeReviewOff: true }, 30, OFFER_OFF);
     expect(when(shown.slice(0, 5))).toEqual([
       ["agent_note", 0, 9],
-      ["tab_icon", 0, 11],
-      [VIEW_CHOICE, 0, 13],
-      ["list_intro", 0, 15],
-      ["sound", 0, 17],
+      [VIEW_CHOICE, 0, 11],
+      ["list_intro", 0, 13],
+      ["sound", 0, 15],
+      ["voice", 0, 17],
     ]);
   });
 
@@ -516,31 +517,30 @@ describe("30 days of a light user", () => {
 });
 
 describe("an update day", () => {
-  test("the agent note, the tab icon, the view choice, Rows and the sound on the update day, in the owner's order (2026-11-10), one on each load two hours apart, voice the next morning, and no later offer ahead of them", () => {
+  test("the agent note, the view choice, Rows, the sound and voice on the update day, in the owner's order (2026-11-10), one on each load two hours apart, and no later offer ahead of them", () => {
     const shown = simulate(UPGRADER);
     expect(when(shown)).toEqual([
       ["agent_note", 0, 9],
-      ["tab_icon", 0, 11],
-      // Ahead of Rows (an update-day dialog after it in the order), never of the tab icon dialog.
-      [VIEW_CHOICE, 0, 13],
-      ["list_intro", 0, 15],
-      ["sound", 0, 17],
-      ["voice", 1, 9],
-      [BRO, 1, 11],
-      ["star", 1, 13],
+      // Ahead of Rows (an update-day dialog after it in the order).
+      [VIEW_CHOICE, 0, 11],
+      ["list_intro", 0, 13],
+      ["sound", 0, 15],
+      ["voice", 0, 17],
+      [BRO, 1, 9],
+      ["star", 1, 11],
     ]);
     expectSpaced(shown);
   });
 
-  test("someone on the default theme: themes right after the tab icon dialog, the same day, the line's gap apart, ahead of Rows; a new person gets it on day 0", () => {
+  test("someone on the default theme: themes first of the same-day group, the same day, the line's gap apart, ahead of Rows; a new person gets it on day 0", () => {
     const updated = simulate({ ...UPGRADER, defaultTheme: true });
     expect(when(updated).slice(0, 6)).toEqual([
       ["agent_note", 0, 9],
-      ["tab_icon", 0, 11],
-      ["theme_chooser", 0, 13],
-      [VIEW_CHOICE, 0, 15],
-      ["list_intro", 0, 17],
-      ["sound", 1, 9],
+      ["theme_chooser", 0, 11],
+      [VIEW_CHOICE, 0, 13],
+      ["list_intro", 0, 15],
+      ["sound", 0, 17],
+      ["voice", 1, 9],
     ]);
     expectSpaced(updated);
     // No tab icon dialog for a fresh install: themes is the first of the line, on the first day.
@@ -689,8 +689,8 @@ describe("the line's rules", () => {
       expect(revealAhead(both, NOW, TABLE)).toEqual([VIEW_CHOICE]);
       expect(revealMayClaim(VIEW_CHOICE, both, NOW, TABLE)).toBe(true);
     }
-    // The tab icon or the themes dialog is next: they come before it, so it waits.
-    for (const before of ["tab_icon", "theme_chooser"] as const) {
+    // The themes dialog is next: it comes before it, so it waits.
+    for (const before of ["theme_chooser"] as const) {
       const both = state({ open: { [before]: true, [VIEW_CHOICE]: true } });
       expect(revealNext(both, NOW, TABLE)).toBe(before);
       expect(revealAhead(both, NOW, TABLE)).toEqual([]);
@@ -764,9 +764,9 @@ describe("Routines: three good days, then only the line's gap", () => {
     expectSpaced(shown);
   });
 
-  test("someone already here when it ships (three good days in their history) updates on day 0: the update day's dialogs take every load and the first of day 1, Routines the next, Bro mode after it, once", () => {
+  test("someone already here when it ships (three good days in their history) updates on day 0: the update day's dialogs take every load of day 0, Routines the first of day 1, Bro mode after it, once", () => {
     const shown = simulate({ ...UPGRADER, goodDays: 0 });
-    expect(when(shown).filter(([, day]) => day === 1).slice(0, 3)).toEqual([["voice", 1, 9], ["routines", 1, 11], ["bro", 1, 13]]);
+    expect(when(shown).filter(([, day]) => day === 1).slice(0, 3)).toEqual([["routines", 1, 9], ["bro", 1, 11], ["star", 1, 13]]);
     expect(shown.filter((s) => s.id === "routines")).toHaveLength(1);
     expectSpaced(shown);
   });

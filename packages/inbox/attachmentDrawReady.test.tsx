@@ -23,6 +23,7 @@ import { resolveFenceTheme } from '@plannotator/ui/utils/syntaxTheme';
 const hasDom = typeof document !== 'undefined';
 // The pane pulls in the Viewer, which reads `window` at module-eval time.
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
+const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
 const { lazyParts, drawReady } = (hasDom
   ? { lazyParts: await import('./lazyParts'), drawReady: await import('./threadDrawReady') }
   : {}) as { lazyParts: typeof import('./lazyParts'); drawReady: typeof import('./threadDrawReady') };
@@ -98,9 +99,9 @@ function file(name: string, kind: string, text: string): InboxAttachmentState {
 }
 
 /** Opens the pane on `shown`, whose view route answers `text`; returns once the read has answered. */
-async function openPane(shown: InboxAttachmentState, text: string) {
+async function openPane(shown: InboxAttachmentState, text: string | Promise<string>) {
   globalThis.fetch = (async () =>
-    Response.json({ serverSession: 's', attachment: shown, version: 'current', text, html: null })) as unknown as typeof fetch;
+    Response.json({ serverSession: 's', attachment: shown, version: 'current', text: await text, html: null })) as unknown as typeof fetch;
   const noop = () => {};
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -174,6 +175,33 @@ test.skipIf(!hasDom)("a code file draws once its grammar is in, in Pierre's them
   await act(async () => pierre.release());
   await ticks();
   expect(host!.querySelector('[data-code-view]') !== null).toBe(true);
+});
+
+test.skipIf(!hasDom)('a code file opened asks for its grammar with the file, not after it', async () => {
+  const pierre = heldPierre();
+  let land: (text: string) => void = () => {};
+  const shown = file('init.lua', 'code', 'local x = 1\n');
+  await openPane(shown, new Promise<string>((resolve) => (land = resolve)));
+  // The file has not answered yet.
+  expect(pierre.asked).toEqual(expect.arrayContaining(['lua pierre-dark', 'lua pierre-light']));
+  await act(async () => pierre.release());
+  await act(async () => land('local x = 1\n'));
+  await ticks();
+  expect(host!.querySelector('[data-code-view]') !== null).toBe(true);
+});
+
+test.skipIf(!hasDom)('a message with a code file has its grammar in before anything is opened; one too long to highlight asks for none', async () => {
+  const pierre = heldPierre();
+  const long = { ...file('dump.go', 'code', ''), id: 'att_long', size: 900_000, current: { sha256: 'a'.repeat(64), size: 900_000, mtime: '2026-10-10T10:00:00.000Z' } } as InboxAttachmentState;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(<AttachmentTiles attachments={[file('init.lua', 'code', 'local x = 1\n'), long]} annotationCounts={new Map()} onOpen={() => {}} />);
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+  expect(pierre.asked).toEqual(expect.arrayContaining(['lua pierre-dark', 'lua pierre-light']));
+  expect(pierre.asked.some((pair) => pair.startsWith('go '))).toBe(false);
 });
 
 test.skipIf(!hasDom)("a review's diff draws once its files' grammars are in, in the diff themes", async () => {

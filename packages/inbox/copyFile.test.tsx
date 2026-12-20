@@ -237,7 +237,7 @@ function layOut(noteBottom: number, codeTop: number) {
 test.skipIf(!hasDom)("in full screen the code's top row starts below the changed note, as tall as the note is", async () => {
   // A phone's note wraps onto two lines: 70 px tall from the top.
   layOut(80, 0);
-  await openPane(changed, { full: true });
+  await openPane(changed, { full: true, version: 'sent' });
   expect(host!.querySelector('[data-full-view-changed]')).not.toBeNull();
   const row = host!.querySelector<HTMLElement>('[data-code-row]')!;
   // The row's content (Copy file first) begins below the note's bottom edge.

@@ -146,7 +146,7 @@ export function usePaneDrop(options: PaneDropOptions): void {
       // (Reply, Looks good) is the pane's bottom edge like the rest of it.
       const over = box ? document.elementFromPoint(x, y) : null;
       const foot = over && box!.el.contains(over) ? over.closest('.ib-pfoot') : null;
-      if (carried.kind === 'thread' && over && box!.el.contains(over) && (over.closest('.ib-rbox') || foot?.querySelector('.ib-rbox'))) return null;
+      if (carried.kind === 'thread' && over && box!.el.contains(over) && (over.closest('.ib-rbox') || foot?.querySelector('.ib-rbox:not([hidden])'))) return null;
       // The whole area's rim next: there it is the whole side, never one pane's edge.
       const area = areaOf(boxes);
       const rim = area ? outerEdgeAt(x, y, area) : null;

@@ -22,6 +22,8 @@ export interface HostResultRecord {
   withNotes?: boolean
   approvedPlan?: string
   permissionMode?: string
+  /** With `dismissed`: "Decide in Claude Code instead". No decision; the next call is passed on to Claude Code's own plan dialog. */
+  hostDialog?: boolean
   /** A dismissal the host asked for (the tool's `close`), not the reviewer's. */
   closedBy?: 'agent'
   unsentAnnotations?: number
@@ -86,7 +88,7 @@ export function outcomeOf(record: HostResultRecord): string {
     case 'denied':
       return 'Changes requested'
     case 'dismissed':
-      return 'Closed. No decision.'
+      return record.hostDialog === true ? "Left to Claude Code's dialog" : 'Closed. No decision.'
     case 'annotated':
       return record.surface === 'review' ? `Changes requested${comments}` : `Feedback${comments}`
   }

@@ -13,8 +13,9 @@
  * beside the thread.
  *
  * Send: Mod+Enter from each place focus can be (a choice, a free-text answer,
- * Other, a note, Skip, an action row and its note, the page), a held key sends
- * once, nothing to send does nothing, a menu keeps its keys.
+ * Other, a note, an action row and its note, the page), a held key sends
+ * once, nothing to send does nothing (a card's Skip, which closes it with no
+ * reply), a menu keeps its keys.
  *
  * INBOX_Q_SHOTS names a folder for the video and the legend picture.
  */
@@ -338,7 +339,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 800, height: 900 
       await openThread(t.release);
       await expect(button()).toBeVisible();
       await expect(button()).toHaveAttribute('aria-keyshortcuts', 'Q');
-      await expect(button().locator('kbd[data-shortcut-hint="inbox-thread.openItems"]')).toHaveAttribute('data-keycap', 'Q');
+      // Show keys on buttons is off by default: no keycap, and Q still opens the list.
+      await expect(button().locator('kbd[data-shortcut-hint]')).toHaveCount(0);
       await press('q');
       await expect(popup()).toBeVisible();
       await expect(button()).toHaveAttribute('aria-expanded', 'true');
@@ -626,13 +628,18 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     await page.keyboard.type('careful with the freezer', { delay: 0 });
     await sendAndCheck('note field', t.note, /careful with the freezer/);
 
-    // Skip.
+    // Skip: the card's Skip closes the question at once with no reply, so there is nothing left for Mod+Enter to send.
     await openThread(t.skip);
     const skip = card('Spot skip').getByRole('button', { name: 'Skip' });
     await tabTo(skip);
     await focusOn(skip, 'skip button');
+    const beforeSkip = sentCount();
     await page.keyboard.press('Enter');
-    await sendAndCheck('Skip control', t.skip, /skipped/);
+    await expect(card('Spot skip')).toHaveAttribute('data-question-status', 'skipped');
+    await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Enter`);
+    await page.waitForTimeout(700);
+    expect(sentCount(), 'Skip control: no reply posted').toBe(beforeSkip);
+    report.push(`Skip control: closed at once, no reply; focus after: ${await focusedText()}`);
 
     // Action row.
     await openThread(t.action);

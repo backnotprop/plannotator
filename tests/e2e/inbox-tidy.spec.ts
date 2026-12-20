@@ -25,6 +25,7 @@
  */
 
 import { devices, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -212,8 +213,6 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       inboxBoardIntro: { shownAt: new Date(now).toISOString() },
       // Due on a used Inbox, and its check would run the `codex` on this PATH.
       inboxVoiceIntro: { shownAt: new Date(now).toISOString() },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       inboxAgentNotes: { offered: true },
@@ -373,8 +372,7 @@ async function openTidy(page: Page) {
 
 /** Shows every message of the open thread (a long thread folds its middle). */
 async function expandThread(page: Page) {
-  const expand = page.locator('section.ib-pane').getByRole('button', { name: 'Expand all messages' });
-  if ((await expand.count()) > 0) await expand.click();
+  await openEveryMessage(page.locator('section.ib-pane'));
 }
 
 test('Tidy: one wake per agent, no banner, the rows stay put, the pick is not sent; progress in the popover', async () => {

@@ -1,6 +1,6 @@
 /**
- * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind the experimental switch
- * `swarm` (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`), off by default.
+ * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind its switch in Settings →
+ * Capabilities (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`: historical names), off by default.
  *
  * - One quiet record per thread in the event log (kind `swarm`, the project's swarm.jsonl, like `steps` and
  *   `thread_pull`): on or off, its ghost thread, and the agents that joined with `plannotator inbox swarm join`.
@@ -102,7 +102,7 @@ export interface InboxSwarmMemberWire {
   doing?: { text: string; at: string } | null;
 }
 
-/** `InboxThread.swarm` (additive; only while the experimental switch is on). */
+/** `InboxThread.swarm` (additive; only while the Swarm switch is on). */
 export interface InboxThreadSwarm {
   on: boolean;
   ghost_id: string | null;

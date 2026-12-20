@@ -10,9 +10,10 @@
  *               never the person's way to a release this machine knows of.
  *   updating    the install script runs (update.lock is held): the person
  *               pressed Update now, ran `plannotator update`, or auto-update
- *               started it.
+ *               started it. Also once the new binary is on disk, until the
+ *               script's later steps finish.
  *   ready       the binary on disk is another version than this Inbox runs
- *               (the existing restart-to-update signal).
+ *               and no install is running (the restart-to-update signal).
  *   failed      an install the PERSON started exited non-zero
  *               (update-result.json); a background failure stays out of the
  *               sidebar.
@@ -42,6 +43,8 @@ import {
   isSnoozed,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
+  parseCandidateVersion,
   patchUpdateState,
   plainCheckError,
   readInstallFlags,
@@ -316,7 +319,8 @@ export function deriveInboxUpdate(input: {
   result: { version: string; exitCode: number } | null;
   now: number;
 }): InboxUpdate | null {
-  const current = normalizeStableVersion(input.current);
+  // A candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one, like a release is.
+  const current = normalizeStableVersion(input.current) ?? (parseCandidateVersion(input.current) ? input.current.replace(/^v/, "") : null);
   if (!current) return null;
   const latest = knownLatestRelease(input.state);
   const base = (version: string, state: InboxUpdateState): InboxUpdate => ({
@@ -328,13 +332,12 @@ export function deriveInboxUpdate(input: {
     releaseUrl: releaseUrlFor(version),
     ...(latest?.version === version && latest.publishedAt ? { publishedAt: latest.publishedAt } : {}),
   });
-  // Ready: today's signal, a different binary on disk than this process runs.
-  if (input.onDisk && input.onDisk !== input.current) {
-    return base(normalizeStableVersion(input.onDisk) ?? input.onDisk, "ready");
-  }
   const pending = input.state.pending;
   const pendingVersion = normalizeStableVersion(pending?.version);
-  if (input.lockHeld) return base(pendingVersion ?? latest?.version ?? current, "updating");
+  const onDiskVersion = input.onDisk && input.onDisk !== input.current ? (normalizeStableVersion(input.onDisk) ?? input.onDisk) : null;
+  // The binary is swapped before install.sh's skills, hooks and Pi extension steps: ready, and so the restart, waits for the lock.
+  if (input.lockHeld) return base(pendingVersion ?? onDiskVersion ?? latest?.version ?? current, "updating");
+  if (onDiskVersion) return base(onDiskVersion, "ready");
   if (
     pending?.by === "person" &&
     pendingVersion &&
@@ -356,7 +359,9 @@ export function deriveInboxUpdate(input: {
 
 export function createInboxUpdates(options: InboxUpdatesOptions) {
   const now = options.now ?? Date.now;
-  const release = normalizeStableVersion(options.version) !== null;
+  // What's new counts from releases only; updates also run on a candidate (plannotator update --candidate).
+  const stable = normalizeStableVersion(options.version) !== null;
+  const release = isUpdatableVersion(options.version);
   const isManaged = options.isManaged ?? (() => (options.binaryPath ? isManagedBinary(options.binaryPath) : false));
   const listSessions = options.listSessions ?? defaultListSessions;
   const probe = options.probeVersion ?? probeBinaryVersion;
@@ -382,7 +387,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   // across restarts until the next update: What's new counts the releases a
   // person skipped from it, not from the version they now run.
   let previous: string | null = null;
-  if (release) {
+  if (stable) {
     try {
       const state = readUpdateState(options.dataDir);
       const before = state.inboxVersion;
@@ -425,7 +430,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
    */
   const knownVersions = (state: ReturnType<typeof readUpdateState>) => [options.version, knownLatestRelease(state)?.version, onDisk, state.pending?.version];
   const fetchableVersion = (version: string): boolean => {
-    if (!release) return false;
+    if (!stable) return false;
     const known = knownVersions(readUpdateState(options.dataDir));
     return known.some((v) => normalizeStableVersion(v) === version) || releaseListNames(options.dataDir, version);
   };
@@ -473,7 +478,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   let listInFlight: Promise<void> | null = null;
   const ensureList = (force = false): Promise<void> => {
     if (listInFlight) return listInFlight;
-    if (!release) return Promise.resolve();
+    if (!stable) return Promise.resolve();
     const job = refreshReleaseList({
       dataDir: options.dataDir,
       now,

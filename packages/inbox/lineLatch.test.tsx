@@ -165,7 +165,7 @@ function Harness({ state, onRead }: { state: State; onRead: () => void }) {
     clear: state.thread === null,
     place: state.thread ?? '',
     heldBack: () => false,
-    leaveCounts: (_visit, _now, _row, next) => reveal.viewChoiceRevealLeaveCounts(next),
+    leaveCounts: (_visit, _now, _row, next) => next === null,
     mayClaim: (pageAge) => pageAge >= TIMES.pageAgeMs,
     holds: () => true,
   });

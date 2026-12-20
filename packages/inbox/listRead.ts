@@ -13,7 +13,8 @@
  * question, a delivery, a draft) is one read, not one each. A call while a
  * read is out starts its own, as before: the one out may predate what the
  * caller just did, and a slow answer never holds a newer one back (the window
- * keeps the newest by cursor). Each answer is put together with the list it
+ * keeps the newest by cursor, and of two with the same cursor the one whose
+ * read started later, `listReadOrder`: a pin or a deletion moves no cursor). Each answer is put together with the list it
  * was asked against, so two reads out at once land right in either order.
  */
 
@@ -49,6 +50,12 @@ export const LIST_READ_MS = 12_000;
 /** Lists kept to put a change together with: the newest few, for reads that were out at once. */
 const KEPT_LISTS = 4;
 
+/** When each list read started, by the list it gave: the later number started later. */
+const readOrder = new WeakMap<object, number>();
+let reads = 0;
+/** The place of the read that gave this list among the window's reads; 0 for a list no read gave as it is. */
+export const listReadOrder = (list: object | null | undefined): number => (list ? (readOrder.get(list) ?? 0) : 0);
+
 export function createListReader<M extends InboxListDeltaModel & { list_version?: string }>(fetchList: (since: string) => Promise<ListReadAnswer<M>>): ListReader<M> {
   /** Lists by version, oldest first. */
   const kept = new Map<string, M>();
@@ -71,6 +78,7 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
 
   const once = async (asked: number): Promise<M> => {
     const mine = ++started;
+    const order = ++reads;
     const answer = await fetchList(held?.version ?? '');
     const current = asked === era;
     let model: M | null;
@@ -84,6 +92,7 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
         return once(asked);
       }
     } else model = answer as M;
+    readOrder.set(model, order);
     if (current && typeof model.list_version === 'string') {
       keep(model.list_version, model);
       if (!held || mine > held.started) held = { version: model.list_version, started: mine };

@@ -178,7 +178,8 @@ test.skipIf(!hasDom)('the pane plays it from its audio route in its own player; 
   // Its own controls, not the browser's.
   expect(audio.hasAttribute('controls')).toBe(false);
   expect(host!.querySelector('video')).toBeNull();
-  expect(host!.querySelector('.ib-vhead .ib-from')!.textContent).toBe('1:23');
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  expect(document.querySelector('[data-header-from]')!.textContent).toBe('1:23');
   expect(host!.querySelector('.ib-audmeta')!.textContent).toBe('MP3 audio · 1:23');
 
   const play = host!.querySelector<HTMLButtonElement>('[data-audio-play]')!;

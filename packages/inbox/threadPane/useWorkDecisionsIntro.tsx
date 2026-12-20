@@ -49,7 +49,7 @@ export interface WorkDecisionsIntroInput {
 export function workDecisionsIntroHeldBack(thread: string | null): boolean {
   const active = document.activeElement;
   if (listIntroHeldBack() || pageBusy() || isEditableTarget(active) || active?.closest('[data-question-key]') || paneHeldOf(thread)) return true;
-  return document.querySelector('.ib-pm-pos:not(.ib-zx-pos), [data-inbox-toast], .ib-rbox') !== null;
+  return document.querySelector('.ib-pm-pos:not(.ib-zx-pos), [data-inbox-toast], .ib-rbox:not([hidden])') !== null;
 }
 
 /** Still worth offering: the switch is off and no environment variable decides it. */

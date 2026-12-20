@@ -11,15 +11,15 @@
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import type { InboxUpload } from '@plannotator/core/inbox-types';
+import type { InboxUpload, InboxVideoMark } from '@plannotator/core/inbox-types';
 
 export type FileCommentDraft =
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
   | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
-  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, a film's pinned moment and frame, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
+  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
+  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
 
 const drafts = new Map<string, FileCommentDraft[]>();
 

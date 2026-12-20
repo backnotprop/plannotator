@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+<defs>
+<linearGradient id="tot_18_hat" x1=".22" x2=".54" y2="1">
+<stop offset="0" stop-color="#ffe776"/>
+<stop offset="0.5" stop-color="#ff9413"/>
+<stop offset="1" stop-color="#d12f15"/>
+</linearGradient>
+<linearGradient id="tot_18_rim" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#ff9413"/>
+<stop offset="0.5" stop-color="#d12f15"/>
+<stop offset="1" stop-color="#792320"/>
+</linearGradient>
+<linearGradient id="tot_18_metal" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#c7e5f5"/>
+<stop offset="1" stop-color="#94b3d3"/>
+</linearGradient>
+<clipPath id="tot_18_cut">
+<path d="M8 63Q16 42 27 38H101Q112 42 120 63V128H8Z"/>
+</clipPath>
+<linearGradient id="tot_18_brass" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fff2a2"/>
+<stop offset="0.5" stop-color="#ffd45e"/>
+<stop offset="1" stop-color="#f69726"/>
+</linearGradient>
+<linearGradient id="tot_18_porcelain" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fffffd"/>
+<stop offset="0.5" stop-color="#f1f3ff"/>
+<stop offset="1" stop-color="#c5d4ef"/>
+</linearGradient>
+<linearGradient id="tot_18_satin" x2="0" y2="1">
+<stop offset="0" stop-color="#fffbef"/>
+<stop offset="0.5" stop-color="#fff4db"/>
+<stop offset="1" stop-color="#f1c998"/>
+</linearGradient>
+<linearGradient id="tot_18_flame" x2="0" y2="1">
+<stop offset="0" stop-color="#ffad27"/>
+<stop offset="0.5" stop-color="#f56111"/>
+<stop offset="1" stop-color="#be231a"/>
+</linearGradient>
+</defs>
+<g clip-path="url(#tot_18_cut)">
+<path d="M64 5C72 1 80 4 85 10C94 8 101 13 103 20C112 21 117 29 116 38C122 42 123 51 119 57C126 65 124 74 119 80C123 89 117 99 111 102C110 111 102 117 93 116C86 123 78 124 70 122Q63 127 55 122C46 125 37 122 33 116C23 116 16 110 15 102C7 97 6 88 9 80Q1 69 9 57C4 51 6 42 13 37C11 29 17 21 25 20Q29 8 43 10Q51 0 64 5Z" fill="#fc9417" stroke="#d76b21" stroke-width="2"/>
+</g>
+<rect x="3" y="52" width="122" height="21" rx="6" fill="#d12f15"/>
+<path d="M12 62C12 54 15 52 24 51C44 47 84 47 104 51C113 52 116 55 116 63L116 73C115 85 108 89 87 89C73 89 74 78 64 78C54 78 55 89 41 89C21 89 13 84 12 73Z" fill="#d8efff" stroke="#d12f15" stroke-width="6"/>
+<path d="M16 65Q14 54 27 55Q29 55 17 67Z" fill="#fffdf3"/>
+<path d="M96 84 110 71Q111 84 96 84" fill="#ffe776"/>
+<g transform="translate(-11.1 15) scale(1.24 1.28)">
+<g transform="translate(44 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+<g transform="translate(77 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+</g>
+<g transform="translate(-11 23) scale(1.25 1.22)">
+<path d="M52 58Q60 62.5 68 58" fill="none" stroke="#1d1927" stroke-width="2.85"/>
+</g>
+<path d="M12 47V25H25V14Q25 10 29 10H42L46 18H82L86 10H99Q103 10 103 14V25H116V47Z" fill="url(#tot_18_hat)" stroke="#792320" stroke-width="4"/>
+<g transform="translate(128 0) scale(-1 1)">
+</g>
+<path d="M10 44C29 34 99 34 118 44C125 48 126 56 117 55Q64 45 11 55C2 56 3 48 10 44Z" fill="url(#tot_18_flame)" stroke="#792320" stroke-width="4"/>
+<path d="M34 45V34H41V6Q41 4 44 4H56L64 12 72 4H84Q87 4 87 6V34H94V45Z" fill="#50202b" stroke="#792320" stroke-width="2"/>
+<g stroke-linecap="round" stroke-linejoin="round" color="#fffdf3" fill="none" transform="translate(64 24) scale(0.875) translate(-32 -32)">
+<path fill="#FFAF00" d="M12 12H20V20H12ZM44 12H52V20H44Z" /> <path fill="#FF8205" d="M12 20H28V28H12ZM36 20H52V28H36Z" /> <path fill="#FA500F" d="M12 28H52V36H12Z" /> <path fill="#E10500" d="M12 36H20V44H12ZM28 36H36V44H28ZM44 36H52V44H44Z" /> <path fill="#C4001D" d="M4 44H28V52H4ZM36 44H60V52H36Z" />
+</g>
+</svg>

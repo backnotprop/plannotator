@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useCallback, type RefObject } from 'react'
 import Highlighter from '@plannotator/web-highlighter';
 import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
-import { metaOutOfTablePopout } from '../components/blocks/tablePopoutMarks';
+import { metaOutOfTablePopout, tableRowLineRangeForMarks } from '../components/blocks/tablePopoutMarks';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
 import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
@@ -23,7 +23,8 @@ import { getIdentity } from '../utils/identity';
 import { annotationOwnsHighlight } from '../utils/annotationOwnsHighlight';
 import { transformPlainText } from '../utils/inlineTransforms';
 import { quoteVariantsAsRendered } from '../utils/footnotes';
-import { richCopySourceFromRange, type RichCopySource } from '../utils/richClipboard';
+import type { RichCopySource } from '../utils/richClipboard';
+import { markdownCopy, markdownCopySourceFromRange, rangeOverMarks, useSelectionMarkdownCopy } from '../utils/selectionMarkdown';
 import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
@@ -1132,10 +1133,18 @@ export function useAnnotationHighlighter({
   // this hook gets it (the Viewer, code review's markdown preview, PR
   // description and PR artifacts). A host that composes elsewhere
   // (`onHostDraft`) owns its composer, so only the toolbar stage copies there.
+  const pendingMarks = () => {
+    const id = (toolbarState?.source ?? commentPopover?.source)?.id;
+    return id ? (highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
+  };
   useHighlightCopy(
     toolbarState?.selectionText
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
+    // The pending highlight's marks: the copy shimmer plays over them.
+    pendingMarks,
+    () => { const range = rangeOverMarks(pendingMarks()); return range ? markdownCopy(range) : null; },
   );
+  useSelectionMarkdownCopy(containerRef);
 
   // Keep refs in sync
   useEffect(() => { modeRef.current = mode; }, [mode]);
@@ -1432,6 +1441,7 @@ export function useAnnotationHighlighter({
     }
 
     const mathTargets = pendingMathTargetsRef.current;
+    const tableRowLineRange = type === AnnotationType.COMMENT ? tableRowLineRangeForMarks(doms, blockId) : undefined;
 
     const newAnnotation: Annotation = {
       id: source.id,
@@ -1446,6 +1456,7 @@ export function useAnnotationHighlighter({
       startMeta: source.startMeta,
       endMeta: source.endMeta,
       images,
+      ...(tableRowLineRange ? { tableRowLineRange } : {}),
       // Host capability: present only when a mentionSource was supplied AND a
       // token survived, so an annotation created without one is unchanged.
       ...(mentions && mentions.length > 0 ? { mentions } : {}),
@@ -2047,7 +2058,7 @@ export function useAnnotationHighlighter({
                 const range = document.createRange();
                 range.setStartBefore(first);
                 range.setEndAfter(last);
-                return richCopySourceFromRange(range, selectionText);
+                return markdownCopySourceFromRange(range, selectionText);
               },
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.

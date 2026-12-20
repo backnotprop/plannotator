@@ -5,7 +5,7 @@
  * reduced to what the window draws and in what order (ids become stable
  * labels, `took_ms` is dropped).
  *
- * `author.host` (additive, approval "inbox-search-contrast") and each row's
+ * `author.host` (additive, approval "inbox-search-contrast"), `author.session` (additive: boat's icon on a result) and each row's
  * `score` (additive: linked machines' rows merge by it) are left out, so the
  * recording made from main before they existed still compares; the order
  * they give is what the recording checks. Re-record
@@ -132,12 +132,12 @@ export async function searchParityAnswers(): Promise<Record<string, unknown>> {
     const projectNames = new Map([api, web, exp, studio, pn].map((p) => [p.id, p.name]));
     const label = (id: string) => labels.get(id) ?? projectNames.get(id) ?? `?${id.slice(0, 4)}`;
     const row = (r: InboxSearchRow) => {
-      const { id, project, at, score: _score, ...rest } = r as InboxSearchRow & { thread_id?: string; message_id?: string; author?: { host?: unknown } };
+      const { id, project, at, score: _score, ...rest } = r as InboxSearchRow & { thread_id?: string; message_id?: string; author?: { host?: unknown; session?: unknown } };
       const out: Record<string, unknown> = { ...rest, id: label(id), project: project.name, at };
       if ("thread_id" in rest && rest.thread_id) out.thread_id = label(rest.thread_id);
       if ("message_id" in rest && rest.message_id) out.message_id = label(rest.message_id);
       if (r.type === "message") {
-        const { host: _host, ...author } = r.author;
+        const { host: _host, session: _session, ...author } = r.author;
         out.author = author;
       }
       if (r.type === "file" || r.type === "guide") out.id = r.type === "file" ? r.name : label(r.id);

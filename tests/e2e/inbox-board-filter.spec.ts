@@ -35,6 +35,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { windowPressInPage } from '../helpers/window-press';
 import { fakeForge } from './fake-forge';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
@@ -156,10 +157,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   page.on('pageerror', (error) => errors.push(error.message));
   const url = started.stdout.trim();
   await page.goto(url);
-  await page.evaluate(async (id) => {
-    const res = await fetch(`/api/inbox/cards/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'drop' }) });
-    if (!res.ok) throw new Error(`drop: ${res.status}`);
-  }, ids.pando);
+  const drop = await windowPressInPage(page, `/api/inbox/cards/${ids.pando}`, { op: 'drop' });
+  if (drop.status >= 300) throw new Error(`drop: ${drop.status}`);
   const listed = await page.evaluate(async () => ((await (await fetch('/api/inbox/projects')).json()).projects as { id: string; name: string }[]).map((p) => [p.name, p.id]));
   world = { url, agents: [claude, codex, pi], context, page, errors, ids, project: Object.fromEntries(listed), paths };
 });

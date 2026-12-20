@@ -369,6 +369,78 @@ describe.if(hasDom)('a click on a ref link opens its card', () => {
     expect(seen.some((r) => r.number === 99)).toBe(true);
   });
 
+  test('a press in a hover card pins it at once and grows it only after the press ends', async () => {
+    // Growing on pointerdown moved the footer down before pointerup, so the first click on "Open in Reviews" or
+    // "Open on GitHub" landed on the description instead.
+    const opened: number[] = [];
+    setRefCardAction((ref) => (ref.number === 12 ? { label: 'Open in Reviews', open: () => opened.push(ref.number) } : null));
+    await mount();
+    const grown = () => card()?.querySelector('[data-ref-card-close]') != null;
+    const down = (el: Element) =>
+      act(async () => {
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }));
+      });
+    const up = (el: Element) =>
+      act(async () => {
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }));
+      });
+
+    await hover(link(PR));
+    await settle(40);
+    const action = card()!.querySelector<HTMLButtonElement>('[data-ref-card-action]')!;
+    await down(action);
+    expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
+    expect(grown()).toBe(false);
+    await up(action);
+    expect(grown()).toBe(false);
+    await act(async () => action.click());
+    expect(opened).toEqual([12]);
+
+    // A press on a link in the description pins the card too. Its confirm row then stays when the pointer leaves.
+    await hover(link(PR));
+    await settle(40);
+    const bodyLink = card()!.querySelector('[data-ref-card-body] [data-ref-card-href]')!;
+    await down(bodyLink);
+    expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
+    expect(grown()).toBe(false);
+    await up(bodyLink);
+    await settle();
+    expect(grown()).toBe(true);
+  });
+
+  test('a press whose release is lost does not keep the next card small', async () => {
+    await mount();
+    const grown = () => card()?.querySelector('[data-ref-card-close]') != null;
+    const pressInCard = () =>
+      act(async () => {
+        card()!.querySelector('[data-ref-card-open]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }));
+      });
+
+    // The window loses focus mid-press (Cmd-Tab): the card grows without a release.
+    await hover(link(PR));
+    await settle(40);
+    await pressInCard();
+    expect(grown()).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(grown()).toBe(true);
+
+    // A card closed mid-press leaves the next one pinned from the keyboard at full size.
+    await key(link(PR), 'Escape');
+    await hover(link(PR));
+    await settle(40);
+    await pressInCard();
+    await key(link(PR), 'Escape');
+    expect(card()).toBeNull();
+    const a = link(PR);
+    a.focus();
+    await click(a, { detail: 0 });
+    await settle();
+    expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
+    expect(grown()).toBe(true);
+  });
+
   test('a link that is no ref is left alone', async () => {
     await mount();
     expect((await click(container!.querySelector('a[href="https://example.com/x"]')!)).followed).toBe(true);

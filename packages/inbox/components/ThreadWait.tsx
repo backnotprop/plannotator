@@ -1,6 +1,18 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { MachineView, OutboxView } from '../api';
+import { INBOX_UNREACHABLE } from '../toastError';
 import { HeldWrites } from './HeldWrites';
+
+/** A failed read's line: the reason as its own sentence, without its "try again" (the line and its button say it). */
+export function failedReadLine(error: string): string {
+  if (error === INBOX_UNREACHABLE) return "The Inbox isn't answering. Trying again…";
+  const reason = error
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !/\btry again\b/i.test(sentence))
+    .join(' ')
+    .trim();
+  return reason ? `Couldn't load this thread. ${/[.!?…]$/.test(reason) ? reason : `${reason}.`} Trying again…` : "Couldn't load this thread. Trying again…";
+}
 
 /**
  * The thread's place while its read has not landed. Before this the right
@@ -64,7 +76,7 @@ export function ThreadWait(props: {
           </>
         ) : load?.state === 'failed' ? (
           <>
-            <span>Couldn't load this thread ({load.error}). Trying again…</span>
+            <span data-thread-wait-said="">{failedReadLine(load.error)}</span>
             <button type="button" className="ib-btn" onClick={props.onRetry} data-thread-wait-retry="">
               Try again
             </button>

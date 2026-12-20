@@ -126,7 +126,7 @@ export function createOmpApprovalCards<T extends OmpCardTarget>(
 ): OmpApprovalCards<T> {
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending<T>>();
-  const questions = createLaunchQuestions({ store: options.store, name: options.name, displayFolder: options.displayFolder, onChange: options.onChange, log });
+  const questions = createLaunchQuestions({ store: options.store, name: options.name, displayFolder: options.displayFolder, onChange: options.onChange, log, remembered: options.remembered });
   const terms: InboxPermissionOptions = { ...OMP_PERMISSION_TERMS, shownPath: options.displayFolder };
   const drop = (p: Pending<T>) => {
     pending.delete(p.key);
@@ -141,6 +141,10 @@ export function createOmpApprovalCards<T extends OmpCardTarget>(
       const key = ompPermissionKey(target, prompt.id);
       if (pending.has(key)) return true;
       const permission = ompPermissionEvent(prompt, target.session, root.launch!.folder);
+      if (questions.allowedBefore(root, permission, terms)) {
+        options.respond(target, prompt.id, prompt.once);
+        return true;
+      }
       const question = questions.questionFor(root, permission, terms);
       const messageId = questions.ask(root, permission, key, question);
       if (!messageId) return false;
@@ -180,7 +184,7 @@ export function createOmpApprovalCards<T extends OmpCardTarget>(
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== options.agent) continue;
-        for (const { message } of openPermissionQuestions(options.store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        for (const { message } of openPermissionQuestions(options.store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

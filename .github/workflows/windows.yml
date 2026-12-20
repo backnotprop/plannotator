@@ -44,6 +44,7 @@ jobs:
       pi_runtime: ${{ steps.gate.outputs.pi_runtime }}
       install_cmd: ${{ steps.gate.outputs.install_cmd }}
       install_ps1: ${{ steps.gate.outputs.install_ps1 }}
+      install_scenarios: ${{ steps.gate.outputs.install_scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -696,3 +697,34 @@ jobs:
             Set-Content -Path $hostsFile -Value $original -NoNewline
             ipconfig /flushdns | Out-Null
           }
+
+  install-scenarios-windows:
+    # install.ps1 and install.cmd end to end through the scenarios that decide
+    # which files they write: a fresh install; an update over an install with
+    # the retired vendor\agent-terminal; the old agent-terminal flags; no app
+    # and no git; Claude Code only; each app found only by its command (dsh,
+    # copilot, amp, cline, cursor-agent); an old install whose apps are gone.
+    # Each run has its own temporary profile and a PATH of system folders, and
+    # the file tree is checked after it. The binary is the pinned v0.17.1
+    # release asset (as in the two jobs above); the skills come from this
+    # commit through a local repository git is pointed at, never github.com.
+    # scripts/windows-install-scenarios.ps1.
+    name: Installer scenarios (Windows, ${{ matrix.installer }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.install_scenarios != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [install.ps1, install.cmd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the installer scenarios
+        shell: pwsh
+        env:
+          INSTALLER: ${{ matrix.installer }}
+        run: .\scripts\windows-install-scenarios.ps1 -Installer $env:INSTALLER

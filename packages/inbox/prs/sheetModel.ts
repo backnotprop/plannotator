@@ -12,6 +12,7 @@
  */
 import {
   INBOX_PULLS_MERGED_DAYS,
+  inboxPullChecksKnown,
   inboxPullIsOpen,
   inboxPullLabel,
   inboxPullRepoKey,
@@ -51,9 +52,9 @@ export function needsYou(pull: Pick<InboxPull, 'state' | 'mine' | 'requested' | 
   return null;
 }
 
-/** Approved (or no review needed), its checks passed or none ran, no conflict, not a draft: it can land. */
-export function readyToLand(pull: Pick<InboxPull, 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
-  return pull.state === 'open' && pull.review === 'approved' && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
+/** Approved (or no review needed), its checks passed or none ran (and were read), no conflict, not a draft: it can land. */
+export function readyToLand(pull: Pick<InboxPull, 'platform' | 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
+  return pull.state === 'open' && pull.review === 'approved' && inboxPullChecksKnown(pull) && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
 }
 
 /**
@@ -326,8 +327,9 @@ export function ageShort(iso: string, now: number): string {
 }
 
 /** The forge's closed search for the person, per host the list read ("Closed on GitHub ↗"). */
-export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' }[]): { host: string; label: string; url: string }[] {
-  return hosts.map(({ host, cli }) => {
+export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' | 'bitbucket' }[]): { host: string; label: string; url: string }[] {
+  // Bitbucket has no search of the person's closed pull requests across repositories.
+  return hosts.flatMap(({ host, cli }) => (cli === 'bitbucket' ? [] : [{ host, cli }])).map(({ host, cli }) => {
     const gitlab = cli === 'glab';
     const name = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : host;
     const url = gitlab
