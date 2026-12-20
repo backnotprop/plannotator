@@ -155,7 +155,7 @@ test.skipIf(!hasDom)('a card’s pin saves on the server and moves the card at o
 /** What App's pin toast shows (the refused-save toast, as for saved emoji), while `run` runs. */
 async function toastsOf(run: () => Promise<void>): Promise<{ icon?: string; lead: string }[]> {
   const shown: { icon?: string; lead: string }[] = [];
-  const stop = sayArtifactPin((cause) => shown.push(errorToast(cause, 'The pin did not change.')));
+  const stop = sayArtifactPin((cause) => shown.push(errorToast(cause, 'The pin did not change.', 'This file is no longer in its thread. The pin did not change.')));
   try {
     await run();
   } finally {
