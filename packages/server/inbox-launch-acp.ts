@@ -72,6 +72,9 @@ export const ACP_PERMISSION_REQUEST = "session/request_permission";
 const CLIENT_INFO = { name: "plannotator", title: "Plannotator", version: "1.0.0" };
 export const ACP_INITIALIZE = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT_INFO };
 
+/** The thread's note when the next Inbox picks up a turn a restart cut off (`turnCut`). */
+export const acpCutNote = (name: string) => `${name} stopped when the Inbox restarted. It goes on where it left off.`;
+
 /** A cause as the line shows it after "<name> didn't start.": one line, ending in a period. */
 export function acpCause(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
@@ -362,7 +365,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     if (into === null) {
       p.openCalls.clear();
       p.words = "";
-      markAcpTurn(ctx.launchDir(p.launchId), { ref: p.ref, pid: p.proc.pid, startedAt: p.startedAt, ...(pickup ? { goOn: true } : {}) });
+      markAcpTurn(ctx.launchDir(p.launchId), { ref: p.ref, pid: p.proc.pid, startedAt: p.startedAt, item, ...(pickup ? { goOn: true } : {}) });
     }
     p.failed = null;
     if (!into) ctx.steps?.turnStart(p.launchId);
@@ -382,7 +385,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       signal?.addEventListener("abort", () => settle(`${name} ended first`), { once: true });
     }
     // The run line's "couldn't answer" (`turnError`) for a turn whose note is in the thread, until the next turn starts.
-    const failed = (text: string, again: string | null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again });
+    const failed = (text: string, again: string | null, line: string | null = null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again, ...(line ? { line } : {}) });
     /** The agent answered the prompt itself (not cancelled): the turn is over, even when the Inbox began to close first. */
     let answered = false;
     void request(p, "session/prompt", { sessionId: p.ref, prompt: [{ type: "text", text }] }, null)
@@ -414,8 +417,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
         const said = spec.promptFailure?.(error instanceof AcpRpcError ? error.code : null, text) ?? null;
-        note(p, said ?? launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
-        failed(said ?? text, item);
+        // Signed out (`promptFailure`): the run line says it, as a start that fails signed out does; no note.
+        if (!said) note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(said ?? text, item, said);
       })
       .finally(() => {
         turn.prompts.delete(turnKey);
@@ -750,7 +754,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
         // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
         const p = running(ref);
-        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
+        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, cut?.item ?? null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
       } catch (error) {
         // Never a go-on that fails every later start: the reply and Try again then start the session as usual.
@@ -849,6 +853,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const record = ref ? takeAcpTurn(dir, ref) : null;
       if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
       goOn.set(ref, { ...record, dir });
+      const root = threads?.rootOf(launch.id);
+      const session = launch.session ?? root?.to?.session;
+      if (threads && root && session) writeLaunchNote(threads, root, { author: { host: spec.agent, session, name }, body: acpCutNote(name), key: `${spec.notePrefix}-cut-${launch.id}-${record.pid ?? 0}-${record.startedAt ?? 0}` }, ctx.log);
       return true;
     },
 

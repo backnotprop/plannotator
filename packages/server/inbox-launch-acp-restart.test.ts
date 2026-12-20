@@ -22,6 +22,7 @@ import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/co
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxLaunch } from "./inbox-launch";
+import { acpCutNote } from "./inbox-launch-acp";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -161,7 +162,11 @@ function setup(which: (typeof AGENTS)[number]) {
   const goOns = (ref: string) => promptsOf(ref).filter((text) => text.includes(RESTART_WORDS)).length;
   /** The process that took a prompt with these words. */
   const pidOf = (words: string) => fake.rpc("session/prompt").find((call) => JSON.stringify(call.params.prompt).includes(words))!.pid;
-  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
+  const said = (root: { thread_id: string }) => store.threadMessageIds(root.thread_id).map((id) => store.message(id)!).filter((m) => m.author.kind === "agent");
+  /** The thread's "stopped when the Inbox restarted" notes, and the agent's own words. */
+  const cutNotes = (root: { thread_id: string }) => said(root).filter((m) => m.launch_note && m.body.endsWith(acpCutNote(""))).length;
+  const words = (root: { thread_id: string }) => said(root).filter((m) => !m.launch_note).length;
+  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, cutNotes, words, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
 
 describe("an Inbox restart during a turn of an ACP agent", () => {
@@ -194,6 +199,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
         expect(t.promptsOf(other.ref)).toHaveLength(1);
       }
       expect(await second.launch.runOf(stopped.root.id)).toMatchObject({ state: "stopped" });
+      // The thread says once that the restart stopped it; an ended turn and a Stop say nothing.
+      expect([t.cutNotes(cut.root), t.cutNotes(done.root), t.cutNotes(stopped.root)]).toEqual([1, 0, 0]);
 
       // Restarted again once that turn ended: nothing was cut, nothing starts.
       const starts = t.fake.starts().length;
@@ -202,6 +209,7 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
       await Bun.sleep(1_000);
       expect(t.fake.starts()).toHaveLength(starts);
       expect(t.goOns(cut.ref)).toBe(1);
+      expect(t.cutNotes(cut.root)).toBe(1);
     }, 40_000);
   }
 
@@ -218,10 +226,12 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     const second = t.inbox();
     await until("it went on", () => t.goOns(cut.ref) === 1);
     await until("that turn ended", async () => (await second.launch.runOf(cut.root.id))?.state !== "working");
+    // The go-on's answer lands in the thread, under the note.
+    await until("its words", () => t.words(cut.root) === 1);
     await second.exit();
     t.inbox();
     await Bun.sleep(1_000);
-    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.cutNotes(cut.root), t.words(cut.root)]).toEqual([1, 1, 1, 1]);
   }, 40_000);
 
   test("a turn that ended as the Inbox closed is not cut: nothing goes on (while one that was cut goes on)", async () => {
@@ -253,6 +263,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
     await third.reply(cut.root.id, "Carry on.");
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.sent("Carry on.")]).toEqual([2, 1, 1]);
+    // Cut twice: one note, from the pickup.
+    expect(t.cutNotes(cut.root)).toBe(1);
   }, 40_000);
 
   test("a failed pickup is not tried again by a later start; the person's reply in that run still continues it, after the go-on", async () => {
