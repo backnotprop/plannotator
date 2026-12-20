@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
-import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_EVENTS, isPanelPart } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   InboxCoordinatorFile,
   CoordinatorEvent,
@@ -332,7 +332,7 @@ function openedOf(value: unknown): InboxCoordinatorOpened | null {
 /** What the person hid: each thread or goal once. */
 function hiddenOf(value: unknown): InboxCoordinatorHidden[] {
   const all = Array.isArray(value) ? (value as Partial<InboxCoordinatorHidden>[]) : [];
-  return all.filter((h, i): h is InboxCoordinatorHidden => (h?.kind === "thread" || h?.kind === "ask") && isText(h.id) && all.findIndex((o) => o?.kind === h.kind && o?.id === h.id) === i);
+  return all.filter((h, i): h is InboxCoordinatorHidden => (h?.kind === "thread" || h?.kind === "ask" || (h?.kind === "part" && isPanelPart(h.id))) && isText(h.id) && all.findIndex((o) => o?.kind === h.kind && o?.id === h.id) === i);
 }
 
 function filesOf(value: unknown): InboxCoordinatorFile[] {
