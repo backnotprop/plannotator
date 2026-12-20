@@ -695,7 +695,7 @@ test.skipIf(!hasDom)("pointing at a row's agent icon opens its card, never the r
   const { CoordinatorList } = await import('./CoordinatorList');
   const { setInboxAgents } = await import('../agentsList');
   const { hover, openAgentCards, settle } = await import('../testing/tooltip');
-  const worker = { ...LEDGER, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', name: 'Claude Code' } } };
+  const worker = { ...LEDGER, row: { ...LEDGER.row, author: { kind: 'agent', host: 'claude-code', session: 'ses_w', name: 'Claude Code' } } as InboxListRow, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', name: 'Claude Code' } } };
   setInboxAgents([{ agents: [{ id: worker.thread.agent.key, session: 'ses_w', host: 'claude-code', project: { id: 'prj_harbor', name: 'harbor' }, state: 'working', waiting: 0, live: true, started_at: iso(30 * MIN), last_seen_at: iso(MIN), model: 'claude-opus-5-5', effort: 'high', runs_in: { in: 'rex' } }], total: 1, ended_today: 0 }]);
   try {
     await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([worker])} onOpen={() => {}} />);

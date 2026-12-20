@@ -61,6 +61,12 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 /** Full screen, the list beside the open thread: a press opens the thread itself, and its row shows it is the open one. */
 const Direct = createContext<string | undefined>(undefined);
 
+function LineAgentCard({ line }: { line: CoordinatorLine }) {
+  const agent = line.thread.agent!;
+  const session = rowAgentSession(line.row)?.session ?? null;
+  return <AgentCards who={[{ key: agent.key, name: agent.name, host: agent.host, cloud: agent.cloud, runsIn: agent.runsIn, app: agent.app, session, machine: line.machineId ?? null, computer: line.machine, away: line.machineAway, project: line.row.project?.name ?? null }]} />;
+}
+
 function CoordinatorAgentMark({ line }: { line: CoordinatorLine }) {
   const ref = useRef<HTMLSpanElement>(null);
   const keyboard = useKeyboardOn(ref);
@@ -71,9 +77,8 @@ function CoordinatorAgentMark({ line }: { line: CoordinatorLine }) {
     </span>
   );
   if (!agent) return mark;
-  const who = [{ key: agent.key, name: agent.name, host: agent.host, cloud: agent.cloud, runsIn: agent.runsIn, app: agent.app, session: rowAgentSession(line.row)?.session ?? null, machine: line.machineId ?? null, computer: line.machine, away: line.machineAway, project: line.row.project?.name ?? null }];
   return (
-    <RowTip lazy content={<AgentCards who={who} />} align="end" open={keyboard || undefined}>
+    <RowTip lazy content={<LineAgentCard line={line} />} align="end" open={keyboard || undefined}>
       {mark}
     </RowTip>
   );
