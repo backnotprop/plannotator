@@ -363,7 +363,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
     'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1', 'install-scenarios-windows': 'gate:install_scenarios',
   },
   'release.yml': {
-    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'no-pr', build: 'no-pr', 'smoke-binaries': 'no-pr', 'pi-extension-ai-runtime-windows': 'no-pr',
+    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'no-pr', build: 'no-pr', 'sign-macos': 'no-pr', 'smoke-binaries': 'no-pr', 'pi-extension-ai-runtime-windows': 'no-pr',
     'install-script-smoke': 'no-pr', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'no-pr',
     'release-security': 'no-pr', 'npm-publish': 'tag',
   },
