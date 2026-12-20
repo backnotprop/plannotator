@@ -3,6 +3,10 @@ import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/c
 import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
+import { AgentCards } from '../agents/AgentCard';
+import { rowAgentSession } from '../agentsView/model';
+import { RowTip } from '../components/RowTip';
+import { useKeyboardOn } from '../components/keyboardOn';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -56,6 +60,24 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 
 /** Full screen, the list beside the open thread: a press opens the thread itself, and its row shows it is the open one. */
 const Direct = createContext<string | undefined>(undefined);
+
+function CoordinatorAgentMark({ line }: { line: CoordinatorLine }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const keyboard = useKeyboardOn(ref);
+  const agent = line.thread.agent;
+  const mark = (
+    <span ref={ref} className="ib-co-agent" title="">
+      <PlacedHostMark agent={agent} machine={line.machine} />
+    </span>
+  );
+  if (!agent) return mark;
+  const who = [{ key: agent.key, name: agent.name, host: agent.host, cloud: agent.cloud, runsIn: agent.runsIn, app: agent.app, session: rowAgentSession(line.row)?.session ?? null, machine: line.machineId ?? null, computer: line.machine, away: line.machineAway, project: line.row.project?.name ?? null }];
+  return (
+    <RowTip lazy content={<AgentCards who={who} />} align="end" open={keyboard || undefined}>
+      {mark}
+    </RowTip>
+  );
+}
 
 const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, onHide, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; onHide?: (thread: string) => void; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
@@ -117,7 +139,7 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
+          <CoordinatorAgentMark line={line} />
           <span className="ib-co-steps">{progress.count}</span>
         </span>
         {detail && <span className="ib-sr" data-co-waiting={!reason ? '' : undefined} dir="auto">{detail}</span>}

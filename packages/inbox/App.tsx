@@ -48,6 +48,7 @@ import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { useAskAgain } from './askAgain';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
+import { CardMachines } from './agents/AgentCard';
 import { TIP_DELAY_MS } from './components/Tip';
 import { configStore } from '@plannotator/ui/config';
 import { selectionToolbarShowing } from './selectionToolbar';
@@ -5316,6 +5317,7 @@ function Inbox() {
   const tourComposeOpen = tourOn && tourFixture && tourTransport && tourState.compose === 'open';
   return (
     <NativeDiagramProvider>
+    <CardMachines.Provider value={machines}>
     <WaitingAgents.Provider value={waitingAgents}>
     <InitiativeTagsContext.Provider value={initiativeTags}>
     <LiveInitiativesContext.Provider value={liveTags}>
@@ -5986,6 +5988,7 @@ function Inbox() {
     </LiveInitiativesContext.Provider>
     </InitiativeTagsContext.Provider>
     </WaitingAgents.Provider>
+    </CardMachines.Provider>
     </NativeDiagramProvider>
   );
 }

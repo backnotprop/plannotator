@@ -690,3 +690,34 @@ test.skipIf(!hasDom)('only the open worker spells out its run location, with clo
     expect(where()).toBe(['In the background on this computer', 'In Rex', 'In Conductor on Studio', 'On boat', 'On Studio', undefined][i]);
   }
 });
+
+test.skipIf(!hasDom)("pointing at a row's agent icon opens its card, never the row's browser title; keyboard focus on the row opens it too", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { setInboxAgents } = await import('../agentsList');
+  const { hover, openAgentCards, settle } = await import('../testing/tooltip');
+  const worker = { ...LEDGER, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', name: 'Claude Code' } } };
+  setInboxAgents([{ agents: [{ id: worker.thread.agent.key, session: 'ses_w', host: 'claude-code', project: { id: 'prj_harbor', name: 'harbor' }, state: 'working', waiting: 0, live: true, started_at: iso(30 * MIN), last_seen_at: iso(MIN), model: 'claude-opus-5-5', effort: 'high', runs_in: { in: 'rex' } }], total: 1, ended_today: 0 }]);
+  try {
+    await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([worker])} onOpen={() => {}} />);
+    const icon = () => rowButton(worker.id)!.querySelector<HTMLElement>('.ib-co-agent')!;
+    expect(icon().getAttribute('title')).toBe('');
+    hover(icon());
+    await settle(0);
+    hover(icon());
+    await settle(400);
+    expect(openAgentCards()).toEqual(['Claude Code, Working']);
+    const rows = Object.fromEntries([...document.querySelectorAll('[data-agent-card-row]')].map((r) => [r.getAttribute('data-agent-card-row'), r.querySelector('dd')!.textContent]));
+    expect([rows.Model, rows.Thinking, rows.Runs]).toEqual(['Opus 5.5', 'High', 'In Rex on this computer']);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+    await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([worker])} onOpen={() => {}} />);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+      rowButton(worker.id)!.focus();
+    });
+    await settle(50);
+    expect(openAgentCards()).toEqual(['Claude Code, Working']);
+  } finally {
+    setInboxAgents(null);
+  }
+});

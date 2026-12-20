@@ -42,7 +42,7 @@ const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : 
 const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
 const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
-const { openTooltips } = await import('../testing/tooltip');
+const { openAgentCards, openTooltips } = await import('../testing/tooltip');
 const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
 const { sideButtonFor } = (hasDom ? await import('../ask/sideButton') : {}) as typeof import('../ask/sideButton');
@@ -220,21 +220,21 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
 });
 
 test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), { ...agent('ses_x', { state: 'working' }), host: 'codex' }, agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
   const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
-  const cases: [{ host: string; session: string; name: string }[], string][] = [
-    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], 'Claude Code, Asking for permission and Codex, Working'],
-    [[claude('ses_w'), claude('ses_v')], '2 Claude Code sessions, Working'],
-    [[claude('ses_w'), claude('ses_p')], '2 Claude Code sessions'],
+  const cases: [{ host: string; session: string; name: string }[], string, string[]][] = [
+    [[claude('ses_p'), { host: 'codex', session: 'ses_x', name: 'Codex' }], 'Claude Code, Asking for permission and Codex, Working', ['Claude Code, Asking for permission', 'Codex, Working']],
+    [[claude('ses_w'), claude('ses_v')], '2 Claude Code sessions, Working', ['Claude Code, Working', 'Claude Code, Working']],
+    [[claude('ses_w'), claude('ses_p')], '2 Claude Code sessions', ['Claude Code, Working', 'Claude Code, Asking for permission']],
   ];
-  for (const [participants, said] of cases) {
+  for (const [participants, said, cards] of cases) {
     for (const inList of [true, false]) {
       const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
       const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
       const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
       expect(named.getAttribute('aria-label')).toBe(said);
       await pointAt(named);
-      expect(openTooltips()).toEqual([said]);
+      expect([openTooltips().length, openAgentCards()]).toEqual([1, cards]);
       act(() => root!.unmount());
       document.body.innerHTML = '';
     }
@@ -260,7 +260,7 @@ test.skipIf(!hasDom)("in a list row, pointing straight at a tile's mark shows th
   );
   expect(el.querySelector('.ib-mk-hit')).toBeNull();
   await pointAt(hitOf(el));
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code, Asking for permission']]);
 });
 
 test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on the row are not drawn again each time", async () => {
@@ -275,14 +275,14 @@ test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on 
   const row = el.querySelector<HTMLElement>('[data-row]')!;
   await act(async () => row.focus());
   await wait(50);
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  expect(openAgentCards()).toEqual(['Claude Code, Asking for permission']);
   const tiles = el.querySelector('[data-row-agents]');
   await act(async () => row.blur());
   await wait(300);
   expect(openTooltips()).toEqual([]);
   await act(async () => row.focus());
   await wait(50);
-  expect([openTooltips(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
+  expect([openAgentCards(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
 });
 
 test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here: its sidebar mark still shows its words, and a press on the mark is its row's", async () => {
