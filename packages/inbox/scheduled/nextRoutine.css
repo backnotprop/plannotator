@@ -1,0 +1,7 @@
+.ib-next-routine {
+  margin: 0;
+  padding: 2px 9px 5px;
+  color: var(--muted-foreground);
+  font-size: var(--ib-fs-12-5, 12.5px);
+  overflow-wrap: anywhere;
+}
