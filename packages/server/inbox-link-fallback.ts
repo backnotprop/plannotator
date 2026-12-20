@@ -16,6 +16,7 @@
  * attachment is the thread's own kept copy, and a path of step 3 (or an attachment's own path, for Open in) is a
  * candidate that goes through the same readable-file checks and reach as any other.
  */
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { join, posix } from "node:path";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -76,7 +77,7 @@ export function linkFallbacks(store: InboxStore, home: string, scope: { thread?:
   const clean = relativeLinkPath(named);
   if (!clean) return [];
   const [own, ...earlier] = upTo(store, scope.thread, scope.message);
-  if (!own || own.author.kind !== "agent") return [];
+  if (!own || !isAgentAuthor(own.author)) return [];
   const tail = tailOf(clean);
   const mine = earlier.filter((message) => sameSender(message.author, own.author));
   const out: LinkFallback[] = [];

@@ -208,6 +208,11 @@ test("2. Trashed from Studio: kept on Laptop; restored from Laptop's own Trash",
   const where = page.locator(`[data-artifacts-shelf="trash"] [data-wall-machine]`).first();
   await expect(where).toHaveText('Laptop');
   expect(await where.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Hovered, its Restore sits on the name line, clear of size, days and the computer's name.
+  const farTile = page.locator(`[data-artifacts-shelf="trash"] .ib-wall-cell`).filter({ has: page.locator(`[data-artifact-restore="${notes}"]`) });
+  await farTile.hover();
+  const restoreBox = (await farTile.locator('[data-artifact-restore]').boundingBox())!;
+  for (const words of await farTile.locator('.ib-wall-cap-sub').all()) expect((await words.boundingBox())!.y).toBeGreaterThanOrEqual(restoreBox.y + restoreBox.height - 0.5);
   await page.screenshot({ path: join(shots, 'studio-trash-laptop-file.png') });
   // Restore on Laptop's own window.
   const laptopPage = await context.newPage();

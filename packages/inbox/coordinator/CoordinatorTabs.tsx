@@ -351,7 +351,9 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const activeTab = strip.find((t) => t.key === active);
   const shrinks = !activeTab || (!details?.has(active) && !(!activeTab.mono && activeTab.label.includes(' · ')));
   shrinkable.current = shrinks;
-  useLayoutEffect(() => remeasure.current?.(), [shrinks]);
+  // Before paint: the observer answers a frame late, which draws a new width with the old width's tab count. `narrow`
+  // is here because it shows or hides Full screen, which changes the strip's room again.
+  useLayoutEffect(() => remeasure.current?.(), [shrinks, active, onFile, wide, narrow, canWide, strip.length]);
   const openArtifact: StripOpen = (at) => {
     if (at.thread_id === thread.thread_id) return openChatArtifact?.(at);
     if (!lines.byId.has(at.thread_id)) return openOutside(at.thread_id);

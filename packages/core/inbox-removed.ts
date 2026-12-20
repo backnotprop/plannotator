@@ -11,6 +11,7 @@
  * The Inbox's own notes (a Mark read's set-aside note, a 👍's note, Tidy) are not the person writing, and the removed
  * agent's own posts never bring it back. The past stays: its messages, and what was sent to it before, are unchanged.
  */
+import { isPersonAuthor } from "./inbox-author";
 import { isInboxPermissionSession } from "./inbox-permission";
 import type { InboxLineBy } from "./inbox-types";
 
@@ -103,7 +104,7 @@ export function inboxRemovedNow(messages: readonly RemovalMessage[]): ReadonlyMa
       if (from < -1) continue;
       for (let at = from + 1; at < messages.length; at++) {
         const message = messages[at]!;
-        if (message.author.kind !== "person" || message.taken_back_at || isNote(message)) continue;
+        if (!isPersonAuthor(message.author) || message.taken_back_at || isNote(message)) continue;
         if (writesTo(message, byId).includes(session)) {
           out.delete(session);
           break;

@@ -205,8 +205,8 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await lineOf(pane).locator('button').first().click();
   const panel = page.locator('.ib-cwpop');
   await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
-  await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
-  await expect(panel.locator('[data-cw-before]')).toContainText('Read how the cards fold');
+  await expect(panel.locator('[data-cw-now]')).toContainText('Running the chat tests');
+  await expect(panel.locator('[data-cw-before]')).toContainText('ran 1 command');
   await expect(panel).not.toContainText('sed -n');
   await expect(panel).not.toContainText('bun run');
   await expect(panel.locator('[data-step-status]')).toHaveText([/flips/, /Goals/, /Pick/, /Permission/, /Release/]);
@@ -309,8 +309,8 @@ test('the line comes and goes over the box and nothing else moves; a press says 
 
   const panel = await expectPress(page, pane);
   await shoot(page, '3-pressed');
-  await panel.locator('[data-cw-now] [data-cw-step] button').click();
-  await expect(panel.locator('[data-cw-raw]')).toHaveText(RAW);
+  await panel.locator('[data-cw-now] [data-ss-row] > button').click();
+  await expect(panel.locator('[data-ss-cmd]')).toHaveText(RAW);
   await page.waitForTimeout(400);
   await shoot(page, '4-pressed-step-open');
   await page.keyboard.press('Escape');

@@ -4,6 +4,7 @@
  * review's diff (model.ts).
  * Earlier reviews' files are read once, only when a note was written on one.
  */
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import { useEffect, useMemo, useState } from 'react';
 import { parseDiffToFiles } from '@plannotator/core/diff-files';
 import { parseGuideSnapshot, type GuideSnapshot } from '@plannotator/core/guide-format';
@@ -55,7 +56,7 @@ export function useReviewNotes(input: {
     if (!enabled) return [];
     const out: string[] = [];
     for (const m of messages) {
-      if (m.author.kind !== 'agent' || !m.body?.includes(':::note') || inboxNoteBlocks(m.body).length === 0) continue;
+      if (!isAgentAuthor(m.author) || !m.body?.includes(':::note') || inboxNoteBlocks(m.body).length === 0) continue;
       const drawnOn = reviewDrawnOn(m.id, messages, m.created_at);
       const drawnAt = drawnOn ? messages.findIndex((x) => x.id === drawnOn) : -1;
       if (drawnOn && drawnAt >= 0 && drawnAt < at) out.push(drawnOn);

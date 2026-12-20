@@ -4,6 +4,7 @@
  * already; nothing is written. A question an agent took back is no sign of one: most were answered in the chat, out of
  * date or on hold (the owner's own Inbox, 2026-12-15).
  */
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 
 const LINE = /^\s{0,3}(?:[-*+]\s+|\d{1,3}[.)]\s+)?(?:\*\*|__)?Decided:(?:\*\*|__)?\s*(.+)$/;
@@ -64,7 +65,7 @@ export function inboxDecided(
 ): InboxDecided[] {
   const found: { message: InboxMessage; lines: string[] }[] = [];
   for (const message of messages) {
-    if (message.author.kind !== "agent" || message.taken_back_at || (before && message.created_at >= before)) continue;
+    if (!isAgentAuthor(message.author) || message.taken_back_at || (before && message.created_at >= before)) continue;
     let lines = kept.get(message);
     if (!lines) kept.set(message, (lines = inboxDecidedLines(message.body)));
     if (lines.length > 0) found.push({ message, lines });
@@ -75,7 +76,7 @@ export function inboxDecided(
     // A message's lines are never split between two pages: the next one starts before its time.
     if (out.length >= limit && out.at(-1)?.at !== message.created_at) break;
     const where = place(message);
-    if (!where || message.author.kind !== "agent") continue;
+    if (!where || !isAgentAuthor(message.author)) continue;
     const { host, name, session } = message.author;
     lines.forEach((text, i) => out.push({ id: `${message.id}/d${i + 1}`, text, at: message.created_at, agent: { host, name, session }, message_id: message.id, ...where }));
   }

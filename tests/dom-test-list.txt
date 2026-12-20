@@ -197,6 +197,7 @@ packages/inbox/decisions/decisionKeys.test.tsx
 packages/inbox/decisionCardContract.test.tsx
 packages/inbox/questionGoalCard.test.tsx
 packages/inbox/questionLooks.test.tsx
+packages/inbox/questionEnlarge.test.tsx
 packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
@@ -232,6 +233,7 @@ packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
 packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
+packages/inbox/foldPreview.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
 packages/inbox/threadReturnPill.test.tsx
@@ -438,6 +440,7 @@ packages/inbox/rowStar.test.tsx
 packages/inbox/starPopWaits.test.tsx
 packages/inbox/artifactPins.test.tsx
 packages/inbox/artifactsWallSteady.test.tsx
+packages/inbox/artifactsWallTrash.test.tsx
 packages/inbox/wallMiniFiles.test.tsx
 packages/inbox/htmlArtifactOpen.test.tsx
 packages/inbox/filePinsReadFails.test.tsx
@@ -552,6 +555,7 @@ packages/ui/components/blocks/QuestionBlock.test.tsx
 packages/ui/components/blocks/QuestionBlock.acceptBehavior.test.tsx
 packages/ui/components/blocks/QuestionBlock.pictures.test.tsx
 packages/ui/components/blocks/QuestionContext.lines.test.tsx
+packages/ui/components/blocks/QuestionBlock.ended.test.tsx
 packages/ui/components/blocks/QuestionBlock.host.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionToggle.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionAnyQuestion.test.tsx

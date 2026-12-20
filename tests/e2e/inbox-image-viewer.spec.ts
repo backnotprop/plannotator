@@ -106,6 +106,15 @@ async function expectAt(page: Page, position: number, name: string): Promise<voi
   await expect(page.locator('[data-attachment-pane]')).toHaveAttribute('data-attachment-pane', world.ids[name]!);
 }
 
+/** A computer opens a picture in the lightbox first, over its message's pictures; Open in viewer opens the file viewer. */
+async function viewFromLightbox(page: Page, place?: string): Promise<void> {
+  const box = page.locator('[data-image-lightbox]');
+  await expect(box).toBeVisible();
+  if (place) await expect(box).toHaveAttribute('aria-label', new RegExp(`, image ${place}$`));
+  await page.locator('[data-lightbox-open-viewer]').click();
+  await expect(box).toHaveCount(0);
+}
+
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(builtBinary), `build the binary first: ${builtBinary}`).toBe(true);
   rmSync(shotsDir, { recursive: true, force: true });
@@ -200,13 +209,14 @@ test('an agent sends three messages: images in their text are captured at send, 
   expect(Object.keys(world.ids)).toEqual(['checkout-a-single-page.png', 'checkout-b-steps.png', 'checkout-c-drawer.png', 'empty-orders.png', 'empty-states.md', 'checkout-mobile.png', 'receipt-spec.pdf']);
 });
 
-test('a click on an image in a message opens it full screen in the file viewer; ] and [ step in reading order, keep the frame, and one Back returns', async () => {
+test('a click on an image in a message opens the lightbox over its message\'s pictures, and Open in viewer opens it full screen in the file viewer; ] and [ step in reading order, keep the frame, and one Back returns', async () => {
   const page = world.page;
   const inlineB = page.locator(`.ib-body img[data-inline-image="${world.ids['checkout-b-steps.png']}"]`);
   await expect(inlineB).toBeVisible();
   // A captured image is a button for the keyboard too.
   await expect(inlineB).toHaveAttribute('role', 'button');
   await inlineB.click();
+  await viewFromLightbox(page, '2 of 3');
   await expect(pane()).toHaveClass(/ib-full/);
   await expectAt(page, 2, 'checkout-b-steps.png');
   // Full screen: no header, one toolbar.
@@ -237,6 +247,7 @@ test('a click on an image in a message opens it full screen in the file viewer; 
   // Enter on a captured image opens it too.
   await page.locator(`.ib-body img[data-inline-image="${world.ids['checkout-a-single-page.png']}"]`).focus();
   await page.keyboard.press('Enter');
+  await viewFromLightbox(page, '1 of 3');
   await expectAt(page, 1, 'checkout-a-single-page.png');
   await expect(pane()).toHaveClass(/ib-full/);
 });
@@ -796,6 +807,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
     return Object.fromEntries((t.messages[0].inline_images as { name: string; id: string }[]).map((i) => [i.name, i.id]));
   }, thread);
   await page.locator(`.ib-body img[data-inline-image="${ids['summary.png']}"]`).click();
+  await viewFromLightbox(page, '2 of 2');
   await expect(pane()).toHaveAttribute('data-attachment-pane', ids['summary.png']!);
   // Beside the thread: leave full screen.
   await chooseSideBySide(page);

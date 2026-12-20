@@ -16,6 +16,7 @@
  * the question.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { lstat, readlink, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -99,7 +100,7 @@ export function openPermissionQuestions(store: InboxStore, root: InboxMessage): 
   }
   for (const id of ids) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
+    if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
     if (store.questionsOf(id).some((q) => q.state === "open" || q.state === "picked")) out.push({ message, at: Date.parse(message.created_at) });
   }
   return out;
@@ -116,7 +117,7 @@ export function lastPermissionAnswerAt(store: InboxStore, threadId: string): num
   let latest: number | null = null;
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) continue;
+    if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session)) continue;
     for (const question of store.questionsOf(id)) {
       const reply = question.state === "sent" && question.sent_reply_id ? store.message(question.sent_reply_id) : null;
       if (reply) latest = Math.max(latest ?? 0, Date.parse(reply.created_at));
@@ -169,7 +170,7 @@ export function createLaunchQuestions(options: {
   const withdraw = (messageId: string, text: string): void => {
     options.forget?.(messageId);
     const message = store.message(messageId);
-    if (!message || message.author.kind !== "agent") return;
+    if (!message || !isAgentAuthor(message.author)) return;
     const live = store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
     if (live.length === 0) return;
     try {

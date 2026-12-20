@@ -10,9 +10,10 @@
  *               never the person's way to a release this machine knows of.
  *   updating    the install script runs (update.lock is held): the person
  *               pressed Update now, ran `plannotator update`, or auto-update
- *               started it.
+ *               started it. Also once the new binary is on disk, until the
+ *               script's later steps finish.
  *   ready       the binary on disk is another version than this Inbox runs
- *               (the existing restart-to-update signal).
+ *               and no install is running (the restart-to-update signal).
  *   failed      an install the PERSON started exited non-zero
  *               (update-result.json); a background failure stays out of the
  *               sidebar.
@@ -331,13 +332,12 @@ export function deriveInboxUpdate(input: {
     releaseUrl: releaseUrlFor(version),
     ...(latest?.version === version && latest.publishedAt ? { publishedAt: latest.publishedAt } : {}),
   });
-  // Ready: today's signal, a different binary on disk than this process runs.
-  if (input.onDisk && input.onDisk !== input.current) {
-    return base(normalizeStableVersion(input.onDisk) ?? input.onDisk, "ready");
-  }
   const pending = input.state.pending;
   const pendingVersion = normalizeStableVersion(pending?.version);
-  if (input.lockHeld) return base(pendingVersion ?? latest?.version ?? current, "updating");
+  const onDiskVersion = input.onDisk && input.onDisk !== input.current ? (normalizeStableVersion(input.onDisk) ?? input.onDisk) : null;
+  // The binary is swapped before install.sh's skills, hooks and Pi extension steps: ready, and so the restart, waits for the lock.
+  if (input.lockHeld) return base(pendingVersion ?? onDiskVersion ?? latest?.version ?? current, "updating");
+  if (onDiskVersion) return base(onDiskVersion, "ready");
   if (
     pending?.by === "person" &&
     pendingVersion &&

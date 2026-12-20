@@ -27,7 +27,7 @@ import {
   type ProductFeedbackPayload,
   type ProductFeedbackResult,
 } from "@plannotator/core/product-feedback";
-import { INBOX_AGENT_IDS, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, type InboxAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_IDS, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, type InboxAuthor, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { AGENT_CONFIG } from "@plannotator/core/agents";
 
 export const INBOX_FEEDBACK_PATH = "/api/inbox/feedback";
@@ -57,7 +57,7 @@ export function feedbackAgentNameOfHost(host: string | null | undefined): string
 export function inboxFeedbackAgents(messages: Iterable<{ author: InboxAuthor; created_at?: string | null }>): string[] {
   const lastUsed = new Map<string, string>();
   for (const message of messages) {
-    if (message.author.kind !== "agent" || typeof message.created_at !== "string") continue;
+    if (!isAgentAuthor(message.author) || typeof message.created_at !== "string") continue;
     const name = feedbackAgentNameOfHost(message.author.host);
     if (!name) continue;
     const at = lastUsed.get(name);

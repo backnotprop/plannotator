@@ -46,7 +46,7 @@ import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -2046,6 +2046,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
   const coordinatorItems = createCoordinatorItems(dataDir, (line) => process.stderr.write(`${line}\n`));
+  const describeHeld = (threadId: string) => {
+    const thread = store.windowThread(threadId) ?? linkedThreads.get(threadId)?.thread;
+    const owner = threadAgents.now(threadId);
+    return { name: thread?.thread_name || thread?.subject || threadId, project: thread?.project?.name ?? null, agent: owner ? threadAgents.nameOf(threadId, owner) : null };
+  };
   // What its agents write to a coordinator outside their threads goes to its inbox (inbox-coordinator-outside.ts).
   const coordinatorOutside = createCoordinatorOutside({
     on: () => coordinatorOn(),
@@ -2053,11 +2058,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     items: coordinatorItems,
     chatSession: (threadId) => store.threadOwner(threadId)?.session ?? null,
     agentSession: (threadId) => threadAgents.now(threadId)?.session ?? null,
-    describe: (threadId) => {
-      const thread = store.windowThread(threadId);
-      const owner = threadAgents.now(threadId);
-      return { name: thread?.thread_name || thread?.subject || threadId, project: thread?.project?.name ?? null, agent: owner ? threadAgents.nameOf(threadId, owner) : null };
-    },
+    describe: (threadId) => describeHeld(threadId),
     claudeDirs: () => claudeDirsHere(),
     changed: () => coordinatorWatch?.changed(),
     log: (line) => process.stderr.write(`${line}\n`),
@@ -2071,7 +2072,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (line.kind !== "message" || line.at !== line.record.created_at || !store.isGhostSay(line.record)) return;
     const { record } = line;
     const parent = store.ghostParentOf(record.thread_id);
-    if (!parent || record.author.kind !== "agent") return;
+    if (!parent || !isAgentAuthor(record.author)) return;
     for (const tag of record.tags ?? []) {
       const key = `${record.id}\n${tag.session}`;
       if (tag.delivery || ghostKept.has(key) || !store.ghostWaitsFor(record).includes(tag.session)) continue;
@@ -3605,7 +3606,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (problem) problems.push(problem);
     }
     if (typeof body.tool === "boolean") {
-      if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(agent)) throw new InboxError("validation_error", "tool: only Claude Code, Pi, OpenCode, DeepSeek Harness, Cline, OpenClaw and Hermes Agent have one.", { field: "tool" });
+      if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(agent)) throw new InboxError("validation_error", "tool: only Claude Code, Pi, OpenCode, DeepSeek Harness, Cline, OpenClaw, Hermes Agent and Amp have one.", { field: "tool" });
       const problem = setInboxTool(agent as InboxToolHost, body.tool, agentEnvironment);
       if (problem) problems.push(problem);
     }
@@ -4042,7 +4043,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // would (inbox-connect-pill-off.ts): checked at each settings read and each agent message.
   const connectPillOff = createConnectPillOff({ firstAgentAt: () => firstAgentMessageAt(store), saveSidebar: (layout) => saveSidebar(layout) });
   const unsubscribeConnectPill = store.subscribe((line) => {
-    if (line.kind !== "message" || line.record.author.kind !== "agent") return;
+    if (line.kind !== "message" || !isAgentAuthor(line.record.author)) return;
     connectPillOff.heard(line.record.created_at);
     connectPillOff.check();
   });
@@ -5509,7 +5510,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const changes: Partial<Record<InboxToolHost, boolean>> = {};
     for (const [host, value] of Object.entries(input as Record<string, unknown>)) {
       if (!(INBOX_TOOL_HOSTS as readonly string[]).includes(host)) {
-        throw new InboxError("validation_error", `inbox_tool.${host}: not a host (claude-code, pi, opencode, dsh, cline, openclaw, hermes).`, { field: `inbox_tool.${host}` });
+        throw new InboxError("validation_error", `inbox_tool.${host}: not a host (claude-code, pi, opencode, dsh, cline, openclaw, hermes, amp).`, { field: `inbox_tool.${host}` });
       }
       if (typeof value !== "boolean") {
         throw new InboxError("validation_error", `inbox_tool.${host}: must be a boolean.`, { field: `inbox_tool.${host}` });
@@ -6299,7 +6300,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
         const unsubscribe = store.subscribe((line) => {
-          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
+          if (line.kind === "message" && (isPersonAuthor(line.record.author) || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
             // A New coordinator's root and setup are saved together in this turn. Read the recap after both.
             if (line.record.id === line.record.thread_id) queueMicrotask(finish);
             else finish();
@@ -6909,7 +6910,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const waits = line.at === line.record.created_at ? store.ghostWaitsFor(line.record) : [];
       return cloudAgents.list().flatMap((agent) => (agent.device_id && waits.includes(agent.session) ? [agent.device_id] : []));
     }
-    if (line.kind !== "message" || line.record.author.kind !== "person" || line.at !== line.record.created_at) return [];
+    if (line.kind !== "message" || !isPersonAuthor(line.record.author) || line.at !== line.record.created_at) return [];
     const threadId = line.record.thread_id;
     return cloudAgents
       .list()
@@ -6954,7 +6955,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
   const unsubscribeWaits = store.subscribe((line) => {
-    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record)) || waitsQueued) return;
+    if (line.kind !== "message" || (!isPersonAuthor(line.record.author) && !store.isGhostSay(line.record)) || waitsQueued) return;
     waitsQueued = true;
     queueMicrotask(() => {
       waitsQueued = false;
@@ -7061,7 +7062,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
   const unsubscribeFarTags = store.subscribe((line) => {
-    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record))) return;
+    if (line.kind !== "message" || (!isPersonAuthor(line.record.author) && !store.isGhostSay(line.record))) return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
     // Swarm: a person's message naming `/swarm` starts its thread's swarm, once, when written (inbox-swarm-on-write.ts).
@@ -8151,6 +8152,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: (machine, route, body, thread, files, waitMs = 0) => machines.holdWrite(machine, route, body, thread, waitMs, { ...(waitMs ? {} : { notify: true }), files })?.catch(() => null) ?? null,
     held: (key) => machines.heldWrite(key),
     cancel: (key) => void machines.cancelHeld(key),
+    tell: (c, thread, key, detail, said) => {
+      if (!coordinatorItems.has(c.id, thread, "closed", key)) coordinatorItems.add(c.id, [{ kind: "closed", at: Date.now(), thread, key, ...describeHeld(thread), detail, ...(said ? { said } : {}) }]);
+      coordinatorWatch?.changed();
+    },
   });
   coordinatorStandIn = standIns;
   store.heldAnswers = standIns.heldAnswers;
@@ -8367,7 +8372,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
     runsIn: () => runsInNow(),
-    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && m.author.kind === "person" && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
+    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && isPersonAuthor(m.author) && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
     computers: () => {
       const all = machines.machinesView();
       const self = all.find((m) => m.id === machines.selfId);
@@ -8520,7 +8525,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A failed turn is no failed start: its session runs on.
       return run?.state === "stopped" || run?.state === "missing" || (run?.state === "failed" && !run.turn_error);
     },
-    personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
+    personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && isPersonAuthor(m.author) && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // The person gives the chat to another agent (inbox-coordinator-switch.ts): one running, or a new one.
@@ -9249,7 +9254,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   let agentWorkIndex: { reloads: number; seen: Set<string>; byProject: Map<string, InboxAgentWork[]> } | null = null;
   const addAgentWork = (index: NonNullable<typeof agentWorkIndex>, message: InboxMessage) => {
-    if (message.author.kind !== "agent" || index.seen.has(message.id)) return;
+    if (!isAgentAuthor(message.author) || index.seen.has(message.id)) return;
     index.seen.add(message.id);
     const work = index.byProject.get(message.project_id) ?? [];
     work.push({ session: message.author.session, folder: message.base_path ?? null });

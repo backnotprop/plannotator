@@ -9,7 +9,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_UNKNOWN_AUTHOR_FOR_AGENT, type InboxAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -121,4 +121,20 @@ test("the person's first message to each agent of a two-agent thread carries the
   expect(hinted.body).toBe(`Use semicolons.\n\n${GHOST_WORDS.hint(thread)}`);
   const again = store.sendReply(codexMessage, { words: "And quote fields.", idempotency_key: "r2" }).reply;
   expect(ghostWakeOf(store, again, command(again.id, thread, "And quote fields."), false, CODEX.session).body).toBe("And quote fields.");
+});
+
+test("an author of a kind this build does not know gets a notice with no --to; an agent's notice is unchanged", async () => {
+  const { store, thread, call } = world();
+  const said = await call("/api/inbox/ghost", { method: "POST", body: { thread, text: "Done.", by: { session: CODEX.session } } });
+  const message = store.message(said.json.message_id as string)!;
+  const unknown = { ...message, author: { kind: "kind-from-a-newer-build", name: "the person" } } as unknown as InboxMessage;
+  expect(swarmNoticeOf(store, message)).toBe(`Codex wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} --to "Codex" "<text>". Never reply only to acknowledge.`);
+  expect(swarmNoticeOf(store, unknown)).toBe(`${INBOX_UNKNOWN_AUTHOR_FOR_AGENT} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} "<text>". Never reply only to acknowledge.`);
+  const swarm = world();
+  startSwarm(swarm.store, swarm.thread);
+  joinSwarm(swarm.store, swarm.thread, { session: CLAUDE.session, host: "claude-code", name: null });
+  joinSwarm(swarm.store, swarm.thread, { session: CODEX.session, host: "codex", name: null });
+  const words = saySwarm(swarm.store, swarm.thread, { session: CODEX.session, host: "codex", name: null }, "Fine.").message;
+  expect(swarmNoticeOf(swarm.store, words)).toBe(`Codex wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>" --to Codex. Never reply only to acknowledge.`);
+  expect(swarmNoticeOf(swarm.store, { ...words, author: unknown.author })).toBe(`${INBOX_UNKNOWN_AUTHOR_FOR_AGENT} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>". Never reply only to acknowledge.`);
 });

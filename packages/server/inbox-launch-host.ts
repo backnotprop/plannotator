@@ -134,6 +134,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
+  line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
   promptOutsideTail?: boolean;
   /**

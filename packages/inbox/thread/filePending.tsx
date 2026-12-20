@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { createPortal } from 'react-dom';
 import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
 import { useContext, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
@@ -194,7 +195,7 @@ export function FilePanePending(props: FilePanePendingProps) {
     </span>
   );
   // The head's from line, as AttachmentPane words it (a tight head shrinks its controls around it: the same width now).
-  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${message.author.kind === 'person' ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
+  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${isPersonAuthor(message.author) ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
   // The picture's or the film's comment row, where its view draws it: in full screen's composer (AttachmentPane gives
   // the composer to an image, a film and a recording in full screen), else at the file's foot.
   const commentRow = (kind === 'image' || timed) && (() => {

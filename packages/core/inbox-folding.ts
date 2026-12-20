@@ -6,6 +6,7 @@
  * (components/Thread.tsx) draws what these decide.
  */
 
+import { isPersonAuthor } from './inbox-author';
 import { isInboxActionReport, isInboxAssistantRelay, isInboxCoordinatorReply, isInboxNote, isInboxRunDivider, type InboxAnnotationRecord, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
 import { QUESTION_ANSWERS_HEADING, type QuestionAnswer } from './question-block';
 import { INBOX_STILL_OPEN_LINE, inboxQuestionWaitsForList, sliceText } from './inbox-questions';
@@ -47,7 +48,7 @@ export function lastNonNote(messages: readonly InboxMessageWire[]): InboxMessage
 
 /** The person's own message (a reply or a New message), never one of the Inbox's notes. */
 export function isPersonReply(message: InboxMessageWire): boolean {
-  return message.author.kind === 'person' && !isInboxNote(message);
+  return isPersonAuthor(message.author) && !isInboxNote(message);
 }
 
 /**
@@ -289,8 +290,9 @@ export function replyWords(body: string): string {
  * A folded line's snippet. An agent message whose live questions were all
  * sent shows the answers: what the person decided is the reason to look
  * back. Otherwise its first words; a message that is only a question block,
- * its first live question's prompt. A person's reply shows its own words;
- * with none, the answers it sent (from `messages`, the thread); else the
+ * its first live question's prompt, else its first question's (taken back or
+ * replaced). A person's reply shows its own words; with none, the answers it
+ * sent (from `messages`, the thread); else the
  * comments it carried (`comments`, read only then); else the names of the
  * files it carries; else, when it only carried the Send's own sections
  * (comments the caller cannot read), "Sent comments"; else its first words.
@@ -304,7 +306,7 @@ export function foldSnippet(
   /** The words of the comments a person's reply carried, oldest first (the records with its `sent_reply_id`). */
   comments: (replyId: string) => readonly string[] = () => [],
 ): FoldSnippet {
-  if (message.author.kind === 'person') {
+  if (isPersonAuthor(message.author)) {
     // A Re-ask note: what the person did, not the instructions the agent got.
     const reasked = message.reask?.length ?? 0;
     if (reasked > 0) {
@@ -344,7 +346,8 @@ export function foldSnippet(
     return { kind: 'answers', parts: answeredParts(questions) };
   }
   const first = words(message.body);
-  if (!first && questions.length > 0) return { kind: 'words', text: plainPrompt(questions[0]!.prompt) };
+  const asked = questions[0] ?? message.questions?.[0];
+  if (!first && asked) return { kind: 'words', text: plainPrompt(asked.prompt) };
   // A message that is only an action item: its line ("Action item: Approve the deploy").
   const todo = (message.actions ?? []).find((a) => a.state !== 'superseded');
   if (!first && todo) return { kind: 'words', text: `Action item: ${plainPrompt(todo.prompt)}` };
@@ -510,7 +513,7 @@ export function holdingsOf(message: InboxMessageWire, options: { delivered: bool
   if (todos > 0) out.push({ kind: 'todo', text: `${todos} action item${todos === 1 ? '' : 's'}`, say: `${todos} open action item${todos === 1 ? '' : 's'}`, count: todos });
   const files = message.attachments?.length ?? 0;
   if (files > 0) out.push({ kind: 'files', text: String(files), say: plural(files, 'attachment'), count: files });
-  if (message.author.kind === 'person' && (message.sent_annotations ?? 0) > 0) {
+  if (isPersonAuthor(message.author) && (message.sent_annotations ?? 0) > 0) {
     const n = message.sent_annotations!;
     out.push({ kind: 'annotations', text: String(n), say: `${plural(n, 'annotation')} sent`, count: n });
   }
@@ -525,7 +528,7 @@ export function holdingsOf(message: InboxMessageWire, options: { delivered: bool
  * or (a reply, not a New message) the asking agent read it.
  */
 export function isDelivered(message: InboxMessageWire, root: InboxMessageWire): boolean {
-  if (message.author.kind !== 'person') return false;
+  if (!isPersonAuthor(message.author)) return false;
   if (message.delivery) return true;
   if (message.to) return false;
   return typeof message.seq === 'number' && (root.agent_checked_seq ?? 0) >= message.seq;
