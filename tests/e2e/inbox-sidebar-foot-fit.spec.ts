@@ -162,7 +162,7 @@ async function connectPill(page: Page) {
 }
 
 for (const textSize of [12, 14, 15]) {
-  test(`Connect agent at text size ${textSize}: the words whole at every sidebar width, the marks close up then drop, as before from 232 px`, async ({ browser }: { browser: Browser }) => {
+  test(`Connect agent at text size ${textSize}: the words whole at every sidebar width, the marks never overlap and the last ones drop, as before from 232 px`, async ({ browser }: { browser: Browser }) => {
     const url = inbox(3, textSize);
     for (const width of [200, 205, 210, 220, 232, 520]) {
       const where = `text ${textSize}, sidebar ${width} px`;
@@ -177,9 +177,11 @@ for (const textSize of [12, 14, 15]) {
       expect(got.label.right, `${where}: Connect agent past the pill's edge`).toBeLessThanOrEqual(got.label.inner + 0.5);
       expect(got.cut, `${where}: a mark cut by the pill`).toBe(0);
       expect(got.shown.length, `${where}: marks shown`).toBeGreaterThanOrEqual(2);
-      for (let i = 1; i < got.shown.length; i++) expect(got.shown[i].x - got.shown[i - 1].x, `${where}: marks over each other by more than 6 px`).toBeGreaterThanOrEqual(9.5);
+      const gaps = got.shown.slice(1).map((m, i) => m.x - (got.shown[i].x + got.shown[i].w));
+      for (const gap of gaps) expect(gap, `${where}: marks closer than main's 3 px (or over each other)`).toBeGreaterThanOrEqual(2.99);
+      expect(Math.max(...gaps) - Math.min(...gaps), `${where}: marks unevenly spaced`).toBeLessThan(0.1);
       expect(got.label.x - got.shown[got.shown.length - 1].x - 16, `${where}: the marks into the words`).toBeGreaterThanOrEqual(8.5);
-      console.log(`[pill] ${where}: ${got.shown.length} marks, step ${got.shown.length > 1 ? (got.shown[1].x - got.shown[0].x).toFixed(2) : '-'} px, pill ${got.pill.w.toFixed(1)} px`);
+      console.log(`[pill] ${where}: ${got.shown.length} marks, gap ${gaps[0].toFixed(2)} px, words ${(got.label.x - got.shown[got.shown.length - 1].x - 16).toFixed(1)} px after, pill ${got.pill.w.toFixed(1)} px`);
       if (width >= 232) {
         // Main's pill: at the foot's left, 34 px tall, the four 16 px marks 19 px apart from 11 px, the words 9 px after them and 13 px from the end.
         expect(got.pill.x).toBe(got.pill.foot);
