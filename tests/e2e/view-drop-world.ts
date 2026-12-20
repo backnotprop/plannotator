@@ -1,7 +1,7 @@
 /**
  * The world of the view-after-drop specs: an Inbox with one thread holding a Markdown, a code and a video file
- * (made-up), and the dropped line: once a page asks for the file pane's own chunk, the next script it asks for (a chunk
- * the pane imports) is cut off mid-load as a lost connection, and the line stays down 3.5 s. Once per page load.
+ * (made-up), and the dropped line: once a page has the file pane's own chunk, the first chunk the pane imports is cut off
+ * mid-load as a lost connection, and the line stays down 3.5 s. Once per page load.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -55,7 +55,9 @@ export async function stopWorld(): Promise<void> {
  * reload). `cuts`: how many times it was cut; `loads`: how many times the page was loaded.
  */
 export async function dropLine(context: BrowserContext, page: Page, everyLoad = false): Promise<{ cuts: () => number; loads: () => number }> {
-  let asked = false;
+  // Not the next script after the pane's chunk: on the reload the window's own start-up chunks are still arriving, and
+  // cutting one of those (canvasApi) dropped the whole window, not the pane (main run 50577055237).
+  let imports = new Set<string>();
   let cut = false;
   let down = false;
   let cuts = 0;
@@ -63,13 +65,22 @@ export async function dropLine(context: BrowserContext, page: Page, everyLoad = 
   page.on('request', (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       loads++;
-      if (everyLoad) asked = cut = false;
+      if (everyLoad) {
+        imports = new Set();
+        cut = false;
+      }
     }
   });
   await page.route(/\/assets\/[^/?#]+\.js(?:[?#].*)?$/, async (route) => {
     if (down) return route.abort('internetdisconnected');
-    if (/\/AttachmentPane-[^/]+\.js/.test(route.request().url())) asked = true;
-    else if (asked && !cut) {
+    const name = route.request().url().split('/').pop()!.replace(/[?#].*$/, '');
+    if (/^AttachmentPane-/.test(name)) {
+      const response = await route.fetch();
+      const body = await response.text();
+      imports = new Set([...body.matchAll(/["'](?:\.\/|\/assets\/)([^"'/]+\.js)["']/g)].map((m) => m[1]!));
+      return route.fulfill({ response, body });
+    }
+    if (imports.has(name) && !cut) {
       cut = down = true;
       cuts++;
       await context.setOffline(true);
