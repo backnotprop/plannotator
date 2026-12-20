@@ -366,16 +366,22 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
     requestAnimationFrame(look);
   };
 
-  /** An unfolded chapter's files draw after the landing and can give the scroll more room: land again until they are drawn, unless a key or a scroll moved on. */
+  /** An unfolded chapter's files draw after the landing and can give the scroll more room: land again when the room or the file moves, until they are drawn, unless a key or a scroll moved on. */
   const settle = (shell: HTMLElement, files: readonly HTMLElement[], token: number) => {
     const scroller = scrollerOf(shell);
     let at = scroller.scrollTop;
+    let room = scroller.scrollHeight;
+    let top = shell.getBoundingClientRect().top;
     let frames = 0;
     const again = () => {
       if (token !== seek.current || !shell.isConnected || Math.abs(scroller.scrollTop - at) > 1) return;
-      reach(shell);
-      landed.current = { shell, top: shell.getBoundingClientRect().top };
-      at = scroller.scrollTop;
+      if (scroller.scrollHeight !== room || Math.abs(shell.getBoundingClientRect().top - top) > LANDED_SLACK) {
+        reach(shell);
+        top = shell.getBoundingClientRect().top;
+        landed.current = { shell, top };
+        room = scroller.scrollHeight;
+        at = scroller.scrollTop;
+      }
       if (!files.every(drawn) && frames++ < MAX_UNFOLD_FRAMES) requestAnimationFrame(again);
     };
     requestAnimationFrame(again);
