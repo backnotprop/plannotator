@@ -6606,14 +6606,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // once each (inbox-codex-wake.ts). Worded like any bridge command.
   /** The launch engine exists (the Codex wake is made before it). */
   let launchReady = false;
+  // Asked for every row and poll (askerLive): each set is read again only once the launches changed (`launchesVersion`).
+  let launchedRead = { at: -1, sets: new Map<string, ReadonlySet<string>>() };
+  const launchedSessions = (key: string, pick: (m: InboxMessage) => boolean): ReadonlySet<string> => {
+    if (launchedRead.at !== store.launchesVersion()) launchedRead = { at: store.launchesVersion(), sets: new Map() };
+    const kept = launchedRead.sets.get(key);
+    if (kept) return kept;
+    const set = new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => !m.launch?.deleted_at && pick(m)).map((m) => m.to!.session));
+    launchedRead.sets.set(key, set);
+    return set;
+  };
+  const launchedTo = (host: string): ReadonlySet<string> => launchedSessions(host, (m) => m.launch?.agent === host && m.to?.host === host);
   /**
    * A Codex thread a launch of this Inbox started (not deleted): only its host takes the thread's items. Not one an
    * Orca chat runs (a Codex started in Orca): its items go the wake's own way, as any Codex thread's.
    */
-  const launchedCodex = (session: string) =>
-    [...store.launchedRoots(), ...store.scheduledRunLaunches()].some(
-      (m) => m.launch?.agent === INBOX_CODEX_HOST && !m.launch.deleted_at && !inboxLaunchInOrca(m.launch) && m.to?.host === INBOX_CODEX_HOST && m.to.session === session,
-    );
+  const launchedCodex = (session: string) => launchedSessions("codex", (m) => m.launch?.agent === INBOX_CODEX_HOST && !inboxLaunchInOrca(m.launch) && m.to?.host === INBOX_CODEX_HOST).has(session);
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
   const t3Local = createT3Local({ environment: agentEnvironment });
   // A Codex thread the person started in T3 Code: its T3 thread, for whether a turn runs there (inbox-t3-turns.ts).
@@ -6659,18 +6667,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // The Mistral Vibe wake: the person's items for a Vibe session this Inbox launched go in as a turn over the
   // `vibe-acp` its host runs (inbox-vibe-wake.ts). A Vibe session the person started has no way in: it reads.
-  const launchedVibe = (): Set<string> =>
-    new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
-        .filter((m) => m.launch?.agent === INBOX_VIBE_HOST && !m.launch.deleted_at && m.to?.host === INBOX_VIBE_HOST)
-        .map((m) => m.to!.session),
-    );
   const vibeWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
     // Until the launch engine exists (it is made below), a launched session's item waits.
     deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_VIBE_HOST, session, text, item) : Promise.resolve("hold" as const)),
-    launched: launchedVibe,
+    launched: () => launchedTo(INBOX_VIBE_HOST),
     skip: (item) => withdrawnTidy(item),
   });
 
@@ -6679,11 +6681,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravityLaunches = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST);
   // With the testing switch off and no Antigravity session ever started here, none can be: no scan of the launches.
   let antigravityStartedHere = antigravityLaunches().length > 0;
-  const launchedAntigravity = (): Set<string> => {
+  const launchedAntigravity = (): ReadonlySet<string> => {
     if (!antigravityStartedHere && !antigravityLaunchOn()) return new Set();
-    const launches = antigravityLaunches();
-    if (launches.length > 0) antigravityStartedHere = true;
-    return new Set(launches.filter((m) => !m.launch!.deleted_at && m.to?.host === INBOX_ANTIGRAVITY_HOST).map((m) => m.to!.session));
+    antigravityStartedHere ||= antigravityLaunches().length > 0;
+    return launchedTo(INBOX_ANTIGRAVITY_HOST);
   };
   const antigravityStartedWake = createInboxVibeWake({
     store: farHosts.store,
@@ -6698,33 +6699,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // The same wake for a Muse Code session New message started: its items go in as a turn over the `muse acp` its host
   // runs (inbox-launch-muse.ts). A Muse session the person started has no way in: it reads its thread, as before.
-  const launchedMuse = (): Set<string> =>
-    new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
-        .filter((m) => m.launch?.agent === INBOX_MUSE_HOST && !m.launch.deleted_at && m.to?.host === INBOX_MUSE_HOST)
-        .map((m) => m.to!.session),
-    );
   const museStartedWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
     deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_MUSE_HOST, session, text, item) : Promise.resolve("hold" as const)),
-    launched: launchedMuse,
+    launched: () => launchedTo(INBOX_MUSE_HOST),
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_MUSE_HOST, name: INBOX_MUSE_NAME, claimDir: "muse-deliver" },
   });
 
   // The same for a Grok Build session New message started (inbox-launch-grok.ts). One the person started is not woken.
-  const launchedGrok = (): Set<string> =>
-    new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
-        .filter((m) => m.launch?.agent === INBOX_GROK_HOST && !m.launch.deleted_at && m.to?.host === INBOX_GROK_HOST)
-        .map((m) => m.to!.session),
-    );
   const grokStartedWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
     deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_GROK_HOST, session, text, item) : Promise.resolve("hold" as const)),
-    launched: launchedGrok,
+    launched: () => launchedTo(INBOX_GROK_HOST),
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_GROK_HOST, name: INBOX_GROK_NAME, claimDir: "grok-deliver" },
   });
@@ -6736,7 +6725,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         store: farHosts.store,
         commandOf: wakeCommandOf,
         deliver: (session, text, item) => (launchReady ? launch.deliver(host, session, text, item) : Promise.resolve("hold" as const)),
-        launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === host && !m.launch.deleted_at && m.to?.host === host).map((m) => m.to!.session)),
+        launched: () => launchedTo(host),
         skip: (item) => withdrawnTidy(item),
         agent: { host, name, claimDir: `${host}-deliver` },
       }),
@@ -6745,12 +6734,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // The same wake for a Claude Code that runs on boat (inbox-launch-claude-boat.ts): its plugin can't poll this Inbox
   // from there, so its items go in as turns over the `claude -p` its host runs. Every other Claude Code polls, as before.
-  const launchedClaudeOnBoat = (): Set<string> =>
-    new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
-        .filter((m) => m.launch?.agent === "claude-code" && m.launch.boat === true && !m.launch.deleted_at && m.to?.host === "claude-code")
-        .map((m) => m.to!.session),
-    );
+  const launchedClaudeOnBoat = () => launchedSessions("claude-code:boat", (m) => m.launch?.agent === "claude-code" && m.launch.boat === true && m.to?.host === "claude-code");
   const claudeBoatWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
@@ -7442,7 +7426,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const conductorWake = createInboxConductorWake({
     store,
     deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CONDUCTOR_HOST, session, text, item) : Promise.resolve("hold" as const)),
-    launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_CONDUCTOR_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CONDUCTOR_HOST).map((m) => m.to!.session)),
+    launched: () => launchedTo(INBOX_CONDUCTOR_HOST),
   });
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({

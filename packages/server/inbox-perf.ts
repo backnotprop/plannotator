@@ -127,7 +127,9 @@ export function syncSection<T>(name: string, fn: () => T): T {
 /**
  * What the loop watch names for a stall: `in`, the named section that ran longest since the last tick (`in_ms`),
  * and `route`, the request it ran for; `handler_ms` and `handler_route`, the longest synchronous part of a request
- * handler; `last`, when no section ran, the one entered last.
+ * handler; `last`, when no section ran, the one entered last; `cpu_ms`, the process's CPU time over the late tick
+ * (`ms` + `INBOX_LOOP_TICK_MS` of wall time): close to it, the Inbox's own work held the loop (GC included); far below
+ * it, the machine did not give the Inbox the CPU.
  */
 export interface StallCause {
   in: string | null;
@@ -136,6 +138,7 @@ export interface StallCause {
   handler_ms?: number;
   handler_route?: string;
   last?: string | null;
+  cpu_ms?: number;
 }
 
 function takeStallCause(): StallCause {
@@ -270,14 +273,17 @@ export function watchLoopStalls(onStall: (ms: number, cause: StallCause) => void
   loopWatches++;
   let stopped = false;
   let expected = performance.now() + INBOX_LOOP_TICK_MS;
+  let cpuAt = process.cpuUsage();
   const timer = setInterval(() => {
     const now = performance.now();
     const late = now - expected;
     expected = now + INBOX_LOOP_TICK_MS;
     const cause = takeStallCause();
+    const cpu = process.cpuUsage(cpuAt);
+    cpuAt = process.cpuUsage();
     if (late >= INBOX_LOOP_STALL_MS) {
       try {
-        onStall(Math.round(late), cause);
+        onStall(Math.round(late), { ...cause, cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
       } catch {
         // Never in the way.
       }

@@ -856,7 +856,16 @@ export function createInboxLaunch(options: {
     return rootsRead.all;
   };
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
-  const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
+  let launchesRead: { at: number; byThread: Map<string, InboxMessage[]> } | null = null;
+  const launchesOf = (threadId: string): InboxMessage[] => {
+    const at = store.launchesVersion();
+    if (launchesRead?.at !== at) {
+      const byThread = new Map<string, InboxMessage[]>();
+      for (const m of store.launchedRoots()) byThread.set(m.thread_id, [...(byThread.get(m.thread_id) ?? []), m]);
+      launchesRead = { at, byThread };
+    }
+    return [...(launchesRead.byThread.get(threadId) ?? [])];
+  };
   /**
    * A session that is not launch `launchId`'s to take: another launch (deleted or not) started it, or its first message
    * here (one it wrote, or a person's that went to it) is in another thread than that launch's.
