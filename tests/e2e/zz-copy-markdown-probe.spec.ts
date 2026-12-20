@@ -87,7 +87,7 @@ async function readClip(page: Page): Promise<Record<string, string>> {
 async function markRoot(page: Page, scope: string, first: string, last: string) {
   await page.evaluate(({ scope, first, last }) => {
     document.querySelectorAll('[data-probe-root]').forEach((el) => el.removeAttribute('data-probe-root'));
-    const within = document.querySelector(scope) ?? document.body;
+    const within = document.querySelector(scope) ?? document.querySelector(scope.split(' ')[0]) ?? document.body;
     const walker = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!(n as Text).data.includes(first)) continue;
@@ -98,11 +98,18 @@ async function markRoot(page: Page, scope: string, first: string, last: string) 
   }, { scope, first, last });
 }
 
+async function reset(page: Page) {
+  const box = await page.locator('[data-probe-root]').boundingBox().catch(() => null);
+  if (box) await page.mouse.click(box.x + 6, box.y + 6).catch(() => {});
+  if (!inInbox) await page.keyboard.press('Escape').catch(() => {});
+  await page.evaluate(() => window.getSelection()?.removeAllRanges()).catch(() => {});
+  await page.waitForTimeout(250);
+}
+let inInbox = false;
+
 /** Drag from the first letter of `from` to the last letter of `to` (or of the last code text). */
 async function drag(page: Page, from: string, to: string | 'LAST_CODE') {
-  await page.mouse.click(5, 5).catch(() => {});
-  await page.keyboard.press('Escape').catch(() => {});
-  await page.waitForTimeout(250);
+  await reset(page);
   const pts = await page.evaluate(({ from, to }) => {
     const root = document.querySelector('[data-probe-root]');
     if (!root) return null;
@@ -176,8 +183,7 @@ async function selectionPaths(page: Page, surface: string, sels = SELECTIONS) {
 /** The browser's own copy: a selection made by script (no mouse, so no highlighter), then Cmd/Ctrl+C. */
 async function nativeCopy(page: Page, surface: string, sel: { name: string; from: string; to: string | 'LAST_CODE' }) {
   try {
-    await page.mouse.click(5, 5).catch(() => {});
-    await page.keyboard.press('Escape').catch(() => {});
+    await reset(page);
     const ok = await page.evaluate(({ from, to }) => {
       const root = document.querySelector('[data-probe-root]');
       if (!root) return false;
@@ -258,11 +264,11 @@ async function cliSurface(browser: Browser, root: string, kind: 'plan' | 'annota
     await page.goto(url);
     await expect(page.getByText('Second bullet item').first()).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(800);
-    await markRoot(page, 'body', 'Release checklist', 'Quoted line here');
+    await markRoot(page, '[data-doc-text-root]', 'Release checklist', 'Quoted line here');
     await selectionPaths(page, surface);
     await blockButtons(page, surface);
     await button(page, surface, 'Copy plan / Copy file', async () => {
-      await page.mouse.click(5, 5);
+      await reset(page);
       await page.locator('button[title="Copy plan"], button[title="Copy file"]').first().click({ timeout: 5000 });
     });
     await context.close();
@@ -278,8 +284,8 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
   const root = inboxScratch('plannotator-copy-probe-');
   mkdirSync(join(root, 'data'), { recursive: true });
   try {
-    await cliSurface(browser, root, 'plan').catch((e) => record({ surface: 'plan review', error: String(e).slice(0, 300) }));
-    await cliSurface(browser, root, 'annotate').catch((e) => record({ surface: 'annotate', error: String(e).slice(0, 300) }));
+    if (!process.env.PROBE_INBOX_ONLY) await cliSurface(browser, root, 'plan').catch((e) => record({ surface: 'plan review', error: String(e).slice(0, 300) }));
+    if (!process.env.PROBE_INBOX_ONLY) await cliSurface(browser, root, 'annotate').catch((e) => record({ surface: 'annotate', error: String(e).slice(0, 300) }));
 
     const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', NO_ANON_PING: '1', PLANNOTATOR_INBOX_PORT: '47811' };
     const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
@@ -299,18 +305,18 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
       await page.goto(`${url}#thread=${sent.thread_id}`);
       await expect(page.locator(`[data-message-id="${id}"]`)).toContainText('Second bullet item', { timeout: 30_000 });
       await page.waitForTimeout(800);
-      await markRoot(page, `[data-message-id="${id}"]`, 'Second bullet item', 'Quoted line here');
+      inInbox = true;
+      await markRoot(page, `[data-message-id="${id}"] [data-doc-text-root]`, 'Release checklist', 'Quoted line here');
       record({ surface: 'Inbox message', note: 'root', html: (await page.evaluate(() => document.querySelector('[data-probe-root]')?.outerHTML.slice(0, 400) ?? 'none')) });
       await selectionPaths(page, 'Inbox message');
       await blockButtons(page, 'Inbox message');
       await button(page, 'Inbox message', 'message ⋯ Copy message', async () => {
-        await page.mouse.click(5, 5);
+        await reset(page);
         await page.locator(`[data-message-article="${id}"] .ib-body`).first().hover({ position: { x: 200, y: 10 } });
         await page.locator(`[data-message-more="${id}"]`).click({ timeout: 5000 });
         await page.locator('[data-message-menu] [data-copy-item="message"]').click({ timeout: 5000 });
       });
       await button(page, 'Inbox thread', 'thread ⋯ Copy thread', async () => {
-        await page.keyboard.press('Escape');
         await page.locator('[data-thread-more]').click({ timeout: 5000 });
         await page.locator('[data-thread-menu] [role="menuitem"]', { hasText: 'Copy thread' }).first().click({ timeout: 5000 });
       });
@@ -338,7 +344,7 @@ test('copy probe: plan review, annotate, Inbox', async ({ browser }) => {
           await expect(pane).toBeVisible({ timeout: 20_000 });
           await expect(pane.getByText('Second bullet item').first()).toBeVisible({ timeout: 20_000 });
           await page.waitForTimeout(800);
-          await markRoot(page, `[data-attachment-pane="${file.id}"]`, 'Release checklist', 'Quoted line here');
+          await markRoot(page, `[data-attachment-pane="${file.id}"] [data-doc-text-root]`, 'Release checklist', 'Quoted line here');
           await selectionPaths(page, 'Inbox attachment');
           await blockButtons(page, 'Inbox attachment');
         }
