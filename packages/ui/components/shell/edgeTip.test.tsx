@@ -72,3 +72,18 @@ test.skipIf(!hasDom)('an edge with nothing to collapse says Drag to resize, also
   await wait(50);
   expect(document.querySelector('.ib-edge-tip')).toBeNull();
 });
+
+test.skipIf(!hasDom)('Escape with the tip open closes it and still reaches the window unused (a review over the edge closes on it)', async () => {
+  const { host } = edge(() => {});
+  await hover(host.querySelector('[role="separator"]')!);
+  await wait(EDGE_TIP_DELAY_MS + 100);
+  expect(document.querySelector('.ib-edge-tip[data-open]')).not.toBeNull();
+  const seen: boolean[] = [];
+  const onKey = (event: KeyboardEvent) => seen.push(event.defaultPrevented);
+  window.addEventListener('keydown', onKey);
+  await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  window.removeEventListener('keydown', onKey);
+  await wait(50);
+  expect(seen).toEqual([false]);
+  expect(document.querySelector('.ib-edge-tip[data-open]')).toBeNull();
+});
