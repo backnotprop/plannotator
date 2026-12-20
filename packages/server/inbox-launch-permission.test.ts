@@ -55,6 +55,8 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
   mkdirSync(launchDir, { recursive: true });
   writeFileSync(join(launchDir, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY } }));
   const host = { state: null as InboxRunHostState | null, readAt: 0 };
+  // The mod's bridge poll: null (no word / not live), or live with its busy. An idle session is blocked on nothing.
+  const live = { value: null as { busy: boolean | null } | null };
   let deleted = false;
   const rootOf = (): InboxMessage | null => (deleted ? null : store.message(root.id));
   const permissions = createLaunchPermissions({
@@ -64,6 +66,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     roots: () => (deleted ? [] : [store.message(root.id)!]),
     displayFolder: (path) => path.replace("/work", "~"),
     host: { stateOf: () => host.state, readAt: () => host.readAt },
+    sessionIdle: () => (live.value ? live.value.busy === false : null),
     onChange: () => {},
     // A held call waits in real time: its clock must move.
     now: options.holdMs ? Date.now : () => clock.now,
@@ -87,7 +90,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     const question = store.questionsOf(messageId)[0]!;
     store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: { v: 1 as const, key: question.key, kind: "single" as const, prompt: question.prompt, selected: [selected] } }], { unsentOnly: true });
   };
-  return { store, clock, root, host, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
+  return { store, clock, root, host, live, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
 }
 
 describe("the permission route", () => {
@@ -639,6 +642,29 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     t.host.readAt = t.clock.now;
     t.permissions.sweep();
     expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("No longer waiting.");
+  });
+
+  test("a held hook left polling after the prompt resolved: an idle session withdraws the stale card and the thread stops needing the person", async () => {
+    // Real time: the hook holds a call for real, as the orphaned one does. The card is Deny | Continue in Claude Code.
+    const t = setup({ full: true, holdMs: 1_500 });
+    const asked = await t.call({ key: KEY, request_id: "req-00000050", event: BYPASS });
+    expect(labels(t, asked.body.message_id!)).toEqual(["Deny", "Approve in Terminal"]);
+    const held = t.call({ key: KEY, request_id: "req-00000050", event: BYPASS, message_id: asked.body.message_id });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Claude Code resolved the prompt (a timeout, its own dialog, the turn moving on) and left the hook polling. The
+    // bug: while a call is held the card never withdraws, even as the session reads busy with other work.
+    t.host.state = { status: "busy", state: "running", waitingFor: null };
+    t.host.readAt = Date.now();
+    t.permissions.sweep();
+    expect(t.store.questionsOf(asked.body.message_id!)[0]!.state).toBe("open");
+    // The mod's bridge poll says the session went idle: an idle session is blocked on nothing, so the card is stale.
+    t.live.value = { busy: false };
+    t.permissions.sweep();
+    expect(t.store.questionsOf(asked.body.message_id!)[0]!.state).toBe("superseded");
+    expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("No longer waiting.");
+    expect(openPermissionSince(t.store, t.store.message(t.root.id)!)).toBeNull();
+    // The held hook call is answered "withdrawn": it stops polling, and Claude Code's own dialog decides.
+    expect((await held).body.status).toBe("withdrawn");
   });
 
   test("an answer makes host reads from before it settled count for nothing, and one read after it due", async () => {
