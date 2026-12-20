@@ -435,9 +435,10 @@ jobs:
             if [ -n "$k" ]; then keychains+=("$k"); fi
           done < <(security list-keychains -d user)
           security list-keychains -d user -s "${keychains[@]}"
-          if ! security find-identity -v -p codesigning "$keychain" | grep -qF "$IDENTITY"; then
+          identities="$(security find-identity -v -p codesigning "$keychain")"
+          if ! grep -qF "$IDENTITY" <<<"$identities"; then
             echo "::error::APPLE_DEVELOPER_ID_P12 holds no valid identity matching APPLE_DEVELOPER_ID_IDENTITY"
-            security find-identity -v -p codesigning "$keychain"
+            echo "$identities"
             exit 1
           fi
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
@@ -486,7 +487,7 @@ jobs:
           ditto -c -k "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
             --key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID" \
-            --wait --timeout 45m --output-format json | tee "$RUNNER_TEMP/notary.json"
+            --wait --timeout 45m --output-format json | tee "$RUNNER_TEMP/notary.json" || true
           id="$(jq -r '.id // empty' "$RUNNER_TEMP/notary.json")"
           status="$(jq -r '.status // empty' "$RUNNER_TEMP/notary.json")"
           if [ "$status" != "Accepted" ]; then
