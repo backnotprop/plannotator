@@ -122,6 +122,7 @@ interface World {
   csp: string[];
   threadId: string;
   ids: Record<string, string>;
+  shas: Record<string, string>;
   zipBytes: Buffer;
 }
 
@@ -219,6 +220,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     csp,
     threadId: '',
     ids: {},
+    shas: {},
     zipBytes,
   };
 });
@@ -260,7 +262,7 @@ test('an agent attaches screenshots (one from outside the project), an SVG, a PD
     'refund-fixtures.zip': 'file',
     'Screen Shot 2026-10-10 at 4.12.png': 'image',
   });
-  for (const a of sent.attachments as { name: string; id: string; path: string }[]) world.ids[a.name] = a.id;
+  for (const a of sent.attachments as { name: string; id: string; path: string; sent_sha256: string }[]) (world.ids[a.name] = a.id), (world.shas[a.name] = a.sent_sha256);
   expect((sent.attachments as { path: string }[]).at(-1)!.path).toBe(world.outsidePng);
 });
 
@@ -283,12 +285,12 @@ test('the thread shows the images inline and as tiles with thumbnails; the PDF a
   );
   const byName = (name: string) => frames.find((frame) => frame.id === world.ids[name])!;
   for (const name of ['retry-policy-desktop.png', 'Screen Shot 2026-10-10 at 4.12.png']) {
-    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?w=800`);
+    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?h=${world.shas[name]}&w=800`);
     expect(byName(name).naturalWidth).toBe(800);
   }
-  expect(byName('retry-policy-phone.png').src).toBe(`/api/inbox/attachments/${world.ids['retry-policy-phone.png']}/image`);
+  expect(byName('retry-policy-phone.png').src).toBe(`/api/inbox/attachments/${world.ids['retry-policy-phone.png']}/image?h=${world.shas['retry-policy-phone.png']}`);
   expect(byName('retry-policy-phone.png').naturalWidth).toBe(390);
-  expect(byName('refund-states.svg').src).toBe(`/api/inbox/attachments/${world.ids['refund-states.svg']}/image`);
+  expect(byName('refund-states.svg').src).toBe(`/api/inbox/attachments/${world.ids['refund-states.svg']}/image?h=${world.shas['refund-states.svg']}`);
   // An SVG drawn by <img> runs no script.
   expect(await page.title()).not.toContain('svg script ran');
   // Downloads, never opened in the window.
