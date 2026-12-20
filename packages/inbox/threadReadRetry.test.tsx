@@ -32,6 +32,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PHONE_QUERY } from './phone';
+import { failedReadLine } from './components/ThreadWait';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
@@ -259,6 +260,13 @@ async function openReplyBox(el: HTMLElement): Promise<HTMLTextAreaElement> {
   return box()!;
 }
 
+test("the failed line says a server's reason as its own sentence and never repeats its try again", () => {
+  expect(failedReadLine('The Inbox did not answer. Try again in a moment.')).toBe("The Inbox isn't answering. Trying again…");
+  expect(failedReadLine('MacBook did not answer in time. Try again.')).toBe("Couldn't load this thread. MacBook did not answer in time. Trying again…");
+  expect(failedReadLine('MacBook cannot be reached now. Nothing was done there: try again once it is back, or use another computer.')).toBe("Couldn't load this thread. MacBook cannot be reached now. Trying again…");
+  expect(failedReadLine('It could not be started again; try again in a moment.')).toBe("Couldn't load this thread. Trying again…");
+});
+
 for (const kind of ['reset', 500] as const) {
   test(`a first read that fails (${kind === 'reset' ? 'a dropped connection, the Inbox gone' : 'a 500'}) is read again by itself, with no event-stream re-read`, async () => {
     if (!hasDom) return;
@@ -270,8 +278,8 @@ for (const kind of ['reset', 500] as const) {
     const el = renderAt(`#thread=${world.waiting}`);
     // While the read is failing, the thread's place says so (it used to be blank).
     await until(() => waiting(el)?.getAttribute('data-thread-wait') === 'failed', 'the failed line');
-    expect(waiting(el)!.textContent).toContain("Couldn't load this thread");
-    expect(el.querySelector('[data-thread-wait-retry]')).not.toBeNull();
+    expect(waiting(el)!.querySelector('[data-thread-wait-said]')!.textContent).toBe(kind === 'reset' ? "The Inbox isn't answering. Trying again…" : "Couldn't load this thread. Internal error. Trying again…");
+    expect(el.querySelector('[data-thread-wait-retry]')!.textContent).toBe('Try again');
     // Read again by itself, after the first wait and no later: no store line, no event, no click.
     await until(() => threadReads.length === 2, 'the retry', 3000);
     expect(readAt[1]! - readAt[0]!).toBeGreaterThanOrEqual(THREAD_READ_RETRY_MS[0] - 20);
