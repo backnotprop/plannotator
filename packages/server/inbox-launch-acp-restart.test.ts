@@ -166,7 +166,8 @@ function setup(which: (typeof AGENTS)[number]) {
   /** The thread's "stopped when the Inbox restarted" notes, and the agent's own words. */
   const cutNotes = (root: { thread_id: string }) => said(root).filter((m) => m.launch_note && m.body.endsWith(acpCutNote(""))).length;
   const words = (root: { thread_id: string }) => said(root).filter((m) => !m.launch_note).length;
-  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, cutNotes, words, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
+  const restartNotes = (root: { thread_id: string }) => said(root).filter((m) => m.launch_note && m.body.includes("when the Inbox restarted")).map((m) => m.body);
+  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, cutNotes, restartNotes, words, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
 
 describe("an Inbox restart during a turn of an ACP agent", () => {
@@ -285,6 +286,41 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     t.inbox();
     await Bun.sleep(1_500);
     expect([t.loadsOf(a.ref).length, t.goOns(a.ref), t.loadsOf(b.ref).length, t.goOns(b.ref)]).toEqual([1, 0, 2, 1]);
+  }, 40_000);
+
+  test("an agent that cannot reload: one note says so, never that it goes on, and a later start says nothing more", async () => {
+    const droid = AGENTS.find((a) => a.agent === "droid")!;
+    const t = setup(droid);
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ noLoad: true });
+    const second = t.inbox();
+    await until("the pickup said what came of it", () => t.restartNotes(cut.root).length > 0);
+    await Bun.sleep(300);
+    const name = droid.wakeAgent!.name;
+    expect(t.restartNotes(cut.root)).toEqual([`${name} stopped when the Inbox restarted. ${name} can't reopen this session from the Inbox. Open in Terminal continues it there.`]);
+    await second.exit();
+    t.inbox();
+    await Bun.sleep(1_000);
+    expect([t.restartNotes(cut.root).length, t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 0, 0]);
+  }, 40_000);
+
+  test("an Inbox that ends during the pickup: one note, never that it goes on, and the next one does not pick it up", async () => {
+    const t = setup(VIBE);
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ loadMs: 1_500 });
+    const second = t.inbox();
+    await until("it loads", () => t.loadsOf(cut.ref).length === 1);
+    const left = readFileSync(cut.record, "utf8");
+    expect([JSON.parse(left).unsaid, t.restartNotes(cut.root)]).toEqual([true, []]);
+    await second.exit(false);
+    writeFileSync(cut.record, left);
+    t.set({});
+    t.inbox();
+    await Bun.sleep(1_500);
+    expect(t.restartNotes(cut.root)).toEqual([expect.stringMatching(/^\S.* stopped when the Inbox restarted\.( It didn't start again\.)?$/)]);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 0]);
   }, 40_000);
 
   test("the pickup waits for the last Inbox's process of the session to end, and ends one that does not", async () => {

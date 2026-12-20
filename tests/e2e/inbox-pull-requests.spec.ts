@@ -2794,13 +2794,13 @@ test('a stack in the rail: the layer on screen says so, and All layers is not pr
   }
 });
 
-test('the sidebar toggle: first in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
+test('the sidebar toggle: the window strip\'s, none in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
   const { context, page } = await stubbedReview(browser, 1440, COLLIDING_PATHS_DIFF);
   try {
     const review = page.locator('[data-pull-review]');
-    const trigger = review.locator('.ib-vhead [data-sidebar="trigger"]');
+    const trigger = page.locator('[data-window-strip] [data-sidebar="trigger"]');
     const left = async () => (await review.boundingBox())!.x;
-    await expect(review.locator('.ib-vhead > :first-child')).toHaveAttribute('data-sidebar', 'trigger');
+    await expect(review.locator('.ib-vhead [data-sidebar="trigger"]')).toHaveCount(0);
     // Open: the page sits beside the sidebar, whose rows a click reaches. Nothing lies under the page.
     const reviews = page.locator('.ib-side').getByRole('button', { name: /Reviews/ }).first();
     await expect(reviews).toBeVisible();

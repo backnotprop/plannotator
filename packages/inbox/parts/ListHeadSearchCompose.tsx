@@ -1,5 +1,6 @@
-// The list header's Search and New message: a phone always, a wider window only while the main sidebar (which holds
-// its own Search) is closed. In Desktop, a header without room moves both into its ⋯ (useDesktopHeadFold).
+// Search and New message as icons: the list header's on a phone always, on a wider window only while the main sidebar
+// is closed; the sidebar's heading row draws the same two (`inSidebar`). In Desktop, a header without room moves both
+// into its ⋯ (useDesktopHeadFold).
 
 import { Icon } from '../icons';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
@@ -7,17 +8,18 @@ import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { Tip } from '../components/Tip';
 
-export function ListHeadSearchCompose({ phone, onSearch, onCompose }: { phone: boolean; onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void }) {
+export function ListHeadSearchCompose({ phone, inSidebar = false, onSearch, onCompose }: { phone: boolean; inSidebar?: boolean; onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void }) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
+  const closedOnly = phone || inSidebar ? undefined : '';
   return (
     <>
       {onSearch && (
         <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
           <button
             type="button"
-            className="ib-lhead-search"
+            className={inSidebar ? 'ib-head-act' : 'ib-lhead-search'}
             data-open-search=""
-            data-sidebar-closed={phone ? undefined : ''}
+            data-sidebar-closed={closedOnly}
             aria-label="Search"
             aria-haspopup="dialog"
             aria-keyshortcuts={searchKeys}
@@ -31,10 +33,9 @@ export function ListHeadSearchCompose({ phone, onSearch, onCompose }: { phone: b
         <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
           <button
             type="button"
-            className="ib-lhead-compose"
+            className={inSidebar ? 'ib-head-act' : 'ib-lhead-compose'}
             data-open-compose=""
-            // A wider window with the sidebar closed: the list header's own New message, at its far right.
-            data-sidebar-closed={phone ? undefined : ''}
+            data-sidebar-closed={closedOnly}
             aria-label="New message"
             aria-keyshortcuts={shortcutAria({ scope: inboxAppShortcuts, action: 'compose' })}
             aria-haspopup="dialog"

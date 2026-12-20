@@ -11,7 +11,8 @@ import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
 const rendered = hasDom ? await import('../components/RenderedMarkdown') : null;
-const lib = hasDom ? await import('./selectionMarkdown') : null;
+const eager = hasDom ? await import('./selectionMarkdown') : null;
+const lib = hasDom ? { ...eager!, ...(await import('./selectionMarkdownConvert')) } : null;
 
 const DOC = [
   '# Release checklist',
@@ -146,6 +147,16 @@ test.skipIf(!hasDom)('copy writes Markdown beside the rendered HTML', async () =
   const copy = lib!.markdownCopy(rangeOf(el, 'Release checklist', 'Second bullet item'))!;
   expect(copy.text).toBe(lines(1, 6));
   expect(copy.html).toContain('<h1>');
+});
+
+test.skipIf(!hasDom)('before the converter loads, a key copy keeps the browser copy and the toolbar Copy waits for Markdown', async () => {
+  const el = await mount(DOC);
+  const range = rangeOf(el, 'refund retry fix');
+  expect(eager!.markdownCopy(range)).toBeNull();
+  const pending = eager!.markdownCopySourceFromRange(range, 'refund retry fix');
+  expect(pending).toBeInstanceOf(Promise);
+  expect((await pending)?.text).toBe('**refund retry fix**');
+  expect(eager!.markdownCopy(range)?.text).toBe('**refund retry fix**');
 });
 
 test.skipIf(!hasDom)('a source that differs in any sliced block is not trusted', async () => {

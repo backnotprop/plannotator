@@ -930,7 +930,7 @@ for (const phone of [false, true]) {
       await pick(long);
       if (!phone) {
         await view.goto(reader.url);
-        await view.locator('.ib-lhead .ib-sb-trigger').click();
+        await view.locator('[data-window-strip] .ib-sb-trigger').click();
       }
       await view.goto(`${reader.url}#thread=${thread}`);
       const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);

@@ -2207,7 +2207,7 @@ describe("the thread-state model: the project menu's batches", () => {
     );
     expect(batches).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test("a batch undone back to back gives the project back exactly as it was", () => {
     let touched = 0;

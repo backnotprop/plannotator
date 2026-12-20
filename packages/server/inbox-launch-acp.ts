@@ -72,8 +72,8 @@ export const ACP_PERMISSION_REQUEST = "session/request_permission";
 const CLIENT_INFO = { name: "plannotator", title: "Plannotator", version: "1.0.0" };
 export const ACP_INITIALIZE = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT_INFO };
 
-/** The thread's note when the next Inbox picks up a turn a restart cut off (`turnCut`). */
-export const acpCutNote = (name: string) => `${name} stopped when the Inbox restarted. It goes on where it left off.`;
+/** The thread's note on a turn a restart cut off, once the pickup's outcome is known: `after` says what came of it. */
+export const acpCutNote = (name: string, after = "It goes on where it left off.") => `${name} stopped when the Inbox restarted.${after ? ` ${after}` : ""}`;
 
 /** A cause as the line shows it after "<name> didn't start.": one line, ending in a period. */
 export function acpCause(text: string): string {
@@ -254,10 +254,20 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   /** Every message a session's processes wrote, counted across them by the Inbox's id (`live.polls` never goes back). */
   const polls = new Map<string, number>();
   /** Sessions whose turn an earlier Inbox's exit cut short (`turnCut`), by the agent's id: its record and launch's folder. */
-  const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
+  const goOn = new Map<string, AcpTurnRecord & { dir: string; said?: boolean }>();
   let threads: LaunchPermissionContext | null = null;
   let permissions: AcpPermissions | null = null;
   let rpcIds = 0;
+
+  /** The cut turn's one note (keyed by the cut process). Not going on: its record goes too, so no later start says it again. */
+  const cutNote = (launch: InboxLaunchRecord, cut: AcpTurnRecord & { said?: boolean; dir?: string }, after?: string) => {
+    if (cut.said) return;
+    cut.said = true;
+    if (after !== undefined && cut.dir) clearAcpTurn(cut.dir);
+    const root = threads?.rootOf(launch.id);
+    const session = launch.session ?? root?.to?.session;
+    if (threads && root && session) writeLaunchNote(threads, root, { author: { host: spec.agent, session, name }, body: acpCutNote(name, after), key: `${spec.notePrefix}-cut-${launch.id}-${cut.pid ?? 0}-${cut.startedAt ?? 0}` }, ctx.log);
+  };
 
   const running = (ref: string): AcpProcess | null => {
     const p = procs.get(ref);
@@ -738,10 +748,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       let finish!: () => void;
       const mark: AcpSpawning = { cancel: null, done: new Promise<void>((done) => (finish = done)) };
       spawning.set(ref, mark);
+      const cut = goOn.get(ref);
       try {
         if (old) await end(old, "restart");
         // A cut turn's process (the last Inbox's) is gone before the session loads: never two processes on it.
-        const cut = goOn.get(ref);
         if (cut) await acpTurnProcessGone(cut, () => mark.cancel !== null, (line) => ctx.startLog(launch.id, line));
         const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
         if (mark.cancel) return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: nothing started`);
@@ -751,9 +761,17 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           if (p) await end(p, mark.cancel);
           return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
         }
-        if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        if (!result.ok) {
+          if (cut) cutNote(launch, cut, spec.cannotLoad && result.text === acpCause(spec.cannotLoad) ? spec.cannotLoad : "It didn't start again.");
+          return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        }
         // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
         const p = running(ref);
+        // Said before the go-on turn starts, in an earlier millisecond: a session message from the turn's start on stands for its answer (`postTurnWords`).
+        if (p && cut && !p.exited && p.ending === null) {
+          cutNote(launch, cut);
+          await Bun.sleep(2);
+        }
         if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, cut?.item ?? null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
       } catch (error) {
@@ -763,6 +781,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       } finally {
         // Stopped or opened in Terminal meanwhile: the cut turn is the person's now.
         if (mark.cancel) goOn.delete(ref);
+        if (cut) cutNote(launch, cut, "");
         spawning.delete(ref);
         finish();
       }
@@ -845,17 +864,20 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
      * once, at the Inbox's start (the record goes as it is read, so a failed pickup is not tried again by a later start;
      * Try again and the person's reply still continue it here). Stop and Open in Terminal forget it. A turn the pickup
      * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply. Not on
-     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before.
+     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before. The thread's
+     * note waits for the pickup's outcome; an Inbox that ends before it leaves the next one to say only that it stopped.
      */
     turnCut(launch: InboxLaunchRecord): boolean {
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || ctx.platform === "win32") return false;
+      if (record.goOn) {
+        if (record.unsaid) cutNote(launch, record, "");
+        return false;
+      }
+      markAcpTurn(dir, { ...record, goOn: true, unsaid: true });
       goOn.set(ref, { ...record, dir });
-      const root = threads?.rootOf(launch.id);
-      const session = launch.session ?? root?.to?.session;
-      if (threads && root && session) writeLaunchNote(threads, root, { author: { host: spec.agent, session, name }, body: acpCutNote(name), key: `${spec.notePrefix}-cut-${launch.id}-${record.pid ?? 0}-${record.startedAt ?? 0}` }, ctx.log);
       return true;
     },
 

@@ -154,7 +154,7 @@ export function LinkCard({ link, url }: { link: LoneLink; url: URL }) {
         </span>
       </a>
       {openBeside ? (
-        <button type="button" className="ib-lcard-expand" aria-label="Open beside the thread" title="Open beside the thread" onClick={() => openBeside(href)}>
+        <button type="button" className="ib-lcard-expand" aria-label="Open beside the thread" onClick={() => openBeside(href)}>
           <Icon name="expand" />
         </button>
       ) : null}
