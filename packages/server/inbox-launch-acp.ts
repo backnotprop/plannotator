@@ -767,10 +767,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         }
         // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
         const p = running(ref);
-        if (p && cut && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, cut.item ?? null, undefined, true))) {
-          cutNote(launch, cut);
-          return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
-        }
+        // Said before the go-on turn starts: a message from the session during its turn would stand for the turn's answer.
+        if (p && cut && !p.exited && p.ending === null) cutNote(launch, cut);
+        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, cut?.item ?? null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
       } catch (error) {
         // Never a go-on that fails every later start: the reply and Try again then start the session as usual.
