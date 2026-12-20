@@ -22,7 +22,11 @@
  * for 60 s, and a held call keeps it. When it runs out (the hook timed out,
  * crashed, or Claude Code ended it because the person answered in Terminal),
  * a one-line follow-up from the same identity supersedes the question,
- * "No longer waiting.". With no call held, a host read made since the
+ * "No longer waiting.". Claude Code can also resolve a prompt (a timeout, its
+ * own dialog, the turn moving on) and leave the hook long-polling on; a held
+ * call then no longer proves the prompt is live, so a question whose session
+ * is live and idle (the mod's bridge poll: an idle session is blocked on
+ * nothing) is withdrawn "No longer waiting." under the hook. With no call held, a host read made since the
  * question that says the session went on (not waiting, not stopped)
  * withdraws it as "Answered in Terminal." once the hook has not called for
  * 5 s (it calls again at once after `waiting`, so between two held calls no
@@ -294,6 +298,14 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         }
         if (!store.questionsOf(messageId).some((q) => q.state === "open" || q.state === "picked")) {
           leases.delete(messageId);
+          continue;
+        }
+        // A held call alone no longer proves the prompt is live: Claude Code can resolve it (a timeout, its own
+        // dialog, the turn moving on) without ending the hook, which then long-polls on. An idle session is blocked
+        // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
+        // holds is, however the hook keeps calling.
+        if (options.sessionIdle?.(root.launch!.id) === true) {
+          questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
           continue;
         }
         // A held call is the hook, alive and waiting: never withdrawn under it.

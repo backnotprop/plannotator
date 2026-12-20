@@ -500,17 +500,23 @@ for (const phone of [false, true]) {
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
         expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
-        // A computer's header has no Threads button. Hide panel puts the panel away, and Show panel at the header's end
-        // brings it back (the person, 2026-12-18).
+        // A computer's header has no Threads button. One toggle puts the panel away and brings it back, as the sidebar's
+        // does (the person, 2026-12-20); the panel's content leaves once the close settles.
         expect(host!.querySelector('.ib-co-show')).toBeNull();
-        const dock = () => host!.querySelector('.ib-co-dock')!;
-        expect(dock().hasAttribute('hidden')).toBe(false);
-        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
-        await act(async () => dock().querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!.click());
-        expect(dock().hasAttribute('hidden')).toBe(true);
-        await act(async () => host!.querySelector<HTMLButtonElement>('.ib-phead [data-co-panel-toggle]')!.click());
-        expect(dock().hasAttribute('hidden')).toBe(false);
-        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
+        const content = () => host!.querySelector<HTMLElement>('.ib-co-dockin')!;
+        const toggle = () => host!.querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!;
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        expect(content().hidden).toBe(false);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Show panel');
+        // The sidebar's spring runs on the clock (half a second), not on a count of frames.
+        for (let i = 0; i < 60 && !content().hidden; i++) await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        expect(content().hidden).toBe(true);
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Hide panel');
+        for (let i = 0; i < 4 && content().hidden; i++) await frame();
+        expect(content().hidden).toBe(false);
       }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
@@ -518,7 +524,7 @@ for (const phone of [false, true]) {
       // The bar above the threads has no Goals (the person, 2026-12-15); the list folds by its own heading. On a computer it
       // ends with Hide panel (the person, 2026-12-18); Full screen waits for a thread to show.
       expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
-      expect(!!host!.querySelector('.ib-co-tabs [data-co-panel-toggle]')).toBe(!phone);
+      expect(!!host!.querySelector('[data-co-panel-toggle]')).toBe(!phone);
       await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();

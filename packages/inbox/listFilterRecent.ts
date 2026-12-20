@@ -17,9 +17,11 @@
  * so a row the person just acted in moves to the top when the list settles, never under the pointer. Which rows it
  * keeps holds the same way (`heldRecentRows`): a thread that comes into the filter between two whole sorts (an open
  * from search or a notification, an act on the phone) waits for the next one, as a row's new place does, so no row
- * is pushed down under the pointer. The age line holds too: the hours reach back from the clock at the last whole sort
- * (`RecentActivity.at`), not from each redraw's, so a row whose act ages past them while the list holds stays until
- * the next whole sort instead of leaving under the pointer. This file holds no routes or server calls.
+ * is pushed down under the pointer. The age line, though, reaches back from the clock now, not from the last whole
+ * sort's: a row whose act has aged past the hours is gone at the next redraw, so the view is never the threads acted
+ * in before some earlier moment the list happened to settle at (the owner, 2026-12-20: Recent showed threads acted in
+ * "even beyond eight hours" after the list had sat a while). Only the row's place holds, so none moves under the
+ * pointer; which rows are kept follows the clock. This file holds no routes or server calls.
  */
 import { useMemo, useState } from 'react';
 import { INBOX_RECENT_ACTIVITY_HOURS, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
@@ -63,14 +65,14 @@ export type ActedKey = (row: InboxListRow) => string;
 /**
  * The rows' places while Recent activity is on (null while off): a row takes the time it has when first drawn after
  * each whole sort, and keeps it until the next (`sort.epoch`, or `backs`: a Back to a covered list); `sort.keep`'s row
- * keeps the one it had, as List's does. `at`: the clock at that whole sort, which the age line reaches back from.
+ * keeps the one it had, as List's does.
  */
-export function useActedKeys(on: boolean, sort: ListSort, backs = 0): { key: ActedKey; at: number } | null {
+export function useActedKeys(on: boolean, sort: ListSort, backs = 0): ActedKey | null {
   const [last] = useState(() => ({ keys: null as Map<string, string> | null }));
   return useMemo(() => {
     const placed = on ? actedPlaces(last.keys, sort.keep) : null;
     last.keys = placed?.keys ?? null;
-    return placed ? { key: placed.key, at: Date.now() } : null;
+    return placed ? placed.key : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `last` is this hook's own holder.
   }, [on, sort.epoch, sort.keep, backs]);
 }
@@ -109,10 +111,10 @@ export function actedPlaces(before: ReadonlyMap<string, string> | null, keep: st
 }
 
 /**
- * The filter's rows while the list holds: `kept` (the filter's live answer) less each row whose time as of the last
- * whole sort (`key`) was not recent. Every row of `listed` (the list before the filter) is asked first, so a row that
- * had no recent act at the sort keeps that answer until the next one, however it is drawn meanwhile. `now`: the clock
- * at that whole sort (`RecentActivity.at`).
+ * The filter's rows while the list holds: `kept` (the filter's live answer) less each row whose place as of the last
+ * whole sort (`key`) had no act, or whose act has aged past the hours by `now`. Every row of `listed` (the list before
+ * the filter) is asked first, so a row that had no act at the sort keeps that answer until the next one, however it is
+ * drawn meanwhile. `now`: the clock now, so a row leaves as its act ages past the hours, never held to an earlier sort's.
  */
 export function heldRecentRows(listed: readonly InboxListSection[], kept: InboxListSection[], key: ActedKey, now: number): InboxListSection[] {
   for (const section of listed) for (const row of section.threads) key(row);
@@ -124,13 +126,8 @@ export function heldRecentRows(listed: readonly InboxListSection[], kept: InboxL
 export interface RecentActivity {
   /** `listSort` with Recent activity's places as `by` while on, which also draws List's one list whatever the view. */
   sort: ListSort;
-  /** `heldRecentRows` with this sort's places; null while off. */
+  /** `heldRecentRows` with this sort's places (the age reaches back from the `now` the caller passes); null while off. */
   held: ((listed: readonly InboxListSection[], kept: InboxListSection[], now: number) => InboxListSection[]) | null;
-  /**
-   * The clock at the last whole sort while on (0 while off): the `now` the view's rows are read at (recentViewSections),
-   * so a row whose act ages past the hours while the list holds leaves at the next whole sort, never under the pointer.
-   */
-  at: number;
 }
 
 /** `thread` and `covered`: the open thread, and whether it covers the list (`useCoveredBacks`). */
@@ -138,13 +135,13 @@ export function useRecentActivity(on: boolean, listSort: ListSort, thread: strin
   const back = useCoveredBacks(thread, covered, listSort.epoch);
   // A Back's whole sort keeps no row, until the next one.
   const keep = back.epoch === listSort.epoch ? null : listSort.keep;
-  const placed = useActedKeys(on, keep === listSort.keep ? listSort : { ...listSort, keep }, back.backs);
+  const key = useActedKeys(on, keep === listSort.keep ? listSort : { ...listSort, keep }, back.backs);
   return useMemo(
     () =>
-      placed
-        ? { sort: { ...listSort, keep, by: placed.key }, held: (listed, kept, now) => heldRecentRows(listed, kept, placed.key, now), at: placed.at }
-        : { sort: listSort, held: null, at: 0 },
-    [placed, keep, listSort],
+      key
+        ? { sort: { ...listSort, keep, by: key }, held: (listed, kept, now) => heldRecentRows(listed, kept, key, now) }
+        : { sort: listSort, held: null },
+    [key, keep, listSort],
   );
 }
 
