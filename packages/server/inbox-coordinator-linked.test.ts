@@ -12,6 +12,7 @@ import { createInboxWorld, destroyInboxWorld, personSends, registry, removeStubb
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { COORDINATOR_LINKED_WAIT_MS, createLinkedCoordinatorDoor, createLinkedReadings, LINKED_LOOK_MS, type LinkedDoorDeps, type LinkedReadingsDeps } from "./inbox-coordinator-linked";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { COORDINATOR_FILES_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
 realProcessTimeout();
 
 type Json = Record<string, any>;
@@ -410,8 +411,14 @@ describe("a coordinator's agents on a linked computer", () => {
       const told = await command(there, { verb: "instructions" });
       expect(told.json.files).toEqual([{ name: "brief.html", path: file!.path, size: file!.size }]);
       expect(told.text).toContain(`- brief.html: ${file!.path}`);
+      // Told of the add itself, from the other computer's window: which file, and where.
+      const notes = async () => ((await getJson(there, `/api/inbox/threads/${own.thread_id}`)).thread.messages as Json[]).filter((m) => m.coordinator_note?.kind === "watch" && String(m.body).startsWith(COORDINATOR_FILES_CHANGED));
+      const addNote = await waitFor("the files note", async () => (await notes()).find((m) => String(m.body).includes(file!.path)));
+      expect(addNote!.body).toContain(`- brief.html: ${file!.path}`);
       const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id], idempotency_key: crypto.randomUUID() }, true);
       expect(((await removed.json()) as Json).coordinator.files).toBeUndefined();
+      const removeNote = await waitFor("the removed note", async () => (await notes()).find((m) => String(m.body).includes("[Removed from your Context tab")));
+      expect(removeNote!.body).toContain("- brief.html");
       expect(existsSync(file!.path)).toBe(false);
       expect((await command(there, { verb: "instructions" })).json.files).toEqual([]);
     }
