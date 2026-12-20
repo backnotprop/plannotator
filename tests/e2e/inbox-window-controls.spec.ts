@@ -421,7 +421,12 @@ test('full-window layers clear the height, their controls click and their band d
       if (shut === 'back-key') {
         await back.focus();
         await page.keyboard.press('Enter');
-      } else if (shut === 'escape') await page.keyboard.press('Escape');
+      } else if (shut === 'escape') {
+        // The strip it was on is hidden: the first Tab goes into the review, as a keyboard's next step does.
+        await page.keyboard.press('Tab');
+        await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.ib-review')), `${name} ${shut}`).toBe(true);
+        await page.keyboard.press('Escape');
+      }
       else if (shut === 'back-click') await back.click({ timeout: 10_000 });
       else await page.locator('.ib-review [aria-label="Close the review"]').click({ timeout: 10_000 });
       await expect(page.locator(first), `${name} ${shut}`).toHaveCount(0);
