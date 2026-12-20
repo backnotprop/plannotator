@@ -116,13 +116,40 @@ async function send(threadId: string, body: Record<string, unknown>, path = '/ar
   }
 }
 
+/**
+ * Trash pressed in this window, by artifact key: the Wall leaves the tile out at once. A press stays until a read that
+ * began after its write was answered is drawn (`wallReadAt`), and goes at once when the write is refused.
+ */
+const pressed = new Map<string, { trashed: boolean; answered: number }>();
+let wallReads = 0;
+/** The Wall's rows less the tiles trashed here that its read may not know of yet. */
+export function withoutPressedTrash<T extends { key: string }>(rows: readonly T[]): T[] {
+  return rows.filter((row) => pressed.get(row.key)?.trashed !== true);
+}
+/** The Wall starts a read: call the answer when its rows are drawn. */
+export function wallReadAt(): () => void {
+  const at = ++wallReads;
+  return () => {
+    for (const [key, press] of pressed) if (press.answered < at) pressed.delete(key);
+  };
+}
+
 /** Move to trash or Restore: one press, the Undo toast after a trash. */
 export async function setTrashed(threadId: string, key: string, name: string, trashed: boolean): Promise<boolean> {
   const marks = byThread.get(threadId);
   if (marks) byThread.set(threadId, marks.map((m) => (m.key === key ? { ...m, trashed_at: trashed ? new Date().toISOString() : undefined } : m)));
   heard.delete(threadId);
+  const press = { trashed, answered: Infinity };
+  pressed.set(key, press);
   changed();
   const ok = await send(threadId, { thread_id: threadId, key, trashed });
+  if (pressed.get(key) === press) {
+    if (ok) press.answered = wallReads;
+    else {
+      pressed.delete(key);
+      changed();
+    }
+  }
   if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', detail: name, onUndo: () => void setTrashed(threadId, key, name, false) });
   return ok;
 }
