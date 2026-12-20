@@ -671,15 +671,18 @@ export function Sidebar(props: SidebarProps) {
         // dark. A phone's sheet draws the same row with 44 px targets.
         return (
           <div className="ib-setrow" data-bar="" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
-            <button
-              type="button"
-              className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
-              onClick={pick(props.onSettings)}
-              aria-current={props.page === 'settings' ? 'page' : undefined}
-            >
-              <Icon name="settings" />
-              Settings
-            </button>
+            <Tip content="Settings" when={(el) => !el.querySelector('.ib-setrow-l')?.getClientRects().length}>
+              <button
+                type="button"
+                className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
+                aria-label="Settings"
+                onClick={pick(props.onSettings)}
+                aria-current={props.page === 'settings' ? 'page' : undefined}
+              >
+                <Icon name="settings" />
+                <span className="ib-setrow-l">Settings</span>
+              </button>
+            </Tip>
             {usageShown && <UsageRing threads={props.agentRows} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />}
             {helpShown && (
               <HelpMenu
