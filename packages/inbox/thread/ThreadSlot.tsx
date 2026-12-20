@@ -260,6 +260,12 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
               : null
           }
           onLanded={host.landed}
+          onThreadSearchPick={active && route.thread === thread.thread_id ? (messageId, terms) => {
+            const current = routeRef.current;
+            if (current.thread !== thread.thread_id) return;
+            host.searchLanding.current = { messageId, terms, questionKey: null };
+            writeRoute({ ...current, msg: messageId, file: null, ref: null, guide: null, artifacts: false, links: false }, { replace: true });
+          } : undefined}
           lookSeq={open.look?.threadId === thread.thread_id ? open.look.seq : undefined}
           seenThrough={open.look?.threadId === thread.thread_id ? open.look.through : null}
           // Only the active pane counts what it shows as seen (panes/model.ts).

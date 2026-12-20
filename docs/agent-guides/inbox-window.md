@@ -1,3 +1,7 @@
+## Search this thread
+
+The thread header searches its own Inbox's stored message text, including messages not loaded in the pane. Search scopes before ranking and paging, then uses the existing message landing to open and highlight the match. Linked threads ask their owner only. If that Inbox is unavailable or does not support thread search yet, the window says so; it never substitutes all-Inbox results or an empty answer.
+
 ## Inbox: window and questions
 
 **The window** (`packages/inbox`, built by `apps/inbox` with Vite into one file).
