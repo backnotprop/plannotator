@@ -405,28 +405,28 @@ test('full-window layers clear the height, their controls click and their band d
       await expect(page.locator(layer.first), layer.name).toHaveCount(0);
     });
   }
-  // From the thread, focus parked on the strip: the layer hides it, its own back (keys) and close (pointer) shut it,
-  // and the strip comes back.
+  // From the thread, focus parked on the strip: the layer hides it, and each way out shows it again. By key (its Back,
+  // Escape) focus lands in the thread where the browser's Back puts it (traverseFocus.ts); by pointer (its Back, its
+  // close) it goes back to the strip button it was on when the review opened.
   async function ownBackAndClose(review: typeof guided | typeof code, first: string, name: string): Promise<void> {
     const strip = page.locator('[data-window-strip]');
-    for (const shut of ['back', 'close'] as const) {
+    for (const shut of ['back-key', 'escape', 'back-click', 'close-click'] as const) {
       await openRoute(page, world, review.thread, review.sidebar);
       await page.locator('[data-window-strip] .ib-sb-trigger').focus();
       await page.evaluate((to) => { window.location.hash = to; }, review.layer);
       await page.locator(first).first().waitFor();
       await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'hidden');
       expect(await tabReachesStrip(page), `${name} ${shut}`).toBe(false);
-      if (shut === 'back') {
-        await page.locator('.ib-review .ib-vhead .ib-back[aria-label="Thread"]').focus();
+      const back = page.locator('.ib-review .ib-vhead .ib-back[aria-label="Thread"]');
+      if (shut === 'back-key') {
+        await back.focus();
         await page.keyboard.press('Enter');
-      } else {
-        await page.locator('.ib-review [aria-label="Close the review"]').click({ timeout: 10_000 });
-      }
+      } else if (shut === 'escape') await page.keyboard.press('Escape');
+      else if (shut === 'back-click') await back.click({ timeout: 10_000 });
+      else await page.locator('.ib-review [aria-label="Close the review"]').click({ timeout: 10_000 });
       await expect(page.locator(first), `${name} ${shut}`).toHaveCount(0);
       await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'visible');
-      // Back by key lands focus in the thread where its key puts it (traverseFocus.ts); a click on close leaves it
-      // on the strip button it was on.
-      if (shut === 'close') await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return at?.closest('[data-window-strip]') ? 'strip' : `${at?.tagName}.${at?.className} ${at?.getAttribute('aria-label') ?? ''}`; }), `${name} ${shut}`).toBe('strip');
+      if (shut === 'back-click' || shut === 'close-click') await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return at?.closest('[data-window-strip] .ib-sb-trigger') ? 'strip' : `${at?.tagName}.${at?.className} ${at?.getAttribute('aria-label') ?? ''}`; }), `${name} ${shut}`).toBe('strip');
       else await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return !!at && at !== document.body && at.checkVisibility() && !at.closest('.ib-review, [data-window-strip]'); }), `${name} ${shut}`).toBe(true);
     }
   }

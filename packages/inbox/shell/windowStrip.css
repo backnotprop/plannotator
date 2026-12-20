@@ -9,6 +9,8 @@
   padding: 0 10px 0 max(10px, var(--pn-window-controls-width, 0px));
 }
 .ib-drail-sp { flex: 1 1 0; min-width: 0; }
+/* The heading hidden in Customize: its Search and New message, before Back and Forward (SidebarHeading.tsx). */
+.ib-drail-acts { display: flex; flex: none; gap: 2px; margin-right: 6px; }
 /* The header buttons' own look (the sidebar button's), a size down. */
 :root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger) {
   position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;

@@ -8,7 +8,7 @@ import { inboxRowSnoozed } from '@plannotator/core/inbox-snooze';
 import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '../restartAgents';
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
-import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
+import { SidebarHeading } from '../parts/SidebarHeading';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
@@ -39,7 +39,6 @@ import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
-import { TaterMark } from './TaterMark';
 import { IN_DESKTOP } from '../shell/WindowStrip';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
@@ -529,8 +528,8 @@ export function Sidebar(props: SidebarProps) {
       </button>
     </Tip>
   );
-  // A computer's heading row carries Search and New message; Desktop's heading, or a hidden one, keeps their rows.
-  const headActs = !phone && !IN_DESKTOP && shows('logo');
+  // A computer's browser draws Search and New message as icons (SidebarHeading), never as rows; Desktop keeps the rows.
+  const headActs = !phone && !IN_DESKTOP;
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
@@ -735,24 +734,7 @@ export function Sidebar(props: SidebarProps) {
     return rows;
   };
   const bottom = layout.bottom.filter(shows);
-  const brand = shows('logo') && (
-    <div className="ib-brand" data-sidebar-item="logo">
-      <TaterMark />
-      {IN_DESKTOP ? (
-        <b className="ib-brand-desk">Plannotator Desktop</b>
-      ) : (
-        <div className="ib-brand-name">
-          <b>Plannotator</b>
-          <span>Inbox</span>
-        </div>
-      )}
-      {headActs && (
-        <div className="ib-head-acts">
-          <ListHeadSearchCompose phone={false} inSidebar onSearch={shows('search') ? props.onSearch : undefined} onCompose={shows('new-message') ? props.onCompose : undefined} />
-        </div>
-      )}
-    </div>
-  );
+  const brand = <SidebarHeading logo={shows('logo')} acts={headActs} onSearch={shows('search') ? props.onSearch : undefined} onCompose={shows('new-message') ? props.onCompose : undefined} />;
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // With coordinators enabled the two lists share a divider below the places. Otherwise keep Agents above Tags.

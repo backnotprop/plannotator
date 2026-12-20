@@ -10,6 +10,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarForStore } from '../../packages/core/inbox-sidebar';
 import { E2E_GROUP_TIP_SEEN, E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch, scratchEnv } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -17,7 +18,7 @@ const builtBinary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.l
 const PAST = '2026-10-01T10:00:00.000Z';
 const contexts: BrowserContext[] = [];
 
-function inbox(textSize: number): string {
+function inbox(textSize: number, more: Record<string, unknown> = {}): string {
   const root = inboxScratch('plannotator-inbox-sidebar-top-e2e-');
   const env = { PATH: process.env.PATH ?? '', ...scratchEnv(root), PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback' };
   const dataDir = env.PLANNOTATOR_DATA_DIR;
@@ -34,6 +35,7 @@ function inbox(textSize: number): string {
       inboxAgentNotes: { offered: true, asked: ['claude-code', 'codex', 'opencode', 'pi', 'gemini', 'qwen', 'cursor'] },
       inboxReveals: { ...E2E_GROUP_TIP_SEEN, sidebar_tip: { shownAt: PAST }, search_tip: { shownAt: PAST } },
       inboxTextSize: textSize,
+      ...more,
     }),
   );
   const started = spawnSync(builtBinary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
@@ -218,4 +220,35 @@ test('closed and peeking: one Search and one New message, the list header\'s', a
   expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
   await page.locator('.ib-lhead [data-open-search]').click();
   await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
+});
+
+test('the heading hidden in Customize: Search and New message are the same icons on the strip\'s row, before Back; no boxed row', async ({ browser }: { browser: Browser }) => {
+  const url = inbox(14, { inboxSidebar: inboxSidebarForStore({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['logo'] }) });
+  const page = await computer(browser, url, 200);
+  await expect(page.locator('.ib-side .ib-brand')).toHaveCount(0);
+  await expect(page.locator('.ib-side :is(.ib-sp-entryrow, .ib-compose-btn, [data-open-search], [data-open-compose])')).toHaveCount(0);
+  const acts = page.locator('[data-window-strip] .ib-drail-acts .ib-head-act');
+  await expect(acts).toHaveCount(2);
+  expect(await visibleCount(page, '[data-open-search]')).toBe(1);
+  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
+  const boxes = await page.evaluate(() => {
+    const r = (sel: string) => document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
+    return { search: r('[data-window-strip] [data-open-search]'), compose: r('[data-window-strip] [data-open-compose]'), back: r('[data-window-strip] [data-history-back]'), forward: r('[data-window-strip] [data-history-forward]'), side: r('.ib-sb-inner') };
+  });
+  for (const icon of [boxes.search, boxes.compose]) expect([icon.width, icon.height]).toEqual([28, 28]);
+  expect(boxes.compose.right).toBeLessThanOrEqual(boxes.back.left);
+  expect(boxes.forward.right).toBeLessThanOrEqual(boxes.side.right + 0.5);
+  await page.locator('[data-window-strip] [data-open-search]').click();
+  await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-window-strip] [data-open-search]')).toBeFocused();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
+  await expect(page.locator('dialog[data-compose]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[data-compose]')).toHaveCount(0);
+  // Closed: the list header's pair, the strip's goes.
+  await page.locator('[data-window-strip] .ib-sb-trigger').click();
+  await expect(page.locator('[data-window-strip] .ib-head-act')).toHaveCount(0);
+  await expect(page.locator('.ib-lhead [data-open-search][data-sidebar-closed]')).toBeVisible();
+  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
 });

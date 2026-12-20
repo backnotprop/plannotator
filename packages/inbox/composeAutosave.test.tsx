@@ -230,6 +230,17 @@ test.skipIf(!hasDom)('the words emptied after a pause saved them: the draft the 
   expect(deletes[0]).toBe(saves[0]!.id);
 });
 
+test.skipIf(!hasDom)('emptied and closed at once, before the pause runs out: the draft the dialog made goes all the same', async () => {
+  await open();
+  await type('Second thoughts.');
+  await until(() => saves.length === 1, 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
+  await type('');
+  await escape();
+  act(() => root?.unmount());
+  await until(() => deletes.length === 1, 'the draft deleted', COMPOSE_AUTOSAVE_MS / 2);
+  expect(deletes[0]).toBe(saves[0]!.id);
+});
+
 const escape = () =>
   act(async () => {
     field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

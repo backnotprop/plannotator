@@ -3,10 +3,11 @@
 // clear them (windowStrip.css). In a browser it is the only sidebar button on a computer (a phone keeps the headers'
 // own, PhoneSidebarTrigger); in Plannotator Desktop it sits beside the window's buttons (the person, 2026-12-14).
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { SidebarTrigger } from '@plannotator/ui/components/shell';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { SidebarTrigger, useSidebar } from '@plannotator/ui/components/shell';
 import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
 import { holdPageMark } from '@plannotator/ui/utils/pageMarks';
+import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 
 /** The page is in Plannotator Desktop's window: its user agent carries `PlannotatorDesktop/<version>`. */
 export const IN_DESKTOP = typeof navigator !== 'undefined' && /\bPlannotatorDesktop\//.test(navigator.userAgent);
@@ -39,6 +40,8 @@ const chevron = (d: string) => (
 export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
   const rail = useRef<HTMLDivElement>(null);
   const edges = useHistoryEdges();
+  useSyncExternalStore(watchActs, () => actsSeen, () => 0);
+  const acts = useSidebar().open ? stripActs.at(-1)?.current : undefined;
   // The sidebar's allocated width (`.ib-sb-gap`, animated); 0 while closed.
   useLayoutEffect(() => {
     const gap = document.querySelector<HTMLElement>('.ib-sb-gap');
@@ -64,10 +67,38 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
     <div ref={rail} className="ib-drail" data-window-strip="" data-desktop-rail={desktop ? '' : undefined}>
       <SidebarTrigger />
       <span className="ib-drail-sp" />
+      {acts && (
+        <span className="ib-drail-acts">
+          <ListHeadSearchCompose phone={false} inSidebar onSearch={acts.onSearch && ((at) => stripActs.at(-1)?.current.onSearch?.(at))} onCompose={acts.onCompose && ((at) => stripActs.at(-1)?.current.onCompose?.(at))} />
+        </span>
+      )}
       {desktop ? back : <Tip content="Back">{back}</Tip>}
       {desktop ? forward : <Tip content="Forward">{forward}</Tip>}
     </div>
   );
+}
+
+export type StripActs = { onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void };
+const stripActs: { current: StripActs }[] = [];
+const actsWatchers = new Set<() => void>();
+let actsSeen = 0;
+const watchActs = (onChange: () => void) => (actsWatchers.add(onChange), () => void actsWatchers.delete(onChange));
+const actsChanged = () => { actsSeen += 1; for (const watcher of actsWatchers) watcher(); };
+
+/** The sidebar's heading is hidden: its Search and New message sit on the strip's row while the sidebar is open. */
+export function useStripActs(on: boolean, acts: StripActs): void {
+  const held = useRef(acts);
+  held.current = acts;
+  const which = `${!!acts.onSearch}${!!acts.onCompose}`;
+  useEffect(() => {
+    if (!on) return undefined;
+    stripActs.push(held);
+    actsChanged();
+    return () => {
+      stripActs.splice(stripActs.indexOf(held), 1);
+      actsChanged();
+    };
+  }, [on, which]);
 }
 
 /** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). Focus on the strip comes back to it when the layer closes. */
