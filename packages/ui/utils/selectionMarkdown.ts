@@ -48,6 +48,15 @@ function textEnds(el: Element): TextEnds | null {
 
 const alnum = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
+function headOf(el: Element): string {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let head = '';
+  for (let n = walker.nextNode(); n && head.length < 6; n = walker.nextNode()) {
+    if (!skipped(n, el)) head += alnum((n as Text).data);
+  }
+  return head.slice(0, 6);
+}
+
 function clip(range: Range, el: Element): Range {
   const r = document.createRange();
   r.selectNodeContents(el);
@@ -101,13 +110,43 @@ function wrap(mark: string, inner: string): string {
   return m[2] ? `${m[1]}${mark}${m[2]}${mark}${m[3]}` : inner;
 }
 
+let markerWidths: number[] = [];
+
 function listPrefix(el: Element): string {
   const level = Number(el.getAttribute('data-rich-list-level')) || 0;
   const index = el.getAttribute('data-rich-list-index');
   const checked = el.getAttribute('data-rich-list-checked');
   const marker = el.getAttribute('data-rich-list-kind') === 'ol' && index ? `${index}. ` : '- ';
   const box = checked === 'true' ? '[x] ' : checked === 'false' ? '[ ] ' : '';
-  return '  '.repeat(level) + marker + box;
+  let indent = '';
+  for (let i = 0; i < level; i++) indent += ' '.repeat(markerWidths[i] ?? 2);
+  markerWidths = markerWidths.slice(0, level);
+  markerWidths[level] = marker.length;
+  return indent + marker + box;
+}
+
+const longestRun = (text: string, ch: string) => Math.max(0, ...(text.match(new RegExp(`${ch}+`, 'g')) ?? []).map((r) => r.length));
+
+function codeSpan(text: string): string {
+  if (!text) return text;
+  const ticks = '`'.repeat(longestRun(text, '`') + 1);
+  const pad = /^`|`$/.test(text) || (/^ [\s\S]* $/.test(text) && text.trim()) ? ' ' : '';
+  return `${ticks}${pad}${text}${pad}${ticks}`;
+}
+
+function linkDest(href: string): string {
+  let depth = 0;
+  for (const ch of href) {
+    depth += ch === '(' ? 1 : ch === ')' ? -1 : 0;
+    if (depth < 0) break;
+  }
+  return depth !== 0 || /[\s<>]/.test(href) ? `<${href.replace(/[<>]/g, encodeURIComponent)}>` : href;
+}
+
+function link(inner: string, href: string): string {
+  const shown = inner.trim();
+  if (shown === href || `mailto:${shown}` === href) return inner;
+  return `[${inner}](${linkDest(href)})`;
 }
 
 function blockPrefix(el: Element): string {
@@ -117,7 +156,8 @@ function blockPrefix(el: Element): string {
 }
 
 function fence(code: string, lang: string): string {
-  return `\`\`\`${lang}\n${code.replace(/\n$/, '')}\n\`\`\``;
+  const ticks = '`'.repeat(Math.max(3, longestRun(code, '`') + 1));
+  return `${ticks}${lang}\n${code.replace(/\n$/, '')}\n${ticks}`;
 }
 
 function codeLang(el: Element): string {
@@ -157,6 +197,9 @@ function md(node: Node): string {
   if (tex !== null) {
     return node.getAttribute('data-math-display') === 'true' ? `${SEP_BLOCK}$$\n${tex}\n$$${SEP_BLOCK}` : `$${tex}$`;
   }
+  if (node.tagName === 'IMG' && node.hasAttribute('data-image-src')) {
+    return `![${node.getAttribute('alt') ?? ''}](${linkDest(node.getAttribute('data-image-src')!)})`;
+  }
   if (node.matches(SKIP)) return '';
   if (node.hasAttribute('data-rich-list-level')) return `${SEP_LINE}${listPrefix(node)}${kids(node).trim()}${SEP_LINE}`;
   const tag = node.tagName;
@@ -164,11 +207,11 @@ function md(node: Node): string {
     case 'STRONG': case 'B': return wrap('**', kids(node));
     case 'EM': case 'I': return wrap('*', kids(node));
     case 'DEL': case 'S': return wrap('~~', kids(node));
-    case 'CODE': return node.closest('pre') ? node.textContent ?? '' : wrap('`', node.textContent ?? '');
+    case 'CODE': return node.closest('pre') ? node.textContent ?? '' : codeSpan(node.textContent ?? '');
     case 'A': {
       const inner = kids(node);
       const href = node.getAttribute('href');
-      return href && inner.trim() && !/^\s*javascript:/i.test(href) ? `[${inner}](${href})` : inner;
+      return href && inner.trim() && !/^\s*javascript:/i.test(href) ? link(inner, href) : inner;
     }
     case 'BR': return '\n';
     case 'HR': return `${SEP_BLOCK}---${SEP_BLOCK}`;
@@ -201,8 +244,8 @@ function convert(part: Range, block: Element | null, fromStart: boolean, source?
   let body = resolve(kids(part.cloneContents()));
   const stop = block ?? document.body;
   for (let el = toElement(part.commonAncestorContainer); el && el !== stop && stop.contains(el); el = el.parentElement) {
-    if (el.tagName === 'A' && el.getAttribute('href')) body = `[${body}](${el.getAttribute('href')})`;
-    else if (el.tagName === 'CODE') body = wrap('`', body);
+    if (el.tagName === 'A' && el.getAttribute('href') && !/^\s*javascript:/i.test(el.getAttribute('href')!)) body = link(body, el.getAttribute('href')!);
+    else if (el.tagName === 'CODE') body = codeSpan(body);
     else if (INLINE_MARKS[el.tagName]) body = wrap(INLINE_MARKS[el.tagName], body);
   }
   if (!block) return body;
@@ -223,6 +266,7 @@ interface Piece { text: string; lines: [number, number] | null; list: boolean; w
 /** Markdown for a range of rendered Markdown, or null when it holds no text. */
 export function rangeToMarkdown(range: Range): string | null {
   if (range.collapsed) return null;
+  markerWidths = [];
   const startEl = toElement(range.startContainer);
   const pre = startEl?.closest('pre');
   if (pre && pre.contains(range.endContainer)) return range.toString() || null;
@@ -251,13 +295,20 @@ export function rangeToMarkdown(range: Range): string | null {
   if (!selected.length) return null;
 
   const slice = (lines: [number, number]) => all!.slice(lines[0] - 1, lines[1]).join('\n');
-  let trusted = !!all;
+  let trusted = false;
   if (all) {
-    for (const [el, edge] of edges) {
+    trusted = true;
+    let checked = 0;
+    for (const el of selected) {
       const lines = lineSpan(el);
-      if (edge.head === 'none' || !edge.head) continue;
-      if (lines && (lines[1] > all.length || !alnum(slice(lines)).includes(edge.head))) trusted = false;
+      if (!lines) continue;
+      if (lines[1] > all.length) { trusted = false; break; }
+      const head = edges.get(el)?.head ?? headOf(el);
+      if (!head) continue;
+      checked++;
+      if (!alnum(slice(lines)).includes(head)) { trusted = false; break; }
     }
+    if (!checked) trusted = false;
   }
 
   const pieces: Piece[] = selected.map((el) => {

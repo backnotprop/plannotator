@@ -147,3 +147,68 @@ test.skipIf(!hasDom)('copy writes Markdown beside the rendered HTML', async () =
   expect(copy.text).toBe(lines(1, 6));
   expect(copy.html).toContain('<h1>');
 });
+
+test.skipIf(!hasDom)('a source that differs in any sliced block is not trusted', async () => {
+  const el = await mount(DOC);
+  lib!.setMarkdownSource(el, DOC.replace('- Second bullet item', '- Other words entirely'));
+  const md = lib!.rangeToMarkdown(rangeOf(el, 'Release checklist', 'Ana'))!;
+  expect(md).toContain('- Second bullet item');
+  expect(md).not.toContain('Other words');
+});
+
+test.skipIf(!hasDom)('highlight marks leave no trace in the copy', async () => {
+  const el = await mount(DOC);
+  const strong = Array.from(el.querySelectorAll('strong')).find((s) => s.textContent === 'refund retry fix')!;
+  const r = document.createRange();
+  r.setStart(strong.firstChild!, 7);
+  r.setEnd(strong.firstChild!, 12);
+  const mark = document.createElement('mark');
+  mark.className = 'annotation-highlight';
+  r.surroundContents(mark);
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'Ship the', 'with care'))).toBe('Ship the **refund retry fix** today, with *care*');
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'retry', 'today'))).toBe('**retry fix** today');
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'Release checklist', 'const retries = 3;'))).toBe(DOC);
+});
+
+const CONV = [
+  '## Second level',
+  '',
+  '###### Sixth level',
+  '',
+  '1. Nested parent',
+  '   - Child under ordered',
+  '2. Next',
+  '',
+  'Between lists.',
+  '',
+  '3. Three',
+  '4. Four',
+  '',
+  'Has ``a`b`` and ~~gone~~ and [paren](https://example.com/Foo_(bar)) and ![alt text](https://example.com/i.png) end.',
+  '',
+  '> - quoted item',
+  '> - second quoted',
+  '',
+  '| A | B |',
+  '| --- | --- |',
+  '| `x\\|y` | p \\| q |',
+  '',
+  '````md',
+  '```inner',
+  '```',
+  '````',
+].join('\n');
+
+test.skipIf(!hasDom)('conversion with no source: headings, nested and numbered lists, code spans, links, images, quotes, tables, fences', async () => {
+  const el = await mount(CONV);
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'Second level', 'Four'))).toBe(CONV.split('\n').slice(0, 12).join('\n'));
+  lib!.setMarkdownSource(el, 'unrelated');
+  const md = lib!.rangeToMarkdown(rangeOf(el, 'Second level', 'inner'))!;
+  for (const part of ['## Second level', '###### Sixth level', '1. Nested parent\n   - Child under ordered\n2. Next',
+    '3. Three\n4. Four', 'Has ``a`b`` and ~~gone~~ and [paren](https://example.com/Foo_(bar)) and ![alt text](https://example.com/i.png) end.',
+    '> - quoted item\n> - second quoted', '| A | B |\n| --- | --- |\n| `x\\|y` | p \\| q |', '````md\n```inner\n```\n````']) {
+    expect(md).toContain(part);
+  }
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'a`b'))).toBe('``a`b``');
+  expect(lib!.rangeToMarkdown(rangeOf(el, 'paren'))).toBe('[paren](https://example.com/Foo_(bar))');
+});

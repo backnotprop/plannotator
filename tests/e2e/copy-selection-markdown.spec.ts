@@ -278,7 +278,9 @@ test('Inbox message: Markdown copies; the reply box keeps its own copy', async (
       await expectMarkdownCopies(page, scope);
       console.log('STEP Inbox message copies checked');
 
-      const reply = page.getByRole('textbox', { name: /^(Message|Reply to)/ }).last();
+      const pane = page.locator('section.ib-pane');
+      const reply = pane.locator('.ib-rbox:not(.ib-askbox) textarea').first();
+      if (!(await reply.isVisible())) await pane.locator('[data-reply-button]').first().click({ timeout: 15_000 });
       await reply.click({ timeout: 15_000 });
       await reply.fill('plain **words** typed here', { timeout: 15_000 });
       await page.keyboard.press('ControlOrMeta+a');
