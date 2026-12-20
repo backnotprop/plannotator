@@ -120,8 +120,9 @@ const PROMPT = 'Which region should the deploy use';
 const STATES: [string, Partial<InboxQuestion>][] = [
   ['open', {}],
   ['skipped', { state: 'sent', sent_reply_id: M2, revision: 1, sent_revision: 1 }],
-  ['taken back', { state: 'superseded' }],
-  ['replaced', { state: 'superseded', superseded_by: `${M2}/q-1` }],
+  ['taken back', { state: 'superseded', superseded_by: { message_id: M2, key: null } }],
+  ['taken back with a reason', { state: 'superseded', superseded_by: { message_id: M2, key: null, reason: 'Charlie Dunn chose us-east.' } }],
+  ['replaced', { state: 'superseded', superseded_by: { message_id: M2, key: 'q-1' } }],
   ['answered in a reply', { state: 'answered_in_reply' }],
   ['orphaned', { orphaned: true }],
 ];
