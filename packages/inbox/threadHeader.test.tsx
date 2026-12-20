@@ -247,11 +247,11 @@ test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked
   }
 });
 
-test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its threads' artifacts, here or on a linked computer; none, no button", async () => {
+test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its threads' artifacts, here or on a linked computer; none or not read yet, no button", async () => {
   const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
   const view = () => null;
   for (const machine of [null, far]) {
-    for (const [coordinatorArtifacts, shown] of [[null, false], [{ count: 0, view }, false], [{ count: 163, view }, true], [{ count: null, view }, true]] as const) {
+    for (const [coordinatorArtifacts, shown] of [[null, false], [{ count: 0, view }, false], [{ count: 163, view }, true], [{ count: null, view }, false]] as const) {
       await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat: true, coordinatorArtifacts });
       const button = head().querySelector('[data-artifacts-button]');
       expect(!!button).toBe(shown);

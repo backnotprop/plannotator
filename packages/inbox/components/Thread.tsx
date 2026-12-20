@@ -1392,7 +1392,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // A coordinator's chat: every artifact of the chat and its threads (coordinator/CoordinatorArtifacts.tsx).
   const artifactCount = coordinatorArtifacts ? (coordinatorArtifacts.count ?? 0) : artifactList.length;
   const artifactsButton = onArtifacts !== undefined && (coordinatorChat
-    ? !!coordinatorArtifacts && (coordinatorArtifacts.count !== 0 || artifactsOn)
+    ? !!coordinatorArtifacts && ((coordinatorArtifacts.count ?? 0) > 0 || artifactsOn)
     : (files !== null && artifactList.length + linkList.count > 0) || artifactsOn);
   const artifactsButtonRef = useRef<HTMLButtonElement>(null);
   const artifactsHeadingRef = useRef<HTMLHeadingElement>(null);

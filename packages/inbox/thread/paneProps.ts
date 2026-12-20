@@ -102,7 +102,7 @@ export interface ThreadPaneProps {
   filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
-  /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not known yet. */
+  /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not read yet (no button until it is). */
   coordinatorArtifacts?: { count: number | null; view: (heading: Ref<HTMLHeadingElement>) => ReactNode } | null;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
