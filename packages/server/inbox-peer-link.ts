@@ -476,6 +476,7 @@ export class PeerLink {
   private async connect(): Promise<string> {
     const health = await this.options.transport.request("health", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
     const body = (await health.json().catch(() => ({}))) as Json;
+    if (this.stopped) return "stopped";
     if (health.status === 401 && (body.code === "device_revoked" || body.code === "device_token_invalid")) return "revoked";
     if (!health.ok) return `health answered ${health.status}`;
     const nextVersion = typeof body.version === "string" ? body.version : null;
@@ -682,6 +683,7 @@ export class PeerLink {
   /** Reads its list, then tells the windows; when that read failed and is tried again, they are told again once one is taken. */
   private listThen(event: string, tell: (refreshed: boolean) => void): void {
     void this.refreshList().then((refreshed) => {
+      if (this.stopped) return;
       if (!refreshed && this.listRetryTimer) this.owed.set(event, () => tell(true));
       tell(refreshed);
     });
@@ -840,7 +842,7 @@ export class PeerLink {
   }
 
   refreshCards(): Promise<void> {
-    if (!this.cardsWanted || !this.list?.marks.includes("cards")) return Promise.resolve();
+    if (this.stopped || !this.cardsWanted || !this.list?.marks.includes("cards")) return Promise.resolve();
     if (this.cardsReading) {
       this.cardsAgain = true;
       return this.cardsReading;
@@ -852,6 +854,7 @@ export class PeerLink {
           const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           // Past the cap decoded, read as a failed read: the Board held stays.
           const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
+          if (this.stopped) return;
           if (text !== null && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
         } catch {
           // The stream's own failure handling marks the line.
