@@ -9,7 +9,7 @@
  * refresh (the title's `onRefresh`), its turn the title's.
  */
 import { Tip } from './Tip';
-import { Icon } from './icons';
+import { Icon } from '../icons';
 import { formatCount } from '../format';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
 import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewChipsShown, useViewCounts, useViewsOn, type ListViewKey } from '../listViewSwitch';
