@@ -7,6 +7,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 import { INBOX_RUN_OUTPUT_MAX, type InboxRunPlanEntry, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { Icon, type IconName } from '../icons';
+import { Tip } from '../components/Tip';
 import { runAction } from './runAction';
 import { stepTime } from './RunSteps';
 import './stepStretches.css';
@@ -203,7 +204,7 @@ function Row({ icon, words, after, at, title, open, onToggle, failed, level, chi
       <span className="ib-wst-words" dir="auto">{words}</span>
       {after && <span className="ib-wst-after">{after}</span>}
       <span className="ib-wst-end">
-        {at && <time title={title}>{at}</time>}
+        {at && <Tip content={title}><time>{at}</time></Tip>}
         {onToggle && <Icon name={open ? 'chevD' : 'chevR'} size={14} className="ib-wst-chev" />}
       </span>
     </>
