@@ -1,7 +1,10 @@
 /* The sidebar's foot bar (components/Sidebar.tsx, `settings`): Settings, the wide target at the left, then Usage, "?" and
-   light/dark at the right, 32 px targets in a 44 px row. A phone's sheet keeps its own 44 px row (inbox.css). */
+   light/dark at the right, 32 px targets in a 44 px row; a narrow sidebar cuts the word, never an icon. A phone's sheet
+   keeps its own 44 px row (inbox.css). */
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; padding-right: 9px; }
+.pn-inbox .ib-setrow > .ib-nav > svg { flex: none; }
+.pn-inbox .ib-setrow-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
 .pn-inbox .ib-usage-tg { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); }
 .pn-inbox .ib-usage-tg:focus-visible { outline-offset: 0; }
