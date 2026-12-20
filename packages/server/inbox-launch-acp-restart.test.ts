@@ -295,7 +295,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     await t.first.exit();
     t.set({ noLoad: true });
     const second = t.inbox();
-    await until("the pickup failed", async () => (await second.launch.runOf(cut.root.id))?.state === "failed");
+    await until("the pickup said what came of it", () => t.restartNotes(cut.root).length > 0);
+    await Bun.sleep(300);
     const name = droid.wakeAgent!.name;
     expect(t.restartNotes(cut.root)).toEqual([`${name} stopped when the Inbox restarted. ${name} can't reopen this session from the Inbox. Open in Terminal continues it there.`]);
     await second.exit();

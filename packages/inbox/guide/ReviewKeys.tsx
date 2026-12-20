@@ -46,7 +46,6 @@ import {
   foldedChapterTarget,
   isCollapsed,
   reopenTarget,
-  onHands,
   scrollerOf,
   stepOrigin,
   viewedToggle,
@@ -333,7 +332,7 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
       // J in the last open file, K in the first: a folded chapter that way unfolds and the step lands in it;
       // with none there is no other file that way, so the page stays where it is.
       if (target === null || ((step === 'next' || step === 'prev') && target === origin)) {
-        if (step === 'next' || step === 'prev') unfoldToward(root, step, origin >= 0 ? shells[origin]! : null, view, scroller, token);
+        if (step === 'next' || step === 'prev') unfoldToward(root, step, origin >= 0 ? shells[origin]! : null, view, token);
         return;
       }
       land(shells[target]!);
@@ -347,13 +346,14 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
   };
 
   /** Unfolds the folded chapter `direction` of `anchor` and lands on its first file (J) or its last (K), once drawn. */
-  const unfoldToward = (root: HTMLElement, direction: 'next' | 'prev', anchor: HTMLElement | null, view: Span, scroller: HTMLElement, token: number) => {
-    const index = onOpenChapter ? foldedChapterTarget(root, anchor, direction, view) : null;
-    if (!onOpenChapter || index === null) return;
+  const unfoldToward = (root: HTMLElement, direction: 'next' | 'prev', anchor: HTMLElement | null, view: Span, token: number) => {
+    if (!onOpenChapter) return;
+    const index = foldedChapterTarget(root, anchor, direction, view);
+    if (index === null) return;
     onOpenChapter(index);
-    onHands(scroller, () => token === seek.current && seek.current++);
     let frames = 0;
     const look = () => {
+      // A newer key took over, or the review closed.
       if (token !== seek.current || !root.isConnected) return;
       const chapter = root.querySelector(`[data-guide-section="${index}"]`);
       const files = chapter && !chapter.matches(FOLDED_CHAPTER) ? fileShells(chapter) : [];
@@ -366,7 +366,7 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
     requestAnimationFrame(look);
   };
 
-  /** An unfolded chapter's files draw after the landing and can give the scroll more room: land again when the room or the file moves, until they are drawn, unless a key, a scroll or the person's hand (`onHands`) moved on. */
+  /** An unfolded chapter's files draw after the landing and can give the scroll more room: land again when the room or the file moves, until they are drawn, unless a key or a scroll moved on. */
   const settle = (shell: HTMLElement, files: readonly HTMLElement[], token: number) => {
     const scroller = scrollerOf(shell);
     let at = scroller.scrollTop;

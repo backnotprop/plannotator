@@ -142,24 +142,3 @@ test.skipIf(!hasDom)('a review with no chapter jump (a PR’s page) keeps J at t
   expect(shells()).toEqual(['src/harbor.ts']);
   expect(reached).toEqual([]);
 });
-
-const HANDS: [string, () => Event][] = [
-  ['a wheel', () => new WheelEvent('wheel', { deltaY: -120, bubbles: true })],
-  ['a touch', () => new Event('touchmove', { bubbles: true })],
-  ['a press on the scroll', () => new PointerEvent('pointerdown', { bubbles: true })],
-  ['a key', () => new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })],
-];
-for (const [what, hand] of HANDS) {
-  test.skipIf(!hasDom)(`${what} of the person right after J, before the chapter draws, ends the landing: it unfolds, the view stays theirs`, async () => {
-    await open(guide([false, true, true, true], CHAPTERS));
-    await act(async () => {
-      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true, composed: true }));
-      host!.querySelector('[data-guide-file-shell="src/harbor.ts"]')!.dispatchEvent(hand());
-    });
-    await act(async () => {
-      for (let i = 0; i < 8; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-    });
-    expect(shells()).toEqual(['src/harbor.ts', 'src/dock.ts', 'src/quay.ts']);
-    expect(reached).not.toContain('src/dock.ts');
-  });
-}
