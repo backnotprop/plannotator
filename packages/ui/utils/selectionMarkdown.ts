@@ -379,7 +379,8 @@ function isField(node: Node | null): boolean {
 /**
  * Ctrl+C / Cmd+C of the person's own selection inside `containerRef`: Markdown
  * as the plain text, rendered HTML beside it. A selection that reaches outside
- * the container, a field, or an event another handler took keeps the browser's copy.
+ * the container, ends in a field or excluded UI (a host card, a button), or an
+ * event another handler took keeps the browser's copy.
  */
 export function useSelectionMarkdownCopy(containerRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -392,6 +393,7 @@ export function useSelectionMarkdownCopy(containerRef: RefObject<HTMLElement | n
       const range = selection.getRangeAt(0);
       if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return;
       if (isField(range.startContainer) || isField(range.endContainer)) return;
+      if (skipped(range.startContainer, container) || skipped(range.endContainer, container)) return;
       const copy = markdownCopy(range);
       if (!copy) return;
       event.preventDefault();
