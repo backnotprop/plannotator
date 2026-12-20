@@ -1,6 +1,6 @@
 /**
  * An Inbox killed during a launched ACP agent's turn (the fake Copilot CLI, tests/helpers/fake-acp-cli-launch.ts):
- * after the restart the thread says once that the restart stopped it, the go-on's answer is in the thread, and a reply
+ * after the restart the thread says once that the restart stopped it, the go-on runs (its last words are held out), and a reply
  * reaches the agent once. Real compiled binary, scratch data dir, no network. Build the binary first (see
  * inbox.spec.ts). RESTART_SHOTS_DIR: the thread after the restart, dark, 1900 wide.
  */
@@ -19,7 +19,7 @@ const NOTE = 'Copilot CLI stopped when the Inbox restarted. It goes on where it 
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
 test.afterAll(async () => removeInboxScratch());
 
-test('killed mid-turn: after the restart the thread says so once, the go-on answers, and a reply arrives once', async ({ browser }) => {
+test('killed mid-turn: after the restart the thread says so once, the go-on runs, and a reply arrives once', async ({ browser }) => {
   const root = inboxScratch('plannotator-acp-restart-');
   const home = join(root, 'home');
   const dataDir = join(root, 'data');
@@ -85,8 +85,9 @@ test('killed mid-turn: after the restart the thread says so once, the go-on answ
   await page.goto(`${url}#thread=${id}`);
   const pane = page.locator('section.ib-pane');
   await expect(pane.getByText(NOTE)).toHaveCount(1, { timeout: 30_000 });
-  await expect.poll(async () => (await threadOf(id)).thread.messages.filter((m) => m.author.kind === 'agent' && !m.launch_note).length, { timeout: 30_000 }).toBe(1);
   await expect(pane.locator('[data-run]')).toHaveCount(0, { timeout: 30_000 });
+  // The go-on's last words are held out of 0.29.48: it posts nothing of its own.
+  expect((await threadOf(id)).thread.messages.filter((m) => m.author.kind === 'agent' && !m.launch_note)).toHaveLength(0);
   if (process.env.RESTART_SHOTS_DIR) {
     mkdirSync(process.env.RESTART_SHOTS_DIR, { recursive: true });
     await page.mouse.move(1890, 550);
