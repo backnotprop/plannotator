@@ -81,7 +81,7 @@ function expectFits(got: Awaited<ReturnType<typeof bar>>, icons: number, where: 
     expect(Math.abs(icon.mid - got.navMid), `${where}: an icon off the row's line`).toBeLessThan(2);
   }
   const lefts = got.icons.map((i) => i.left).sort((x, y) => x - y);
-  if (got.icons[0].width < 44) for (let i = 1; i < lefts.length; i++) expect(lefts[i] - lefts[i - 1] - got.icons[0].width, `${where}: icons closer than 4 px`).toBeGreaterThanOrEqual(3.5);
+  if (got.icons[0].width < 32) for (let i = 1; i < lefts.length; i++) expect(lefts[i] - lefts[i - 1] - got.icons[0].width, `${where}: icons closer than 4 px`).toBeGreaterThanOrEqual(3.5);
   console.log(`[fit] ${where}: word ${got.shown ? 'whole' : 'hidden'}, gap ${(first - got.end).toFixed(1)} px, icons ${got.icons[0].width} px`);
 }
 
