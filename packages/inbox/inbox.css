@@ -879,8 +879,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .pn-inbox .ib-theme-tg:focus-visible { outline-offset: 0; }
 .ib-theme-tg .ib-ic { width: 15px; height: 15px; }
 /* Copy connect prompt (approval inbox-connect-row, 1b): an outlined pill as wide as its content,
-   the four agent marks in their own colours, then the label. In a sidebar narrower than its
-   content (the 200 px minimum) the label ends in an ellipsis; the marks never shrink. */
+   the four agent marks in their own colours, then the label. Narrower than its content (the
+   200 px sidebar) the marks close up and then drop, never the words (connectPill.css). */
 .pn-inbox .ib-cpill { display: flex; align-items: center; gap: 9px; box-sizing: border-box; width: max-content; max-width: 100%; height: 34px; margin: 4px 0; padding: 0 12px 0 10px; border: 1px solid var(--ib-sidectl-border-s, var(--border)); border-radius: 999px; background: var(--ib-sidectl-bg-s, transparent); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--foreground); font-size: var(--ib-fs-14, 14px); text-align: left; flex-shrink: 0; transition: var(--ib-fade-s, var(--ib-ui-fade)); }
 .pn-inbox .ib-cpill:hover { background: var(--ib-sidectl-hover-s, color-mix(in oklch, var(--muted) 60%, transparent)); }
 .pn-inbox .ib-cpill:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
