@@ -757,6 +757,8 @@ const DAILY_PING_CHECK_MS = 60 * 60 * 1000;
 const INBOX_RESTART_WATCH_MS = 5_000;
 /** How often the live sessions' delivery signature is compared while a window listens (`event: deliveries`). */
 const INBOX_DELIVERY_WATCH_MS = 1_000;
+/** The least time between two broadcasts of the delivery timer's news (each makes every window read the list). */
+const INBOX_DELIVERY_BROADCAST_MS = 2_500;
 /**
  * How often the Inbox looks for replies that waited `INBOX_AUTO_SEND_AFTER_MS`
  * on a busy session (approval "inbox-busy-agent-reply"): a few seconds late at
@@ -2721,6 +2723,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A thread this store held and deleted leaves the file at its next write (acted.ts `sweep`); a linked machine's stays.
   const acted = createInboxActed(store.dir, { held: (id) => store.message(id)?.thread_id === id });
   store.onDeletion(() => acted.sweep());
+  /** The finished rows of threads nothing special touches, per list kind (`grid` off, on): see `listModel`. One entry per thread, dropped when it leaves the list. */
+  const onSelf = new WeakMap<InboxListRow, InboxListRow & { machine: string }>();
+  type DecoratedRow = { base: InboxListRow; sig: string; lastSent: unknown; nudge: unknown; out: InboxListRow };
+  const decoratedRows: [Map<string, DecoratedRow>, Map<string, DecoratedRow>] = [new Map(), new Map()];
   const withActed = (row: InboxListRow): InboxListRow => {
     const at = laterActed(laterActed(row.acted_at, store.personActedAt(row.thread_id)), acted.at(row.thread_id));
     const lastSent = store.personLastSent(row.thread_id);
@@ -2927,15 +2933,35 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
     const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
+    // A thread nothing special touches (no launch, ship, snooze, PR, checklist or hide) decorates the same while its base row
+    // and these lookups stay the same, so the finished row is kept and not spread again. Nothing in it reads the clock.
+    const checklistThreads = checklists ? new Set(checklists.map((list) => list.thread_id)) : null;
+    const kept = decoratedRows[grid ? 1 : 0]!;
+    const seenNow = new Set<string>();
+    const decorateWhole = (row: InboxListRow): InboxListRow => {
+      const pinned = pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row;
+      // A shipping thread sits in Quiet while its agent works. Keep its plan limit on the final row.
+      const waiting = withStepsWaiting(shipIt.row(decorate(pinned)));
+      const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))));
+      return withDone(withGrid(withActed(withHidePulls(tagged))));
+    };
     const allOwn = store
       .listRows()
       .map((row) => {
-        const pinned = pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row;
-        // A shipping thread sits in Quiet while its agent works. Keep its plan limit on the final row.
-        const waiting = withStepsWaiting(shipIt.row(decorate(pinned)));
-        const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))));
-        return withPlanLimit(withDone(withGrid(withActed(withHidePulls(tagged)))));
+        const id = row.thread_id;
+        if (decorate(row) !== row || shipIt.row(row) !== row || stepsWaiting?.has(id) || checklistThreads?.has(id) || pullsByThread.has(id) || byThread.has(id)) return withPlanLimit(decorateWhole(row));
+        seenNow.add(id);
+        const look = grid ? gridSeen.get(id) : undefined;
+        const lastSent = store.personLastSent(id);
+        const nudge = gridNudgeOf(row);
+        const sig = `${pinnedAt.get(id) ?? ""}|${addedAt.get(id) ?? ""}|${tagsOf.get(id)?.join(",") ?? ""}|${laterActed(laterActed(row.acted_at, store.personActedAt(id)), acted.at(id)) ?? ""}|${look ? JSON.stringify(look) : ""}|${grid && gridHidden.hidden(id) ? 1 : 0}`;
+        const hit = kept.get(id);
+        if (hit && hit.base === row && hit.sig === sig && hit.lastSent === lastSent && hit.nudge === nudge) return withPlanLimit(hit.out);
+        const out = decorateWhole(row);
+        kept.set(id, { base: row, sig, lastSent, nudge, out });
+        return withPlanLimit(out);
       });
+    for (const id of kept.keys()) if (!seenNow.has(id)) kept.delete(id);
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -2969,9 +2995,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return withActed(inboxRowAsOf(coordinatorRows ? tagged : withoutStepsWaiting(tagged), now));
     };
     // Send later's waiting New messages (inbox-later-rows.ts): rows of the person's list, never of a coordinator's wake.
+    // This machine's own row with its `machine`, kept per decorated row so a row nothing touched stays the same object.
+    const onMachine = (row: InboxListRow) => {
+      let tagged = onSelf.get(row);
+      if (!tagged || tagged.machine !== machines.selfId) onSelf.set(row, (tagged = { ...row, machine: machines.selfId }));
+      return tagged;
+    };
     const laterRows = agentsRead === "every" ? [] : laterListRows();
     const rows: InboxListRow[] = merged
-      ? [...[...own, ...laterRows].map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
+      ? [...[...own, ...laterRows].map((row) => onMachine(row)), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
       : [...own, ...laterRows];
     // Rows carry the head of a combined project; an id from before the combine (a phone, an API client) means that head.
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;
@@ -7013,6 +7045,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
+  // The timer's news reaches the windows at most once per INBOX_DELIVERY_BROADCAST_MS: each broadcast makes every window read the
+  // list, so a burst is one read. What arrived meanwhile is told together (flags OR'd) by a trailing flush; no change is lost.
+  let pendingDelivery = { labels: false, moved: false, sessions: false, agents: false };
+  let lastDeliveryBroadcast = 0;
+  let deliveryFlush: ReturnType<typeof setTimeout> | null = null;
+  const flushDelivery = (): void => {
+    if (deliveryFlush) return;
+    const wait = lastDeliveryBroadcast + INBOX_DELIVERY_BROADCAST_MS - Date.now();
+    if (wait > 0) {
+      deliveryFlush = setTimeout(() => {
+        deliveryFlush = null;
+        flushDelivery();
+      }, wait);
+      (deliveryFlush as { unref?: () => void }).unref?.();
+      return;
+    }
+    const { labels, moved, sessions, agents } = pendingDelivery;
+    pendingDelivery = { labels: false, moved: false, sessions: false, agents: false };
+    lastDeliveryBroadcast = Date.now();
+    syncSection("timer:delivery:listeners", () => {
+      for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
+    });
+  };
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
@@ -7041,9 +7096,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     lastPresenceSignature = presence;
     lastLabelVersion = live.labelVersion();
     if (moved || agents) askRecheck();
-    syncSection("timer:delivery:listeners", () => {
-      for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
-    });
+    pendingDelivery = { labels: pendingDelivery.labels || labels, moved: pendingDelivery.moved || moved, sessions: pendingDelivery.sessions || sessions, agents: pendingDelivery.agents || agents };
+    flushDelivery();
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
 
@@ -13227,6 +13281,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     snoozes.stop();
     clearInterval(restartWatch);
     clearInterval(deliveryWatch);
+    if (deliveryFlush) clearTimeout(deliveryFlush);
     codexRollouts.stop();
     codexTurnWords.stop();
     clearInterval(autoSendWatch);

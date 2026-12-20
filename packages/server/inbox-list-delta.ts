@@ -2,7 +2,7 @@
  * Which list rows changed since a version the window holds (#2593; the
  * window's side and the wire are `packages/core/inbox-list-delta.ts`).
  *
- * The list is still computed whole on every read, exactly as before; only
+ * The list is still computed on every read, exactly as before, and a row it hands back as the same object is not stringified or hashed again; only
  * the answer gets smaller. Per kind of list read (its query: the window always
  * asks the same one) the server keeps, for every row it last answered, a hash
  * of the row and the version at which it last changed, appeared or came back.
@@ -59,6 +59,9 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
   // A version names this run, so one from before a restart is never taken for one of now.
   const run = randomBytes(6).toString("hex");
   const kinds = new Map<string, Kind>();
+  // A row object the list model hands back unchanged is stringified and hashed once, not on every read.
+  const texts = new WeakMap<object, string>();
+  const hashes = new WeakMap<object, number | bigint>();
   let kindIds = 0;
   let version = 0;
 
@@ -94,11 +97,15 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     const now = ++version;
     const listVersion = `${run}.${kind.id}.${now}`;
     // The JSON of each row, as the answer sends it: the same text is the same row.
-    const texts = new Map<unknown, string>();
     const textOf = (row: object) => {
       let text = texts.get(row);
       if (text === undefined) texts.set(row, (text = JSON.stringify(row)));
       return text;
+    };
+    const hashOf = (row: object) => {
+      let h = hashes.get(row);
+      if (h === undefined) hashes.set(row, (h = hash(textOf(row))));
+      return h;
     };
     const rows = inboxListRowsById(model, (a, b) => textOf(a) === textOf(b));
     if (!rows) {
@@ -113,7 +120,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     const changed: InboxListDelta["rows"] = [];
     const base = versionOf(since, kind);
     for (const [id, row] of rows) {
-      const h = hash(textOf(row));
+      const h = hashOf(row);
       const held = kind.rows.get(id);
       const fresh = !held || held.hash !== h;
       if (fresh) kind.rows.set(id, { hash: h, at: now });
