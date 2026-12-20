@@ -28,6 +28,23 @@ export interface Span {
 }
 
 /** The element the review scrolls in: its nearest scrolling ancestor, else the page. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+const HAND_EVENTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+
+/**
+ * `hand` once, at the person's next wheel, touch or press in `scroller` (its scrollbar too) or key: what moves the scroll
+ * by itself (a step's landing) stops for them. Never a scroll event: the landing's own scrolls are those too.
+ */
+export function onHands(scroller: HTMLElement, hand: () => void): void {
+  const targetOf = (kind: (typeof HAND_EVENTS)[number]): EventTarget => (kind === 'keydown' ? window : scroller);
+  const once = (event: Event) => {
+    if (event.type === 'keydown' && MODIFIER_KEYS.has((event as KeyboardEvent).key)) return;
+    for (const kind of HAND_EVENTS) targetOf(kind).removeEventListener(kind, once, true);
+    hand();
+  };
+  for (const kind of HAND_EVENTS) targetOf(kind).addEventListener(kind, once, { capture: true, passive: true });
+}
+
 export function scrollerOf(el: Element): HTMLElement {
   for (let parent = el.parentElement; parent; parent = parent.parentElement) {
     const overflow = getComputedStyle(parent).overflowY;
