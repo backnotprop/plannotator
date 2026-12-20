@@ -931,3 +931,32 @@ test('a scripted report stops behind Threads and returns without uploading again
     await page.close();
   }
 });
+
+// The person, 2026-12-20: "it feels like there's some type of like vertical scroll within that small little frame where the
+// artifacts show. There shouldn't be any vertical scrolling." A trackpad's swipe up or down carries a little sideways: over
+// the strip it moved the tiles and left the list where it was.
+test('a swipe up or down over the artifacts strip moves the Threads list; a sideways one moves the tiles', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await threadTab(page, 'threads').click();
+    const strip = dock(page).locator('[data-co-strip] ul');
+    await expect(strip.locator('li').first()).toBeVisible({ timeout: 30_000 });
+    // Rows enough that the list scrolls.
+    await page.addStyleTag({ content: '.ib-co-rows::after { content: ""; display: block; height: 3000px; }' });
+    const list = dock(page).locator('.ib-co-scroll').first();
+    expect(await strip.evaluate((el) => [getComputedStyle(el).overflowY, el.scrollHeight - el.clientHeight])).toEqual(['hidden', 0]);
+    const box = (await strip.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(6, 100);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+    expect(await strip.evaluate((el) => [el.scrollTop, el.scrollLeft])).toEqual([0, 0]);
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(150, 4);
+    await expect.poll(() => strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});

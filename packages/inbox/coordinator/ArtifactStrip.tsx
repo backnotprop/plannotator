@@ -50,6 +50,23 @@ function Tile({ row, open }: { row: InboxArtifactRow; open: StripOpen }) {
 }
 
 /**
+ * A swipe that is mostly up or down moves the Threads list, never the strip: a trackpad's swipe always carries a little
+ * sideways, and the browser gave all of it to the strip, which slid a tile over while the list stood still.
+ */
+function sidewaysOnly(ul: HTMLUListElement | null) {
+  if (!ul) return;
+  const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const list = ul.closest<HTMLElement>('.ib-co-scroll');
+    if (!list) return;
+    e.preventDefault();
+    list.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? list.clientHeight : 1);
+  };
+  ul.addEventListener('wheel', onWheel, { passive: false });
+  return () => ul.removeEventListener('wheel', onWheel);
+}
+
+/**
  * Key artifacts at the top of Threads: what the coordinator's chat and its threads made, newest first, the Key ones
  * before them. A press opens one beside the chat. Nothing to show draws nothing.
  */
@@ -95,7 +112,7 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={folded ? 'chevR' : 'chevD'} size={12} /></span>
         </button></h3>
       ) : <h3 className="ib-co-gh">{title}</h3>}
-      {!folded && <ul>{data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
+      {!folded && <ul ref={sidewaysOnly}>{data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
     </section>
   );
 }

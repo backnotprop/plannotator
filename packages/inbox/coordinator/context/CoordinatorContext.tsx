@@ -89,7 +89,6 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
           if (picked.length) add(picked);
         }} />
       </span>
-      <p className="ib-wc-hint">I read these in every thread, whatever its project.</p>
       {error && <p role="alert" className="ib-wc-error">{error}</p>}
     </div>
   );
