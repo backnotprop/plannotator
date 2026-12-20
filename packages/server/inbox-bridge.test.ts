@@ -342,39 +342,19 @@ describe("steps from a launched Claude Code session", () => {
   });
 });
 
-// The turn's last words: the agent's message when an Inbox item began the turn and it said nothing in that thread.
+// The turn's last words are held out of 0.29.48: an ended Inbox turn's words post nothing.
 describe("an agent's last words of a turn", () => {
-  test("become its message once; never when it wrote in the thread that turn, nor for a turn the Inbox did not begin", async () => {
+  test("post nothing while held out", async () => {
     const { server, client, project } = await setup();
     const session = "session-words";
     const say = (body: Record<string, unknown>) => bridge(server, INBOX_BRIDGE_EVENT_PATH, { session, host: "claude-code", ...body });
-    const words = async (text: string) => ((await (await say({ type: INBOX_BRIDGE_WORDS_EVENT, text })).json()) as { posted: boolean }).posted;
-    const take = async (id: string) => {
-      const handed = parseInboxBridgeCommands(await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session, host: "claude-code", project_path: project, waitMs: 0 })).text());
-      expect(handed.map((c) => c.id)).toContain(id);
-      expect((await say({ type: "delivered", id })).status).toBe(200);
-      expect((await say({ type: "state", busy: true })).status).toBe(200);
-    };
-    const idle = () => say({ type: "state", busy: false, idle_since: Date.now() });
-    const bodies = async (threadId: string) => (await thread(server, threadId)).messages.map((m) => m.body);
-
     const asked = await agentSends(client, project, session, "Which retry delay?");
-    await take(await personReplies(server, asked.message_id, "Try 500 ms."));
-    expect(await words("Set it to 500 ms and pushed.")).toBe(true);
-    expect(await words("Set it to 500 ms and pushed.")).toBe(false);
-    const after = await thread(server, asked.thread_id);
-    expect(after.messages.map((m) => m.body)).toEqual(["Which retry delay?", "Try 500 ms.", "Set it to 500 ms and pushed."]);
-    expect(after.messages.at(-1)!.author).toMatchObject({ kind: "agent", host: "claude-code", session, name: "Claude Code" });
-
-    await idle();
-    const second = await personReplies(server, after.messages.at(-1)!.id, "And the cap?");
-    await take(second);
-    await agentSends(client, project, session, "Capped at 30 s.", second);
-    expect(await words("Done: capped at 30 s, and I told the thread.")).toBe(false);
-
-    await idle();
+    const id = await personReplies(server, asked.message_id, "Try 500 ms.");
+    const handed = parseInboxBridgeCommands(await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session, host: "claude-code", project_path: project, waitMs: 0 })).text());
+    expect(handed.map((c) => c.id)).toContain(id);
+    expect((await say({ type: "delivered", id })).status).toBe(200);
     expect((await say({ type: "state", busy: true })).status).toBe(200);
-    expect(await words("Words from a turn the person began in the terminal.")).toBe(false);
-    expect(await bodies(asked.thread_id)).toEqual(["Which retry delay?", "Try 500 ms.", "Set it to 500 ms and pushed.", "And the cap?", "Capped at 30 s."]);
+    expect(((await (await say({ type: INBOX_BRIDGE_WORDS_EVENT, text: "Set it to 500 ms and pushed." })).json()) as { posted: boolean }).posted).toBe(false);
+    expect((await thread(server, asked.thread_id)).messages.map((m) => m.body)).toEqual(["Which retry delay?", "Try 500 ms."]);
   });
 });

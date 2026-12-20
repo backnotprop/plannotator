@@ -227,12 +227,10 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     const second = t.inbox();
     await until("it went on", () => t.goOns(cut.ref) === 1);
     await until("that turn ended", async () => (await second.launch.runOf(cut.root.id))?.state !== "working");
-    // The go-on's answer lands in the thread, under the note.
-    await until("its words", () => t.words(cut.root) === 1);
     await second.exit();
     t.inbox();
     await Bun.sleep(1_000);
-    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.cutNotes(cut.root), t.words(cut.root)]).toEqual([1, 1, 1, 1]);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.cutNotes(cut.root), t.words(cut.root)]).toEqual([1, 1, 1, 0]);
   }, 40_000);
 
   test("a turn that ended as the Inbox closed is not cut: nothing goes on (while one that was cut goes on)", async () => {
