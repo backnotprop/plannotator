@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
 import type { CanvasReplyPart } from '../canvas/replyPart';
@@ -102,6 +102,8 @@ export interface ThreadPaneProps {
   filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
+  /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not known yet. */
+  coordinatorArtifacts?: { count: number | null; view: (heading: Ref<HTMLHeadingElement>) => ReactNode } | null;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */
