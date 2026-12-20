@@ -25,7 +25,6 @@ test('killed mid-turn: after the restart the thread says so once, the go-on answ
   const dataDir = join(root, 'data');
   const folder = join(home, 'harbor');
   for (const dir of [home, dataDir, folder]) mkdirSync(dir, { recursive: true });
-  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: folder, env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'] }));
   const fake = installFakeAcpCliLaunch(join(root, 'fake'), FAKE_ACP_CLIS.copilot);
