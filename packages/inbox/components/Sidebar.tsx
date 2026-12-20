@@ -8,6 +8,7 @@ import { inboxRowSnoozed } from '@plannotator/core/inbox-snooze';
 import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '../restartAgents';
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
+import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
@@ -528,22 +529,8 @@ export function Sidebar(props: SidebarProps) {
       </button>
     </Tip>
   );
-  // On a computer the heading's row carries Search and New message as plain icons; a phone's sheet keeps their rows.
+  // A computer's heading row carries Search and New message; Desktop's heading, or a hidden one, keeps their rows.
   const headActs = !phone && !IN_DESKTOP && shows('logo');
-  const searchIcon = (
-    <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
-      <button type="button" className="ib-head-act" data-open-search="" aria-label="Search" aria-keyshortcuts={searchKeys} aria-haspopup="dialog" onClick={(event) => props.onSearch?.(event.currentTarget)}>
-        <Icon name="search" />
-      </button>
-    </Tip>
-  );
-  const composeIcon = (
-    <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-      <button type="button" className="ib-head-act" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
-        <Icon name="compose" />
-      </button>
-    </Tip>
-  );
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
@@ -761,8 +748,7 @@ export function Sidebar(props: SidebarProps) {
       )}
       {headActs && (
         <div className="ib-head-acts">
-          {shows('search') && props.onSearch && searchIcon}
-          {shows('new-message') && props.onCompose && composeIcon}
+          <ListHeadSearchCompose phone={false} inSidebar onSearch={shows('search') ? props.onSearch : undefined} onCompose={shows('new-message') ? props.onCompose : undefined} />
         </div>
       )}
     </div>

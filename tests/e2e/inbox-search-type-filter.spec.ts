@@ -77,7 +77,7 @@ async function answered(p: Page): Promise<void> {
 }
 
 async function openFromSidebar(p: Page): Promise<void> {
-  await p.locator('.ib-side .ib-sp-entry').first().click();
+  await p.locator('.ib-side [data-open-search]').first().click();
   await expect(palette(p)).toBeVisible();
   await expect(input(p)).toBeFocused();
 }

@@ -5279,10 +5279,6 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 /* A phone (PHONE_QUERY): a full-screen sheet; the input row pinned at the top with Cancel, the chips scroll sideways. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-lhead-search { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-left: auto; flex: none; border-radius: 8px; color: var(--foreground); background: none; border: 0; }
-  /* The sheet's Search entry: a thumb's height, as the sheet's rows. */
-  .pn-inbox .ib-sp-entry { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
-  /* No keyboard to hint at on a phone. */
-  .pn-inbox .ib-sp-entry .ib-sp-hint { display: none; }
   .pn-inbox dialog.ib-sp[data-phone], dialog.ib-sp[data-phone] { inset: 0; top: 0; width: 100%; height: var(--ib-vvh, 100%); max-height: none; border-radius: 0; box-shadow: none; flex-direction: column; background: var(--ib-sp-panel); animation: none; padding-top: env(safe-area-inset-top); }
   dialog.ib-sp[data-phone][open] { display: flex; }
   dialog.ib-sp[data-phone]::backdrop { animation: none; }
@@ -5816,8 +5812,6 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-lhead .ib-lhead-search + .ib-lhead-compose { margin-left: 0; }
   .ib-lhead .ib-lhead-compose:only-of-type { margin-left: auto; }
   .ib-drafts .ib-dh .ib-lhead-compose { margin-left: auto; }
-  .ib-sp-entryrow { margin-bottom: 8px; }
-  .pn-inbox .ib-compose-btn { width: 44px; height: 44px; }
   .pn-inbox dialog.ib-cp[data-phone], dialog.ib-cp[data-phone] { inset: 0; top: 0; width: 100%; height: var(--ib-vvh, var(--ib-cp-vvh, 100%)); max-height: none; border-radius: 0; box-shadow: none; background: var(--card); animation: none; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
   dialog.ib-cp[data-phone]::backdrop { animation: none; }
   .ib-cp-head { flex: none; }
@@ -13830,9 +13824,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sb-sheet .ib-sheet-head { padding-left: 2px; }
 /* The brand clips its words at the close button. Its left padding takes the Tater's -4 px margin, which would clip the mark. */
 .ib-sheet-head .ib-brand { flex: 1 1 auto; min-width: 0; padding: 0 0 0 4px; overflow: hidden; white-space: nowrap; }
-/* Zoomed to 200% the words give way to the close button: "Inbox" is cut, never drawn under it. */
-.ib-sheet-head .ib-brand > :is(b, span:not(.ib-tater)) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-sheet-head .ib-brand > span:not(.ib-tater) { flex-shrink: 1000; }
+/* Zoomed to 200% the words give way to the close button, never drawn under it (the Inbox's name: sidebarTop.css). */
+.ib-sheet-head .ib-brand > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pn-inbox .ib-sheet-close { flex: none; margin-left: auto; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; color: var(--muted-foreground); }
 .pn-inbox .ib-sheet-close:active { background: var(--ib-side-hover); color: var(--foreground); }
 .ib-sheet-close .ib-ic { width: 20px; height: 20px; }
