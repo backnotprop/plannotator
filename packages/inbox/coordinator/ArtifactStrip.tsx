@@ -6,7 +6,7 @@ import { inboxApi } from '../api';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { rowTimeIso } from '../rowDelivery';
 import { usePdfPages, WallFace } from '../components/WallFace';
-import { nameOf, wallArtifact } from '../components/ArtifactsWall';
+import { nameOf, wallArtifact } from '../components/wallRows';
 import { Tip } from '../components/Tip';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';

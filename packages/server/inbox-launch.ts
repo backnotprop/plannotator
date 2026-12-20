@@ -959,6 +959,11 @@ export function createInboxLaunch(options: {
         roots: () => roots().filter(mine),
         displayFolder: options.displayFolder,
         host: { stateOf: (ref) => sessionIn(host, ref), readAt: () => stateOf(host).view?.at ?? 0 },
+        sessionIdle: (launchId) => {
+          const session = (roots().find((root) => root.launch!.id === launchId && mine(root)))?.to?.session;
+          const live = session ? options.live.runStateOf(session) : null;
+          return live ? live.busy === false : null;
+        },
         onChange: options.onChange,
         now,
         log,

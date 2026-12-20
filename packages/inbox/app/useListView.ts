@@ -162,8 +162,9 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const recentHeld = (listed: InboxListSection[]) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
     if (lastSent.held) return lastSent.held(listed, kept);
-    // Read at the last whole sort's clock: a row aging past the hours meanwhile stays until the next one.
-    return recent.held ? recentViewSections(listed, kept, recent.held, recent.at) : kept;
+    // The age reaches back from the clock now, so a row whose act has aged past the hours is gone at the next redraw;
+    // only the rows' places hold to the last whole sort, so none moves under the pointer (listFilterRecent.ts).
+    return recent.held ? recentViewSections(listed, kept, recent.held, Date.now()) : kept;
   };
   /** The list as the person reads it: `filterList`, then the filter. "N new" and the rows read this. */
   const filterShown = useCallback(
@@ -171,7 +172,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
       // The Tag picks keep a thread tagged itself or in a tagged project (projectTags.ts).
       listHeld ? filterList(sections).map((section) => ({ ...section, threads: [] })) : recentHeld(filterList(sections)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the day: a new one reads the spans again.
-    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, recent.at, lastSent.held],
+    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, lastSent.held],
   );
   /** The sort InboxList reads: either view's places while it is on, which also draws List's one list whatever the view. */
   const listSortShown = lastSent.held ? lastSent.sort : recent.sort;

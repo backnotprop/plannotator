@@ -277,7 +277,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   });
   const coordinatorArtifacts = {
     count: artifacts.page?.count ?? null,
-    view: (heading: React.Ref<HTMLHeadingElement>) => <CoordinatorArtifacts ref={heading} threads={artifacts.threads} page={artifacts.page} failed={artifacts.failed} refetch={artifacts.refetch} open={openArtifactRow} />,
+    view: (heading: React.Ref<HTMLHeadingElement>) => <CoordinatorArtifacts heading={heading} threads={artifacts.threads} page={artifacts.page} failed={artifacts.failed} refetch={artifacts.refetch} open={openArtifactRow} />,
   };
   const questionsExtra = {
     open: inPart('open').filter(answers.waits).length,
