@@ -1,18 +1,21 @@
-.ib-review-window { min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--card); }
+/* Header, card, result, strip and wall share Decide's one centred column. */
+.ib-review-window { --ib-review-column: 1440px; min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--card); }
 .ib-review-window[hidden] { display: none; }
-.ib-review-window > header { display: flex; align-items: center; gap: 12px; padding: env(safe-area-inset-top) 14px 0; min-height: calc(52px + env(safe-area-inset-top)); border-bottom: 1px solid var(--ib-hair); background: var(--card); }
+.ib-review-window > header { display: flex; align-items: center; gap: 12px; width: min(100% - 24px, var(--ib-review-column) + 8px); margin: 0 auto; padding-top: env(safe-area-inset-top); min-height: calc(52px + env(safe-area-inset-top)); background: var(--card); }
+.ib-review-window > :is(.ib-look, .ib-review-strip) { width: min(100% - 32px, var(--ib-review-column) + 8px); margin-inline: auto; }
+.ib-review-window .ib-look:not([data-zoom]) .ib-look-body { padding: 14px 4px 8px; }
+.ib-review-window .ib-review-wall .ib-co-rows { width: min(100%, var(--ib-review-column) + 8px); margin-inline: auto; }
 .ib-review-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .ib-review-tools button[aria-pressed=true] { color: var(--primary); }
 
 .ib-review-done { margin: auto; font-weight: 600; font-size: var(--ib-fs-20, 20px); }
 @media(max-width: 760px) {
-  .ib-review-window > header { gap: 4px; padding-inline: 6px; }
+  .ib-review-window > header { width: 100%; gap: 4px; padding-inline: 6px; }
   .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
 }
 /* No panel of its own: the card sits on the chat's background, in one wide column (20 px at least at each side; the
    4 px are room for focus outlines). */
 .ib-review-window > dialog.ib-dm[open] {
-  --ib-review-column: 1440px;
   position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
   container: look / inline-size;
   width: min(100% - 32px, var(--ib-review-column) + 8px);
