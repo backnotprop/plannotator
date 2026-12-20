@@ -100,7 +100,7 @@ async function expectMarkdownCopies(page: Page, scope: string) {
   expect(key['text/html']).toContain('<strong>refund retry fix</strong>');
 
   await page.evaluate((s) => navigator.clipboard.writeText(s), SENTINEL);
-  await page.locator('.annotation-toolbar').getByRole('button', { name: 'Copy', exact: true }).first().click();
+  await page.locator('.annotation-toolbar').getByRole('button', { name: 'Copy', exact: true }).first().click({ timeout: 15_000 });
   await expect.poll(async () => (await readClip(page))['text/plain']).toBe(DOC);
   expect((await readClip(page))['text/html']).toContain('<table>');
 
@@ -274,11 +274,13 @@ test('Inbox message: Markdown copies; the reply box keeps its own copy', async (
       const scope = `[data-message-id="${id}"] [data-doc-text-root]`;
       await expect(page.locator(scope)).toContainText('Done task', { timeout: 30_000 });
       await page.waitForTimeout(600);
+      console.log('STEP Inbox message shown');
       await expectMarkdownCopies(page, scope);
+      console.log('STEP Inbox message copies checked');
 
       const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
-      await reply.click();
-      await reply.fill('plain **words** typed here');
+      await reply.click({ timeout: 15_000 });
+      await reply.fill('plain **words** typed here', { timeout: 15_000 });
       await page.keyboard.press('ControlOrMeta+a');
       expect((await pressCopy(page))['text/plain']).toBe('plain **words** typed here');
       await context.close();
