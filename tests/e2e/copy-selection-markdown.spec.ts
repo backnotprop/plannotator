@@ -128,7 +128,7 @@ function cliEnv(root: string, ready: string): NodeJS.ProcessEnv {
   };
 }
 
-async function openCli(browser: Browser, root: string, kind: 'plan' | 'annotate' | 'review', doc = DOC) {
+async function openCli(browser: Browser, root: string, kind: 'plan' | 'annotate' | 'review', doc = DOC, holdIdle = false) {
   const ready = join(root, `ready-${kind}.jsonl`);
   const env = cliEnv(root, ready);
   let child: ChildProcess;
@@ -156,6 +156,7 @@ async function openCli(browser: Browser, root: string, kind: 'plan' | 'annotate'
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   await context.addCookies(COOKIES.map(([name, value]) => ({ name, value, url })));
+  if (holdIdle) await context.addInitScript(() => { window.requestIdleCallback = () => 0; });
   const page = await context.newPage();
   await page.goto(url);
   const close = async () => {
@@ -182,6 +183,28 @@ for (const kind of ['plan', 'annotate'] as const) {
     }
   });
 }
+
+test('plan: before the idle preload, Cmd+C copies the words and the toolbar Copy still gives Markdown', async ({ browser }) => {
+  const root = inboxScratch('plannotator-copy-md-early-');
+  mkdirSync(join(root, 'data'), { recursive: true });
+  const { page, close } = await openCli(browser, root, 'plan', DOC, true);
+  try {
+    await expect(page.getByText('Done task').first()).toBeVisible({ timeout: 30_000 });
+    await drag(page, '[data-doc-text-root]', 'Release checklist', 'Ana');
+    await expect(page.locator('.annotation-toolbar')).toBeVisible();
+    const early = (await pressCopy(page))['text/plain'];
+    expect(early).toContain('refund retry fix');
+    expect(early).not.toContain('**');
+
+    await page.evaluate((s) => navigator.clipboard.writeText(s), SENTINEL);
+    await page.locator('.annotation-toolbar').getByRole('button', { name: 'Copy', exact: true }).first().click({ timeout: 15_000 });
+    await expect.poll(async () => (await readClip(page))['text/plain']).toBe(DOC);
+    expect((await pressCopy(page))['text/plain']).toBe(DOC);
+  } finally {
+    await close();
+    await removeInboxScratch(root);
+  }
+});
 
 test('annotate: Cmd+C of a 2,000-line selection takes under 50 ms', async ({ browser }) => {
   const root = inboxScratch('plannotator-copy-md-perf-');

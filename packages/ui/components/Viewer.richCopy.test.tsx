@@ -15,6 +15,7 @@ const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
 const parserModule = hasDom ? await import('../utils/parser') : null;
 const policy = hasDom ? await import('../utils/richCopyPolicy') : null;
+if (hasDom) await (await import('../utils/selectionMarkdown')).loadSelectionMarkdown();
 
 const MARKDOWN = 'The backoff is **two, four and eight** seconds.\n';
 
