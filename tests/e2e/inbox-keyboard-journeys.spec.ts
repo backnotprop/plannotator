@@ -650,9 +650,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Space');
   await tabTo(page.locator('[data-settings-key-hints]'));
   await press('Space');
+  // On: no button here draws a keycap now (Search is an icon, its keys in its tip), so the switch is the proof.
+  await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await focusHeld();
-  await expect(keycaps().first()).toBeVisible();
   await press('g', 'i');
   await at('G I works again', { focus: firstRow(), address: addr(null), view: 'list' });
 

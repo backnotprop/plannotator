@@ -427,8 +427,6 @@ test('full-window layers clear the height, their controls click and their band d
       // Back by key lands focus in the thread where its key puts it (traverseFocus.ts); a click on close leaves it
       // on the strip button it was on.
       if (shut === 'close') await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return at?.closest('[data-window-strip]') ? 'strip' : `${at?.tagName}.${at?.className} ${at?.getAttribute('aria-label') ?? ''}`; }), `${name} ${shut}`).toBe('strip');
-      await page.waitForTimeout(1200);
-      console.log(`[focus] ${name} ${shut}: ${await page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return `${at?.tagName}.${at?.className} ${at?.getAttribute('aria-label') ?? at?.textContent?.slice(0, 30)}`; })}`);
       else await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return !!at && at !== document.body && at.checkVisibility() && !at.closest('.ib-review, [data-window-strip]'); }), `${name} ${shut}`).toBe(true);
     }
   }
