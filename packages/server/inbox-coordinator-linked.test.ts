@@ -411,18 +411,31 @@ describe("a coordinator's agents on a linked computer", () => {
       const told = await command(there, { verb: "instructions" });
       expect(told.json.files).toEqual([{ name: "brief.html", path: file!.path, size: file!.size }]);
       expect(told.text).toContain(`- brief.html: ${file!.path}`);
-      // Told of the add itself, from the other computer's window: which file, and where.
-      const notes = async () => ((await getJson(there, `/api/inbox/threads/${own.thread_id}`)).thread.messages as Json[]).filter((m) => m.coordinator_note?.kind === "watch" && String(m.body).startsWith(COORDINATOR_FILES_CHANGED));
-      const addNote = await waitFor("the files note", async () => (await notes()).find((m) => String(m.body).includes(file!.path)));
-      expect(addNote!.body).toContain(`- brief.html: ${file!.path}`);
       const removed = await post(here, `${far}/coordinators/${there.coordinator}/files`, { serverSession, remove: [file!.id], idempotency_key: crypto.randomUUID() }, true);
       expect(((await removed.json()) as Json).coordinator.files).toBeUndefined();
-      const removeNote = await waitFor("the removed note", async () => (await notes()).find((m) => String(m.body).includes("[Removed from your Context tab")));
-      expect(removeNote!.body).toContain("- brief.html");
       expect(existsSync(file!.path)).toBe(false);
       expect((await command(there, { verb: "instructions" })).json.files).toEqual([]);
+
+      // A running coordinator's agent hears of each add and remove made in the other computer's window: which file, and where.
+      const made = await command(there, { verb: "create", name: `Files from ${here.name}`, agent: "claude-code", body: "Look after the docs.", project: there.project.id }, "ses-someone-else");
+      expect([made.error, made.status]).toEqual([undefined, 200]);
+      const { id: live, thread: liveChat } = made.json as { id: string; thread: string };
+      const messages = async () => (await getJson(there, `/api/inbox/threads/${liveChat}`)).thread.messages as Json[];
+      await waitFor("its agent", async () => (await messages()).find((m) => m.author.kind === "agent"));
+      await waitFor("the made note", async () => (await messages()).find((m) => m.coordinator_note?.kind === "watch"));
+      const notes = async () => (await messages()).filter((m) => m.coordinator_note?.kind === "watch" && String(m.body).startsWith(COORDINATOR_FILES_CHANGED));
+      const again = await fetch(`${base(here)}${far}/uploads?name=voice.md&serverSession=${serverSession}&idempotency_key=${crypto.randomUUID()}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: base(here), "Sec-Fetch-Site": "same-origin" }, body: "# Voice",
+      });
+      const voice = (await (await post(here, `${far}/coordinators/${live}/files`, { serverSession, add: [((await again.json()) as Json).upload.upload_id], idempotency_key: crypto.randomUUID() }, true)).json() as Json).coordinator.files[0] as Json;
+      const addNote = await waitFor("the added note", async () => (await notes()).find((m) => String(m.body).includes(voice.path as string)));
+      expect(addNote!.body).toContain(`- voice.md: ${voice.path}`);
+      await post(here, `${far}/coordinators/${live}/files`, { serverSession, remove: [voice.id], idempotency_key: crypto.randomUUID() }, true);
+      const removeNote = await waitFor("the removed note", async () => (await notes()).find((m) => String(m.body).includes("[Removed from your Context tab")));
+      expect(removeNote!.body).toContain("- voice.md");
+      expect((await command(there, { verb: "end", of: live }, "ses-someone-else")).status).toBe(200);
     }
-  }, 60_000);
+  }, 120_000);
 
   test("welcome choices allow a worker only on its selected computer and block boat from both windows", async () => {
     for (const [here, there] of pairs()) {
