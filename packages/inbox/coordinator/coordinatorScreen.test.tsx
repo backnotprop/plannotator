@@ -499,7 +499,7 @@ for (const phone of [false, true]) {
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
-        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+        expect(host!.querySelector('[data-co-artifacts]')).not.toBeNull();
         // A computer's header has no Threads button. One toggle puts the panel away and brings it back, as the sidebar's
         // does (the person, 2026-12-20); the panel's content leaves once the close settles.
         expect(host!.querySelector('.ib-co-show')).toBeNull();

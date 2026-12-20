@@ -150,7 +150,7 @@ test.afterAll(async () => removeInboxScratch());
 const chatPane = (page: Page, thread = chat) => page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first();
 const button = (page: Page, thread = chat) => chatPane(page, thread).locator('[data-artifacts-button]');
 const view = (page: Page) => page.locator('[data-co-artifacts]');
-const tile = (page: Page, name: string) => view(page).locator('.ib-wall-tile', { has: page.locator(`[data-wall-name="${name}"]`) });
+const tile = (page: Page, name: string) => view(page).locator('button.ib-wall-tile', { has: page.locator(`[data-wall-name="${name}"]`) });
 const dock = (page: Page) => page.locator('.ib-co-dock');
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -198,7 +198,7 @@ test('a computer: Artifacts after Questions holds every artifact of the chat and
 
     await button(page).click();
     await expect(view(page)).toBeVisible();
-    await expect(view(page).locator('.ib-wall-tile').first()).toBeVisible({ timeout: 30_000 });
+    await expect(view(page).locator('button.ib-wall-tile').first()).toBeVisible({ timeout: 30_000 });
     await expect(button(page)).toHaveAttribute('aria-pressed', 'true');
     await expect(chatPane(page).locator('[data-artifacts-bar]')).toContainText(`Artifacts${total}`);
     for (const name of ['landing.png', 'outline.md', LONG_NAME, 'editor.webm', 'layout.ts', 'screen-160.png']) await expect(tile(page, name)).toHaveCount(1, { timeout: 30_000 });
@@ -209,7 +209,7 @@ test('a computer: Artifacts after Questions holds every artifact of the chat and
     // Hundreds: the rest come as the end nears, each once.
     await view(page).locator('.ib-wall-more').scrollIntoViewIfNeeded();
     await expect(tile(page, 'screen-001.png')).toHaveCount(1, { timeout: 30_000 });
-    await expect.poll(async () => view(page).locator('.ib-wall-tile[aria-label^="screen-0"]').evaluateAll((els) => new Set(els.map((el) => el.getAttribute('aria-label'))).size === els.length)).toBe(true);
+    await expect.poll(async () => view(page).locator('button.ib-wall-tile[aria-label^="screen-0"]').evaluateAll((els) => new Set(els.map((el) => el.getAttribute('aria-label'))).size === els.length)).toBe(true);
     await view(page).evaluate((el) => el.closest('.ib-artbody')?.scrollTo({ top: 0 }));
 
     // A thread's file opens in that thread's tab, on the right; the artifacts stay on the left.
@@ -244,7 +244,7 @@ test('a computer: a coordinator with no artifacts has no button; a small window 
   const small = await openOn(browser, studio, chat, 1100);
   await expect(button(small)).toBeVisible({ timeout: 30_000 });
   await button(small).click();
-  await expect(view(small).locator('.ib-wall-tile').first()).toBeVisible({ timeout: 30_000 });
+  await expect(view(small).locator('button.ib-wall-tile').first()).toBeVisible({ timeout: 30_000 });
   const grid = (await view(small).boundingBox())!;
   const pane = (await chatPane(small).boundingBox())!;
   expect(grid.x + grid.width).toBeLessThanOrEqual(pane.x + pane.width + 1);

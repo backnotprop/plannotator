@@ -57,7 +57,7 @@ export function useCoordinatorArtifacts(coordinator: InboxCoordinator | null, ch
       const keyRows = keep(key.artifacts ?? []);
       const rows = keep(all.artifacts ?? []);
       const honored = (all.artifacts ?? []).every((row) => threads.includes(row.thread_id));
-      return { key: keyRows, rows, next: all.next_cursor, count: honored ? all.counts.all : keyRows.length + rows.length };
+      return { key: keyRows, rows, next: all.next_cursor, count: honored && all.counts ? all.counts.all : keyRows.length + rows.length };
     },
   });
   return { threads, page: query.data ?? null, failed: query.isError && !query.data, refetch: query.refetch };
