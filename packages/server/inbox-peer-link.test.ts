@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 interface DoorScript {
-  health?: () => Response;
+  health?: () => Promise<Response> | Response;
   /** The event stream: hello's cursor, the records to replay, then what happens. */
   cursor?: number;
   records?: (since: number | null) => number[];
@@ -405,6 +405,68 @@ describe("the list (rule 5)", () => {
     await until("hello, first step and trailing snapshot", () => peer.list?.cursor === 3);
     expect(records.map(r => r.seq)).toEqual([1, 2, 3]);
     expect(d.stats.threads).toBe(3);
+  });
+
+  test("a list read still on its way when the link stops is dropped: nothing of it is taken or acted on", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const d = door({ threads: async () => (await held, Response.json({ cursor: 1, sections: [{ threads: [{ thread_id: "msg_late" }] }], projects: [], rules: { shared: "Be brief." } })) });
+    let changes = 0;
+    const { peer } = link(d.url, { onChange: () => void changes++ });
+    const read = peer.refreshList();
+    await until("the read reached the door", () => d.stats.threads === 1);
+    peer.stop();
+    answer();
+    expect(await read).toBe(false);
+    expect(changes).toBe(0);
+    expect(peer.list).toBeNull();
+  });
+
+  test("a link stopped while its health read is on its way opens no stream and tells nothing", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let asked = 0;
+    const d = door({ health: async () => (asked++, await held, Response.json({ ok: true, inbox_id: B, machine_links: 1, version: "test" })) });
+    let changes = 0;
+    const { peer, records } = link(d.url, { onChange: () => void changes++ });
+    peer.start();
+    await until("the health read reached the door", () => asked === 1);
+    peer.stop();
+    answer();
+    await Bun.sleep(150);
+    expect(d.stats.events).toBe(0);
+    expect(changes).toBe(0);
+    expect(records).toHaveLength(0);
+  });
+
+  test("a stopped link reads no Board", async () => {
+    const d = door({ cards: () => Response.json({ cursor: 1, cards: [], threads: {} }) });
+    const { peer } = link(d.url);
+    peer.acceptList({ cursor: 1, sections: [], marks: ["cards"] });
+    peer.stop();
+    await peer.wantCards();
+    expect(d.stats.cards).toBe(0);
+  });
+
+  test("a list read the windows wait on, dropped because the link stopped, tells them nothing", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const d = door({
+      cursor: 3,
+      frames: ['event: deliveries\ndata: {"sessions":true}\n\n'],
+      threads: async () => {
+        if (d.stats.threads > 1) await held;
+        return Response.json({ cursor: 3, sections: [{ threads: [{ thread_id: "msg_a" }] }] });
+      },
+    });
+    let told = 0;
+    const { peer } = link(d.url, { onDeliveries: () => void told++ });
+    peer.start();
+    await until("the second read reached the door", () => d.stats.threads === 2);
+    peer.stop();
+    answer();
+    await Bun.sleep(100);
+    expect(told).toBe(0);
   });
 
   test("the peer requests changes from its accepted version and restores rows, pins and held agents", async () => {
