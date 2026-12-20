@@ -348,7 +348,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} panel={narrow || panelOpen ? undefined : () => setPanelOpen(true)} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
+        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} panel={!narrow && !panelOpen} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
@@ -390,7 +390,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorBoundary>}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (narrow ? showSide : panelOpen)} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onClosePanel={narrow ? undefined : () => { setWideTabs(false); setPanelOpen(false); setWorkerFocus(false); }} openChatArtifact={(at) => (at.file ? pane.props.onOpenFile?.({ ...at.file, view: 'side' }) : jumpToAsk(at.message_id))} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onClosePanel={narrow ? undefined : () => { setWideTabs(false); setPanelOpen(false); setWorkerFocus(false); }} onOpenPanel={narrow || review.active ? undefined : () => setPanelOpen(true)} openChatArtifact={(at) => (at.file ? pane.props.onOpenFile?.({ ...at.file, view: 'side' }) : jumpToAsk(at.message_id))} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
             setFromReview(false);
             if (narrow) { review.returnAfterBack(); back(false); } else review.show(true);
           } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
