@@ -147,7 +147,7 @@ export interface TabsProps {
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
-  /** Beside the chat on a computer: closes the panel (its button in the chat's header opens it again). */
+  /** Beside the chat on a computer: the panel toggle closes and opens it. */
   onClosePanel?: () => void;
   onOpenPanel?: () => void;
   /** A strip artifact in the chat itself (a worker's opens in its tab). */
