@@ -1035,7 +1035,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-dock[data-co-beside] > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
 .ib-co-dock[data-co-beside] .ib-co-row[data-selected] { background: var(--co-step); }
 
-/* Key artifacts at the top of Threads (ArtifactStrip.tsx): one row of small pictures, the name under each. */
+/* Key artifacts at the top of Threads (ArtifactStrip.tsx): a heading that folds them, as Done's, then one row of small pictures, the name under each. */
+.ib-co-strip > .ib-co-gh:has(.ib-co-fold) { padding: 0; }
 .ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 8px 10px; scroll-padding-inline: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
 .ib-co-strip ul::-webkit-scrollbar { display: none; }
 .ib-co-strip li { flex: none; scroll-snap-align: start; }
