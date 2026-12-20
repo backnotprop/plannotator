@@ -19,6 +19,7 @@
  * stale ("The code here changed after this answer"); a place not known draws
  * nothing in the diff.
  */
+import { isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { diffHunkLines, isLineRangeInPatch } from '@plannotator/core/diff-files';
 import type { GuideSnapshot } from '@plannotator/core/guide-format';
 import { inboxNoteBlocks, type InboxNoteSide } from '@plannotator/core/inbox-context-notes';
@@ -189,14 +190,14 @@ export function threadNotes(input: {
   if (at < 0) return [];
   const out: ContextNote[] = [];
   for (const message of messages) {
-    if (message.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(message.author)) continue;
     const blocks = inboxNoteBlocks(message.body);
     if (blocks.length === 0) continue;
     const drawnOn = reviewDrawnOn(message.id, messages, message.created_at);
     if (!drawnOn) continue;
     const drawnAt = messages.findIndex((m) => m.id === drawnOn);
     if (drawnAt < 0 || drawnAt > at) continue;
-    const asked = message.reply_to ? messages.find((m) => m.id === message.reply_to && m.author.kind === 'person') : undefined;
+    const asked = message.reply_to ? messages.find((m) => m.id === message.reply_to && isPersonAuthor(m.author)) : undefined;
     blocks.forEach((block, k) => {
       const base: ContextNote = {
         id: `t-${message.id}-${k}`,

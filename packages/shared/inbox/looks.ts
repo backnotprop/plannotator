@@ -7,7 +7,7 @@ import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { inboxLookSide, inboxLooksOf, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
-import { inboxThreadPullText, type InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxThreadPullText, type InboxMessage, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDecisionExcerpt } from "./decisions";
 import type { InboxStore } from "./store";
 
@@ -109,7 +109,7 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
     const first = isInboxPersonSend(root) && !root.coordinator_note ? (root.own_words ?? replyWords(root.body)).trim() : "";
     for (const { key, state, newest, earlier, seenAt, sentBack, said } of looks) {
       const message = store.message(newest.id)!;
-      if (message.author.kind !== "agent") continue;
+      if (!isAgentAuthor(message.author)) continue;
       const { host, name, session } = message.author;
       out.push({
         id: newest.id, key, state,
@@ -146,7 +146,7 @@ export function lookShipFate(store: InboxStore, message: InboxMessage): "tell" |
   const marked = () => store.repliesWithComments(message.thread_id);
   const wrote = store.threadMessageIds(message.thread_id).some((id) => {
     const m = store.message(id)!;
-    return m.author.kind === "person" && m.created_at > message.looked!.at && !m.taken_back_at && !m.coordinator_note && !isLookShipNote(m) && isInboxPersonSend(m) && !shown.has(m.reply_to ?? "") && !!personWords(store, m, marked);
+    return isPersonAuthor(m.author) && m.created_at > message.looked!.at && !m.taken_back_at && !m.coordinator_note && !isLookShipNote(m) && isInboxPersonSend(m) && !shown.has(m.reply_to ?? "") && !!personWords(store, m, marked);
   });
   return wrote ? "drop" : looks.some((l) => l.state === "sent_back") ? "keep" : "tell";
 }

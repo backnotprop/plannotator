@@ -179,7 +179,9 @@ export const ImageLightbox: React.FC<{
   at?: number;
   /** The place in the set ("1 of 2") stands only under the image, with its name. Additive: absent, in the header too. */
   countUnder?: boolean;
-}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder }) => {
+  /** A click beside the image closes a set too, as it closes one image. Additive: absent, only one image's. */
+  closeBeside?: boolean;
+}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder, closeBeside }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -677,6 +679,7 @@ export const ImageLightbox: React.FC<{
             <path d="M6 18 18 6M6 6l12 12" />
           </svg>
         </button>
+        {current.tools && !phone && <div className="absolute right-14 top-3 z-10 flex items-center gap-2">{current.tools}</div>}
         {tracked(
           <>
             <ImageZoomStage
@@ -896,7 +899,7 @@ export const ImageLightbox: React.FC<{
                   // A single image keeps #2067's tap beside the image to close
                   // (its click swallowed so the page beneath never gets it), in
                   // Move only: in Region a press there may start a box.
-                  onBackgroundTap={!stepping && !drawing ? onClose : undefined}
+                  onBackgroundTap={(!stepping || closeBeside) && !drawing ? onClose : undefined}
                   onViewChange={regionsOn ? (v, stage, eased) => setView({ view: v, stage, eased }) : undefined}
                   drawing={drawing}
                   onDraw={drawing ? onDraw : undefined}

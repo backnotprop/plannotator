@@ -28,7 +28,7 @@
 
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ACTED_KEPT_DAYS, isInboxCoordinatorReply, isInboxId, isInboxNote, type InboxAnnotationRecord, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { INBOX_ACTED_KEPT_DAYS, isInboxCoordinatorReply, isInboxId, isInboxNote, type InboxAnnotationRecord, type InboxMessage, type InboxQuestionRecord, isPersonAuthor } from "@plannotator/core/inbox-types";
 
 export const INBOX_ACTED_FILE = "acted.json";
 /** The threads the file keeps, newest first: far more than the list's Recent activity view ever shows. */
@@ -45,7 +45,7 @@ export function laterActed(a: string | null | undefined, b: string | null | unde
 
 /** A message the person wrote themselves: when; null for an agent's, the Inbox's own notes, a routine's run and their coordinator's answer or plan reply. */
 export function personActOfMessage(message: InboxMessage): string | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || isInboxCoordinatorReply(message) || message.scheduled_run) return null;
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || isInboxCoordinatorReply(message) || message.scheduled_run) return null;
   return message.created_at;
 }
 

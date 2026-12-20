@@ -11,7 +11,7 @@
  * Every word an agent reads about it is in GHOST_WORDS (the owner approved them, 2026-12-09).
  */
 
-import { inboxAgentName, inboxScriptAuthor, isInboxNote, type InboxMessage, type InboxTag } from "@plannotator/core/inbox-types";
+import { inboxAgentName, inboxScriptAuthor, isInboxNote, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { InboxThreadGhost } from "@plannotator/core/inbox-swarm-types";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -33,8 +33,8 @@ export const GHOST_WORDS = {
   hint: (thread: string) =>
     `Another agent works in this thread too. Only if you need something from it: plannotator inbox ghost --thread ${thread} "<text>" (add --to "<name>" for one agent). The person is not notified. Never write only to acknowledge.`,
   /** The wake's first line for another agent's ghost message (one line, at most 300 characters). */
-  wake: (from: string, thread: string, to: string = from) =>
-    `${from} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread} --to ${ghostQuoted(to)} "<text>". Never reply only to acknowledge.`,
+  wake: (from: string, thread: string, to: string | null = from) =>
+    `${from} wrote to you in the side thread of thread ${thread}. Answer only if it asks something or you have something it needs: plannotator inbox ghost --thread ${thread}${to === null ? "" : ` --to ${ghostQuoted(to)}`} "<text>". Never reply only to acknowledge.`,
   /** The wake's first line for the person's words from the ghost pane. */
   wakePerson: (thread: string) =>
     `The person wrote to you in the side thread of thread ${thread}. If it needs an answer: plannotator inbox ghost --thread ${thread} "<text>". Ask the person anything in the thread itself.`,
@@ -124,7 +124,7 @@ function scanAgents(store: InboxStore, threadId: string, visit?: (message: Inbox
     if (!message) continue;
     const author = message.author;
     if (author.kind === "agent" && !inboxScriptAuthor(author) && !message.launch_note) add(author.session, author.host, author.name, author.machine, true);
-    if (author.kind === "person") {
+    if (isPersonAuthor(author)) {
       // A reply sent on to another session because the one that asked had ended (`redirectedFrom`): the asker is away,
       // as a hand-off's former owner, until it writes or is addressed again; its wake tells the new one it ended.
       const asker = store.redirectedFrom(message);
@@ -221,7 +221,7 @@ export function sayInGhost(store: InboxStore, threadId: string, from: { session:
 }
 
 /** A real message of the person's: not the Inbox's own note (a Tidy, a 👍, a moved note) and not a hand-off. */
-const realPersonMessage = (message: InboxMessage): boolean => message.author.kind === "person" && !isInboxNote(message) && !message.handoff;
+const realPersonMessage = (message: InboxMessage): boolean => isPersonAuthor(message.author) && !isInboxNote(message) && !message.handoff;
 
 /**
  * Whether the person's `reply` is the first real message of theirs to `receiver` in a thread that is not a swarm,

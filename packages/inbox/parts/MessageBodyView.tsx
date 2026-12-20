@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxAttachment, InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -24,6 +25,7 @@ import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 import { DontAskCards } from '../components/DontAsk';
 import { ChatQuestionSource } from '../coordinator/QuestionSource';
+import { leavingActs, QuestionEnlarge } from './QuestionEnlarge/QuestionEnlarge';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
@@ -88,7 +90,7 @@ export function drawMessageBody(d: MessageBodyData) {
   // "Sent from the page" (experimental `views`): the person reads what they pressed, as text, never the agent's lead line.
   if (far.page_actions) return <PageActionsBody messageId={far.id} actions={far.page_actions.actions} />;
   // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && isPersonAuthor(far.author) ? inboxPlanShownWords(far) : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
@@ -103,6 +105,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   return (
     <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
+      <QuestionEnlarge draw={(key, leave) => wordsOf({ ...d, only: key, comments: null, openComment: null, revealedComment: null, acts: leavingActs(acts, leave) }, message)}>
       <MessageBody
         message={message}
         sentAnswers={d.sentAnswers}
@@ -173,6 +176,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
+      </QuestionEnlarge>
       {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
       {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
     </DontAskCards>

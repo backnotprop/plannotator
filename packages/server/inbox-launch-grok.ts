@@ -33,7 +33,7 @@ import { createVibePermissions, type AcpPermissionAgent } from "./inbox-launch-v
 
 export const GROK_SIGNED_OUT = "Grok Build isn't signed in. Run grok login in Terminal, then try again.";
 export const GROK_TOO_OLD = "Grok Build is too old to start from the Inbox. Update Grok Build, then try again.";
-export const GROK_CANNOT_LOAD = "Grok Build can't continue this session from the Inbox. Copy attach command to continue it in Terminal.";
+export const GROK_CANNOT_LOAD = "Grok Build can't reopen this session from the Inbox. Open in Terminal continues it there.";
 export const GROK_STOPPED_NOTE = "The Inbox restarted, which ended it. Your reply continues it.";
 
 // ── The assumptions, one name each ──

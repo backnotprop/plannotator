@@ -15,7 +15,7 @@
  * and then only when its thread changed since (`threadVersion`): the whole thread is read once per change, so a
  * hand-off or a removal however far back counts, and an unchanged list read costs one lookup per row.
  */
-import { inboxRowArchived, inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { gridNudgeKeyRead } from "@plannotator/shared/inbox/grid-nudge-key";
 import { gridNudgeNeverStale } from "@plannotator/shared/inbox/grid-nudge-row";
@@ -42,7 +42,7 @@ export function gridNudgeOfThread(store: Pick<GridNudgeStore, "threadMessageIds"
   let last: InboxGridNudgeRow["last"] = null;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
-    if (message.author.kind !== "person" || !message.nudge) continue;
+    if (!isPersonAuthor(message.author) || !message.nudge) continue;
     const answer = messages.slice(i + 1).find((later) => later.author.kind === "agent");
     last = { at: message.created_at, quiet_from: message.nudge.quiet_from, answered_at: answer?.created_at ?? null };
     break;

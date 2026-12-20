@@ -11,7 +11,8 @@
  * Proves: in a thread with no file open, the image preview under the message
  * opens full screen (Full screen chosen), and × (named Back to the thread),
  * Escape and the browser's Back each bring back the thread as it was, with
- * no file beside it; so does an image in the text (full screen by the rule).
+ * no file beside it; so does an image in the text (the lightbox first; its
+ * Open in viewer is full screen by the rule).
  * A file beside the thread taken full screen with the switch goes back
  * beside it with ×, Escape and Back, and one more Back is the thread alone.
  * On an iPhone, ‹ Back to the thread and the browser's Back bring back the
@@ -185,15 +186,23 @@ test('Escape and the browser’s Back agree with ×: the thread as it was; an im
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.goBack();
   await expectThreadAsItWas();
-  // An image in the text: full screen by the rule, whatever the choice.
+  // An image in the text: the lightbox first; Escape leaves the thread as it was. Open in viewer: full screen by the rule, whatever the choice.
   await chooseView(null);
   await freshThread();
   const inline = p.locator(`.ib-body img[data-inline-image="${world.ids['checkout.png']}"]`);
+  const lightbox = p.locator('[data-image-lightbox]');
   await inline.click();
+  await expect(lightbox).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(lightbox).toHaveCount(0);
+  await expectThreadAsItWas();
+  await inline.click();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await bar().locator('[data-full-view-close]').click();
   await expectThreadAsItWas();
   await inline.click();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.keyboard.press('Escape');
   await expectThreadAsItWas();

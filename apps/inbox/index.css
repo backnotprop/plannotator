@@ -68,6 +68,8 @@
 @import "../../packages/inbox/prototype-window.css";
 /* Pictures on question cards and the viewer's Pick on a picture choice. */
 @import "../../packages/inbox/questionPictures.css";
+/* A question card enlarged into a dialog. */
+@import "../../packages/inbox/parts/QuestionEnlarge/enlarge.css";
 /* The image viewer's Mark up and Box tools. */
 @import "../../packages/inbox/imageBoxes.css";
 /* System: the drawing's own sheet (sys- classes, packages/system), drawn in Reviews' System pane. */

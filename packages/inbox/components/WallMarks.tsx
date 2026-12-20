@@ -139,29 +139,29 @@ const TrashTile = memo(function TrashTile({ row, lined }: { row: InboxArtifactRo
   const where = machineName(row.thread_id);
   const sub = [row.attachment ? formatBytes(row.attachment.size) : null, days === 0 ? 'Removed today' : `${plural(days, 'day')} left`].filter(Boolean).join(' · ');
   return (
-    <>
-      <div className="ib-wall-tile" aria-label={[name, sub, where].filter(Boolean).join(', ')}>
-        <span className="ib-wall-stage">
-          <WallFace row={row} guide={null} pages={pages} />
-        </span>
-        <span className="ib-wall-cap">
+    <div className="ib-wall-tile" aria-label={[name, sub, where].filter(Boolean).join(', ')}>
+      <span className="ib-wall-stage">
+        <WallFace row={row} guide={null} pages={pages} />
+      </span>
+      <span className="ib-wall-cap">
+        <span className="ib-wall-cap-row">
           <span className="ib-wall-cap-nm" dir="auto" data-wall-name={name}>
             {name}
           </span>
-          <span className="ib-wall-cap-sub" data-trash-left="">
-            {sub}
-          </span>
-          {lined && (
-            <span className="ib-wall-cap-sub ib-wall-cap-machine" data-wall-machine="" aria-hidden={where ? undefined : true}>
-              {where ?? '\u00a0'}
-            </span>
-          )}
+          <button type="button" className="ib-wall-restore" onClick={() => void setTrashed(row.thread_id, row.key, name, false)} data-artifact-restore={row.key}>
+            Restore
+          </button>
         </span>
-      </div>
-      <button type="button" className="ib-wall-restore" onClick={() => void setTrashed(row.thread_id, row.key, name, false)} data-artifact-restore={row.key}>
-        Restore
-      </button>
-    </>
+        <span className="ib-wall-cap-sub" data-trash-left="">
+          {sub}
+        </span>
+        {lined && (
+          <span className="ib-wall-cap-sub ib-wall-cap-machine" data-wall-machine="" aria-hidden={where ? undefined : true}>
+            {where ?? '\u00a0'}
+          </span>
+        )}
+      </span>
+    </div>
   );
 });
 

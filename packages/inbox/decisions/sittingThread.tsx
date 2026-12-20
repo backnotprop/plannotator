@@ -3,6 +3,7 @@
  * held, so each card draws its message with the thread's own card. And the prototype window a card's "Try prototype"
  * opens over the dialog: the thread's `PrototypeWindow`, its pick going to the same draft.
  */
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
@@ -71,7 +72,7 @@ export function DecisionPrototype({
   const { pages, shared } = questionPrototypePages(q, message, thread.project.root);
   const options: PrototypeOption[] = q.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: c.recommended, page: pages[i] ?? null }));
   if (!options.some((o) => o.page)) return null;
-  const locked = message.author.kind !== 'agent' || !inboxStillAnswerable(q);
+  const locked = !isAgentAuthor(message.author) || !inboxStillAnswerable(q);
   return (
     <PrototypeWindow
       key={`${message.id}/${q.key}`}
