@@ -16,7 +16,11 @@ export interface TurnWords {
   text: string;
 }
 
+/** Off: held out of 0.29.48 until the owner approves it. Every path posts through `postTurnWords`. */
+const TURN_WORDS_ON = false;
+
 export function postTurnWords(context: { store: Pick<InboxStore, "message" | "threadMessageIds" | "sendMessage">; onChange: () => void }, words: TurnWords, log: (line: string) => void): boolean {
+  if (!TURN_WORDS_ON) return false;
   const text = words.text.trim();
   const item = words.item ? context.store.message(words.item) : null;
   if (!text || !item) return false;

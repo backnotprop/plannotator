@@ -83,10 +83,6 @@ async function world() {
     ((await (await fetch(`${base}/api/inbox/threads?archived=exclude`)).json()) as { sections: { threads: { thread_id: string; delivery?: { reason: string } | null }[] }[] }).sections
       .flatMap((section) => section.threads)
       .find((row) => row.thread_id === asked.thread_id)?.delivery?.reason ?? null
-  const agentSaid = async () =>
-    ((await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}`)).json()) as { thread: { messages: { body: string; author: { kind: string } }[] } }).thread.messages
-      .filter((message) => message.author.kind === 'agent')
-      .map((message) => message.body)
   const session = await ClaudeSession.start({
     env: { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir },
     cwd: project,
@@ -97,7 +93,7 @@ async function world() {
   sessions.push(session)
   await until('the session to poll', () => session.host.fetches.some((url) => url.includes(INBOX_BRIDGE_POLL_PATH)))
   const claims = join(inboxSessionDirOf(dataDir, SESSION), 'claims')
-  return { session, reply, delivery, claims, rowReason, agentSaid }
+  return { session, reply, delivery, claims, rowReason }
 }
 
 const wakes = (session: ClaudeSession, words: string) => session.turns.filter((turn) => turn.text.includes(words))
@@ -108,8 +104,8 @@ describe('a session whose plugin prompts Claude Code refuses until the person ty
     ['after a Stop', STOPPED_DROP_REASON],
     ['for any other reason', 'plugin input is held'],
   ])('%s: a reply waits, undelivered, until the person types; then it wakes the session once, and the next reply wakes it as usual', async (_when, reason) => {
-    const { session, reply, delivery, claims, rowReason, agentSaid } = await world()
-    // Wake turns run until ended here: an ended turn's last words become the session's answer in the thread (#5925).
+    const { session, reply, delivery, claims, rowReason } = await world()
+    // Each wake's turn runs until it is ended here.
     session.holdPluginTurns = true
     await session.startTurn('Refactor the handler.')
     session.stop(reason)
@@ -138,8 +134,7 @@ describe('a session whose plugin prompts Claude Code refuses until the person ty
     await until('the delivery', async () => (await delivery(first)) !== null)
     expect(await delivery(first)).toMatchObject({ session: SESSION })
     expect(await rowReason()).toBe('delivered')
-    session.endTurn('Runner noted.')
-    await until('its last words in the thread', async () => (await agentSaid()).includes('Runner noted.'))
+    session.endTurn()
 
     const second = await reply('k2', SECOND)
     await until('the next wake', () => wakes(session, SECOND).length > 0)
