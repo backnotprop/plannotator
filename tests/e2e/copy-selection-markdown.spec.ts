@@ -166,8 +166,6 @@ async function openCli(browser: Browser, root: string, kind: 'plan' | 'annotate'
   return { page, close };
 }
 
-test.describe.configure({ mode: 'serial' });
-
 for (const kind of ['plan', 'annotate'] as const) {
   test(`${kind}: Cmd+C and the toolbar's Copy give Markdown with rich text beside it`, async ({ browser }) => {
     expect(existsSync(binary), 'build the binary first').toBe(true);
@@ -196,7 +194,7 @@ test('annotate: Cmd+C of a 2,000-line selection takes under 50 ms', async ({ bro
     await page.waitForTimeout(1500);
     const runs: number[] = [];
     let text = '';
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       await page.evaluate(() => {
         const root = document.querySelector('[data-doc-text-root]')!;
         const blocks = root.querySelectorAll('[data-block-id]');
@@ -224,10 +222,10 @@ test('annotate: Cmd+C of a 2,000-line selection takes under 50 ms', async ({ bro
     expect(text.split('\n').length).toBeGreaterThan(1900);
     expect(text).toContain('| Retry | Ana |');
     runs.sort((x, y) => x - y);
-    const line = `copy of a ${big.split('\n').length}-line selection (Cmd+C, Chromium headless): median ${runs[2].toFixed(1)} ms, max ${runs[4].toFixed(1)} ms over 5`;
+    const line = `copy of a ${big.split('\n').length}-line selection (Cmd+C, Chromium headless): median ${runs[3].toFixed(1)} ms, max ${runs[6].toFixed(1)} ms over 7`;
     console.log(`PERF ${line}`);
     writeFileSync(join(repo, '.local/copy-perf.txt'), line + '\n');
-    expect(runs[2]).toBeLessThan(50);
+    expect(runs[3]).toBeLessThan(50);
   } finally {
     await close();
     await removeInboxScratch(root);
