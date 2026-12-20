@@ -6280,7 +6280,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
    selected row and the footer action as the only filled controls. */
 /* The side inset grows with the window, but a card in a column under about 380 px (the percentage: the card's column)
    tapers to 14 px, so its footer keeps one row at 300 px and phone pictures go two across from a 360 px window. */
-.pn-inbox fieldset[data-question-layout="ledger"] { padding: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
+.pn-inbox { --ib-qc-pad: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
+.pn-inbox fieldset[data-question-layout="ledger"] { padding: var(--ib-qc-pad); }
 .pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
 .pn-inbox [data-question-heading] > [data-question-tag] {
   margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);

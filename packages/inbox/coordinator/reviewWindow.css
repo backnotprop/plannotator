@@ -9,7 +9,7 @@
   border: 1px solid var(--ib-qc-border-s, color-mix(in oklab, var(--border) 85%, transparent));
   border-radius: var(--ib-qc-r-s, 10px);
 }
-.ib-review-window .ib-look:not([data-zoom]) .ib-look-body { padding: .75rem .875rem; }
+.ib-review-window .ib-look:not([data-zoom]) .ib-look-body { padding: var(--ib-qc-pad); }
 .ib-review-window .ib-review-wall .ib-co-rows { width: min(100%, var(--ib-review-column) + 8px); margin-inline: auto; }
 .ib-review-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .ib-review-tools button[aria-pressed=true] { color: var(--primary); }
@@ -33,7 +33,7 @@
 .ib-review-window .ib-review-row button:not(:hover) { background: color-mix(in oklch, var(--foreground) 4%, var(--card)); }
 .ib-review-window .ib-dm-deck { margin: 0; padding-inline: 0; }
 .ib-review-window .ib-dm-card { box-shadow: none; }
-.ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: .75rem .875rem; }
+.ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: var(--ib-qc-pad); }
 .ib-review-window > dialog .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
 /* The column is wide for pictures and choices; lines of text stay short enough to read. */
 .pn-inbox .ib-review-window .ib-dm-main .ib-body :is(p, li) { max-width: 92ch; }
