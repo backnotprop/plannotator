@@ -154,7 +154,7 @@ async function connectPill(page: Page) {
     return {
       whole: label.scrollWidth === label.clientWidth,
       label: { x: l.left - box.left, w: l.width, right: l.right, inner: inner.right },
-      pill: { x: box.left, w: box.width, h: box.height, foot: b.parentElement!.getBoundingClientRect().left },
+      pill: { x: box.left, w: box.width, h: box.height, foot: b.closest('.ib-side-foot')!.getBoundingClientRect().left },
       cut: marks.filter((r) => !inside(r) && !outside(r)).length,
       shown: shown.map((r) => ({ x: r.left - box.left, y: r.top - box.top, w: r.width, right: r.right })),
     };
