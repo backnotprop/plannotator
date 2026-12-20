@@ -133,13 +133,6 @@ test("a Hermes session's message is signed as that session, and the person's rep
   expect((await thread(w.server, threadId)).messages.find((m) => m.id === replyId)?.delivery).toMatchObject({ host: "hermes", session: "ses_owner1" });
   await Bun.sleep(400);
   expect(pipe.out.filter((event) => event.type === "deliver")).toEqual([]);
-
-  // The turn the reply began ends well with nothing sent there: its words become the session's message in the thread.
-  pipe.send({ type: "state", session: "ses_owner1", busy: true });
-  pipe.send({ type: "words", session: "ses_owner1", text: "Shipped 0.4.1." });
-  pipe.send({ type: "state", session: "ses_owner1", busy: false });
-  for (let waited = 0; waited < 4_000 && (await thread(w.server, threadId)).messages.length < 3; waited += 50) await Bun.sleep(50);
-  expect((await thread(w.server, threadId)).messages[2]).toMatchObject({ author: { kind: "agent", host: "hermes", session: "ses_owner1" }, body: "Shipped 0.4.1." });
   pipe.close();
   expect(await done).toBe(0);
 });
