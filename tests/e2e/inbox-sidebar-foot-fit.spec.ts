@@ -137,3 +137,61 @@ for (const icons of [1, 2, 3]) {
     });
   }
 }
+
+/** The Connect agent pill: its words, each mark wholly inside the pill or wholly below it (wrapped off), every box from the pill's left. */
+async function connectPill(page: Page) {
+  const el = page.locator('.ib-sb-inner .ib-side-foot .ib-cpill');
+  await expect(el).toBeVisible();
+  return el.evaluate((b) => {
+    const box = b.getBoundingClientRect();
+    const inner = { left: box.left + 1, right: box.right - 1, top: box.top + 1, bottom: box.bottom - 1 };
+    const label = b.querySelector<HTMLElement>('.ib-cpill-l')!;
+    const l = label.getBoundingClientRect();
+    const marks = [...b.querySelectorAll('.ib-cpill-ag')].map((m) => m.getBoundingClientRect());
+    const inside = (r: DOMRect) => r.left >= inner.left - 0.5 && r.right <= inner.right + 0.5 && r.top >= inner.top - 0.5 && r.bottom <= inner.bottom + 0.5;
+    const outside = (r: DOMRect) => r.top >= inner.bottom || r.bottom <= inner.top || r.left >= inner.right || r.right <= inner.left;
+    const shown = marks.filter(inside);
+    return {
+      whole: label.scrollWidth === label.clientWidth,
+      label: { x: l.left - box.left, w: l.width, right: l.right, inner: inner.right },
+      pill: { x: box.left, w: box.width, h: box.height, foot: b.closest('.ib-side-foot')!.getBoundingClientRect().left },
+      cut: marks.filter((r) => !inside(r) && !outside(r)).length,
+      shown: shown.map((r) => ({ x: r.left - box.left, y: r.top - box.top, w: r.width, right: r.right })),
+    };
+  });
+}
+
+for (const textSize of [12, 14, 15]) {
+  test(`Connect agent at text size ${textSize}: the words whole at every sidebar width, the marks never overlap and the last ones drop, as before from 232 px`, async ({ browser }: { browser: Browser }) => {
+    const url = inbox(3, textSize);
+    for (const width of [200, 205, 210, 220, 232, 520]) {
+      const where = `text ${textSize}, sidebar ${width} px`;
+      const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, reducedMotion: 'reduce' });
+      contexts.push(context);
+      await context.addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(width), url }, { name: 'plannotator-inbox-sidebar-open', value: 'true', url }]);
+      const page = await context.newPage();
+      await page.goto(url);
+      await expect(page.locator('.ib-side-foot:not([data-held]) .ib-cpill')).toBeVisible();
+      const got = await connectPill(page);
+      expect(got.whole, `${where}: Connect agent is cut`).toBe(true);
+      expect(got.label.right, `${where}: Connect agent past the pill's edge`).toBeLessThanOrEqual(got.label.inner + 0.5);
+      expect(got.cut, `${where}: a mark cut by the pill`).toBe(0);
+      expect(got.shown.length, `${where}: marks shown`).toBeGreaterThanOrEqual(2);
+      const gaps = got.shown.slice(1).map((m, i) => m.x - (got.shown[i].x + got.shown[i].w));
+      for (const gap of gaps) expect(gap, `${where}: marks closer than main's 3 px (or over each other)`).toBeGreaterThanOrEqual(2.99);
+      expect(Math.max(...gaps) - Math.min(...gaps), `${where}: marks unevenly spaced`).toBeLessThan(0.1);
+      expect(got.label.x - got.shown[got.shown.length - 1].x - 16, `${where}: the marks into the words`).toBeGreaterThanOrEqual(8.5);
+      console.log(`[pill] ${where}: ${got.shown.length} marks, gap ${gaps[0].toFixed(2)} px, words ${(got.label.x - got.shown[got.shown.length - 1].x - 16).toFixed(1)} px after, pill ${got.pill.w.toFixed(1)} px`);
+      if (width >= 232) {
+        // Main's pill: at the foot's left, 34 px tall, the four 16 px marks 19 px apart from 11 px, the words 9 px after them and 13 px from the end.
+        expect(got.pill.x).toBe(got.pill.foot);
+        expect(got.pill.h).toBe(34);
+        expect(got.shown.map((m) => [m.x, m.w])).toEqual([0, 1, 2, 3].map((i) => [11 + 19 * i, 16]));
+        expect(new Set(got.shown.map((m) => m.y)).size).toBe(1);
+        expect(got.label.x).toBe(93);
+        expect(got.pill.w).toBeCloseTo(93 + got.label.w + 13, 1);
+      }
+      await context.close();
+    }
+  });
+}
