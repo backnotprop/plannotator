@@ -38,7 +38,7 @@ beforeEach(() => {
     const url = String(input);
     if (init?.method === 'POST' && url.endsWith('/artifact-marks')) {
       const status = await new Promise<number>((answer) => trashWrites.push({ url, answer }));
-      const body = status < 400 ? { ok: true } : { error: 'No.', code: 'validation_error' };
+      const body = status < 400 ? { ok: true } : { error: 'No artifact att_far in thread msg_far.', code: 'artifact_not_found' };
       return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     }
     return Response.json({ pins: [] });
@@ -130,7 +130,7 @@ test.skipIf(!hasDom)('a Trash the linked machine refuses brings the tile back, a
   ]);
   rememberMachine([FAR, 'att_far'], MAC);
   const shown: { icon?: string; lead: string }[] = [];
-  const stop = sayArtifactMarks(() => {}, (cause) => shown.push(errorToast(cause, 'The thread did not change.')));
+  const stop = sayArtifactMarks(() => {}, (cause, words) => shown.push(errorToast(cause, words?.fallback ?? 'The thread did not change.', words?.gone)));
   try {
     const reads = heldReads();
     const el = mount(reads.read);
@@ -140,7 +140,7 @@ test.skipIf(!hasDom)('a Trash the linked machine refuses brings the tile back, a
     expect(trashWrites.map((w) => w.url)).toEqual([`/api/inbox/m/${MAC}/artifact-marks`]);
     await answerTrash(422);
     expect(tiles(el)).toEqual(['att_far', 'att_b']);
-    expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'No.' }]);
+    expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'This file is no longer in its thread.' }]);
   } finally {
     stop();
   }

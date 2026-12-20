@@ -33,6 +33,8 @@ let savedFetch: typeof fetch;
 let serverPins: InboxArtifactPin[] = [];
 let posts: { thread_id: string; key: string; pinned: boolean }[] = [];
 let refuse = false;
+/** What a refusal says; the default is a file no longer in its thread. */
+let refusal = { error: 'No.', code: 'artifact_not_found' };
 /** Every URL a POST went to; `held`: a linked machine's door is away, so this Inbox holds the write (202). */
 let postedTo: string[] = [];
 let held = false;
@@ -42,6 +44,7 @@ beforeEach(() => {
   serverPins = [];
   posts = [];
   refuse = false;
+  refusal = { error: 'No.', code: 'artifact_not_found' };
   postedTo = [];
   held = false;
   savedFetch = globalThis.fetch;
@@ -56,7 +59,7 @@ beforeEach(() => {
         const outbox = { key: 'k1', machine: MAC, route: 'artifact-pins', state: 'queued', queued_at: '2026-11-20T10:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false };
         return new Response(JSON.stringify({ outbox, machine: { id: MAC, name: 'MacBook', state: 'offline' } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
       }
-      if (refuse) return new Response(JSON.stringify({ error: 'No.', code: 'artifact_not_found' }), { status: 404 });
+      if (refuse) return new Response(JSON.stringify(refusal), { status: 404 });
       serverPins = body.pinned ? [...serverPins.filter((p) => p.key !== body.key), { key: body.key, thread_id: body.thread_id, pinned_at: '2026-11-08T12:00:00.000Z' }] : serverPins.filter((p) => p.key !== body.key);
     }
     return new Response(JSON.stringify({ pins: serverPins }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -171,7 +174,19 @@ test.skipIf(!hasDom)('a pin the server refuses is taken back and the toast says 
     await settle();
     expect(el.querySelector('[data-artifacts-group]')).toBeNull();
   });
-  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'No.' }]);
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'This file is no longer in its thread. The pin did not change.' }]);
+});
+
+test.skipIf(!hasDom)('a refusal worded with ids and a path shows none of them, only the plain words', async () => {
+  resetArtifactPinsForTest([]);
+  refuse = true;
+  refusal = { error: 'Cannot pin att_01K7GGGGGGGGGGGGGGGGGGGGGG in msg_01M6XV5A40WH334FPF7KQQH5S5 (/Users/charlie/harbor/shot.png).', code: 'validation_error' };
+  const shown = await toastsOf(async () => {
+    const el = grid();
+    act(() => el.querySelector<HTMLButtonElement>('[data-artifact-pin="guide:msg_2"]')!.click());
+    await settle();
+  });
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'The pin did not change.' }]);
 });
 
 test.skipIf(!hasDom)('the viewer bar’s pin reads and saves the same pins as the grid', async () => {
@@ -407,7 +422,7 @@ test.skipIf(!hasDom)('MacBook refuses the pin: it is taken back here and the toa
     expect(postedTo).toEqual([`/api/inbox/m/${MAC}/artifact-pins`]);
     expect(button.getAttribute('aria-pressed')).toBe('false');
   });
-  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'No.' }]);
+  expect(shown.map(({ icon, lead }) => ({ icon, lead }))).toEqual([{ icon: 'warn', lead: 'This file is no longer in its thread. The pin did not change.' }]);
 });
 
 test.skipIf(!hasDom)('MacBook asleep: the press is held for it, the clock words say so, and the pin shows once MacBook has it', async () => {
