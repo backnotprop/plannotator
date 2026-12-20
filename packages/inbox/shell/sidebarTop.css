@@ -1,0 +1,11 @@
+/* The sidebar's Search entry on a computer, unboxed: the magnifier and the word on the rows' own lead, New message a
+   plain icon at the row's end on the strip's buttons' edge. Hover is the rows' own. */
+@media (min-width: 768px) {
+  .pn-inbox .ib-sp-entryrow { gap: 2px; margin: 0; }
+  .pn-inbox .ib-sp-entryrow .ib-sp-entry { gap: 9px; border: 0; background: none; box-shadow: none; font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-sp-entryrow .ib-sp-entry:hover { background: var(--ib-side-hover-h, var(--muted)); }
+  .pn-inbox .ib-sp-entryrow .ib-sp-entry svg.ib-ic { width: 16px; height: 16px; }
+  .pn-inbox .ib-sp-entryrow .ib-sp-entry .ib-kbd { border: 0; background: none; padding: 0; }
+  .pn-inbox .ib-sp-entryrow .ib-compose-btn { width: 28px; height: 28px; border: 0; background: none; box-shadow: none; }
+  .pn-inbox .ib-sp-entryrow .ib-compose-btn:hover { background: var(--muted); color: var(--foreground); }
+}
