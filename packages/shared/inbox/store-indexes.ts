@@ -5,7 +5,10 @@
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
 import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
+import { grillMeShown } from "./grill-me-tip";
 import { lookMayStand } from "./looks";
+import { revealDay } from "./reveals";
+import { routinesIntroSend } from "./routines-intro";
 
 let lastLow = 0;
 function hash64(text: string): number {
@@ -281,6 +284,16 @@ export class InboxMessageIndexes {
   readonly personReplied = new Counted();
   /** Per session, the threads of the person's messages addressed to it (`to`; `sessionThreads`). */
   readonly personTo = new Map<string, Counted>();
+  /** Each root's `person_seen_seq`, when it is a number. */
+  readonly rootSeen = new Map<string, number>();
+  /** Per thread, the latest `created_at` (ms) of its agent messages, taken back or not. */
+  readonly agentLatestAt = new Map<string, number>();
+  /** Per project, the threads holding an agent message of it (only added to). */
+  readonly agentProjectThreads = new Map<string, Set<string>>();
+  /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`). */
+  readonly grillMe = new Set<string>();
+  /** The person's sends (routines-intro.ts `routinesIntroSend`) per local day (`revealDay`). */
+  readonly sendDays = new Counted();
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -344,6 +357,7 @@ export class InboxMessageIndexes {
       if (toBefore) this.personTo.get(toBefore)?.change(next.thread_id, -1);
       if (to) (this.personTo.get(to) ?? this.personTo.set(to, new Counted()).get(to)!).change(next.thread_id, 1);
     }
+    this.threadFacts(prev, next);
     if (next.guide || hasFiles(next)) {
       this.files.set(id, { project: next.project_id, thread: next.thread_id, blobs: blobsOf(next), attachments: (next.attachments ?? []).map((a) => a.id) });
     } else if (this.files.size > 0) this.files.delete(id);
@@ -357,6 +371,34 @@ export class InboxMessageIndexes {
       else this.attachments.delete(attachment);
     }
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
+  }
+
+  private threadFacts(prev: InboxMessage | undefined, next: InboxMessage): void {
+    const id = next.id;
+    if (id === next.thread_id) {
+      if (typeof next.person_seen_seq === "number") this.rootSeen.set(id, next.person_seen_seq);
+      else if (this.rootSeen.size > 0) this.rootSeen.delete(id);
+    }
+    const agent = next.author.kind === "agent";
+    if (agent && (!prev || prev.created_at !== next.created_at || prev.author.kind !== "agent" || prev.project_id !== next.project_id)) {
+      const at = Date.parse(next.created_at);
+      if (!Number.isNaN(at) && !(at <= (this.agentLatestAt.get(next.thread_id) ?? Number.NEGATIVE_INFINITY))) this.agentLatestAt.set(next.thread_id, at);
+      const threads = this.agentProjectThreads.get(next.project_id);
+      if (threads) threads.add(next.thread_id);
+      else this.agentProjectThreads.set(next.project_id, new Set([next.thread_id]));
+    }
+    if (!prev || prev.body !== next.body || prev.author.kind !== next.author.kind || prev.subject !== next.subject || prev.thread_name !== next.thread_name) setWhile(this.grillMe, id, grillMeShown(next));
+    const was = !!prev && routinesIntroSend(prev);
+    const is = routinesIntroSend(next);
+    if (was !== is || (is && prev!.created_at !== next.created_at)) {
+      if (was) this.sendDay(prev!, -1);
+      if (is) this.sendDay(next, 1);
+    }
+  }
+
+  private sendDay(message: InboxMessage, by: 1 | -1): void {
+    const at = Date.parse(message.created_at);
+    if (!Number.isNaN(at)) this.sendDays.change(revealDay(at), by);
   }
 
   private place(place: string, id: string, by: 1 | -1): void {

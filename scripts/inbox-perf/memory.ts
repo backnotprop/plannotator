@@ -6,16 +6,19 @@
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts loops <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)>
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
  * U+00FF on every line (37% of the owner's lines carry one). `live` starts the Inbox in the sandbox of
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
  * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
- * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
- * `loops` opens the store with the thread cache's limits, builds the list, then times the reads that cover every
- * thread for a few (Decide's queue, the set-aside check, approvals, Tidy) after emptying the cache, with how many
- * threads each read from disk. Each prints one JSON line.
+ * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads. `walks`
+ * opens the store with the cache limits on and times, with thread reads, the server's reads that walked every thread
+ * (inbox-store-walks.ts; on a tree without its indexes, the walks they replaced) and search's build. `loops` opens the
+ * store with the thread cache's limits, builds the list, then times the reads that cover every thread for a few
+ * (Decide's queue, the set-aside check, approvals, Tidy) after emptying the cache, with how many threads each read
+ * from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -26,6 +29,11 @@ import { ownApprovals } from "../../packages/shared/inbox/approvals";
 import { InboxStore } from "../../packages/shared/inbox/store";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
 import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
+import { InboxSearchIndex } from "../../packages/shared/inbox/search";
+import { revealGrillMeGap } from "../../packages/shared/inbox/grill-me-tip";
+import { revealHeavyUse } from "../../packages/shared/inbox/reveals";
+import { routinesIntroGoodDays, routinesIntroSend } from "../../packages/shared/inbox/routines-intro";
+import { splitInboxSkillsBlock } from "../../packages/core/skill-reference-block";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 const [mode, ...args] = process.argv.slice(2);
@@ -262,11 +270,108 @@ function loops(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
+/** The walks inbox-store-walks.ts replaced (packages/server/inbox.ts before it), for a tree without its indexes. */
+const oldWalks = {
+  heavy: (store: InboxStore, now: Date) =>
+    revealHeavyUse(
+      (function* () {
+        for (const threadId of store.threadIds()) {
+          const seen = store.message(threadId)?.person_seen_seq;
+          if (typeof seen !== "number") continue;
+          for (const id of store.threadMessageIds(threadId)) {
+            const message = store.message(id);
+            const seq = store.messageCursor(id);
+            if (message?.author.kind === "agent" && seq !== null && seq <= seen) yield { threadId, at: message.created_at };
+          }
+        }
+      })(),
+      now,
+    ),
+  grillMe: (store: InboxStore) =>
+    revealGrillMeGap({
+      questions: (function* () {
+        for (const question of store.allQuestionRecords()) if (store.message(question.message_id)) yield question;
+      })(),
+      skills: (function* () {
+        for (const threadId of store.threadIds())
+          for (const id of store.threadMessageIds(threadId)) {
+            const message = store.message(id);
+            if (message?.author.kind !== "person" || !message.body.includes("**Skills referenced**")) continue;
+            for (const skill of splitInboxSkillsBlock(message.body)?.skills ?? []) yield skill.name;
+          }
+      })(),
+      texts: (function* () {
+        for (const threadId of store.threadIds()) {
+          const root = store.message(threadId);
+          yield root?.subject;
+          yield root?.thread_name;
+          for (const id of store.threadMessageIds(threadId)) {
+            const message = store.message(id);
+            if (message?.author.kind === "agent") yield message.body;
+          }
+        }
+      })(),
+    }),
+  goodDays: (store: InboxStore) =>
+    routinesIntroGoodDays(
+      (function* () {
+        for (const threadId of store.threadIds())
+          for (const id of store.threadMessageIds(threadId)) {
+            const message = store.message(id);
+            if (message && routinesIntroSend(message)) yield message.created_at;
+          }
+      })(),
+    ),
+  agentWork: (store: InboxStore) => {
+    const byProject = new Map<string, { session: string | null; folder: string | null }[]>();
+    for (const threadId of store.threadIds())
+      for (const id of store.threadMessageIds(threadId)) {
+        const message = store.message(id);
+        if (!message || message.author.kind !== "agent") continue;
+        byProject.set(message.project_id, [...(byProject.get(message.project_id) ?? []), { session: message.author.session ?? null, folder: message.base_path ?? null }]);
+      }
+    return (projectId: string) => store.projectGroup(projectId).flatMap((id) => byProject.get(id) ?? []);
+  },
+};
+
+async function walks(dataDir: string): Promise<void> {
+  refuseRealDataDir(dataDir, "memory walks");
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const cache = store.kept().cache;
+  const indexed = typeof (store as { rootSeenSeq?: unknown }).rootSeenSeq === "function";
+  const fresh = indexed ? await import("../../packages/server/inbox-store-walks") : null;
+  const out: Record<string, unknown> = { indexed, threads: store.threadIds().length };
+  const measure = async <T>(name: string, run: () => T | Promise<T>) => {
+    cache.evictAll();
+    const reads = cache.stats().reads;
+    const t = performance.now();
+    const value = await run();
+    out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value };
+  };
+  // The list's summaries once (the first list after a start), as the app has them before any of these runs.
+  store.listRows();
+  const now = new Date(Math.max(...store.threadIds().slice(-50).map((id) => Date.parse(store.listRow(id)?.last_at ?? "") || 0)));
+  await measure("heavyUse", () => (fresh ? fresh.inboxHeavyUse(store, now) : oldWalks.heavy(store, now)));
+  await measure("grillMeGap", () => (fresh ? fresh.inboxGrillMeGap(store) : oldWalks.grillMe(store)));
+  await measure("routinesGoodDays", () => (fresh ? fresh.inboxRoutinesGoodDays(store) : oldWalks.goodDays(store)));
+  const projects = store.listProjects().slice(0, 3);
+  await measure("agentWork", () => {
+    const work = fresh ? fresh.inboxAgentWork(store) : oldWalks.agentWork(store);
+    return projects.reduce((n, p) => n + work(p.id).length, 0);
+  });
+  const index = new InboxSearchIndex(store, { yieldNow: () => Promise.resolve() });
+  await measure("searchBuild", () => index.ensureBuilt());
+  await measure("searchRecent", () => index.search({ q: "" }).recent?.length ?? 0);
+  out.atEnd = procStatus("self");
+  console.log(JSON.stringify(out));
+}
+
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
 else if (mode === "loops") loops(args[0]!);
+else if (mode === "walks") await walks(args[0]!);
 else {
-  console.error("usage: memory.ts scale|live|store|loops …");
+  console.error("usage: memory.ts scale|live|store|loops|walks …");
   process.exit(2);
 }
