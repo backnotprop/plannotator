@@ -905,7 +905,7 @@ export interface InboxServerOptions {
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
   /** Tests: the thread cache's limits (default `INBOX_THREAD_CACHE_LIMITS`). */
-  threadCache?: import("@plannotator/shared/inbox/store-log/thread-cache").InboxThreadCacheLimits;
+  threadCache?: NonNullable<Parameters<typeof InboxStore.open>[1]>["threadCache"];
   /** A clock for the live sessions (their grace), for tests. */
   sessionsNow?: () => number;
   /** Tests: the file system the Claude Code restart verdicts read with (inbox-restart-verdicts.ts), so a test can make it slow. */
