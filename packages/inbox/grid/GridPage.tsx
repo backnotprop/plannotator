@@ -30,13 +30,12 @@ import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
 import { useSessionLabels } from '../sessionLabels';
 import { machinesModel } from '../machines';
-import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
 import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { useTouchScreen } from '../phone';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
-import { gridShown, useGridOn } from './gridOn';
+import { gridShown } from './gridOn';
 import { useGridHidden } from './gridHide';
 import { gridLineMatches, gridPickCount, NO_GRID_FILTER, type GridFilter } from './gridFilter';
 import { GridFilterButton } from './GridFilterButton';
@@ -47,7 +46,6 @@ import { GridPickBar, GridPickSheet, useGridPicks } from './gridPicks';
 import type { BulkWrites } from '../bulkWrites';
 import type { PickPress } from '../rowPicks';
 
-export { useGridOn };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hm = (ms: number) => clockTime(ms);
@@ -83,19 +81,7 @@ function useClock(): { now: number; sitting: number } {
   return { now, sitting };
 }
 
-/**
- * `outbox`: the writes this Inbox holds for other machines (App's), so a held nudge reads as nudged in every window.
- * `bulk`: the list's picks' writes (bulkWrites.ts), whose toast and Undo the picks' Nudge uses; absent, no Nudge there.
- */
-export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
-  useEffect(() => {
-    if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
-  }, [settingsKnown, on]);
-  if (!on) return <section className="ib-dpage" aria-busy={!settingsKnown || undefined} data-grid-waiting="" />;
-  return <GridPage phone={phone} outbox={outbox} bulk={bulk} onOpen={onOpen} />;
-}
-
-function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
+export function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
   // The anonymous usage totals: Grid was opened (usageApi.ts).
   useEffect(() => countUsage('inbox.grid.opened'), []);
   const list = useListModel(useQueryClient());

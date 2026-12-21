@@ -88,6 +88,7 @@ export type PermissionAnswer =
  */
 export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
+  if (!store.threadMayAsk(root.thread_id)) return out;
   const ids = store.threadMessageIds(root.thread_id);
   const others = new Set<string>();
   if (store.hasCoordinatorSwitch(root.thread_id)) {

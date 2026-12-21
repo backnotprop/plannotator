@@ -53,6 +53,7 @@ import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { SpacesNav } from '../spaces/SpacesNav';
+import { GridNav } from '../grid/GridNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
@@ -605,12 +606,7 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'grid':
-        return (
-        <button type="button" className={`ib-nav${props.page === 'grid' ? ' ib-on' : ''}`} onClick={pick(() => props.onGrid?.())} aria-current={props.page === 'grid' ? 'page' : undefined} data-grid-nav="">
-          <Icon name="grid" />
-          Grid
-        </button>
-        );
+        return <GridNav on={props.page === 'grid'} onClick={pick(() => props.onGrid?.())} />;
       case 'scheduled':
         // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
         if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;

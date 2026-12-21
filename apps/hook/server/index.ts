@@ -105,6 +105,9 @@ import { runGuideCli } from "@plannotator/server/guide-cli";
 import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
+import { runInboxCompactCommand } from "@plannotator/server/inbox-compact";
+import { runInboxIndexCommand } from "@plannotator/server/inbox-index";
+import { runUpdateStageCommand } from "@plannotator/server/update-stage";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
 import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
@@ -1262,6 +1265,23 @@ if (args[0] === "update") {
 // checksums into a private temp dir and prints the dir (update-prepare.ts).
 if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
+}
+
+// Internal: the Inbox's compaction of one project's record files, at low
+// priority (inbox-compact.ts). The name is INBOX_COMPACT_COMMAND.
+if (args[0] === "inbox-compact") {
+  process.exit(await runInboxCompactCommand(getCliVersion() ?? "dev"));
+}
+
+// Internal: the Inbox's saved index, written at low priority (inbox-index.ts). The name is INBOX_INDEX_COMMAND.
+if (args[0] === "inbox-index") {
+  process.exit(await runInboxIndexCommand());
+}
+
+// Internal: the Inbox's background download of a newer release, at low
+// priority (update-stage.ts). The name is UPDATE_STAGE_COMMAND.
+if (args[0] === "update-stage") {
+  process.exit(await runUpdateStageCommand(args.slice(1), { platform: process.platform, dataDir: getPlannotatorDataDir() }));
 }
 
 // Internal: the detached Windows update's host. It runs the update wrapper in

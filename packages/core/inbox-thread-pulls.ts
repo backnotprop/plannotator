@@ -8,9 +8,10 @@
  *
  * Each coupling is its own record (store.ts, `pulls.jsonl`, kind
  * `thread_pull`), one per (thread, PR), a full snapshot per change: nothing
- * that routes, lists unread or notifies reads it. The union of its lines is
- * the event log: an add, a remove (`removed_by`, `removed_at`), a re-add, and
- * a state change the reader saw.
+ * that routes, lists unread or notifies reads it. Its lines keep each add,
+ * remove (`removed_by`, `removed_at`) and re-add in order; the forge state is
+ * read only from the latest line (compaction drops the lines where only it
+ * changed, store-log/compact.ts).
  *
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */

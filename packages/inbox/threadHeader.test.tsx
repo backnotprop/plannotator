@@ -284,14 +284,15 @@ test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is 
   }
 });
 
-test.skipIf(!hasDom)('a busy bar draws no number: 20 PRs, open questions and files are icons alone, their counts in their names', async () => {
+test.skipIf(!hasDom)('a busy bar draws its counts on the icons: 20 PRs, open questions and files each carry their number, and their names too', async () => {
   const busy = { ...OPENED, pulls: { count: 20, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
   attachments = ATTACHMENTS.map((file) => ({ ...file, message_id: askingThread().messages[0]!.id }));
   for (const phone of [false, true]) {
     await render(busy, phone, askingThread());
     await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]') && !!head().querySelector('[data-artifacts-button]'), 'the bar\'s three content buttons');
-    for (const at of ['[data-pr-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) expect(head().querySelector(at)!.textContent).toBe('');
-    expect(head().querySelector('.ib-artbtn-n, .ib-cnt')).toBeNull();
+    for (const at of ['[data-pr-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) expect(head().querySelector(`${at} .ib-artbtn-n`)).not.toBeNull();
+    expect(head().querySelector('[data-pr-button] .ib-artbtn-n')!.textContent).toBe('20');
+    expect(head().querySelector('[data-artifacts-button] .ib-artbtn-n')!.textContent).toBe('6');
     expect(head().querySelector('[data-pr-button]')!.getAttribute('aria-label')).toStartWith('20 pull requests');
     expect(head().querySelector('[data-questions-only-switch]')!.getAttribute('aria-label')).toMatch(/^Only questions, \d+ open$/);
     expect(head().querySelector('[data-artifacts-button]')!.getAttribute('aria-label')).toBe('Artifacts, 6');

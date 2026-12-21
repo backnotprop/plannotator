@@ -171,6 +171,11 @@ export function QuestionsOnlySwitch({ state, count, actions }: { state: Question
         data-questions-only-switch=""
       >
         <Icon name="questionBubble" size={17} />
+        {count > 0 && (
+          <span className="ib-artbtn-n" aria-hidden="true">
+            {formatCount(count)}
+          </span>
+        )}
       </button>
     </Tip>
   );

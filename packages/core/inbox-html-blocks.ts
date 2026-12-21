@@ -161,6 +161,9 @@ const SCANNED_MAX = 400;
 const NONE: readonly InboxHtmlBlock[] = Object.freeze([]);
 const HTML_FENCE_HINT = /```[ \t]*html/i;
 
+/** False when the text has no html block for certain (`inboxMessageHtmlBlocks` is empty). */
+export const mayHoldInboxHtmlBlock = (body: string): boolean => body.includes("```") && HTML_FENCE_HINT.test(body);
+
 /** A message text's live html blocks in text order, each source once (its first place). */
 export function inboxMessageHtmlBlocks(body: string): readonly InboxHtmlBlock[] {
   // One pass, no allocation: a text with no html fence (nearly all of them) is never scanned or cached.

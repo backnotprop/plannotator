@@ -88,6 +88,7 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean, ma
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
   for (const threadId of only ?? store.threadIds()) {
+    if (!store.threadMayHoldArtifacts(threadId)) continue;
     const row = store.listRow(threadId);
     if (!row) continue;
     const archived = inboxRowArchived(row);

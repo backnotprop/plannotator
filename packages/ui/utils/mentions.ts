@@ -82,6 +82,8 @@ export interface MentionSource {
   readonly tokenClassName?: string;
   /** Fires on every text change with the ids whose token still survives in the body. */
   readonly onMentionsChange?: (ids: readonly string[]) => void;
+  /** Ids the words tag that came back with them (a kept draft): tagged again while their token stands in the body. */
+  readonly restoreIds?: readonly string[];
   /**
    * Which kinds of people this composer offers. Absent → users only,
    * as before (an agent is not taggable in a host's comments by default). A
