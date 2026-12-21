@@ -206,7 +206,8 @@ import { createInboxDontAsk } from "./inbox-dont-ask";
 import { permissionCovered } from "@plannotator/core/inbox-permission-scope";
 import { inboxRulesModel } from "./inbox-rules";
 import { askedBefore, forgeChangedSince } from "./inbox-asked-before";
-import { InboxStore } from "@plannotator/shared/inbox/store";
+import { InboxCatchUpError, InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
+import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
@@ -4231,11 +4232,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * Decided live, not at start: the two days pass while the Inbox runs. A dev build reads and writes nothing.
    */
   const snoozeIntroRelease = normalizeStableVersion(version) !== null;
+  /** First use from the event log; undefined when a line could not be read (worked out again next time). */
+  const snoozeIntroFirstUseOfLog = (): string | null | undefined => {
+    try {
+      return snoozeIntroFirstUse(store.changesSince(0));
+    } catch (error) {
+      if (!(error instanceof InboxCatchUpError)) throw error;
+      return undefined;
+    }
+  };
   /** The saved state, with first use filled in from the event log when it is missing (an empty log at the backfill). */
   const snoozeIntroSaved = (): SnoozeIntroSaved | undefined => {
     const saved = loadConfig().inboxSnoozeIntro;
     if (!snoozeIntroRelease || !saved || saved.firstUseAt) return saved;
-    const firstUseAt = snoozeIntroFirstUse(store.changesSince(0));
+    const firstUseAt = snoozeIntroFirstUseOfLog();
     if (!firstUseAt) return saved;
     saveConfig({ inboxSnoozeIntro: { ...saved, firstUseAt } });
     return { ...saved, firstUseAt };
@@ -4243,8 +4253,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The backfill, once, at the first release start that knows the key (an upgrade): first use from the event log, and
   // a snooze running now is a snooze the person made.
   if (snoozeIntroRelease && loadConfig().inboxSnoozeIntro === undefined) {
-    const firstUseAt = snoozeIntroFirstUse(store.changesSince(0));
-    saveConfig({ inboxSnoozeIntro: { ...(firstUseAt ? { firstUseAt } : {}), ...(store.snoozes().length > 0 ? { snoozedAt: new Date().toISOString() } : {}) } });
+    const firstUseAt = snoozeIntroFirstUseOfLog();
+    if (firstUseAt !== undefined) saveConfig({ inboxSnoozeIntro: { ...(firstUseAt ? { firstUseAt } : {}), ...(store.snoozes().length > 0 ? { snoozedAt: new Date().toISOString() } : {}) } });
   }
   /**
    * Whether it is due, and for this page: the owner's (this computer or their phone). Its own
@@ -5481,53 +5491,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return inboxToolState();
   };
 
-  // A message line as served: its subject as shown (one line, no leaked tool-call text), never as stored.
-  const shownSubject = (record: InboxMessage): InboxMessage =>
-    record.subject ? { ...record, subject: displayInboxSubject(record.subject) } : record;
-
-  const eventPayload = (line: InboxLine) => {
-    switch (line.kind) {
-      case "project":
-        // The display name (the folder's real name), as every other read gives it.
-        return { seq: line.seq, kind: line.kind, id: line.id, project: { ...line.record, name: store.project(line.id)?.name ?? line.record.name } };
-      case "message": {
-        // Swarm: a ghost thread's words are never a message a window lists or notifies about; its parent's swarm changed.
-        const ghostOf = store.ghostParentOf(line.record.thread_id);
-        if (ghostOf) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: ghostOf };
-        // Its alert waits (do-it.ts): the thread is read again, and nothing rings until the line that lets it go.
-        if (line.record.alert_held_until) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: line.record.thread_id };
-        // `first` (additive): this line is the message's first, not a later rewrite (a look, a resolve, an Unarchive).
-        return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: shownSubject(line.record) };
-      }
-      case "question":
-        if (store.alertHeld(line.record.message_id)) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: store.message(line.record.message_id)!.thread_id };
-        // The store's one question state: a question an agent asked after the archive line is live (notifications, the sound).
-        // `thread_id` (additive): its message's thread, so a window re-reads its open thread only for that thread's records.
-        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: store.message(line.record.message_id)?.thread_id ?? null, question: store.questionWire(line.record) };
-      case "annotation":
-        return { seq: line.seq, kind: line.kind, id: line.id, annotation: line.record };
-      case "card":
-        // A Board card (approval "inbox-board"). A reader that does not know the kind skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id, card: store.cardWire(line.record) };
-      case "steps":
-        // A session's steps in a thread (approval "inbox-thread-steps"): silent, never a notification or unread.
-        // `thread_id` so a window reads the open thread's steps again only for its own. A reader that does not know the kind skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
-      case "initiative":
-        // A Board initiative (approval "board-initiatives"): silent. A reader that does not know the kind skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id, initiative: line.record };
-      case "thread_pull":
-        // A thread's PRs changed (approval "inbox-pr-binding"): silent, never a notification or unread. `thread_id` so a
-        // window reads that thread's PRs again (and its row). A reader that does not know the kind skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
-      case "scheduled":
-        // A routine changed: its id only, never its prompt or folder. A reader that does not know the kind skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id };
-      case "swarm":
-        // A thread's swarm changed (docs/agent-guides/inbox-swarm.md), or its ghost thread's words (above): silent, never
-        // a notification or unread. `thread_id` so a window reads that thread again. A reader that does not know it skips it.
-        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
-    }
+  const eventPayload = (line: InboxLine) => inboxEventPayload(store, line);
+  /** One `record` event: what a window's stream and a tab's catch-up send for a store line. */
+  const addRecordEvent = (chunks: InboxByteChunks, line: InboxLine | InboxStoredMessageLine) => {
+    const [first, ...rest] = inboxEventPayloadParts(store, line);
+    chunks.add(`id: ${line.seq}\nevent: record\ndata: ${first}`);
+    for (const piece of rest) chunks.add(piece);
+    chunks.add("\n\n");
   };
 
   const eventStream = (req: Request, url: URL, via: RequestVia): Response => {
@@ -5550,19 +5520,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (url.searchParams.get("once") === "1") {
       // Sent as it is read, about 256 KB at a time: a far cursor never becomes one string of the whole store.
       const hello = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`;
-      const lines = cursor === null ? null : store.eachChangeSince(cursor);
-      const encoder = new TextEncoder();
-      let text = hello;
+      const lines = cursor === null ? null : store.eachChangeSince(cursor, true);
+      const chunks = new InboxByteChunks();
+      chunks.add(hello);
       const body = new ReadableStream<Uint8Array>({
         pull(controller) {
           let done = lines === null;
-          while (!done && text.length < 262_144) {
-            const next = lines!.next();
-            if (next.done) done = true;
-            else text += `id: ${next.value.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(next.value))}\n\n`;
+          try {
+            while (!done && chunks.size < 262_144) {
+              const next = lines!.next();
+              if (next.done) done = true;
+              else addRecordEvent(chunks, next.value);
+            }
+          } catch (error) {
+            // A line that could not be read fails the whole answer: the tab keeps its cursor and fetches again.
+            if (!(error instanceof InboxCatchUpError)) throw error;
+            controller.error(error);
+            return;
           }
-          if (text) controller.enqueue(encoder.encode(text));
-          text = "";
+          if (chunks.size) controller.enqueue(chunks.take());
           if (done) controller.close();
         },
         cancel() {
@@ -5588,7 +5564,37 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         let counted = true;
         const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`);
         send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
-        if (cursor !== null) for (const line of store.eachChangeSince(cursor)) sendLine(line);
+        if (cursor !== null) {
+          const chunks = new InboxByteChunks();
+          const flush = () => {
+            if (!chunks.size) return;
+            try {
+              controller.enqueue(chunks.take());
+            } catch {
+              cleanup();
+            }
+          };
+          try {
+            for (const line of store.eachChangeSince(cursor, true)) {
+              addRecordEvent(chunks, line);
+              if (chunks.size >= 262_144) flush();
+            }
+            flush();
+          } catch (error) {
+            // A line that could not be read: the stream ends after the lines before it, before any live line, so the
+            // client reconnects from the last id it got and nothing is skipped.
+            if (!(error instanceof InboxCatchUpError)) throw error;
+            flush();
+            openEventStreams -= 1;
+            counted = false;
+            try {
+              controller.close();
+            } catch {
+              // Already closed.
+            }
+            return;
+          }
+        }
         const unsubscribe = store.subscribe(sendLine);
         // `updated` (additive): the "What's new in X" link appears or goes once its notes are fetched or cannot be.
         // `restart_claude_code` (additive): the sidebar's "Reload Claude Code N" follows the sessions as they restart.
@@ -13053,6 +13059,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       store,
       devices: devices.devices,
       payload: eventPayload,
+      payloadParts: (line: InboxLine | InboxStoredMessageLine) => inboxEventPayloadParts(store, line),
       apply: devices.asDevice,
       dropDevice: devices.dropDevice,
       account: plannotatorAccount,

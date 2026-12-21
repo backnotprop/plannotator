@@ -35,7 +35,7 @@ function hash64(kind: number, text: string): number {
   return h1 >>> 0;
 }
 
-function grown<T extends Uint8Array | Uint32Array | Int32Array | Float64Array>(array: T, size: number): T {
+function grown<T extends Uint8Array | Uint16Array | Uint32Array | Int32Array | Float64Array>(array: T, size: number): T {
   const next = new (array.constructor as new (n: number) => T)(size);
   next.set(array);
   return next;
@@ -47,6 +47,7 @@ export class InboxRecordDirectory {
   private hashLow = new Uint32Array(1024);
   private kind = new Uint8Array(1024);
   private flags = new Uint8Array(1024);
+  private head = new Uint16Array(1024);
   private thread = new Int32Array(1024);
   /** The next record of the same thread, by first seq; -1 for the last. */
   private next = new Int32Array(1024);
@@ -84,7 +85,7 @@ export class InboxRecordDirectory {
    * A line applied as the record's latest: a new entry for a new record (`thread`: the thread it belongs to, fixed
    * from then on), else the place and latest seq move. `place` unknown: a log that keeps no files.
    */
-  put(line: InboxLine, thread: string | null, place: InboxLinePlace | undefined, partial: boolean): number {
+  put(line: InboxLine, thread: string | null, place: InboxLinePlace | undefined, partial: boolean, storedHead = 0): number {
     const kind = KIND_CODE.get(line.kind)!;
     const high = hash64(kind, line.id);
     const low = lastLow;
@@ -93,6 +94,7 @@ export class InboxRecordDirectory {
     this.latestSeq[entry] = line.seq;
     this.pushOrder(entry, line.seq);
     this.flags[entry] = partial ? this.flags[entry]! | DIRECTORY_PARTIAL : this.flags[entry]! & ~DIRECTORY_PARTIAL;
+    this.head[entry] = storedHead;
     if (place) this.locate(entry, place);
     else {
       this.file[entry] = 0xffffffff;
@@ -146,6 +148,29 @@ export class InboxRecordDirectory {
 
   partial(entry: number): boolean {
     return (this.flags[entry]! & DIRECTORY_PARTIAL) !== 0;
+  }
+
+  /** A message line whose record is sent as written: the bytes before its record (`{"v":1,…,"record":`); 0 otherwise. */
+  storedHead(entry: number): number {
+    return this.head[entry]!;
+  }
+
+  /** The record's file as a number (`fileName`), -1 when it has none; its line's offset and length. */
+  fileOf(entry: number): number {
+    const file = this.file[entry]!;
+    return file === 0xffffffff ? -1 : file;
+  }
+
+  fileName(file: number): string {
+    return this.files[file]!;
+  }
+
+  offsetOf(entry: number): number {
+    return this.offset[entry]!;
+  }
+
+  lengthOf(entry: number): number {
+    return this.length[entry]!;
   }
 
   placeOf(entry: number): InboxLinePlace | null {
@@ -210,7 +235,7 @@ export class InboxRecordDirectory {
 
   /** What its typed arrays take, allocated. */
   bytes(): number {
-    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.order, this.orderSeq, this.orderAt];
+    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.head, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.order, this.orderSeq, this.orderAt];
     return arrays.reduce((sum, array) => sum + array.byteLength, 0);
   }
 
@@ -257,6 +282,7 @@ export class InboxRecordDirectory {
     this.hashLow[entry] = low;
     this.kind[entry] = kind;
     this.flags[entry] = 0;
+    this.head[entry] = 0;
     this.firstSeq[entry] = seq;
     this.next[entry] = -1;
     this.thread[entry] = thread === null ? -1 : this.joinThread(thread, entry);
@@ -297,6 +323,7 @@ export class InboxRecordDirectory {
     this.hashLow = grown(this.hashLow, size);
     this.kind = grown(this.kind, size);
     this.flags = grown(this.flags, size);
+    this.head = grown(this.head, size);
     this.thread = grown(this.thread, size);
     this.next = grown(this.next, size);
     this.file = grown(this.file, size);
