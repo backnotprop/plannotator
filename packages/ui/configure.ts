@@ -7,7 +7,7 @@ import { setFileTreeBackend, type FileTreeBackend } from './hooks/useFileBrowser
 import { setDraftTransport, type DraftTransport } from './hooks/useAnnotationDraft';
 import { setExternalAnnotationTransport, type ExternalAnnotationTransport } from './hooks/useExternalAnnotations';
 import { setAITransport, type AITransport } from './hooks/useAIChat';
-import { setSkillCatalogExportRegistration, setSkillCatalogTransport, setSkillContentTransport, type SkillCatalogTransport, type SkillContentTransport } from './utils/skillCatalog';
+import { setSkillCatalogDeferFetch, setSkillCatalogExportRegistration, setSkillCatalogTransport, setSkillContentTransport, type SkillCatalogTransport, type SkillContentTransport } from './utils/skillCatalog';
 import { setWebMcpPolicy, type WebMcpPolicy } from './webmcp/policy';
 import { setMathRendererLoader, type MathRenderer, type MathRendererLoader } from './utils/math';
 import { setIdentityGenerator, type IdentityGenerator } from './utils/generateIdentity';
@@ -98,6 +98,14 @@ export interface PlannotatorUIConfig {
    * `$name` stays plain text in its export.
    */
   skillReferenceExport?: boolean;
+  /**
+   * Defer `useSkillReferenceAutocomplete`'s catalog fetch until the field's
+   * text holds a `/` or `$` trigger (instead of fetching on mount and every
+   * `reloadSkillCatalog()`). Default: false, today's behavior unchanged. The
+   * Plannotator Inbox passes true so opening or switching threads never
+   * requests skills until the person types `/` or `$`.
+   */
+  deferSkillCatalogFetch?: boolean;
   /**
    * What a composer's "Includes skill instructions" line says a human-only
    * skill's instructions go with. Default: "your feedback". The Plannotator
@@ -358,6 +366,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.skillCatalogTransport) setSkillCatalogTransport(config.skillCatalogTransport);
   if (config.skillContentTransport) setSkillContentTransport(config.skillContentTransport);
   if (config.skillReferenceExport !== undefined) setSkillCatalogExportRegistration(config.skillReferenceExport);
+  if (config.deferSkillCatalogFetch !== undefined) setSkillCatalogDeferFetch(config.deferSkillCatalogFetch);
   if (config.skillInstructionsDestination) setSkillInstructionsDestination(config.skillInstructionsDestination);
   if (config.serverSync) configStore.setServerSync(config.serverSync);
   if (config.webmcp) setWebMcpPolicy(config.webmcp);
