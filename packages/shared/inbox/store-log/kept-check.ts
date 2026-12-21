@@ -9,6 +9,7 @@
  */
 import { closeSync, openSync, readSync } from "node:fs";
 import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxQuestionState } from "@plannotator/core/inbox-questions";
 import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { isGrillMeSkill } from "@plannotator/core/grill-me";
@@ -189,7 +190,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
     marks: threads.map((id) => {
       const m = indexes.threadMarks.get(id);
-      return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id)];
+      return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id), m?.permissionAsks ?? 0];
     }),
     agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
     usageDays: indexes.usageDays.snapshot(),
@@ -303,6 +304,7 @@ function scanMarks(threadId: string, thread: readonly InboxMessage[]): unknown[]
     count((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((f) => f.kind === "image")),
     Date.parse(thread.at(-1)?.created_at ?? ""),
     firstAgent ? Date.parse(firstAgent.created_at) : null,
+    count((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session)),
   ];
 }
 

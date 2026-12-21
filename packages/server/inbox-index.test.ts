@@ -125,3 +125,40 @@ test("a written: false result counts as a failure, and no child starts while one
   expect(runs).toBe(2);
   saves.stop();
 });
+
+test("a compaction saves the index soon after, again when one lands during a save, and never inside a failure's wait", async () => {
+  let clock = 0;
+  const since = { value: 0 };
+  let runs = 0;
+  let release: () => void = () => {};
+  let fail = false;
+  const saves = startInboxIndexSaves(fakeStore(since), "/nowhere", {
+    now: () => clock,
+    afterStaleMs: 5,
+    run: () => {
+      runs++;
+      return new Promise((resolve, reject) => {
+        release = () => (fail ? reject(new Error("inbox-index ended with 1")) : resolve({ ...failedSave, written: true, error: null }));
+      });
+    },
+  });
+  saves.stale();
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(1);
+  saves.stale();
+  release();
+  await Bun.sleep(20);
+  expect(runs).toBe(2);
+  fail = true;
+  release();
+  await Bun.sleep(20);
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(2);
+  clock += 60_000;
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(3);
+  saves.stop();
+});
