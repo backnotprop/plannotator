@@ -317,6 +317,6 @@
 .ib-agc-state[data-agent-card-tone="away"] { color: var(--muted-foreground); }
 .ib-agc-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 14px; margin: 0; }
 .ib-agc-r { display: contents; }
-.ib-agc-r dt { color: var(--muted-foreground); }
+.ib-agc-r dt { min-width: 4.3em; color: var(--muted-foreground); }
 .ib-agc-r dd { margin: 0; overflow-wrap: anywhere; }
 .ib-agcs-more { color: var(--muted-foreground); overflow-wrap: anywhere; }
