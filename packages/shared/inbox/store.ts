@@ -1105,7 +1105,7 @@ function askHead(message: InboxMessage): InboxAskHead {
 function askExcerpt(head: InboxAskHead): string | null {
   if (head.excerpt === undefined) {
     head.excerpt = inboxDecisionExcerpt(head.body ?? "");
-    if (!isInboxPermissionSession(head.author.session)) head.body = undefined;
+    head.body = undefined;
   }
   return head.excerpt;
 }
@@ -1133,8 +1133,8 @@ export interface InboxThreadFacts {
 
 /**
  * The agent messages of a thread holding a question that may wait (`questionsWaiting`), and its Re-ask notes that
- * still wait, so Decide's queue reads no message. A message's body stays only until its excerpt is worked out, and
- * for a permission's command line.
+ * still wait, so Decide's queue reads no message. A message's body stays until its excerpt is worked out; a
+ * permission's has no excerpt and keeps it for its command line.
  */
 export interface InboxDecideFacts {
   asks: InboxAskHead[];
@@ -4249,6 +4249,7 @@ export class InboxStore {
         const otherChoices = new Set(
           this.questionRecords(message.id)
             .filter((other) => other.key !== question.key)
+            .map((other) => toInboxQuestion(other, false))
             .flatMap((other) => other.choices.flatMap((c) => (c.image ? [c.image.src] : []))),
         );
         const images = (message.inline_images ?? [])
