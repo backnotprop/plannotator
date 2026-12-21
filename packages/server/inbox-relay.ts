@@ -51,7 +51,7 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { sha256Hex, type InboxDevice, type InboxDevices } from "@plannotator/shared/inbox/devices";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { InboxCatchUpError, type InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
@@ -68,6 +68,8 @@ export const INBOX_RELAY_FILE = "relay.json";
 
 /** How long one call to the relay may take: a pairing waits on it before answering. */
 const RELAY_REQUEST_MS = 10_000;
+/** A phone's catch-up that stopped at a line it could not read tries again from the same seq after this long. */
+export const RELAY_CATCH_UP_RETRY_MS = 2_000;
 /** How long a pairing waits on the sign-in service for this computer's relay pass (a signed-in computer only). */
 const PAIRING_PASS_MS = 3_000;
 /** What `hello` from a relay that names no version means: the first relay, 1.0. */
@@ -604,7 +606,10 @@ export function createInboxRelay(context: InboxRelayContext) {
    * under its key, until it has them all. One pass at a time per phone; a
    * line written meanwhile asks for another pass.
    */
+  /** Phones whose catch-up waits to try again (`RELAY_CATCH_UP_RETRY_MS`). */
+  const catchUpRetries = new Map<string, ReturnType<typeof setTimeout>>();
   const pump = async (deviceId: string): Promise<void> => {
+    if (stopped) return;
     if (isAgent(deviceId)) {
       sent.delete(deviceId);
       return;
@@ -625,15 +630,32 @@ export function createInboxRelay(context: InboxRelayContext) {
           if (from === undefined) return;
           let reached = from;
           let any = false;
-          for (const line of store.eachChangeSince(from)) {
-            any = true;
-            if (!devices.get(deviceId)?.carriage) return;
-            const frame = await recordFrame(deviceId, line, reached, key);
-            // A carriage frame moved the cursor meanwhile: start again from it.
-            if (sent.get(deviceId) !== reached) continue pass;
-            if (!transmit(frame)) return;
-            reached = line.seq;
-            sent.set(deviceId, reached);
+          try {
+            for (const line of store.eachChangeSince(from)) {
+              any = true;
+              if (stopped || !devices.get(deviceId)?.carriage) return;
+              const frame = await recordFrame(deviceId, line, reached, key);
+              if (stopped) return;
+              // A carriage frame moved the cursor meanwhile: start again from it.
+              if (sent.get(deviceId) !== reached) continue pass;
+              if (!transmit(frame)) return;
+              reached = line.seq;
+              sent.set(deviceId, reached);
+            }
+          } catch (error) {
+            if (stopped) return;
+            if (!(error instanceof InboxCatchUpError)) throw error;
+            // The phone keeps its cursor before the line that could not be read; the next pass starts there.
+            log(`catch-up for ${deviceId} stopped before ${error.seq}; again in ${RELAY_CATCH_UP_RETRY_MS} ms`);
+            if (!catchUpRetries.has(deviceId)) {
+              const timer = setTimeout(() => {
+                catchUpRetries.delete(deviceId);
+                void pump(deviceId);
+              }, RELAY_CATCH_UP_RETRY_MS);
+              (timer as { unref?: () => void }).unref?.();
+              catchUpRetries.set(deviceId, timer);
+            }
+            return;
           }
           if (!any) break;
         }
@@ -1082,6 +1104,8 @@ export function createInboxRelay(context: InboxRelayContext) {
     },
     stop(): void {
       stopped = true;
+      for (const timer of catchUpRetries.values()) clearTimeout(timer);
+      catchUpRetries.clear();
       unsubscribe?.();
       unsubscribeSnoozes?.();
       if (snoozeTimer) clearTimeout(snoozeTimer);
