@@ -5,6 +5,7 @@
  *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts server-loops <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts loops <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep] [gc] [skip=<step>,…]
  *
@@ -13,7 +14,9 @@
  * U+00FF on every line (37% of the owner's lines carry one). `live` starts the Inbox in the sandbox of
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
  * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
- * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads. `walks`
+ * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
+ * `server-loops` opens the store with the thread cache's limits, reads the list, empties the cache, then times each server
+ * read of every thread twice (cold, then again) with the threads it read back from disk. `walks`
  * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with
  * thread reads, the server's reads that walked every thread (inbox-store-walks.ts; on a tree without its indexes, the
  * walks they replaced) and search's build, with the heap and resident memory at each step (after a full collection
@@ -243,6 +246,48 @@ function store(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
+async function serverLoops(dataDir: string): Promise<void> {
+  refuseRealDataDir(dataDir, "memory server-loops");
+  // Imported here: the other modes' numbers never carry the server's modules.
+  const { inboxWallEntries } = await import("../../packages/server/inbox-artifact-pins");
+  const { firstAgentMessageAt } = await import("../../packages/server/inbox-connect-pill-off");
+  const { inboxStoreFeedbackAgents } = await import("../../packages/server/inbox-feedback");
+  const { recentInboxPictures } = await import("../../packages/server/inbox-image-copies");
+  const { ownLooksRead } = await import("../../packages/server/inbox-looks");
+  const { personalAgentConnectedHere } = await import("../../packages/server/inbox-personal-agents");
+  const { createInboxReviewIndex } = await import("../../packages/server/inbox-reviews");
+  const { inboxUsageFacts } = await import("../../packages/server/inbox-usage-facts");
+  const t0 = performance.now();
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), threads: store.threadIds().length };
+  let t = performance.now();
+  store.listRows();
+  out.listMs = Math.round(performance.now() - t);
+  store.kept().cache.evictAll();
+  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const reads: [string, () => unknown][] = [
+    ["wall", () => inboxWallEntries(store, false).length],
+    ["firstAgent", () => firstAgentMessageAt(store)],
+    ["feedback", () => inboxStoreFeedbackAgents(store).length],
+    ["pictures", () => recentInboxPictures(store).length],
+    ["looks", () => ownLooksRead(store, [], 5_000).items.length],
+    ["personalAgents", () => personalAgentConnectedHere({ dataDir, config: {}, store })],
+    ["reviews", () => createInboxReviewIndex(store).threads().length],
+    ["usageFacts", () => Object.keys(inboxUsageFacts(day, { store, config: () => ({}), links: () => [], devices: () => [], budgetMs: Number.POSITIVE_INFINITY })).length],
+  ];
+  for (const [name, read] of reads) {
+    const passes = [0, 1].map(() => {
+      const before = store.kept().cache.stats().reads;
+      t = performance.now();
+      const answer = read();
+      return { ms: ms(performance.now() - t), reads: store.kept().cache.stats().reads - before, answer };
+    });
+    out[name] = { cold: passes[0], again: { ms: passes[1]!.ms, reads: passes[1]!.reads } };
+  }
+  out.atEnd = procStatus("self");
+  console.log(JSON.stringify(out));
+}
+
 function loops(dataDir: string): void {
   refuseRealDataDir(dataDir, "memory loops");
   const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
@@ -386,9 +431,10 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
+else if (mode === "server-loops") await serverLoops(args[0]!);
 else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|live|store|loops|walks …");
+  console.error("usage: memory.ts scale|live|store|server-loops|loops|walks …");
   process.exit(2);
 }

@@ -75,11 +75,12 @@ const kept = new WeakMap<InboxStore, Map<string, Read>>();
 
 /** A thread's items, read again only once the thread or its pull requests' end changed: a list of a thousand threads stays cheap. */
 export function threadLooks(store: InboxStore, threadId: string): InboxLookVersions[] {
+  const pulls = store.threadPulls(threadId);
+  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
+  if (!store.threadMayHoldLooks(threadId, merged)) return [];
   let reads = kept.get(store);
   if (!reads) kept.set(store, (reads = new Map()));
   const version = store.threadVersion(threadId);
-  const pulls = store.threadPulls(threadId);
-  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
   const last = reads.get(threadId);
   if (last && last.version === version && last.merged === merged) return last.looks;
   const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);

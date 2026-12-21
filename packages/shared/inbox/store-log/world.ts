@@ -1,6 +1,6 @@
 /**
  * A realistic Inbox, written through the store's own write paths from a seeded random walk: agents' messages
- * with questions, action items, attachments and hashtags; the person's picks (typed notes too, a key at a time),
+ * with questions, action items, attachments (pictures too), html blocks and hashtags; the person's picks (typed notes too, a key at a time),
  * Sends, re-asks, comments, reads, archives and New messages; an agent naming a thread the person started, and
  * the person sending one on to another session; cards (an agent's drop the person then sees), initiatives, steps
  * and PRs; pins, thread tags, snoozes and reply drafts; project renames and combines; and thread deletions. A refused step (the store's own rules) is skipped, as a person
@@ -117,6 +117,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     if (chance(0.5)) parts.push("", questionBlock(n++));
     if (chance(0.2)) parts.push("", questionBlock(n++));
     if (chance(0.15)) parts.push("", actionBlock());
+    // Now and then a page in the text (an html block).
+    if (n % 5 === 0) parts.push("", "```html", `<p>${words(3)}</p>`, "```");
     const picture = more() < 0.15 ? pictureQuestion() : null;
     if (picture) parts.push("", picture.block);
     let files: InboxAttachment[] | undefined;
