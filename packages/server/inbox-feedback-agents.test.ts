@@ -150,7 +150,7 @@ test("the names read no thread: the same as the walk of every message", () => {
   const w = everyThreadWorld();
   try {
     const before = inboxFeedbackAgents(w.store.threadIds().flatMap((id) => w.store.threadMessageIds(id).flatMap((m) => w.store.message(m) ?? [])));
-    expect(before).toEqual(["Codex", "Claude Code", "Pi"]);
+    expect(before).toEqual(["Codex", "OpenClaw", "Claude Code", "Pi"]);
     expect(inboxStoreFeedbackAgents(w.store)).toEqual(before);
     const evicted = w.evicted();
     expect(withReads(evicted, () => inboxStoreFeedbackAgents(evicted))).toEqual({ value: before, reads: 0 });

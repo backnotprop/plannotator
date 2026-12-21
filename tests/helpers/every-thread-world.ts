@@ -46,7 +46,7 @@ export function everyThreadWorld(seed = 7): EveryThreadWorld {
   const old = store.threadIds().slice(0, 3);
   for (let i = 0; i < 4; i++) {
     later(20);
-    const root = send({ author: agent("claude-code", i), inline_images: [file("image")] });
+    const root = send({ author: agent("claude-code", i), inline_images: [file("image")], look: { word: "finished", name: null } });
     later(1);
     send({ author: agent("codex", i), reply_to: root.id, attachments: [file("markdown"), file("image")] });
   }
