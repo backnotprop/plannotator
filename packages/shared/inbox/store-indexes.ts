@@ -224,8 +224,8 @@ const step = (had: boolean, has: boolean) => (has ? 1 : 0) - (had ? 1 : 0);
 
 /**
  * Per thread, what the reads of every thread ask before they read one: counts of the messages that may give them
- * something (a thread at 0 gives nothing), and two of its messages' times. A time is null once a later line changed
- * a message's time or author: the store then reads the thread.
+ * something (a thread at 0 gives nothing), and two of its messages' times. A time is null when not known (a later line
+ * changed a message's time or author, or the thread has no picture): the store then reads the thread.
  */
 export class InboxThreadMarks {
   /** Files, a guided review, or an agent's text with an html fence (`threadArtifactRefs`). */
@@ -238,8 +238,8 @@ export class InboxThreadMarks {
   reviews = 0;
   /** A picture among the files (the copies' backfill). */
   images = 0;
-  /** The last message's `created_at`, as `Date.parse` reads it. */
-  lastAt: number | null = Number.NaN;
+  /** The last message's `created_at`, as `Date.parse` reads it, while the thread has a picture. */
+  lastAt: number | null = null;
   /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
   firstAgentAt: number | null | undefined = undefined;
 }
@@ -355,38 +355,46 @@ export class InboxMessageIndexes {
   }
 
   private marks(prev: InboxMessage | undefined, next: InboxMessage): void {
-    let marks = this.threadMarks.get(next.thread_id);
-    if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
-    const agent = next.author.kind === "agent";
-    if (!prev) {
-      marks.lastAt = Date.parse(next.created_at);
-      if (agent && marks.firstAgentAt === undefined) marks.firstAgentAt = Date.parse(next.created_at);
-    } else {
-      const moved = prev.created_at !== next.created_at;
-      if (moved) marks.lastAt = null;
-      if ((prev.author.kind === "agent") !== agent || (moved && agent)) marks.firstAgentAt = null;
-    }
-    marks.artifacts += step(!!prev && holdsArtifact(prev), holdsArtifact(next));
-    if (hasFiles(next) || (prev && hasFiles(prev))) {
-      const before = prev ? lookMarksOf(prev) : null;
-      const after = lookMarksOf(next);
-      marks.lookShows += step(!!before?.shows, after.shows);
-      marks.lookCounts += step(!!before?.counts, after.counts);
-    }
-    marks.reviews += step(!!prev && holdsReview(prev), holdsReview(next));
-    marks.images += step(!!prev && holdsImage(prev), holdsImage(next));
+    const author = next.author;
+    const agent = author.kind === "agent";
     const hostBefore = prev ? rootAgentHost(prev) : null;
     const host = rootAgentHost(next);
     if (hostBefore !== host) {
       if (hostBefore) this.rootAgentHosts.change(hostBefore, -1);
       if (host) this.rootAgentHosts.change(host, 1);
     }
-    const author = next.author;
     if (prev && prev.author.kind === "agent" && (!agent || prev.author.host !== (author as { host?: string | null }).host || prev.created_at !== next.created_at)) this.agentHostsLastAtExact = false;
-    if (author.kind === "agent" && author.host && typeof next.created_at === "string") {
+    if (agent && author.host && typeof next.created_at === "string") {
       const at = this.agentHostsLastAt.get(author.host);
       if (at === undefined || next.created_at > at) this.agentHostsLastAt.set(author.host, next.created_at);
     }
+
+    const artifacts = step(!!prev && holdsArtifact(prev), holdsArtifact(next));
+    const reviews = step(!!prev && holdsReview(prev), holdsReview(next));
+    const image = holdsImage(next);
+    const images = step(!!prev && holdsImage(prev), image);
+    const look = hasFiles(next) || (prev && hasFiles(prev)) ? [prev ? lookMarksOf(prev) : null, lookMarksOf(next)] as const : null;
+    const shows = look ? step(!!look[0]?.shows, look[1].shows) : 0;
+    const counts = look ? step(!!look[0]?.counts, look[1].counts) : 0;
+    const moved = !!prev && prev.created_at !== next.created_at;
+    const turned = !!prev && (prev.author.kind === "agent") !== agent;
+    // Most later lines change none of it: the thread's marks are not looked up.
+    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0) return;
+    let marks = this.threadMarks.get(next.thread_id);
+    if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
+    marks.artifacts += artifacts;
+    marks.reviews += reviews;
+    marks.images += images;
+    marks.lookShows += shows;
+    marks.lookCounts += counts;
+    if (!prev) {
+      // Only a thread with a picture is asked its last time (the picture copies' backfill); any other reads it.
+      marks.lastAt = marks.images > 0 ? Date.parse(next.created_at) : null;
+      if (agent && marks.firstAgentAt === undefined) marks.firstAgentAt = Date.parse(next.created_at);
+      return;
+    }
+    if (moved || (images > 0 && marks.images === 1)) marks.lastAt = null;
+    if (turned || (moved && agent)) marks.firstAgentAt = null;
   }
 
   private threadFacts(prev: InboxMessage | undefined, next: InboxMessage): void {
