@@ -2746,7 +2746,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /**
    * When the person last did something in each thread (approval "inbox-recent-activity-filter", shared's acted.ts):
-   * what the log holds (`store.personActedAt`) and what acted.json holds (an open, a film, a draft, an Ask AI question). `withActed` puts
+   * what the log holds (`store.personActedAt`) and what acted.json holds (a film, a draft, an Ask AI question; not an open). `withActed` puts
    * it on the rows the window and the phone read as `acted_at`, never on `store.listRow`, which agents read through.
    * With it, the same way, `last_sent` (core inbox-last-sent.ts, `store.personLastSent`): the list's Last sent
    * view. A linked machine's row keeps the `last_sent` its own Inbox gave it (this store holds none of its messages).
@@ -11969,10 +11969,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "through_seq: a message seq (a whole number, 0 or more).", { field: "through_seq" });
         }
         const looked = store.markSeen(seenMatch[1]!, typeof through === "number" ? through : undefined);
-        // `opened` (additive): the person chose this thread (the window's opening look): "Recent activity" (acted.ts).
+        // `opened` (additive): the person chose this thread (the window's opening look). Opening is not acting, so it
+        // never sets "Recent activity" (acted.ts): only genuine work does (a reply, pick, 👍, comment, saved draft,
+        // film, Ask AI). The anonymous usage totals still count the open (inbox-usage.ts).
         if (body.opened === true) {
-          acted.note(seenMatch[1]!);
-          // The anonymous usage totals: a thread the person opened (inbox-usage.ts).
           usage.count("inbox.person.threads_opened");
         }
         return json({ thread: looked });
