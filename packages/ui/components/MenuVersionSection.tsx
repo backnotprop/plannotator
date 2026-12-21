@@ -86,15 +86,17 @@ export const MenuVersionSection: React.FC<MenuVersionSectionProps> = ({
               <span className="text-muted-foreground/40">·</span>
             </>
           )}
-          <a
-            href={hasUpdate ? updateInfo!.releaseUrl : 'https://github.com/backnotprop/plannotator/releases'}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={closeMenu}
-            className="text-muted-foreground hover:text-foreground transition-colors"
-          >
-            {hasUpdate ? "What's new" : 'Release notes'}
-          </a>
+          {(hasUpdate || configStore.peek('managedOffline') !== true) && (
+            <a
+              href={hasUpdate ? updateInfo!.releaseUrl : 'https://github.com/backnotprop/plannotator/releases'}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={closeMenu}
+              className="text-muted-foreground hover:text-foreground transition-colors"
+            >
+              {hasUpdate ? "What's new" : 'Release notes'}
+            </a>
+          )}
         </span>
         {!hasUpdate && checkFailing && (
           <span className="text-muted-foreground" data-menu-update-check-failing="">
