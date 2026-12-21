@@ -1153,7 +1153,7 @@ export interface InboxAskHead {
   excerpt?: string | null;
 }
 interface InboxReaskNote {
-  by: { host?: string; session?: string };
+  by: { host?: string; session?: string | null };
   wakes: boolean;
   ids: readonly string[];
 }
