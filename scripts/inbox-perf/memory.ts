@@ -34,7 +34,8 @@ import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 const [mode, ...args] = process.argv.slice(2);
 
-function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number } | null {
+function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number; footprintMb?: number } | null {
+  if (process.platform === "darwin" && pid === "self") return macStatus();
   try {
     const text = readFileSync(`/proc/${pid}/status`, "utf8");
     const kb = (key: string) => Number(new RegExp(`${key}:\\s+(\\d+)`).exec(text)?.[1] ?? 0);
@@ -42,6 +43,14 @@ function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number } | nu
   } catch {
     return null;
   }
+}
+
+/** macOS: resident now, the peak (getrusage), and the footprint Activity Monitor shows as Memory (`footprint`). */
+function macStatus(): { rssMb: number; hwmMb: number; footprintMb?: number } {
+  const text = Bun.spawnSync(["footprint", "-p", String(process.pid)]).stdout.toString();
+  const found = /Footprint:\s+([\d.]+)\s+(KB|MB|GB)/.exec(text);
+  const footprintMb = found ? Math.round(Number(found[1]) * { KB: 1 / 1024, MB: 1, GB: 1024 }[found[2] as "KB" | "MB" | "GB"]) : undefined;
+  return { rssMb: Math.round(process.memoryUsage().rss / 1048576), hwmMb: Math.round(process.resourceUsage().maxRSS / 1024), footprintMb };
 }
 
 const median = (samples: number[]) => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
