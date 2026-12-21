@@ -3324,6 +3324,8 @@ export interface ManagedSettings {
   server?: string;
   /** Only `true` can be managed: nothing of ours and no third party is contacted; sharing stays off unless a share and paste address is given. */
   offline?: true;
+  /** Set by `withManagedImplications` only, never read from the file: Guided Review sharing is off (no `guideShareUrl`, or `share: "disabled"`). */
+  guideShare?: "disabled";
 }
 
 /**
@@ -3483,23 +3485,19 @@ export function readManagedSettings(
 /**
  * What `server` and `offline` imply for the keys that already exist, so every
  * resolver below and in the OpenCode plugin and Pi extension reads one answer.
- * An explicit key still wins over what `server` gives. Offline with no paste
- * home keeps sharing off: a short link would otherwise go to the default paste
- * service.
+ * The company's server serves sign-in, the Inbox and release files, not share,
+ * paste or guide hosting, so those are off unless the file names an address:
+ * plan sharing needs both `shareUrl` and `pasteUrl` (a short link would
+ * otherwise go to the default paste service), Guided Review sharing needs
+ * `guideShareUrl`. An explicit `share: "disabled"` turns both off.
  */
 export function withManagedImplications(settings: ManagedSettings): ManagedSettings {
   const out: ManagedSettings = { ...settings };
-  const { server } = out;
-  if (!server && !out.offline) return out;
+  if (!out.server && !out.offline) return out;
   out.telemetry = false;
   out.jina ??= false;
-  if (server) {
-    out.shareUrl ??= server;
-    out.pasteUrl ??= server;
-    out.guideShareUrl ??= server;
-  } else if (out.share === undefined && !(out.shareUrl && out.pasteUrl)) {
-    out.share = "disabled";
-  }
+  if (out.share === "disabled" || !out.guideShareUrl) out.guideShare = "disabled";
+  if (out.share === undefined && !(out.shareUrl && out.pasteUrl)) out.share = "disabled";
   return out;
 }
 
@@ -3518,7 +3516,6 @@ export function managedServer(settings: ManagedSettings = loadManagedSettings())
  * this table is the one place to change (environment.md, "Managed settings").
  */
 export const MANAGED_SERVER_ROUTES = {
-  feedback: "/feedback",
   latestRelease: "/releases/latest",
   releaseDownload: "/releases/download",
   releasePage: (version: string) => `/releases/tag/v${version}`,
@@ -3542,7 +3539,9 @@ export function managedEnvAssignments(settings: ManagedSettings, platform: NodeJ
     PLANNOTATOR_AUTO_UPDATE: "0",
   };
   const server = settings.server;
-  if (!server) return { ...env, PLANNOTATOR_RELAY_URL: "off", PLANNOTATOR_ACCOUNT_URL: "off", PLANNOTATOR_FEEDBACK_URL: "off" };
+  env.PLANNOTATOR_RELAY_URL = "off";
+  env.PLANNOTATOR_FEEDBACK_URL = "off";
+  if (!server) return { ...env, PLANNOTATOR_ACCOUNT_URL: "off" };
   const secure = server.startsWith("https:") || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(server);
   if (secure) {
     env.PLANNOTATOR_UPDATE_CHECK = "1";
@@ -3551,9 +3550,7 @@ export function managedEnvAssignments(settings: ManagedSettings, platform: NodeJ
     env.PLANNOTATOR_INSTALL_SCRIPT_URL = `${server}${platform === "win32" ? MANAGED_SERVER_ROUTES.installPs1 : MANAGED_SERVER_ROUTES.installSh}`;
     delete env.PLANNOTATOR_AUTO_UPDATE;
   }
-  env.PLANNOTATOR_RELAY_URL = server;
   env.PLANNOTATOR_ACCOUNT_URL = server;
-  env.PLANNOTATOR_FEEDBACK_URL = `${server}${MANAGED_SERVER_ROUTES.feedback}`;
   return env;
 }
 
@@ -3662,6 +3659,14 @@ export function resolveShareBaseUrl(requested?: string, env: NodeJS.ProcessEnv =
  */
 export function resolvePasteApiUrl(requested?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   return loadManagedSettings().pasteUrl ?? (requested || env.PLANNOTATOR_PASTE_URL || undefined);
+}
+
+/** Whether Guided Review sharing is on: the managed settings' own answer for guides, else `resolveSharingEnabled`. */
+export function resolveGuideSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  const managed = loadManagedSettings();
+  if (managed.guideShare === "disabled") return false;
+  if (managed.guideShareUrl) return true;
+  return resolveSharingEnabled(config, env);
 }
 
 /** Where shared Guided Reviews are uploaded by default (guide share hosting contract, §7). */
