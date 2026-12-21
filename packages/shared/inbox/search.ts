@@ -375,9 +375,6 @@ export interface InboxSearchBuildStats {
   totalMs: number;
 }
 
-/** A search index no search asked for in this long leaves memory (`dropIfIdle`). */
-export const INBOX_SEARCH_IDLE_MS = 30 * 60_000;
-
 export class InboxSearchIndex {
   private readonly store: InboxStore;
   private readonly sliceMs: number;
@@ -395,8 +392,6 @@ export class InboxSearchIndex {
   private projectNames = new Map<string, string>();
 
   private built = false;
-  /** When a search last asked for the index (`dropIfIdle`). */
-  private usedAt = 0;
   private building: Promise<void> | null = null;
   private generation = 0;
   private reloadsSeen = -1;
@@ -437,24 +432,6 @@ export class InboxSearchIndex {
     this.flushTimer = null;
   }
 
-  /**
-   * Let a built index go when no search asked for it for `idleMs`: its memory is given back and it stops following the
-   * store; the next search builds it again from the store. True when it went.
-   */
-  dropIfIdle(idleMs = INBOX_SEARCH_IDLE_MS): boolean {
-    if (!this.built || this.building || this.now() - this.usedAt < idleMs) return false;
-    this.dispose();
-    this.built = false;
-    this.generation += 1;
-    this.resetIndex();
-    this.dirtyThreads.clear();
-    this.dirtyMessages.clear();
-    this.dirtyProjects.clear();
-    this.mark = new Int32Array(0);
-    this.seq = new Bytes(4096);
-    return true;
-  }
-
   /** The index is built and current with the store's last re-read. */
   ready(): boolean {
     return this.built && this.reloadsSeen === this.store.reloadCount() && !this.tooManyDead();
@@ -471,7 +448,6 @@ export class InboxSearchIndex {
 
   /** Build (or rebuild after a re-read) unless current; one build at a time, every caller awaits it. */
   ensureBuilt(): Promise<void> {
-    this.usedAt = this.now();
     if (this.ready()) return Promise.resolve();
     if (this.building) return this.building;
     const generation = ++this.generation;
@@ -1109,7 +1085,6 @@ export class InboxSearchIndex {
    */
   search(query: InboxSearchQuery, reader: "person" | "agent" = "person"): InboxSearchAnswer {
     const started = this.now();
-    this.usedAt = started;
     this.flush();
     const q = query.q.trim();
     // Without a quote mark: the terms as always, the last a prefix, and `marks` the same array.
