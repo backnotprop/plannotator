@@ -48,7 +48,6 @@ for (const seed of [3, 17]) {
     roots.push(dataDir);
     const world = writeInboxWorld({ dataDir, seed, steps: 400 });
     let seq = world.store.cursor();
-    world.store.close();
 
     const file = messageFiles(dataDir)[0]!;
     const candidates = latestMessages(file).filter((line) => !(line.record as InboxMessage).page_actions);
@@ -84,7 +83,7 @@ for (const seed of [3, 17]) {
     appendFileSync(file, `${variants.map((variant) => variant.text).join("\n")}\n{"v":1,"seq":`);
 
     const store = InboxStore.open(dataDir, { now: world.now });
-    try {
+    {
       const parsed = store.changesSince(0);
       const stored = [...store.eachChangeSince(0, true)];
       expect(stored.map((line) => line.seq)).toEqual(parsed.map((line) => line.seq));
@@ -100,8 +99,6 @@ for (const seed of [3, 17]) {
       // A tail catch-up from part way reads the same.
       const from = parsed[Math.floor(parsed.length / 2)]!.seq;
       expect([...store.eachChangeSince(from, true)].map((line) => inboxEventPayloadText(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));
-    } finally {
-      store.close();
     }
   });
 }
