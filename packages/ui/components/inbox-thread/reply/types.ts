@@ -422,6 +422,8 @@ export interface FieldTags {
   options: readonly TagOption[];
   /** The sessions the text still tags, in order, every time they change. */
   onChange: (ids: readonly string[]) => void;
+  /** The sessions a kept draft's words tag: tagged again while their `@label` stands in the words. */
+  restore?: readonly string[];
   /** The one line under the field while the text tags an agent that does not own the thread. Absent: the Notes part. */
   note?: (props: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => ReactNode;
 }

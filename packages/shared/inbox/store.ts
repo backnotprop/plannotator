@@ -205,7 +205,7 @@ import {
   type InboxLiveSiteRef,
 } from "@plannotator/core/inbox-types";
 import { checkReplyDraftConflict, projectReplyDraft, replyDraftFilesAfter, settleReplyDraftAfterSend } from "@plannotator/core/inbox-reply-draft";
-import type { InboxReplyMention } from "@plannotator/core/inbox-types";
+import type { InboxReplyDraftTag, InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeUnusedInboxBlobs } from "./attachments";
@@ -9558,7 +9558,7 @@ export class InboxStore {
     // The same save again (its answer was lost): the draft it made, as it is. Nothing is written, nothing is told.
     const replayed = this.replyDraftSavedBy(threadId, input);
     if (replayed) return replayed;
-    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions } = checkInboxReplyDraftInput(this.dir, input);
+    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions, tags } = checkInboxReplyDraftInput(this.dir, input);
     const existing = this.replyDrafts.get(threadId) ?? null;
     // The compare-and-set (@plannotator/core/inbox-reply-draft, one set of rules with a linked machine's held draft).
     // A page's file changes: only the words are compared, a file change elsewhere never refuses this save. A whole
@@ -9584,7 +9584,7 @@ export class InboxStore {
     }
     const sentAs = input.sent_as;
     const added = typeof sentAs === "string" && existing?.body === body && (existing.updated_at === sentAs || this.replyDraftSentAs.get(threadId) === sentAs);
-    const draft = this.writeReplyDraft(threadId, existing, body, files, given, quote, mentions, inboxReplyDraftKey(input));
+    const draft = this.writeReplyDraft(threadId, existing, body, files, given, quote, mentions, inboxReplyDraftKey(input), tags);
     if (added) this.replyDraftSentAs.set(threadId, sentAs);
     return draft;
   }
@@ -9605,6 +9605,7 @@ export class InboxStore {
     quote: InboxReplyQuote | null | undefined = undefined,
     mentions: readonly InboxReplyMention[] | undefined = undefined,
     key: string | null = null,
+    tags: readonly InboxReplyDraftTag[] | undefined = undefined,
   ): InboxReplyDraft {
     // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart. The
     // quote (approval "inbox-reply-quote") and the mentions (approval "inbox-drag-threads") as `projectReplyDraft` says.
@@ -9612,7 +9613,7 @@ export class InboxStore {
     const now = this.stamp();
     const last = this.replyDraftLastStamps.get(threadId);
     const at = last !== undefined && now <= last ? new Date(Date.parse(last) + 1).toISOString() : now;
-    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions }, at);
+    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions, tags }, at);
     this.replyDraftLastStamps.set(threadId, draft.updated_at);
     writeInboxReplyDraft(this.dir, draft, key);
     this.replyDrafts.set(threadId, draft);
