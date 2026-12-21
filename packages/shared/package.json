@@ -240,6 +240,7 @@
     "./inbox/answered-words": "./inbox/answered-words.ts",
     "./inbox/person-pictures": "./inbox/person-pictures.ts",
     "./inbox/comment-drafts": "./inbox/comment-drafts.ts",
+    "./inbox/store-log/compact": "./inbox/store-log/compact.ts",
     "./inbox/store-log/sqlite-return/return": "./inbox/store-log/sqlite-return/return.ts",
     "./inbox/project-key": "./inbox/project-key.ts",
     "./linked-worktree": "./linked-worktree.ts",
