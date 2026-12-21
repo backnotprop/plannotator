@@ -959,6 +959,11 @@ export function createInboxLaunch(options: {
         roots: () => roots().filter(mine),
         displayFolder: options.displayFolder,
         host: { stateOf: (ref) => sessionIn(host, ref), readAt: () => stateOf(host).view?.at ?? 0 },
+        sessionIdle: (launchId) => {
+          const session = (roots().find((root) => root.launch!.id === launchId && mine(root)))?.to?.session;
+          const live = session ? options.live.runStateOf(session) : null;
+          return live ? live.busy === false : null;
+        },
         onChange: options.onChange,
         now,
         log,
@@ -3359,7 +3364,7 @@ ${result.text}`);
     async prepare(
       target: InboxLaunchTarget,
       // `ownBranch`: a coordinator's; on boat it works on a branch of its own. `startAt`: the branch or commit that starts from.
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean; startAt?: string },
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean; startAt?: string; notOnBoat?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -3373,8 +3378,10 @@ ${result.text}`);
       // own is needed on this computer: it runs on its machine, so its install and sign-in here are never asked about.
       const boatLinked = !!options.boat && options.boatLinked?.() === true;
       const boatAsked = target.start_in === "boat";
+      // A coordinator's own agent (the owner, 2026-12-20): it waits on this computer's Inbox, so boat only adds sleeps and wakes.
+      if (boatAsked && input.notOnBoat) throw new InboxError("validation_error", "A coordinator runs on a computer, not on boat. Its workers can still start on boat.", { field: "to.launch.start_in" });
       if (boatAsked && !boatLinked) throw boatNotLinked(input.from ? (options.machineName?.() ?? null) : null);
-      const boatFits = !("resume" in target && target.resume) && !inOrca && (boatAsked || input.background !== true);
+      const boatFits = !input.notOnBoat && !("resume" in target && target.resume) && !inOrca && (boatAsked || input.background !== true);
       let onBoat = boatFits && startsOnBoat(target.start_in, startInSet(), host.agent, boatLinked);
       // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
       // below, once the project's drive answered, before anything is written.

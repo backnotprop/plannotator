@@ -7,7 +7,8 @@
 import { AgentPlaceBadge, agentPlaceOf } from '../agents/placeMark';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { AgentIconDialog, type AgentIconPlace } from '../agents/AgentIconDialog';
+import type { AgentIconPlace } from '../agents/AgentIconDialog';
+import { AgentIconDialog } from '../agents/agentIconDialogLazy';
 import { useShownAgentFace } from '../agents/projectFace';
 import { AGENT_FACE_PICK } from '../../shared/inbox/coordinator-tot';
 import type { InboxThread } from '@plannotator/core/inbox-types';

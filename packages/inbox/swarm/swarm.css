@@ -74,6 +74,9 @@
 .ib-ghost-g { display: inline-block; flex: none; background-color: currentColor; -webkit-mask: var(--ib-ghost-src) center / contain no-repeat; mask: var(--ib-ghost-src) center / contain no-repeat; }
 .ib-ghost-accent { color: var(--primary); }
 
+/* ── The Ghost button: first in the top bar; muted at rest, its count in the accent; pressed takes the accent (.ib-artbtn) ── */
+.ib-ghostbtn-n { color: var(--primary); }
+
 /* ── The summary row under the title ── */
 .ib-swarm-line { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .ib-swarm-tog { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 10px 0 4px; border: 0; border-radius: 15px; background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--muted-foreground); font: inherit; cursor: pointer; }

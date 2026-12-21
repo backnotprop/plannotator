@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { firstWords } from '@plannotator/core/inbox-folding';
 import { isInboxNote, type InboxMessageWire, type InboxReplyQuote, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { attachmentImageUrl } from '../attachments';
-import { inboxMessageImageUrl, scaledImageUrl } from '../images';
+import { inboxMessageImageUrl, namedImageUrl, scaledImageUrl } from '../images';
+import { fileNowSha } from '../data/artifactMarks';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { whenTime } from '../format';
 import type { SentAnswerGroup } from '../sentReply';
@@ -17,7 +18,7 @@ export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<strin
   if (text) return { message, text, words };
   const inline = message.inline_images?.find(file => file.kind === 'image');
   const file = message.attachments?.find(file => file.kind === 'image');
-  const picture = inline ? inboxMessageImageUrl(message.id, inline.ref) : file ? attachmentImageUrl(file, 'sent') : undefined;
+  const picture = inline ? namedImageUrl(inboxMessageImageUrl(message.id, inline.ref), fileNowSha(inline.id, inline.sent_sha256), inline.id) : file ? attachmentImageUrl(file, 'sent') : undefined;
   const label = answers.get(message.id)?.[0]?.answers[0]?.answer || message.questions?.[0]?.prompt || message.attachments?.[0]?.name;
   return { message, picture, file: inline ? undefined : file?.id, text: picture ? 'Picture' : label || 'Message' };
 }

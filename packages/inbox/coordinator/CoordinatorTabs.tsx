@@ -37,6 +37,7 @@ import { Tip } from '../components/Tip';
 import { CoordinatorContext } from './context';
 import { PanelRightIcon } from './PanelIcon';
 import { ArtifactStrip, type StripOpen } from './ArtifactStrip';
+import { useDockMotion } from './dockMotion';
 
 const GOAL = 'goal:';
 const THREADS = 'threads';
@@ -146,8 +147,9 @@ export interface TabsProps {
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
-  /** Beside the chat on a computer: closes the panel (its button in the chat's header opens it again). */
+  /** Beside the chat on a computer: the panel toggle closes and opens it. */
   onClosePanel?: () => void;
+  onOpenPanel?: () => void;
   /** A strip artifact in the chat itself (a worker's opens in its tab). */
   openChatArtifact?: StripOpen;
 }
@@ -162,8 +164,11 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide, onClosePanel, openChatArtifact }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide, onClosePanel, onOpenPanel, openChatArtifact }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  // Beside the chat the panel opens and closes on the sidebar's motion; narrow, it replaces the chat at once.
+  const onScreen = useDockMotion(compact || visible, dock, inner);
   const fixed = CoordinatorContext ? 2 : 1;
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   // The fixed tabs' drawn width with the gap after each; kept while they are hidden so hiding them never frees their room.
@@ -190,10 +195,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const fileTabOf: CoordinatorFileTab | null = fileOf ? { file: fileOf, name: target.fileName ?? 'File' } : refOf ? { ref: refOf, name: target.fileName ?? 'File' } : null;
   if (target?.id && fileTabOf && !sameFile(workerFiles.get(target.id), fileTabOf)) setWorkerFiles(new Map(workerFiles).set(target.id, fileTabOf));
   const onWorkerFile = !!fileTabOf;
-  const viewing = visible && !obscured;
+  // A closing panel keeps drawing what it showed until the close settles.
+  const viewing = (compact ? visible : onScreen) && !obscured;
   const dockId = `ib-co-dock-${useId()}`;
   // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize.
   const beside = !compact && !wide;
+  const toggle = !compact && !!onClosePanel && !!onOpenPanel;
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
@@ -201,9 +208,11 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const measure = () => {
       if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list), shrinkable.current));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
-      if (dock.current?.clientWidth) {
-        setTight(phone && dock.current.clientWidth < 370);
-        setNarrow(!phone && dock.current.clientWidth < 400);
+      // The held content's width: a closing panel keeps its tabs as they were.
+      const width = inner.current?.clientWidth;
+      if (width) {
+        setTight(phone && width < 370);
+        setNarrow(!phone && width < 400);
       }
     };
     remeasure.current = measure;
@@ -211,7 +220,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const observer = new ResizeObserver(measure);
     // From the next frame: this can mount while the browser tells sizes inside the chat, and a wider part watched then
     // is a page error in WebKit ("ResizeObserver loop completed with undelivered notifications").
-    const watched = [parent, list, dock.current];
+    const watched = [parent, list, inner.current];
     const frame = requestAnimationFrame(() => watched.forEach((el) => el && observer.observe(el)));
     return () => {
       cancelAnimationFrame(frame);
@@ -382,9 +391,20 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   };
 
   return (
-    <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
+    <div ref={dock} id={dockId} className="ib-co-dock" hidden={compact && !visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : onWorkerFile ? 'worker' : undefined} data-co-wide={wide || undefined} data-co-beside={listBeside && id ? '' : undefined}>
       {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
+      {/* One toggle at the window's right edge, open or closed, as the sidebar's stays at the left. */}
+      {toggle && (
+        <div className="ib-co-paneltoggle">
+          <Tip content={visible ? 'Hide panel' : 'Show panel'}>
+            <button type="button" className="ib-co-wide" aria-label={visible ? 'Hide panel' : 'Show panel'} aria-controls={dockId} onClick={visible ? onClosePanel : onOpenPanel} data-co-panel-toggle="">
+              <PanelRightIcon size={15} />
+            </button>
+          </Tip>
+        </div>
+      )}
+      <div ref={inner} className="ib-co-dockin" hidden={!compact && !onScreen}>
       <nav className="ib-co-tabs" aria-label="Coordinator threads" data-co-fixed={fixed}>
         {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
         <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} fixed={fixed} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
@@ -407,13 +427,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
                 </button>
               </Tip>
             )}
-            {!compact && onClosePanel && (
-              <Tip content="Hide panel">
-                <button type="button" className="ib-co-wide" aria-label="Hide panel" onClick={onClosePanel} data-co-panel-toggle="">
-                  <PanelRightIcon size={15} />
-                </button>
-              </Tip>
-            )}
+            {toggle && <span className="ib-co-toggleroom" aria-hidden="true" />}
           </>} />
       </nav>
       <div className="ib-co-panel" hidden={chatOpen || context || (!!id && !listBeside)} data-co-list={listBeside ? 'beside' : undefined} {...spaceTabPanelProps(prefix, THREADS)}>
@@ -460,6 +474,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

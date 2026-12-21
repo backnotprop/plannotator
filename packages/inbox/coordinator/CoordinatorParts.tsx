@@ -34,7 +34,6 @@ import { CoordinatorSwitching } from './CoordinatorAgent';
 import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
-import { PanelRightIcon } from './PanelIcon';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
 import { useHoldPress } from '../holdPress';
 import { closeTotPickerOn, openTotPicker } from './totPick';
@@ -84,8 +83,8 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   speakers?: ReadonlyMap<string, string> | null;
   review?: Review;
   showList?: () => void;
-  /** The panel is closed beside the chat: its button, at the header's end, opens it. */
-  panel?: () => void;
+  /** The panel is closed beside the chat: the header keeps room at its end for the panel's toggle. */
+  panel?: boolean;
 }
 
 export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review, panel }: HeaderProps) {
@@ -105,16 +104,11 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
         <Tip content={pending > 0 ? `Threads · ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'}>
           <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
             <Icon name="contents" size={17} />
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}
-      {panel && (
-        <Tip content="Show panel">
-          <button type="button" className="ib-iconbtn ib-co-panelbtn" aria-label="Show panel" onClick={panel} data-co-panel-toggle="">
-            <PanelRightIcon size={16} />
-          </button>
-        </Tip>
-      )}
+      {panel && <span className="ib-co-panelroom" aria-hidden="true" />}
     </>
   );
 }

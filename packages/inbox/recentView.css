@@ -21,6 +21,20 @@
 .ib-vsw-t { display: inline-flex; flex-direction: column; }
 .ib-vsw-t::after { content: attr(data-t); height: 0; overflow: hidden; visibility: hidden; font-weight: 550; user-select: none; pointer-events: none; }
 .ib-listcol.ib-narrow .ib-vsw-set { gap: 14px; }
+/* The list's refresh, at the bar's far right (the rows' right edge), the words' size: drawn only under the pointer,
+   on the keyboard's focus, and through its turn. A screen without a hovering pointer has the pull instead. */
+.ib-vsw { display: flex; align-items: center; }
+.ib-vsw-set { flex: 1; }
+.ib-vsw-re { position: relative; display: none; flex: none; margin-right: 12px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); opacity: 0; cursor: pointer; }
+.ib-vsw-re::before { content: ""; position: absolute; inset: -8px; }
+.pn-inbox .ib-vsw-re svg.ib-ic { display: block; width: 1em; height: 1em; }
+.ib-vsw-re:focus-visible { display: inline-flex; opacity: 1; outline: 2px solid var(--ring); outline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-vsw-re { display: inline-flex; }
+  .ib-vsw:hover .ib-vsw-re, .ib-vsw-re[data-refreshing] { opacity: 1; }
+  .ib-vsw-re:hover { color: color-mix(in oklch, var(--foreground) 78%, var(--muted-foreground)); }
+}
+@media (prefers-reduced-motion: no-preference) { .ib-vsw-re { transition: opacity 120ms ease-out, color 120ms ease; } }
 /* A phone: each word a thumb's target, 44 px tall. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-rview { padding: 0 12px 2px; }

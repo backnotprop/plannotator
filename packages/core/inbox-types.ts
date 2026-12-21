@@ -3519,6 +3519,8 @@ export interface InboxUpdate {
   action: "script" | "copy";
   releaseUrl: string;
   publishedAt?: string;
+  /** Additive, `available` only: the release is downloaded and checked in the background, so Update now only installs it and restarts. */
+  staged?: true;
 }
 
 export function isInboxHealth(value: unknown): value is InboxHealth {

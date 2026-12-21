@@ -603,7 +603,7 @@ const countBoxes = (page: Page, thread: string) =>
     });
   });
 
-test('the header draws no number: ten open questions and 120 files are 30 px icons, pressed or not, light and dark', async ({ browser }: { browser: Browser }) => {
+test('the header draws its counts on the icons: ten open questions and 120 files, pressed or not, light and dark', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   // Ten open questions and 120 files, as a long coordinator chat has.
   const files = join(folder, 'notes');
@@ -641,8 +641,9 @@ test('the header draws no number: ten open questions and 120 files are 30 px ico
       const boxes = await countBoxes(page, first.thread_id);
       for (const b of boxes) {
         expect(b.height, `${b.name}`).toBe(30);
-        expect(b.width, `${b.name}`).toBe(30);
-        expect(b.room, `${b.name} draws no number`).toBeNull();
+        // A counted button grows to the right to carry its number; it keeps its 30 px square with none.
+        expect(b.width, `${b.name}`).toBeGreaterThanOrEqual(30);
+        expect(b.room, `${b.name} draws its number`).not.toBeNull();
         expect(b.toNext, `${b.name} keeps off the next button`).toBeGreaterThanOrEqual(0);
       }
       return boxes.map((b) => [b.name, b.width]);
@@ -671,7 +672,7 @@ test('the header draws no number: ten open questions and 120 files are 30 px ico
   }
 });
 
-test("the coordinator's header: no number on a desktop, and one row of 44 px icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
+test("the coordinator's header: its counts on the icons on a desktop, and one row of icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   // Ten open questions in the coordinator's own chat, as in the person's screenshot.
   const root = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
@@ -699,7 +700,7 @@ test("the coordinator's header: no number on a desktop, and one row of 44 px ico
     await questions.click();
     await page.mouse.move(1, 1);
     await picture(page, 'desktop-questions-on', true);
-    if (!before) for (const b of await countBoxes(page, chat)) expect([b.width, b.room], `${b.name}: a 30 px icon, no number`).toEqual([30, null]);
+    if (!before) for (const b of await countBoxes(page, chat)) { expect(b.width, `${b.name}: grows for its number`).toBeGreaterThanOrEqual(30); expect(b.room, `${b.name}: draws its number`).not.toBeNull(); }
   } finally {
     await desk.close();
   }
@@ -721,7 +722,7 @@ test("the coordinator's header: no number on a desktop, and one row of 44 px ico
             right: box.right,
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
-              // No number drawn on any (the owner, 2026-12-19): the count is in the name and the tooltip.
+              // A counted button carries its number on the icon (the owner, "Number on the corner"): the count is in the name and tooltip too.
               return { label: b.getAttribute('aria-label') ?? '', words: b.innerText.trim(), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right };
             }),
           };
@@ -729,7 +730,12 @@ test("the coordinator's header: no number on a desktop, and one row of 44 px ico
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
         for (const want of [/^Back to/, /^Review/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
-          expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '' });
+          // A plain button is a 44 px square; one with a count grows to the right to carry it, so its words are the number.
+          expect(b.label, `${width}`).toMatch(/\S/);
+          expect(b.h, `${width}: ${b.label}`).toBe(44);
+          expect(b.top, `${width}: ${b.label}`).toBe(drawn.buttons[0]!.top);
+          expect(b.w, `${width}: ${b.label}`).toBeGreaterThanOrEqual(44);
+          expect(b.words, `${width}: ${b.label}`).toMatch(/^\d*$/);
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
           if (i > 0) expect(b.left).toBeGreaterThanOrEqual(drawn.buttons[i - 1]!.right - 0.5);
         }

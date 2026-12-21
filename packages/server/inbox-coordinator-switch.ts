@@ -132,7 +132,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
       },
     });
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
-    const { launch: made, ...prepared } = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject });
+    const { launch: made, ...prepared } = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject, notOnBoat: true });
     const also = ((await deps.opens?.(c).catch(() => [])) ?? []).filter((folder) => folder !== made.folder);
     const launch: InboxLaunchRecord = also.length > 0 ? { ...made, also_folders: also } : made;
     let note: InboxMessage;

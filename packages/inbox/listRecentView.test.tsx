@@ -12,8 +12,8 @@
  * leaving it while a thread is still open (the thread closes first), or from a field or a key something else used;
  * a real filter that stops applying, or loses its own badge, under the view; the view's empty words missing, or shown
  * where the filter's own picks left nothing ("No threads match" says that); nothing said to a screen reader; a row
- * whose act ages past the 8 hours while the list holds leaving under the pointer at the next redraw (a list read),
- * instead of at the next whole sort.
+ * kept in the view after its act has aged past the 8 hours (the age must reach back from the clock now, not from the
+ * last whole sort's, so an aged row is gone at the next redraw and the view is never threads acted in beyond 8 hours).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: nothing is fetched.
  */
@@ -372,19 +372,26 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect($('[data-recent-view-empty]')).toBeNull();
   });
 
-  test('a row acted in 7 h 59 min ago stays as its act ages past the 8 hours while the list holds; the next whole sort lets it go', async () => {
-    const edge = { ...ACTED, sections: [{ id: 'waiting', label: 'Waiting on you', threads: [row('t-ledger', 'ledger', 'waiting', { acted: 1 }), row('t-harbor', 'harbor', 'waiting', { acted: 8 - 1 / 60 })] }] } as unknown as ListModel;
+  test('a row at 7 h 59 min is kept, one at 8 h 01 min dropped, and a row is gone the moment its act ages past the 8 hours on any redraw (no whole sort needed)', async () => {
+    // At turn-on: ledger (1 h) and harbor (7 h 59 min) kept, old-harbor (8 h 01 min) already dropped.
+    const edge = {
+      ...ACTED,
+      sections: [
+        {
+          id: 'waiting',
+          label: 'Waiting on you',
+          threads: [row('t-ledger', 'ledger', 'waiting', { acted: 1 }), row('t-harbor', 'harbor', 'waiting', { acted: 8 - 1 / 60 }), row('t-old-harbor', 'harbor', 'waiting', { acted: 8 + 1 / 60 })],
+        },
+      ],
+    } as unknown as ListModel;
     latest = edge;
     draw();
     await turnOn();
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
-    // Two minutes on, a list read (an agent's message elsewhere) redraws the list with no whole sort: harbor stays.
+    // Two minutes on, a plain list read (an agent's message elsewhere) redraws with no whole sort: harbor's act is now
+    // past the 8 hours, so it is gone at this redraw. The age reaches back from the clock now, not the last whole sort's.
     setSystemTime(new Date(NOW.getTime() + 2 * 60_000));
     latest = { ...edge, sections: edge.sections.map((s) => ({ ...s, threads: [...s.threads] })) } as ListModel;
-    draw();
-    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
-    // The next whole sort reads the clock again: harbor's act is past the 8 hours now.
-    sortEpoch = 2;
     draw();
     expect(rowIds()).toEqual(['t-ledger']);
   });

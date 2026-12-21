@@ -111,14 +111,18 @@ export interface InboxCoordinatorBroughtNow {
 }
 
 /**
- * A thread or goal the person hid in the panel: their view only. No agent's command reads it, and the coordinator goes
- * on tracking it.
+ * A thread or goal the person hid in the panel, or a part of the panel they folded: their view only. No agent's command
+ * reads it, and the coordinator goes on tracking it.
  */
 export interface InboxCoordinatorHidden {
-  kind: "thread" | "ask";
-  /** The thread's id, or the goal's key. */
+  kind: "thread" | "ask" | "part";
+  /** The thread's id, the goal's key, or the part (`COORDINATOR_PANEL_PARTS`). */
   id: string;
 }
+
+/** Parts of the panel that fold: the artifacts strip. */
+export const COORDINATOR_PANEL_PARTS = ["artifacts"] as const;
+export const isPanelPart = (value: unknown): value is (typeof COORDINATOR_PANEL_PARTS)[number] => (COORDINATOR_PANEL_PARTS as readonly unknown[]).includes(value);
 
 /** A summary line the person cleared: its cleaned text, and when. */
 export interface InboxCoordinatorCleared {
