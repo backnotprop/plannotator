@@ -46,6 +46,8 @@ It copies the seeded data dir to a new scratch folder first, because the appends
 
 To time a branch, copy `scripts/inbox-perf/` into its worktree and run it there.
 
+`bun scripts/inbox-perf/ghost.ts <seed root> <messages>` times what a wake, a poll and one look at a ghost thread cost with that many undelivered ghost-thread messages, and how often each pass reads the Swarm switch from the config.
+
 ## 3. Live baseline (one sandboxed Inbox)
 
 Build first (`bun run --cwd apps/review build && bun run build:hook`). Then run:
