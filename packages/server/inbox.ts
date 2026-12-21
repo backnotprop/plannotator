@@ -1789,7 +1789,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
   const stepWatches = createStepWatches();
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
-  const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
+  const sharedSessions = createSharedSessions({ wrote: (session) => store.sessionThreadDates(session), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
   /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
   const antigravityAgents = new Set<string>();
@@ -1807,7 +1807,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     const session = live.continuedBy(agent.session) ?? agent.session;
     // One the Inbox started has its steps from its launch.
-    if (feed !== "claude") return launch.launchedSessions().has(session) ? null : { feed, session };
+    if (feed !== "claude") return launch.hasLaunchedSession(session) ? null : { feed, session };
     return launch.claudeLaunchOf(session) === null ? { feed, session } : null;
   };
   /** The steps of the sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
@@ -1840,10 +1840,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const codexRollouts: CodexRollouts = createCodexRollouts({
     home: () => codexHome(agentEnvironment),
     wanted: () => {
+      const wanted = outsideSteps.wantedSessions();
+      if (wanted.size === 0) return wanted;
       const sessions = new Set<string>();
       for (const thread of outsideWatched()) {
         const agent = outsideAgentOf(thread);
-        if (agent?.feed === "codex" && outsideSteps.wants(agent.session)) sessions.add(agent.session);
+        if (agent?.feed === "codex" && wanted.has(agent.session)) sessions.add(agent.session);
       }
       return sessions;
     },
@@ -8078,7 +8080,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * launched (the launch engine starts those again on a message) that is not running now. Any other just has them saved
    * until it next reads the thread, and one on a linked computer is that computer's to decide.
    */
-  const mayWake = (threadId: string, session: string) => launch.enabled() || !launch.launchedSessions().has(session) || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
+  const mayWake = (threadId: string, session: string) => launch.enabled() || !launch.hasLaunchedSession(session) || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
   const coordinatorRunDeps: Omit<CoordinatorRunDeps, "coordinators" | "start" | "linked"> = {
     launchOn: () => launch.enabled(),
     mayWake,
