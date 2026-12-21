@@ -1325,6 +1325,7 @@ const INDEX_SKIP = new Set([
   "markCuts",
   "scanEveryThread",
   "indexSaved",
+  "indexError",
   "listeners",
   "replyDraftListeners",
   "pinListeners",
@@ -1732,6 +1733,8 @@ export class InboxStore {
   private static indexClasses: object[] | null = null;
   /** When the saved index was last written or read, and whether this start read it. */
   private indexSaved = { changes: 0, seq: 0, restored: false };
+  /** Why the last `saveIndex` wrote nothing. */
+  private indexError: string | null = null;
 
   private indexFields(): Record<string, unknown> {
     const self = this as unknown as Record<string, unknown>;
@@ -1853,7 +1856,8 @@ export class InboxStore {
     let payload: Buffer;
     try {
       payload = serializeInboxIndex(this.indexFields(), InboxStore.indexClasses!);
-    } catch {
+    } catch (err) {
+      this.indexError = err instanceof Error ? err.message : String(err);
       return false;
     }
     const files = inboxIndexFiles(this.dir, this.log.files());
@@ -1863,8 +1867,8 @@ export class InboxStore {
   }
 
   /** Whether this start read the saved index, and how many seqs were written since it was last saved. */
-  indexStatus(): { restored: boolean; seqsSince: number } {
-    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
+  indexStatus(): { restored: boolean; seqsSince: number; error: string | null } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq, error: this.indexError };
   }
 
   private beginLoad(): void {

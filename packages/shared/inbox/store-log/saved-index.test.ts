@@ -29,6 +29,8 @@ function world(seed: number) {
   return { dataDir, ...writeInboxWorld({ dataDir, seed, steps: 220 }) };
 }
 
+const saves = (store: InboxStore) => expect({ saved: store.saveIndex(), error: store.indexStatus().error }).toEqual({ saved: true, error: null });
+
 const reads = (store: InboxStore) => everyRead(store, { sessions: SESSIONS, bytes: true });
 
 function sameAsRebuilt(dataDir: string, now: () => Date, restored: boolean) {
@@ -40,7 +42,7 @@ function sameAsRebuilt(dataDir: string, now: () => Date, restored: boolean) {
 test("a start from the saved index reads what a start from the files reads, with lines written after it by this store and by one without an index", () => {
   for (const seed of [3, 17, 4242]) {
     const { dataDir, store, now } = world(seed);
-    expect(store.saveIndex()).toBe(true);
+    saves(store);
     sameAsRebuilt(dataDir, now, true);
     const project = store.ensureProject({ name: "web", root: "/work/web" });
     const opened = store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the save", body: "Written after the index." }).message;
@@ -56,7 +58,7 @@ test("a start from the saved index reads what a start from the files reads, with
 test("a torn or damaged index, a changed covered line and a rewritten file each start from the files", () => {
   const { dataDir, store, now } = world(9);
   const index = inboxIndexPath(inboxDir(dataDir));
-  const fresh = () => expect(store.saveIndex()).toBe(true);
+  const fresh = () => saves(store);
 
   fresh();
   truncateSync(index, statSync(index).size - 7);

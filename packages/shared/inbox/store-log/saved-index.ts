@@ -180,20 +180,20 @@ export function inboxIndexBuild(): string {
 
 const PLAIN = new Set<object | null>([Object.prototype, Array.prototype, Map.prototype, Set.prototype, null]);
 
-/** Every object in `state`, once each, to `visit`; its contents after it. */
-function eachObject(state: Record<string, unknown>, visit: (value: object) => void): void {
+/** Every object in `state`, once each, to `visit`; its contents after it. A function in it goes to `fn`. */
+function eachObject(state: Record<string, unknown>, visit: (value: object) => void, fn: (path: string) => void = () => {}): void {
   const seen = new Set<object>();
-  const stack: unknown[] = Object.values(state);
+  const stack: [unknown, string][] = Object.entries(state).map(([k, v]) => [v, k]);
   while (stack.length > 0) {
-    const value = stack.pop();
-    if (typeof value === "function") throw new Error("A function is held in the store's state.");
+    const [value, path] = stack.pop()!;
+    if (typeof value === "function") fn(path);
     if (value === null || typeof value !== "object" || seen.has(value)) continue;
     seen.add(value);
     visit(value);
     if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) continue;
-    if (value instanceof Map) for (const [k, v] of value) stack.push(k, v);
-    else if (value instanceof Set || Array.isArray(value)) for (const v of value as Iterable<unknown>) stack.push(v);
-    else for (const key of Object.keys(value)) stack.push((value as Record<string, unknown>)[key]);
+    if (value instanceof Map) for (const [k, v] of value) stack.push([k, path], [v, `${path}[]`]);
+    else if (value instanceof Set || Array.isArray(value)) for (const v of value as Iterable<unknown>) stack.push([v, `${path}[]`]);
+    else for (const key of Object.keys(value)) stack.push([(value as Record<string, unknown>)[key], `${path}.${key}`]);
   }
 }
 
@@ -220,6 +220,8 @@ export function serializeInboxIndex(state: Record<string, unknown>, classes: rea
     if (kind < 0) throw new Error(`The store's state holds a ${(proto as { constructor?: { name?: string } }).constructor?.name ?? "class"} a new store does not.`);
     instances.push(value);
     kinds.push(kind);
+  }, (path) => {
+    throw new Error(`A function is held in the store's state: ${path}.`);
   });
   return serialize({ state, instances, kinds }, { binaryType: "nodebuffer" }) as Buffer;
 }
