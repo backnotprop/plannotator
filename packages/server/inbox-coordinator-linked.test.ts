@@ -466,6 +466,10 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(((await back.json()) as Json).coordinator.tot).toBe("artist");
       await post(here, `${far}/coordinators/${there.coordinator}/picture`, { serverSession, picture: null, idempotency_key: crypto.randomUUID() }, true);
       expect(existsSync(join(there.w.dataDir, "inbox", "coordinator-pictures", there.coordinator))).toBe(false);
+      await post(here, `${far}/coordinators/${there.coordinator}/tot`, { serverSession, tot: null, idempotency_key: crypto.randomUUID() }, true);
+      expect((await post(here, `${far}/threads/${chat}/name`, { serverSession, name: "Desk", idempotency_key: crypto.randomUUID() }, true)).status).toBe(200);
+      await waitFor("its name back there", async () => (await own()).name === "Desk");
+      await waitFor("its name back here", async () => ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).some((c) => c.id === there.coordinator && c.name === "Desk"));
     }
   }, 120_000);
 

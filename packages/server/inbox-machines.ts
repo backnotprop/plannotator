@@ -536,7 +536,8 @@ const FILE_READ_ROUTE = /^open-in\//;
  */
 /** A coordinator's Context file there (inbox-coordinator-files.ts), for this window's Context tab. */
 const COORDINATOR_FILE_ROUTE = /^coordinators\/coo_[0-9A-HJKMNP-TV-Z]{26}\/files\/att_[0-9A-HJKMNP-TV-Z]{26}$/;
-const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, COORDINATOR_FILE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
+const COORDINATOR_PICTURE_ROUTE = /^coordinators\/coo_[0-9A-HJKMNP-TV-Z]{26}\/picture$/;
+const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, COORDINATOR_FILE_ROUTE, COORDINATOR_PICTURE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
 /** How long telling a machine which of its launches the windows show may take; a failed tell is made again on reconnect. */
 const RUN_STEPS_TELL_MS = 10_000;
 /** The reads a linked machine's window makes of this mark (`linked-reads`): steps, a review's files, a hover, a file check. */
@@ -1269,7 +1270,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
     // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
-    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators" && !COORDINATOR_FILE_ROUTE.test(route)) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators" && !COORDINATOR_FILE_ROUTE.test(route) && !COORDINATOR_PICTURE_ROUTE.test(route)) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // Which launches its stream sends here is this Inbox's to say (`runStepWatch`, from every window's report): through
     // the forward an agent here, or a page's plain GET, would replace that set and stop the person's live steps.
     if (safeDecode(route) === "launch/steps-watch") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
