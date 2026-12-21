@@ -113,6 +113,9 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
         sentMessageAnnotations: store.sentMessageAnnotations(id),
         replyDraft: store.replyDraft(id),
         decisionExport: decisionExport(store, id),
+        peek: store.peekThread(id),
+        rootSeen: store.rootSeenSeq(id),
+        agentLatestAt: store.agentLatestAt(id),
       },
     ];
   }
@@ -123,6 +126,8 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
         {
           wire: store.messageWire(id),
           cursor: store.messageCursor(id),
+          has: store.hasMessage(id),
+          questionsRead: store.questionsOfRead(store.message(id)!, store.message(thread)),
           questions: store.questionsOf(id).map((q) => ({ q, record: store.questionRecord(`${id}/${q.key}`), lineSeq: store.questionLineSeq(`${id}/${q.key}`) })),
         },
       ];
@@ -147,6 +152,14 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
       initiativeThreads: store.initiativeThreads(),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
+    },
+  ];
+  yield [
+    "indexed",
+    {
+      grillMe: store.grillMeMessages().map((m) => m.id),
+      sendsPerDay: [...store.personSendsPerDay()].sort((a, b) => a - b),
+      projects: projects.map((p) => [p.id, [...store.agentProjectThreads(p.id)].sort(), [...store.projectRootIds(p.id)].sort()]),
     },
   ];
   yield ["pins", store.pins()];

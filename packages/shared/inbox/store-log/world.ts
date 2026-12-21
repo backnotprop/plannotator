@@ -22,8 +22,9 @@ const AGENTS: Agent[] = [
   { kind: "agent", host: "codex", session: "ses_world_b", name: null },
   { kind: "agent", host: "pi", session: "ses_world_c", name: "Pi" },
 ];
-const WORDS = "deploy retry billing worker flag schema cache review merge release webhook invoice queue migration bookmark search".split(" ");
+const WORDS = "deploy retry billing worker flag schema cache review merge release webhook invoice queue migration bookmark search grilling".split(" ");
 const TAGS = ["#Billing", "#Search", "#Release"];
+const SKILLS_BLOCK = "**Skills referenced** (the person is asking you to invoke these skills when acting on this message):\n- `";
 
 function pullRefs(value: string) {
   const parsed = parseInboxThreadPullRefs([value], "add");
@@ -198,7 +199,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     const id = picked.size > 0 && chance(0.8) ? pick([...picked]) : pick(agentMessages);
     picked.delete(id);
     const qs = store.questionsOf(id).filter((q) => q.state === "picked");
-    store.sendReply(id, { words: chance(0.7) ? `${words(6)}${chance(0.3) ? ` ${pick(TAGS)}` : ""}` : undefined, questions: qs.map((q) => ({ key: q.key, revision: q.revision })), idempotency_key: `r-${n++}` });
+    const said = chance(0.7) ? `${words(6)}${chance(0.3) ? ` ${pick(TAGS)}` : ""}` : undefined;
+    store.sendReply(id, { words: said && n % 3 === 0 ? `${said}\n\n${SKILLS_BLOCK}${pick(["grill-me", "bro"])}\`` : said, questions: qs.map((q) => ({ key: q.key, revision: q.revision })), idempotency_key: `r-${n++}` });
   };
 
   const ops: [weight: number, run: () => void][] = [
