@@ -116,14 +116,15 @@ class JsonlInboxLog implements InboxLog {
    * Each file is in seq order (lines are appended as seqs are handed out), so a merge of the files by seq is the
    * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
    */
-  replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean } = {}): boolean {
+  replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean; from?: ReadonlyMap<string, number> } = {}): boolean {
     if (!this.view && !this.restored) this.restored = this.restoreBrokenSwaps();
+    const from = options.from;
     this.tornFiles.clear();
     const files = this.storeFiles();
     if (options.sort) {
       const lines: { line: InboxLine; place: InboxLinePlace }[] = [];
       for (const path of files) {
-        const reader = FileLines.open(path, this.readBytes ?? MAX_READ, this.cap(path));
+        const reader = FileLines.open(path, this.readBytes ?? MAX_READ, this.cap(path), from?.get(path));
         if (!reader) continue;
         for (let raw = reader.next(); raw; raw = reader.next()) {
           const line = parseInboxLine(raw.toString("utf8"));
@@ -138,7 +139,7 @@ class JsonlInboxLog implements InboxLog {
     const readBytes = this.readBytes ?? Math.min(MAX_READ, Math.max(MIN_READ, Math.floor(REPLAY_READ_BUDGET / Math.max(1, files.length))));
     const heap: Head[] = [];
     files.forEach((path, order) => {
-      const lines = FileLines.open(path, readBytes, this.cap(path));
+      const lines = FileLines.open(path, readBytes, this.cap(path), from?.get(path));
       if (!lines) return;
       const head = { path, order, lines, line: null as unknown as InboxLine, place: null as unknown as InboxLinePlace };
       if (this.advance(head)) heap.push(head);
@@ -180,6 +181,10 @@ class JsonlInboxLog implements InboxLog {
     }
     if (head.lines.torn) this.tornFiles.add(head.path);
     return false;
+  }
+
+  files(): string[] {
+    return this.storeFiles();
   }
 
   /** Every store file in the order the store always read them: initiatives, routines, then each project's. */
@@ -710,11 +715,14 @@ export class FileLines {
     this.buf = Buffer.allocUnsafe(Math.max(1, Math.min(readBytes, size)));
   }
 
-  /** Null when the file is not there or cannot be read. `limit`: read only the file's first bytes. */
-  static open(path: string, readBytes: number, limit?: number): FileLines | null {
+  /** Null when the file is not there or cannot be read. `limit`: read only the file's first bytes; `from`: start there. */
+  static open(path: string, readBytes: number, limit?: number, from = 0): FileLines | null {
     try {
       const stat = statSync(path);
-      return stat.isFile() ? new FileLines(path, Math.min(stat.size, limit ?? stat.size), readBytes) : null;
+      if (!stat.isFile()) return null;
+      const lines = new FileLines(path, Math.min(stat.size, limit ?? stat.size), readBytes);
+      lines.pos = Math.min(from, lines.size);
+      return lines;
     } catch {
       return null;
     }

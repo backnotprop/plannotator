@@ -304,6 +304,7 @@ import { InboxMessageIndexes } from "./store-indexes";
 import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
+import { deserializeInboxIndex, INBOX_INDEX_VERSION, inboxIndexBuild, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1298,6 +1299,52 @@ function readExactly(fd: number, offset: number, length: number, into?: Buffer):
   return bytes;
 }
 
+/**
+ * The store's fields a saved index leaves out: what this process holds for its own life (the thread cache, live
+ * sessions, listeners, memos, hand-overs) and what a start reads from files of their own (drafts, pins, snoozes,
+ * Priority, tags). The rest is what applying the lines built, and a start from the index takes it back.
+ */
+const INDEX_SKIP = new Set([
+  "dir",
+  "now",
+  "log",
+  "cache",
+  "messages",
+  "messageSeq",
+  "deliveryPresence",
+  "handover",
+  "heldAnswers",
+  "stillOpenWritten",
+  "deliveryAlerts",
+  "usageRefs",
+  "rowsMemo",
+  "rowCommentWords",
+  "previewLines",
+  "askThreads",
+  "launchesRead",
+  "markCuts",
+  "scanEveryThread",
+  "indexSaved",
+  "listeners",
+  "replyDraftListeners",
+  "pinListeners",
+  "artifactPinListeners",
+  "snoozeListeners",
+  "priorityListeners",
+  "deletionListeners",
+  "threadTagListeners",
+  "replyDrafts",
+  "replyDraftRemovals",
+  "replyDraftSentAs",
+  "replyDraftKeys",
+  "pinList",
+  "artifactPinList",
+  "snoozeList",
+  "priorityState",
+  "threadTagMarks",
+  "tagColourState",
+]);
+
 /** Lines read by their places, each file opened once until `close`. */
 class InboxLineReader {
   private readonly fds = new Map<string, number>();
@@ -1678,14 +1725,35 @@ export class InboxStore {
       limits,
     );
     this.messages = this.cache.messages;
+    InboxStore.indexClasses ??= inboxIndexClasses(this.indexFields());
+  }
+
+  /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
+  private static indexClasses: object[] | null = null;
+  /** When the saved index was last written or read, and whether this start read it. */
+  private indexSaved = { changes: 0, seq: 0, restored: false };
+
+  private indexFields(): Record<string, unknown> {
+    const self = this as unknown as Record<string, unknown>;
+    const state: Record<string, unknown> = {};
+    for (const key of Object.getOwnPropertyNames(this)) {
+      const value = self[key];
+      if (!INDEX_SKIP.has(key) && typeof value !== "function") state[key] = value;
+    }
+    return state;
   }
 
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
    * default. `threadCache`: how many threads' messages stay in memory (`INBOX_THREAD_CACHE_LIMITS` by default).
    */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean } = {}): InboxStore {
+    const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    if (options.savedIndex) {
+      const fromIndex = make();
+      if (fromIndex.loadFromIndex()) return fromIndex;
+    }
+    const store = make();
     store.load();
     return store;
   }
@@ -1698,6 +1766,108 @@ export class InboxStore {
   // ─────────────────────────── reading ───────────────────────────
 
   private load(): void {
+    this.beginLoad();
+    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
+    // the rest are worked out once it ends, so the first list reads none from disk.
+    this.cache.replaying(true);
+    try {
+      const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
+      if (!this.log.replay(apply)) {
+        this.clearRecords();
+        this.log.replay(apply, { sort: true });
+      }
+      this.endLoad();
+    } finally {
+      this.cache.replaying(false);
+    }
+  }
+
+  /**
+   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, with this store half
+   * read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
+   */
+  private loadFromIndex(): boolean {
+    if (!this.log.files) return false;
+    this.beginLoad();
+    const build = inboxIndexBuild();
+    const saved = readInboxIndex(this.dir, build);
+    if (!saved) return false;
+    const files = this.log.files();
+    const from = inboxIndexCoverage(this.dir, saved.meta.files, files);
+    if (!from) return false;
+    let state: Record<string, unknown>;
+    try {
+      state = deserializeInboxIndex(saved.payload, InboxStore.indexClasses!);
+    } catch {
+      return false;
+    }
+    const self = this as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(state)) self[key] = value;
+    this.seq = Math.max(this.seq, this.log.seqFloor());
+    let later = true;
+    this.cache.replaying(true);
+    try {
+      const replayed = this.log.replay(
+        (line, place) => {
+          if (line.seq <= saved.meta.seq) later = false;
+          if (later) this.apply(line, place);
+        },
+        { from },
+      );
+      if (!replayed || !later || !this.indexAgrees()) return false;
+      this.endLoad();
+    } finally {
+      this.cache.replaying(false);
+    }
+    this.indexSaved = { changes: this.changes, seq: this.seq, restored: true };
+    return true;
+  }
+
+  /** A few threads' summaries, worked out again from their lines, equal the index's. */
+  private indexAgrees(): boolean {
+    const threads = [...this.records.threadsWithMessages()];
+    const step = Math.max(1, Math.floor(threads.length / 6));
+    const picked = new Set<string>();
+    for (let i = 0; i < threads.length && picked.size < 6; i += step) picked.add(threads[i]!);
+    for (const threadId of threads.slice(-2)) picked.add(threadId);
+    for (const threadId of picked) {
+      const kept = this.keptFacts.get(threadId);
+      if (!kept) continue;
+      let fresh: InboxThreadFacts | null;
+      try {
+        fresh = this.threadFacts(threadId);
+      } catch {
+        return false;
+      }
+      if (!fresh || !Bun.deepEquals({ ...kept.row }, { ...fresh.row }) || !Bun.deepEquals(kept.decide, fresh.decide) || !Bun.deepEquals(kept.owner, fresh.owner)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Write the saved index: what a start reads instead of every line. False when this log keeps none or the state
+   * holds something an index cannot (`saved-index.ts`); nothing is written then.
+   */
+  saveIndex(): boolean {
+    if (!this.log.files) return false;
+    let payload: Buffer;
+    try {
+      payload = serializeInboxIndex(this.indexFields(), InboxStore.indexClasses!);
+    } catch {
+      return false;
+    }
+    const files = inboxIndexFiles(this.dir, this.log.files());
+    writeInboxIndex(this.dir, { version: INBOX_INDEX_VERSION, build: inboxIndexBuild(), seq: this.seq, files, savedAt: this.now().toISOString() }, payload);
+    this.indexSaved = { changes: this.changes, seq: this.seq, restored: this.indexSaved.restored };
+    return true;
+  }
+
+  /** Whether this start read the saved index, and how many seqs were written since it was last saved. */
+  indexStatus(): { restored: boolean; seqsSince: number } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
+  }
+
+  private beginLoad(): void {
     this.changes += 1;
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     try {
@@ -1714,32 +1884,24 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
-    const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
-    // the rest are worked out once it ends, so the first list reads none from disk.
-    this.cache.replaying(true);
-    try {
-      if (!this.log.replay(apply)) {
-        this.clearRecords();
-        this.log.replay(apply, { sort: true });
-      }
-      this.repairUnsentAnswers();
-      this.loadPins();
-      this.loadArtifactPins();
-      this.loadSnoozes();
-      this.loadPriority();
-      this.loadThreadTags();
-      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
-        for (const threadId of this.records.threadsWithMessages()) {
-          try {
-            this.summaryOf(threadId);
-          } catch {
-            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
-          }
+  }
+
+  private endLoad(): void {
+    this.repairUnsentAnswers();
+    this.loadPins();
+    this.loadArtifactPins();
+    this.loadSnoozes();
+    this.loadPriority();
+    this.loadThreadTags();
+    if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+      for (const threadId of this.records.threadsWithMessages()) {
+        if (this.keptFacts.has(threadId)) continue;
+        try {
+          this.summaryOf(threadId);
+        } catch {
+          // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
         }
       }
-    } finally {
-      this.cache.replaying(false);
     }
   }
 
