@@ -173,7 +173,7 @@ describe("inboxUsageFacts", () => {
 
   test("2,000 threads and 50,000 messages: inside the budget (the measured time is printed)", () => {
     const deps = seeded(2_000, 25);
-    expect(deps.store.decisionDataInput().messages.length).toBe(50_000);
+    expect([...deps.store.decisionDataInput().messages].length).toBe(50_000);
     const runs: number[] = [];
     for (let i = 0; i < 3; i++) {
       const start = performance.now();

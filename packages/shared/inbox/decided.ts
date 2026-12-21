@@ -57,11 +57,15 @@ export interface InboxDecided {
 
 const kept = new WeakMap<InboxMessage, string[]>();
 
-/** The decided lines of these messages, newest first, at most `limit`, older than `before` (an ISO time) when given. */
+/**
+ * The decided lines of these messages, newest first, at most `limit`, older than `before` (an ISO time) when given.
+ * `order`: a message's place in the log (its first line's seq), which orders messages of the same time.
+ */
 export function inboxDecided(
   messages: Iterable<InboxMessage>,
   place: (message: InboxMessage) => Pick<InboxDecided, "thread" | "project"> | null,
   { limit, before }: { limit: number; before?: string | null },
+  order: (message: InboxMessage) => number,
 ): InboxDecided[] {
   const found: { message: InboxMessage; lines: string[] }[] = [];
   for (const message of messages) {
@@ -70,6 +74,7 @@ export function inboxDecided(
     if (!lines) kept.set(message, (lines = inboxDecidedLines(message.body)));
     if (lines.length > 0) found.push({ message, lines });
   }
+  found.sort((a, b) => order(a.message) - order(b.message));
   found.sort((a, b) => (a.message.created_at < b.message.created_at ? 1 : -1));
   const out: InboxDecided[] = [];
   for (const { message, lines } of found) {

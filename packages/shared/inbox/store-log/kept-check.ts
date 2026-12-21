@@ -43,8 +43,8 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
   const { directory, indexes, summary, row, freshRow, latestLines, annotations } = store.kept();
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
-  const messages = [...store.everyMessage()];
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
+  const messages = [...store.streamMessages()].sort((a, b) => cursor(a.id) - cursor(b.id));
   const threadOf = (line: InboxLine): string | null => {
     switch (line.kind) {
       case "message":
@@ -135,6 +135,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     hosts: HOSTS.map((host) => ({ agents: [...indexes.agentSessions.sessionsOf(host)].sort(), woke: [...indexes.wokeSessions.sessionsOf(host)].sort(), waking: [...indexes.wakingSessions.sessionsOf(host)].sort() })),
     blobs: [...indexes.blobs.keys()].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, sortedIds(indexes.attachments.get(id) ?? [])[0] ?? null])),
+    files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
     rows: keptRows,
     readBack,
   };
@@ -154,6 +155,12 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     hosts: HOSTS.map((host) => ({ agents: [...scanAgentSessions(messages, host, false)].sort(), woke: [...scanAgentSessions(messages, host, true)].sort(), waking: [...scanWakingSessions(store, messages, host)].sort() })),
     blobs: [...scanBlobs(messages)].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, messages.find((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((a) => a.id === id))?.id ?? null])),
+    files: Object.fromEntries(
+      messages
+        .filter((m) => m.guide || m.attachments?.length || m.inline_images?.length)
+        .map((m) => [m.id, { project: m.project_id, thread: m.thread_id, blobs: [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => a.sent_sha256).concat(m.guide ? [m.guide.sha256] : []), attachments: (m.attachments ?? []).map((a) => a.id) }] as const)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
     rows: todayRows,
     readBack: heldRecords,
   };
