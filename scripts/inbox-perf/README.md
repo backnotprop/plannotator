@@ -87,7 +87,7 @@ The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails
 bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built>
 ```
 
-It measures two pairs, about 4.5 minutes. When something is past its limit it measures three more and is red only if the median of all five is still past it and at least four of the five are slower. A measurement also needs a smallest difference in its own unit (`LIMITS`), so a few ms never count. A request that fails under load, or a missing number, is red too.
+It measures two pairs, about 4.5 minutes. When even one pair is past a limit it measures three more, and it is red only if the median of all five is still past it and at least four of the five are slower. A measurement also needs a smallest difference in its own unit (`LIMITS`), so a few ms never count. A request that fails under load, or a missing number, is red too.
 
 The noise, 2026-12-21: 12 pairs of main against v0.29.50 on five GitHub runners (the runners themselves differed by up to 3.5 times), and the limit chosen from it. "Same build" is v0.29.50 against itself, six pairs on a shared cloud machine whose own speed moved 2.5 times during the run: the worst case, and it passed.
 
@@ -101,7 +101,7 @@ The noise, 2026-12-21: 12 pairs of main against v0.29.50 on five GitHub runners 
 | Worst stall | 0.90 to 1.15 | 1.27 | 1.4 |
 | Server memory (after a collection, six pairs) | 0.97 to 1.04 | 0.96 (without the collection) | 1.2 |
 
-What it catches, tried on main against v0.29.50 on shared cloud machines (not committed): with the list's rows taking twice as long, red (list p50 2.05, blocked 1.72); with 100 ms added to each list read, red (p50 1.83, blocked 1.61). With 60 or 30 ms added on machines three to four times slower than usual, it stayed green (p50 1.13 and 1.27, the pairs disagreeing): a small slowdown can pass, and the ratios in the run's summary still show it.
+What it catches, tried on shared cloud machines (not committed): with 30 ms added to each list read (about 60 to 90 ms), this build against itself is red, four runs of four (list p50 1.43, 1.56, 1.52 and 1.32 times), and without them it is green, two of two. Against v0.29.50 it would not be: that release's read took about 100 ms. On a machine whose speed moves during the run a slowdown this small can still pass.
 
 The release is driven by the same selectors and routes as this build. When one of them changes, `loop-window.ts` keeps the old one beside the new until the next release. A slowdown the owner accepts raises that limit in the pull request that brings it, and it goes back after the release.
 
