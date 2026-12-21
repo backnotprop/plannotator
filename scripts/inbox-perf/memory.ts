@@ -240,7 +240,7 @@ async function catchup(dataDir: string): Promise<void> {
   // What a newly paired phone or a tab's once=1 costs end to end on this side: every line read and written as JSON.
   t = performance.now();
   let chars = 0;
-  for (const line of store.eachChangeSince(0)) chars += JSON.stringify(line).length;
+  for (const line of store.eachChangeSince(0)) chars += Buffer.from(JSON.stringify(line)).length;
   out.eachSerializedMs = Math.round(performance.now() - t);
   out.serializedChars = chars;
   // The same as the events route and the relay send it: message records as written where nothing changes them.
@@ -250,7 +250,9 @@ async function catchup(dataDir: string): Promise<void> {
     let sent = 0;
     let firstPayload = -1;
     for (const line of store.eachChangeSince(0, true)) {
-      sent += payloads.inboxEventPayloadText(store, line).length;
+      const chunks = new payloads.InboxByteChunks();
+      for (const piece of payloads.inboxEventPayloadParts(store, line)) chunks.add(piece);
+      sent += chunks.take().length;
       if (firstPayload < 0) firstPayload = performance.now() - t;
     }
     out.eachPayloadMs = Math.round(performance.now() - t);

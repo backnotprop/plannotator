@@ -207,7 +207,7 @@ import { permissionCovered } from "@plannotator/core/inbox-permission-scope";
 import { inboxRulesModel } from "./inbox-rules";
 import { askedBefore, forgeChangedSince } from "./inbox-asked-before";
 import { InboxCatchUpError, InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
-import { inboxEventPayload, inboxEventPayloadText } from "./inbox-event-payload";
+import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
@@ -5542,7 +5542,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   const eventPayload = (line: InboxLine) => inboxEventPayload(store, line);
-  const eventPayloadText = (line: InboxLine | InboxStoredMessageLine) => inboxEventPayloadText(store, line);
+  /** One `record` event: what a window's stream and a tab's catch-up send for a store line. */
+  const addRecordEvent = (chunks: InboxByteChunks, line: InboxLine | InboxStoredMessageLine) => {
+    const [first, ...rest] = inboxEventPayloadParts(store, line);
+    chunks.add(`id: ${line.seq}\nevent: record\ndata: ${first}`);
+    for (const piece of rest) chunks.add(piece);
+    chunks.add("\n\n");
+  };
 
   const eventStream = (req: Request, url: URL, via: RequestVia): Response => {
     // A reconnect: EventSource sends the last id it saw, while its URL still
@@ -5565,16 +5571,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Sent as it is read, about 256 KB at a time: a far cursor never becomes one string of the whole store.
       const hello = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`;
       const lines = cursor === null ? null : store.eachChangeSince(cursor, true);
-      const encoder = new TextEncoder();
-      let text = hello;
+      const chunks = new InboxByteChunks();
+      chunks.add(hello);
       const body = new ReadableStream<Uint8Array>({
         pull(controller) {
           let done = lines === null;
           try {
-            while (!done && text.length < 262_144) {
+            while (!done && chunks.size < 262_144) {
               const next = lines!.next();
               if (next.done) done = true;
-              else text += `id: ${next.value.seq}\nevent: record\ndata: ${eventPayloadText(next.value)}\n\n`;
+              else addRecordEvent(chunks, next.value);
             }
           } catch (error) {
             // A line that could not be read fails the whole answer: the tab keeps its cursor and fetches again.
@@ -5582,8 +5588,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             controller.error(error);
             return;
           }
-          if (text) controller.enqueue(encoder.encode(text));
-          text = "";
+          if (chunks.size) controller.enqueue(chunks.take());
           if (done) controller.close();
         },
         cancel() {
@@ -5610,12 +5615,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`);
         send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
         if (cursor !== null) {
+          const chunks = new InboxByteChunks();
+          const flush = () => {
+            if (!chunks.size) return;
+            try {
+              controller.enqueue(chunks.take());
+            } catch {
+              cleanup();
+            }
+          };
           try {
-            for (const line of store.eachChangeSince(cursor, true)) send(`id: ${line.seq}\nevent: record\ndata: ${eventPayloadText(line)}\n\n`);
+            for (const line of store.eachChangeSince(cursor, true)) {
+              addRecordEvent(chunks, line);
+              if (chunks.size >= 262_144) flush();
+            }
+            flush();
           } catch (error) {
             // A line that could not be read: the stream ends after the lines before it, before any live line, so the
             // client reconnects from the last id it got and nothing is skipped.
             if (!(error instanceof InboxCatchUpError)) throw error;
+            flush();
             openEventStreams -= 1;
             counted = false;
             try {
@@ -13123,7 +13142,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       store,
       devices: devices.devices,
       payload: eventPayload,
-      payloadText: eventPayloadText,
+      payloadParts: (line: InboxLine | InboxStoredMessageLine) => inboxEventPayloadParts(store, line),
       apply: devices.asDevice,
       dropDevice: devices.dropDevice,
       account: plannotatorAccount,

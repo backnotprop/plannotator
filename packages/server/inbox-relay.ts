@@ -281,8 +281,8 @@ export interface InboxRelayContext {
   devices: InboxDevices;
   /** A store line as the event stream's `record` event writes it (`eventPayload` in inbox.ts). */
   payload: (line: InboxLine) => unknown;
-  /** `JSON.stringify(payload(line))`, also for a message line read as stored (`eventPayloadText`): the catch-up reads those. */
-  payloadText?: (line: InboxLine | InboxStoredMessageLine) => string;
+  /** `JSON.stringify(payload(line))` in UTF-8 pieces, also for a message line read as stored (`inboxEventPayloadParts`): the catch-up reads those. */
+  payloadParts?: (line: InboxLine | InboxStoredMessageLine) => [string] | [string, Uint8Array, string];
   /** Apply a command as a device, in-process through the device door (inbox-devices.ts `asDevice`). */
   apply: (deviceId: string, command: { method: string; path: string; body?: unknown; app?: unknown; not_after?: unknown }) => Promise<Response>;
   /** Where a new mailbox is made. Default: `relayUrl()`. */
@@ -595,10 +595,11 @@ export function createInboxRelay(context: InboxRelayContext) {
    * must not hold every later line and every command behind a reconnect loop.
    */
   const recordFrame = async (deviceId: string, line: InboxLine | InboxStoredMessageLine, after: number, key: string): Promise<string> => {
-    const seal = async (plaintext: string) => JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(plaintext, key) });
-    const payload = context.payloadText ? context.payloadText(line) : (JSON.stringify(context.payload(line as InboxLine)) ?? "{}");
-    // `{ v, type, after, ...payload }` as text: the payload's own keys follow.
-    const frame = await seal(`{"v":1,"type":"record","after":${after}${payload === "{}" ? "" : `,${payload.slice(1, -1)}`}}`);
+    const seal = async (plaintext: string | Uint8Array) => JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(plaintext, key) });
+    const [first, ...rest] = context.payloadParts ? context.payloadParts(line) : [JSON.stringify(context.payload(line as InboxLine)) ?? "{}"];
+    // `{ v, type, after, ...payload }`: the payload's own keys follow.
+    const head = `{"v":1,"type":"record","after":${after}${first === "{}" ? "}" : `,${first.slice(1)}`}`;
+    const frame = await seal(rest.length ? Buffer.concat([Buffer.from(head), ...rest.map((piece) => (typeof piece === "string" ? Buffer.from(piece) : piece))]) : head);
     if (Buffer.byteLength(frame) <= WEBSOCKET_MESSAGE_LIMIT) return frame;
     log(`record ${line.seq} too large for ${deviceId}`);
     return seal(JSON.stringify({ v: 1, type: "record", after, seq: line.seq, kind: line.kind, id: line.id, too_large: true }));
@@ -634,7 +635,7 @@ export function createInboxRelay(context: InboxRelayContext) {
           let reached = from;
           let any = false;
           try {
-            for (const line of context.payloadText ? store.eachChangeSince(from, true) : store.eachChangeSince(from)) {
+            for (const line of context.payloadParts ? store.eachChangeSince(from, true) : store.eachChangeSince(from)) {
               any = true;
               if (stopped || !devices.get(deviceId)?.carriage) return;
               const frame = await recordFrame(deviceId, line, reached, key);

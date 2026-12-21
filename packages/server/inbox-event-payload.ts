@@ -52,12 +52,47 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
 }
 
 /**
- * `JSON.stringify(inboxEventPayload(store, line))`, the same text; a message line read as stored keeps its record's
- * JSON text as written, never parsed and written again (a phone's first catch-up reads every message).
+ * `JSON.stringify(inboxEventPayload(store, line))` in pieces whose UTF-8 is that text: a message line read as stored
+ * keeps its record's bytes as written, never decoded, parsed and written again (a phone's first catch-up reads every
+ * message). The first piece is text that starts the object.
  */
-export function inboxEventPayloadText(store: InboxStore, line: InboxLine | InboxStoredMessageLine): string {
-  if (!isStoredMessageLine(line)) return JSON.stringify(inboxEventPayload(store, line));
+export function inboxEventPayloadParts(store: InboxStore, line: InboxLine | InboxStoredMessageLine): [string] | [string, Uint8Array, string] {
+  if (!isStoredMessageLine(line)) return [JSON.stringify(inboxEventPayload(store, line))];
   const ghostOf = store.ghostParentOf(line.thread);
-  if (ghostOf) return JSON.stringify({ seq: line.seq, kind: "swarm", id: line.id, thread_id: ghostOf });
-  return `{"seq":${line.seq},"kind":"message","id":${JSON.stringify(line.id)},"first":${line.first},"message":${line.json}}`;
+  if (ghostOf) return [JSON.stringify({ seq: line.seq, kind: "swarm", id: line.id, thread_id: ghostOf })];
+  return [`{"seq":${line.seq},"kind":"message","id":${JSON.stringify(line.id)},"first":${line.first},"message":`, line.json, "}"];
+}
+
+const encoder = new TextEncoder();
+
+/** Text and bytes gathered as UTF-8, handed out in chunks (an event stream's pieces). */
+export class InboxByteChunks {
+  private parts: Uint8Array[] = [];
+  private text = "";
+  size = 0;
+
+  add(piece: string | Uint8Array): void {
+    if (typeof piece === "string") {
+      this.text += piece;
+      this.size += piece.length;
+      return;
+    }
+    this.flushText();
+    this.parts.push(piece);
+    this.size += piece.length;
+  }
+
+  take(): Uint8Array {
+    this.flushText();
+    const out = this.parts.length === 1 ? this.parts[0]! : Buffer.concat(this.parts);
+    this.parts = [];
+    this.size = 0;
+    return out;
+  }
+
+  private flushText(): void {
+    if (!this.text) return;
+    this.parts.push(encoder.encode(this.text));
+    this.text = "";
+  }
 }

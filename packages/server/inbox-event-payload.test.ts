@@ -11,7 +11,14 @@ import { join } from "node:path";
 import type { InboxLine, InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore, isStoredMessageLine } from "@plannotator/shared/inbox/store";
 import { writeInboxWorld } from "../shared/inbox/store-log/world";
-import { inboxEventPayload, inboxEventPayloadText } from "./inbox-event-payload";
+import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
+
+/** The payload's bytes as a window or a phone decodes them. */
+function sent(store: InboxStore, line: Parameters<typeof inboxEventPayloadParts>[1]): string {
+  const chunks = new InboxByteChunks();
+  for (const piece of inboxEventPayloadParts(store, line)) chunks.add(piece);
+  return new TextDecoder().decode(chunks.take());
+}
 
 const roots: string[] = [];
 afterAll(() => {
@@ -90,7 +97,7 @@ for (const seed of [3, 17]) {
       let asStored = 0;
       for (let i = 0; i < parsed.length; i++) {
         if (isStoredMessageLine(stored[i]!)) asStored++;
-        expect(inboxEventPayloadText(store, stored[i]!)).toBe(JSON.stringify(inboxEventPayload(store, parsed[i]!)));
+        expect(sent(store, stored[i]!)).toBe(JSON.stringify(inboxEventPayload(store, parsed[i]!)));
       }
       expect(asStored).toBeGreaterThan(parsed.filter((line) => line.kind === "message").length / 2);
       // Only the line laid out as today's goes as stored; every other variant is parsed.
@@ -98,7 +105,7 @@ for (const seed of [3, 17]) {
       expect(variants.filter((variant) => variant.id !== subjects[2]!.id && storedIds.has(variant.id)).map((variant) => variant.id)).toEqual([replies[6]!.id]);
       // A tail catch-up from part way reads the same.
       const from = parsed[Math.floor(parsed.length / 2)]!.seq;
-      expect([...store.eachChangeSince(from, true)].map((line) => inboxEventPayloadText(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));
+      expect([...store.eachChangeSince(from, true)].map((line) => sent(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));
     }
   });
 }
