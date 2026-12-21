@@ -206,6 +206,16 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     threads.map((id) => [id, store.threadMayHoldArtifacts(id), store.threadMayHoldLooks(id, false), store.threadMayHoldLooks(id, true), store.threadMayHoldReview(id), store.threadHasImages(id), store.threadLastAt(id), store.threadFirstAgentAt(id)]),
   ];
   yield ["agentHosts", { lastAt: store.agentHostsLastAt(), roots: store.rootAgentHosts().sort() }];
+  const usage = store.usageDayInput();
+  yield [
+    "usageDays",
+    {
+      days: usage.days.snapshot(),
+      firstAgent: threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
+      questions: [...usage.questions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+      launches: [...usage.launches()],
+    },
+  ];
   yield ["blobs", store.usedBlobs()];
   // Its messages as a list in log order (the walk's order is not promised), without `byId`, the store's own lookup.
   const { byId: _byId, messages, ...decisionData } = store.decisionDataInput();

@@ -69,7 +69,7 @@ export function inboxUsageWeekText(dataDir: string, now: number = Date.now()): s
   };
   for (const day of days) {
     const facts = inboxUsageFacts(day, deps);
-    const k = inboxKeepingUp(day, store.decisionDataInput());
+    const k = inboxKeepingUp(day, store.usageDayInput());
     const raw = keepingUpFacts(k);
     for (const def of USAGE_KEEPING_UP_FACTS) {
       const shown = def.path === "inbox.messages.ask_nothing" ? `${k.askNothing}/${k.agentMessages}` : String(raw[def.path]);

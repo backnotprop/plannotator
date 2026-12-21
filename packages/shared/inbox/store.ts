@@ -299,6 +299,7 @@ import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } fr
 import { InboxRecordDirectory } from "./store-log/directory";
 import { InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
 import { InboxMessageIndexes } from "./store-indexes";
+import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
@@ -1408,6 +1409,12 @@ export class InboxStore {
   private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
   private readonly messageQuestions = new Map<string, Set<string>>();
+  /** The messages questions name (asking, sent reply, replacing), as the usage facts read them; null for one not seen yet. */
+  private readonly questionRefs = new Map<string, UsageMessage | null>();
+  /** Each question as the usage facts read it, worked out again when it or a message it names changes. */
+  private readonly usageQuestions = new Map<string, UsageQuestion>();
+  /** The questions a sent reply or a replacing message is named by (the asking message's are `messageQuestions`). */
+  private readonly refQuestions = new Map<string, string[]>();
   /**
    * Reply id → the questions that ever pointed at it (`sent_reply_id`, `answered_in_reply.reply_id`): the coordinator's
    * asks check reads a reply's answers from here (`coordinatorPersonWords`), not from every question of its chat. Only
@@ -1867,6 +1874,7 @@ export class InboxStore {
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first, kept!);
         this.messageIndexes.message(prev, record, entry, this.isGhostSay(record), !!prev && this.isGhostSay(prev));
+        if (this.questionRefs.has(record.id)) this.usageRefChanged(record);
         this.factsChanged(record.thread_id);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
         this.notePersonAct(record.thread_id, personActOfMessageLine(prev, record, line.at));
@@ -1979,6 +1987,20 @@ export class InboxStore {
         const ids = this.messageQuestions.get(line.record.message_id);
         if (ids) ids.add(line.record.id);
         else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
+        // Named once, read once: the asking message is held (it was just read above), a sent reply or a replacing
+        // message was just written (or the start's replay holds every thread).
+        for (const ref of [line.record.message_id, line.record.sent_reply_id, line.record.superseded_by?.message_id]) {
+          if (typeof ref !== "string") continue;
+          if (ref !== line.record.message_id) {
+            const named = this.refQuestions.get(ref);
+            if (!named) this.refQuestions.set(ref, [line.record.id]);
+            else if (!named.includes(line.record.id)) named.push(line.record.id);
+          }
+          if (this.questionRefs.has(ref)) continue;
+          const message = this.messages.get(ref);
+          this.questionRefs.set(ref, message ? usageMessageOf(message) : null);
+        }
+        this.usageQuestions.set(line.record.id, usageQuestionOf(line.record, this.usageRefs));
         break;
       }
       case "annotation":
@@ -9881,6 +9903,42 @@ export class InboxStore {
   }
 
   /** What Decision data counts, from memory: the store's records, not a copy of them. */
+  private readonly usageRefs = { get: (id: string) => this.questionRefs.get(id) ?? undefined };
+
+  /** A message a question names changed: it, and the questions that read it, as the usage facts read them. */
+  private usageRefChanged(record: InboxMessage): void {
+    this.questionRefs.set(record.id, usageMessageOf(record));
+    for (const id of [...(this.messageQuestions.get(record.id) ?? []), ...(this.refQuestions.get(record.id) ?? [])]) {
+      const question = this.questions.get(id);
+      if (question) this.usageQuestions.set(id, usageQuestionOf(question, this.usageRefs));
+    }
+  }
+
+  /** What the usage report's day facts read (inbox-usage-facts.ts), from the indexes: no message is read. */
+  usageDayInput(): UsageDayInput {
+    const days = this.messageIndexes.usageDays;
+    const questions = this.usageQuestions;
+    return {
+      days,
+      firstAgentAt: (threadId, day) => {
+        const kept = days.firstAgentUpTo(threadId, day);
+        return kept !== null ? kept : usageFirstAgentOf(this.peekThread(threadId), day);
+      },
+      launches: () => [...this.launchedRootIds].map((id) => days.launch(id)),
+      questions: { [Symbol.iterator]: () => questions.values() },
+      reaskListedIds: (threadId) => (days.hasReaskNotes(threadId) ? this.reaskListedIds(threadId) : new Set()),
+    };
+  }
+
+  /** A message questions name and a question, as `usageDayInput` holds them (the kept check). */
+  usageQuestionRef(id: string): UsageMessage | null | undefined {
+    return this.questionRefs.get(id);
+  }
+
+  usageQuestion(id: string): UsageQuestion | undefined {
+    return this.usageQuestions.get(id);
+  }
+
   decisionDataInput(): DecisionDataInput {
     return {
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
@@ -9963,6 +10021,9 @@ export class InboxStore {
     this.readdressed.clear();
     this.sentBefore.clear();
     this.messageQuestions.clear();
+    this.questionRefs.clear();
+    this.usageQuestions.clear();
+    this.refQuestions.clear();
     this.questionsByReply.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
