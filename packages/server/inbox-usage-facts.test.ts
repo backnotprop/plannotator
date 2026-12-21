@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsageReport, USAGE_INBOX_CAPS, type UsageInboxCap } from "@plannotator/core/usage-metrics";
 import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type PlannotatorConfig } from "@plannotator/shared/config";
+import { usageDayInputOf } from "@plannotator/shared/inbox/usage-days";
 import { buildUsageReport } from "@plannotator/shared/usage-report";
 import { createInboxUsage } from "./inbox-usage";
 import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind, usageInboxCaps } from "./inbox-usage-facts";
@@ -66,12 +67,15 @@ function seeded(threads: number, perThread: number) {
     }
   }
   const store: UsageFactsStore = {
-    decisionDataInput: () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => [] }) as any,
-    launchedRoots: () => [
-      { launch: { started_at: `${DAY}T09:00:00Z`, agent: "codex", folder: SECRETS[2] } },
-      { launch: { started_at: `${DAY}T09:30:00Z`, agent: "claude-code", t3: { thread: SECRETS[3] }, error: { code: "failed" } } },
-      { launch: { started_at: "2026-11-01T09:00:00Z", agent: "pi" } },
-    ] as any,
+    usageDayInput: () =>
+      usageDayInputOf(
+        { messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => new Set() } as any,
+        [
+          { launch: { started_at: `${DAY}T09:00:00Z`, agent: "codex", folder: SECRETS[2] } },
+          { launch: { started_at: `${DAY}T09:30:00Z`, agent: "claude-code", t3: { thread: SECRETS[3] }, error: { code: "failed" } } },
+          { launch: { started_at: "2026-11-01T09:00:00Z", agent: "pi" } },
+        ] as any,
+      ),
     initiatives: () => [{ name: SECRETS[4] }, { name: SECRETS[0], deleted_at: "2026-11-01T00:00:00Z" }] as any,
     threadTagMarkList: () => [
       { thread_id: "msg_t0", tag: SECRETS[4], at: `${DAY}T08:00:00Z` },
@@ -173,7 +177,7 @@ describe("inboxUsageFacts", () => {
 
   test("2,000 threads and 50,000 messages: inside the budget (the measured time is printed)", () => {
     const deps = seeded(2_000, 25);
-    expect([...deps.store.decisionDataInput().messages].length).toBe(50_000);
+    expect(deps.store.threadIds().length).toBe(2_000);
     const runs: number[] = [];
     for (let i = 0; i < 3; i++) {
       const start = performance.now();

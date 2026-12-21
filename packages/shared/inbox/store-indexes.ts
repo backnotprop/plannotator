@@ -9,6 +9,7 @@ import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types
 import { grillMeShown } from "./grill-me-tip";
 import { lookMayStand } from "./looks";
 import { revealDay } from "./reveals";
+import { InboxUsageDays } from "./usage-days";
 import { routinesIntroSend } from "./routines-intro";
 
 let lastLow = 0;
@@ -303,6 +304,8 @@ export class InboxMessageIndexes {
   /** Per agent host, its newest message's `created_at` (Feedback's agent names); only grows, so false once a later line changed one. */
   readonly agentHostsLastAt = new Map<string, string>();
   agentHostsLastAtExact = true;
+  /** What the usage report's day facts read of every message (`usage-days.ts`). */
+  readonly usageDays = new InboxUsageDays();
   /** Agent messages whose text may hold an html block (the Wall's artifacts). */
   readonly htmlMessages = new Set<string>();
   /** Messages holding reopened notes (`reopen_held_at`; `setAsideDue`). */
@@ -383,6 +386,7 @@ export class InboxMessageIndexes {
     if (pictured) this.pictured.set(id, pictured);
     else if (this.pictured.size > 0) this.pictured.delete(id);
     this.marks(prev, next, picturedBefore, pictured);
+    this.usageDays.message(prev, next);
     setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
     const prevPerson = !!prev && isPersonAuthor(prev.author);
     const repliedBefore = prevPerson ? prev!.reply_to : null;

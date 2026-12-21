@@ -18,6 +18,16 @@ import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
 import type { InboxStore } from "../store";
 import { picturedOf } from "../store-indexes";
+import { InboxUsageDays, usageFirstAgentOf, usageMessageOf } from "../usage-days";
+
+const ALL_DAYS = "9999-12-31";
+
+/** Every message a question names (asking, sent reply, replacing), sorted. */
+function questionRefIds(store: InboxStore): string[] {
+  const ids = new Set<string>();
+  for (const q of store.allQuestionRecords()) for (const ref of [q.message_id, q.sent_reply_id, q.superseded_by?.message_id]) if (typeof ref === "string") ids.add(ref);
+  return [...ids].sort();
+}
 
 /** The row's keys `decoratedRow` adds at read time. */
 const DECORATION = ["unsent", "delivery", "project", "super", "section", "unread", "session_ended"] as const;
@@ -148,6 +158,9 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
       return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id)];
     }),
     agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
+    usageDays: indexes.usageDays.snapshot(),
+    usageFirstAgent: ((input) => threads.map((id) => input.firstAgentAt(id, ALL_DAYS)))(store.usageDayInput()),
+    usageRefs: questionRefIds(store).map((id) => store.usageQuestionRef(id) ?? null),
     rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
     htmlMessages: [...indexes.htmlMessages].sort(),
     questionsWaiting: [...questionsWaiting].sort(),
@@ -195,6 +208,14 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     ),
     marks: threads.map((id) => scanMarks(id, store.threadMessageIds(id).map((m) => store.message(m)!))),
     agentHosts: scanAgentHosts(threads.flatMap((id) => store.threadMessageIds(id).map((m) => store.message(m)!))),
+    usageDays: ((days) => {
+      for (const m of messages) days.message(undefined, m);
+      return days.snapshot();
+    })(new InboxUsageDays()),
+    usageFirstAgent: ((byThread) => threads.map((id) => usageFirstAgentOf(byThread.get(id) ?? [], ALL_DAYS)))(
+      messages.reduce((out, m) => ((out.get(m.thread_id) ?? out.set(m.thread_id, []).get(m.thread_id)!).push(m), out), new Map<string, InboxMessage[]>()),
+    ),
+    usageRefs: ((byId) => questionRefIds(store).map((id) => (byId.has(id) ? usageMessageOf(byId.get(id)!) : null)))(new Map(messages.map((m) => [m.id, m]))),
     rootAgentHosts: [...new Set(messages.flatMap((m) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host ? [m.author.host] : [])))].sort(),
     htmlMessages: messages.filter((m) => m.author.kind === "agent" && mayHoldInboxHtmlBlock(m.body)).map((m) => m.id).sort(),
     questionsWaiting: [...store.allQuestionRecords()]

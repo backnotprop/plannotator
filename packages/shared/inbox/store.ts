@@ -299,6 +299,7 @@ import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } fr
 import { InboxRecordDirectory } from "./store-log/directory";
 import { InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
 import { InboxMessageIndexes } from "./store-indexes";
+import { usageFirstAgentOf, usageMessageOf, type UsageDayInput, type UsageMessage } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
@@ -1240,6 +1241,8 @@ export class InboxStore {
   private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
   private readonly messageQuestions = new Map<string, Set<string>>();
+  /** The messages questions name (asking, sent reply, replacing), as the usage facts read them; null for one not seen yet. */
+  private readonly questionRefs = new Map<string, UsageMessage | null>();
   /**
    * Reply id → the questions that ever pointed at it (`sent_reply_id`, `answered_in_reply.reply_id`): the coordinator's
    * asks check reads a reply's answers from here (`coordinatorPersonWords`), not from every question of its chat. Only
@@ -1699,6 +1702,7 @@ export class InboxStore {
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first, kept!);
         this.messageIndexes.message(prev, record, entry, this.isGhostSay(record), !!prev && this.isGhostSay(prev));
+        if (this.questionRefs.has(record.id)) this.questionRefs.set(record.id, usageMessageOf(record));
         this.factsChanged(record.thread_id);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
         this.notePersonAct(record.thread_id, personActOfMessageLine(prev, record, line.at));
@@ -1811,6 +1815,13 @@ export class InboxStore {
         const ids = this.messageQuestions.get(line.record.message_id);
         if (ids) ids.add(line.record.id);
         else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
+        // Named once, read once: the asking message is held (it was just read above), a sent reply or a replacing
+        // message was just written (or the start's replay holds every thread).
+        for (const ref of [line.record.message_id, line.record.sent_reply_id, line.record.superseded_by?.message_id]) {
+          if (typeof ref !== "string" || this.questionRefs.has(ref)) continue;
+          const message = this.messages.get(ref);
+          this.questionRefs.set(ref, message ? usageMessageOf(message) : null);
+        }
         break;
       }
       case "annotation":
@@ -9528,6 +9539,29 @@ export class InboxStore {
   }
 
   /** What Decision data counts, from memory: the store's records, not a copy of them. */
+  /** What the usage report's day facts read (inbox-usage-facts.ts), from the indexes: no message is read. */
+  usageDayInput(): UsageDayInput {
+    const days = this.messageIndexes.usageDays;
+    const refs = this.questionRefs;
+    return {
+      days,
+      firstAgentAt: (threadId, day) => {
+        const kept = days.firstAgentUpTo(threadId, day);
+        return kept !== null ? kept : usageFirstAgentOf(this.peekThread(threadId), day);
+      },
+      launches: () => [...this.launchedRootIds].map((id) => days.launch(id)),
+      questions: [...this.questions.values()],
+      byId: { get: (id) => refs.get(id) ?? undefined },
+      headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
+      reaskListedIds: (threadId) => (days.hasReaskNotes(threadId) ? this.reaskListedIds(threadId) : new Set()),
+    };
+  }
+
+  /** The messages questions name, as `usageDayInput` holds them (the kept check). */
+  usageQuestionRef(id: string): UsageMessage | null | undefined {
+    return this.questionRefs.get(id);
+  }
+
   decisionDataInput(): DecisionDataInput {
     return {
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
@@ -9610,6 +9644,7 @@ export class InboxStore {
     this.readdressed.clear();
     this.sentBefore.clear();
     this.messageQuestions.clear();
+    this.questionRefs.clear();
     this.questionsByReply.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
