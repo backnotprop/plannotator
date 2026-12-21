@@ -1,0 +1,34 @@
+// The Inbox under test in loop.ts's sandbox, from the checkout named first, with its event loop sampled every 5 ms.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [repo, dataDir, out] = process.argv.slice(2) as [string, string, string];
+const { startInboxServer } = await import(join(repo, "packages/server/inbox.ts"));
+const server = await startInboxServer({ dataDir, htmlContent: "<!doctype html><title>Inbox</title>", phones: false, binaryPath: null, coordinator: true, publishTailnet: false });
+
+const TICK = 5;
+let gaps: number[] = [];
+let last = performance.now();
+let from = last;
+let cpu = process.cpuUsage();
+setInterval(() => {
+  const now = performance.now();
+  gaps.push(now - last - TICK);
+  last = now;
+}, TICK);
+process.on("SIGUSR2", () => {
+  gaps = [];
+  from = last = performance.now();
+  cpu = process.cpuUsage();
+});
+process.on("SIGUSR1", () => {
+  const used = process.cpuUsage(cpu);
+  const wall = performance.now() - from;
+  const blocked = gaps.filter((gap) => gap >= 20);
+  writeFileSync(out, JSON.stringify({ wall, blocked: blocked.reduce((a, b) => a + b, 0), stalls100: gaps.filter((gap) => gap >= 100).length, longest: Math.max(0, ...gaps), cpu: (used.user + used.system) / 1000, rss: process.memoryUsage().rss }));
+});
+writeFileSync(`${out}.ready`, JSON.stringify({ port: server.port, token: server.token }));
+process.on("SIGTERM", () => {
+  server.stop();
+  process.exit(0);
+});

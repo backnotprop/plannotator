@@ -847,16 +847,34 @@ export function createInboxLaunch(options: {
     if (inboxLaunchInOrca(launch) && Object.hasOwn(INBOX_ORCA_AGENTS, launch.agent)) return orca;
     return Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
   };
+  const launchesBy = (all: readonly InboxMessage[], key: (m: InboxMessage) => string): Map<string, InboxMessage[]> => {
+    const by = new Map<string, InboxMessage[]>();
+    for (const m of all) {
+      const list = by.get(key(m));
+      if (list) list.push(m);
+      else by.set(key(m), [m]);
+    }
+    return by;
+  };
   /** Every launch: each launched root and reply that started a new session, and each scheduled run's divider (one launch per run, many in that one thread). */
   // Read again only once a launched message changed: a delivery, a list read and a sweep each ask, per agent.
-  let rootsRead: { at: number; all: readonly InboxMessage[] } | null = null;
-  const roots = (): readonly InboxMessage[] => {
+  let rootsRead: { at: number; all: readonly InboxMessage[]; byLaunch: Map<string, InboxMessage[]> } | null = null;
+  const readRoots = () => {
     const at = store.launchesVersion();
-    if (rootsRead?.at !== at) rootsRead = { at, all: [...store.launchedRoots(), ...store.scheduledRunLaunches()] };
-    return rootsRead.all;
+    if (rootsRead?.at !== at) {
+      const all = [...store.launchedRoots(), ...store.scheduledRunLaunches()];
+      rootsRead = { at, all, byLaunch: launchesBy(all, (m) => m.launch?.id ?? "") };
+    }
+    return rootsRead;
   };
+  const roots = (): readonly InboxMessage[] => readRoots().all;
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
-  const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
+  let launchesRead: { at: number; byThread: Map<string, InboxMessage[]> } | null = null;
+  const launchesOf = (threadId: string): InboxMessage[] => {
+    const at = store.launchesVersion();
+    if (launchesRead?.at !== at) launchesRead = { at, byThread: launchesBy(store.launchedRoots(), (m) => m.thread_id) };
+    return [...(launchesRead.byThread.get(threadId) ?? [])];
+  };
   /**
    * A session that is not launch `launchId`'s to take: another launch (deleted or not) started it, or its first message
    * here (one it wrote, or a person's that went to it) is in another thread than that launch's.
@@ -955,7 +973,7 @@ export function createInboxLaunch(options: {
       permissions: host.permissions({
         store,
         launchDir,
-        rootOf: (launchId) => roots().find((root) => root.launch!.id === launchId && mine(root)) ?? null,
+        rootOf: (launchId) => readRoots().byLaunch.get(launchId)?.find(mine) ?? null,
         roots: () => roots().filter(mine),
         displayFolder: options.displayFolder,
         host: { stateOf: (ref) => sessionIn(host, ref), readAt: () => stateOf(host).view?.at ?? 0 },

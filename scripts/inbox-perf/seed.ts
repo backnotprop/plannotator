@@ -5,7 +5,7 @@
  * (scripts/inbox-perf/README.md): the store benchmark and the live baseline
  * read it.
  *
- *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1] [--pulls 0.4]
+ *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1] [--pulls 0.4] [--launched 0]
  *
  * `--out` must be a NEW folder inside the OS temp dir or /tmp. It gets:
  *   data/          the data dir (PLANNOTATOR_DATA_DIR): data/inbox/...
@@ -45,6 +45,7 @@ export const PERF_PRESETS = {
   small: { threads: 200, messages: 2_000, agents: 5, projects: 4 },
   medium: { threads: 1_000, messages: 10_000, agents: 40, projects: 8 },
   large: { threads: 2_000, messages: 20_000, agents: 150, projects: 12 },
+  busy: { threads: 2_000, messages: 20_000, agents: 120, projects: 12 },
   huge: { threads: 5_000, messages: 60_000, agents: 400, projects: 20 },
 } as const satisfies Record<string, PerfPreset>;
 
@@ -116,7 +117,7 @@ function dirBytes(dir: string): number {
 /** The share of threads with PRs coupled (the real Inbox's 696 of 1,722). */
 export const PULL_THREAD_SHARE = 0.4;
 
-export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; pulls?: number; log?: (line: string) => void }): Promise<PerfManifest> {
+export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; pulls?: number; launched?: number; log?: (line: string) => void }): Promise<PerfManifest> {
   const started = performance.now();
   const shape: PerfPreset = PERF_PRESETS[options.preset];
   if (!shape) throw new Error(`unknown preset ${options.preset}: one of ${Object.keys(PERF_PRESETS).join(", ")}`);
@@ -317,7 +318,9 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
   const launchedBy = new Map<string, string>();
   for (let t = 0; t < sizes.length; t++) {
     const count = sizes[t]!;
-    const owner = sessions[t % sessions.length]!;
+    const worker = sessions[t % sessions.length]!;
+    // `--launched`: threads whose agent the Inbox started for that thread alone, and which has ended since.
+    const owner = options.launched && chance(options.launched) ? { ...worker, session: `${worker.session}_t${t}`, live: false, launched: true } : worker;
     const recentThread = t > sizes.length * 0.97;
     let root: InboxMessage;
     let last: InboxMessage;
@@ -488,7 +491,8 @@ async function main(): Promise<void> {
   const preset = (flag("--preset") ?? "small") as PerfPresetName;
   const out = flag("--out") ?? join(tmpdir(), `inbox-perf-${preset}-${Date.now()}`);
   const pulls = flag("--pulls");
-  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), ...(pulls !== undefined ? { pulls: Number(pulls) } : {}), log: (line) => process.stderr.write(`${line}\n`) });
+  const launched = flag("--launched");
+  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), ...(pulls !== undefined ? { pulls: Number(pulls) } : {}), ...(launched !== undefined ? { launched: Number(launched) } : {}), log: (line) => process.stderr.write(`${line}\n`) });
   process.stdout.write(`${JSON.stringify({ out, seedMs: manifest.seedMs, dataBytes: manifest.dataBytes, counts: manifest.counts, longThread: manifest.longThread }, null, 2)}\n`);
 }
 
