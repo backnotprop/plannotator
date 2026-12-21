@@ -18,6 +18,8 @@ const KIND_CODE = new Map<string, number>(KINDS.map((kind, code) => [kind, code]
 const GONE = 1;
 /** Its latest line only adds page actions to the lines before it: the record is those lines together. */
 export const DIRECTORY_PARTIAL = 2;
+/** A message whose latest line's record is served exactly as written (`InboxStoredMessageLine`). */
+export const DIRECTORY_AS_STORED = 4;
 
 let lastLow = 0;
 /** cyrb53's two lanes over a record's kind and id, both kept: the high lane is returned, the low one left in `lastLow`. */
@@ -84,7 +86,7 @@ export class InboxRecordDirectory {
    * A line applied as the record's latest: a new entry for a new record (`thread`: the thread it belongs to, fixed
    * from then on), else the place and latest seq move. `place` unknown: a log that keeps no files.
    */
-  put(line: InboxLine, thread: string | null, place: InboxLinePlace | undefined, partial: boolean): number {
+  put(line: InboxLine, thread: string | null, place: InboxLinePlace | undefined, partial: boolean, asStored = false): number {
     const kind = KIND_CODE.get(line.kind)!;
     const high = hash64(kind, line.id);
     const low = lastLow;
@@ -92,7 +94,7 @@ export class InboxRecordDirectory {
     if (entry < 0) entry = this.add(high, low, kind, thread, line.seq);
     this.latestSeq[entry] = line.seq;
     this.pushOrder(entry, line.seq);
-    this.flags[entry] = partial ? this.flags[entry]! | DIRECTORY_PARTIAL : this.flags[entry]! & ~DIRECTORY_PARTIAL;
+    this.flags[entry] = (this.flags[entry]! & ~(DIRECTORY_PARTIAL | DIRECTORY_AS_STORED)) | (partial ? DIRECTORY_PARTIAL : 0) | (asStored ? DIRECTORY_AS_STORED : 0);
     if (place) this.locate(entry, place);
     else {
       this.file[entry] = 0xffffffff;
@@ -146,6 +148,10 @@ export class InboxRecordDirectory {
 
   partial(entry: number): boolean {
     return (this.flags[entry]! & DIRECTORY_PARTIAL) !== 0;
+  }
+
+  asStored(entry: number): boolean {
+    return (this.flags[entry]! & DIRECTORY_AS_STORED) !== 0;
   }
 
   placeOf(entry: number): InboxLinePlace | null {

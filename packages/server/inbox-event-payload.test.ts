@@ -1,0 +1,107 @@
+/**
+ * A catch-up sends a message's record as the JSON text it was written as (no parse, no write again): the text every
+ * catch-up sends equals, byte for byte, the payload read the parsed way. Lines written by older versions or laid out
+ * otherwise (a legacy diagram id, a subject shown differently, a held or moved alert, spaces, another key order, an
+ * extra key, no seq) and a torn last line are read exactly as before.
+ */
+import { afterAll, expect, test } from "bun:test";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxLine, InboxMessage } from "@plannotator/core/inbox-types";
+import { InboxStore, isStoredMessageLine } from "@plannotator/shared/inbox/store";
+import { writeInboxWorld } from "@plannotator/shared/inbox/store-log/world";
+import { inboxEventPayload, inboxEventPayloadText } from "./inbox-event-payload";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function messageFiles(dataDir: string): string[] {
+  const projects = join(dataDir, "inbox", "projects");
+  return readdirSync(projects)
+    .map((name) => join(projects, name, "messages.jsonl"))
+    .filter((file) => {
+      try {
+        return readFileSync(file, "utf8").length > 0;
+      } catch {
+        return false;
+      }
+    });
+}
+
+/** Each message's latest line in `file`. */
+function latestMessages(file: string): InboxLine[] {
+  const byId = new Map<string, InboxLine>();
+  for (const text of readFileSync(file, "utf8").split("\n")) {
+    if (!text.trim()) continue;
+    const line = JSON.parse(text) as InboxLine;
+    if (line.kind === "message") byId.set(line.id, line);
+  }
+  return [...byId.values()];
+}
+
+for (const seed of [3, 17]) {
+  test(`every catch-up payload as stored equals the parsed one, older lines and a torn last line included (seed ${seed})`, () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-event-payload-"));
+    roots.push(dataDir);
+    const world = writeInboxWorld({ dataDir, seed, steps: 400 });
+    let seq = world.store.cursor();
+    world.store.close();
+
+    const file = messageFiles(dataDir)[0]!;
+    const candidates = latestMessages(file).filter((line) => !(line.record as InboxMessage).page_actions);
+    const subjects = candidates.filter((line) => (line.record as InboxMessage).subject);
+    const replies = candidates.filter((line) => !(line.record as InboxMessage).subject);
+    expect(subjects.length).toBeGreaterThan(2);
+    expect(replies.length).toBeGreaterThan(6);
+    const at = world.now().toISOString();
+    const next = (line: InboxLine, record: InboxMessage) => ({ v: 1, seq: ++seq, at, kind: "message", id: line.id, record });
+    const plain = (line: InboxLine) => JSON.stringify(next(line, line.record as InboxMessage));
+    const variants: { id: string; text: string }[] = [];
+    const add = (line: InboxLine, text: string) => variants.push({ id: line.id, text });
+    const withRecord = (line: InboxLine, change: (record: InboxMessage) => InboxMessage) => JSON.stringify(next(line, change(structuredClone(line.record as InboxMessage))));
+    const legacyAttachment = { id: "att_legacy", path: "/work/a.md", named_path: null, name: "a.md", kind: "markdown", sent_sha256: "0".repeat(64), size: 1, sent_at: "", sent_mtime: at };
+    // A subject shown differently from how it is stored (a second line, trailing space).
+    add(subjects[0]!, withRecord(subjects[0]!, (r) => ({ ...r, subject: `${r.subject}\nsecond line ` })));
+    // An older store's diagram id, normalized as read: a padded one, and one too long to keep.
+    add(subjects[1]!, withRecord(subjects[1]!, (r) => ({ ...r, attachments: [...(r.attachments ?? []), { ...legacyAttachment, diagram_id: "  root-7  " }] as InboxMessage["attachments"] })));
+    add(replies[0]!, withRecord(replies[0]!, (r) => ({ ...r, attachments: [{ ...legacyAttachment, diagram_id: "x".repeat(300) }] as InboxMessage["attachments"] })));
+    // A held alert, and an alert that moved to a later line.
+    add(replies[1]!, withRecord(replies[1]!, (r) => ({ ...r, alert_held_until: "2099-01-01T00:00:00.000Z" })));
+    add(replies[2]!, withRecord(replies[2]!, (r) => ({ ...r, alerted: { seq } }) as InboxMessage));
+    // Spaces between the keys, another key order, and an extra key after the record.
+    add(replies[3]!, plain(replies[3]!).replace(/","/g, '", "').replace(/,"record":/, ', "record": '));
+    const reordered = next(replies[4]!, replies[4]!.record as InboxMessage);
+    add(replies[4]!, JSON.stringify({ record: reordered.record, v: reordered.v, seq: reordered.seq, at, kind: "message", id: replies[4]!.id }));
+    add(replies[5]!, JSON.stringify({ ...next(replies[5]!, replies[5]!.record as InboxMessage), legacy: true }));
+    // An older version's line, laid out as today's: served as stored.
+    add(replies[6]!, JSON.stringify({ ...next(replies[6]!, replies[6]!.record as InboxMessage), v: 0 }));
+    // A line with no seq (refused as before).
+    const { seq: _dropped, ...noSeq } = next(subjects[2]!, { ...(subjects[2]!.record as InboxMessage), subject: "Never read" });
+    add(subjects[2]!, JSON.stringify(noSeq));
+    appendFileSync(file, `${variants.map((variant) => variant.text).join("\n")}\n{"v":1,"seq":`);
+
+    const store = InboxStore.open(dataDir, { now: world.now });
+    try {
+      const parsed = store.changesSince(0);
+      const stored = [...store.eachChangeSince(0, true)];
+      expect(stored.map((line) => line.seq)).toEqual(parsed.map((line) => line.seq));
+      let asStored = 0;
+      for (let i = 0; i < parsed.length; i++) {
+        if (isStoredMessageLine(stored[i]!)) asStored++;
+        expect(inboxEventPayloadText(store, stored[i]!)).toBe(JSON.stringify(inboxEventPayload(store, parsed[i]!)));
+      }
+      expect(asStored).toBeGreaterThan(parsed.filter((line) => line.kind === "message").length / 2);
+      // Only the line laid out as today's goes as stored; every other variant is parsed.
+      const storedIds = new Set(stored.filter(isStoredMessageLine).map((line) => line.id));
+      expect(variants.filter((variant) => variant.id !== subjects[2]!.id && storedIds.has(variant.id)).map((variant) => variant.id)).toEqual([replies[6]!.id]);
+      // A tail catch-up from part way reads the same.
+      const from = parsed[Math.floor(parsed.length / 2)]!.seq;
+      expect([...store.eachChangeSince(from, true)].map((line) => inboxEventPayloadText(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));
+    } finally {
+      store.close();
+    }
+  });
+}

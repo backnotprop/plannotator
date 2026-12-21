@@ -51,7 +51,7 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { sha256Hex, type InboxDevice, type InboxDevices } from "@plannotator/shared/inbox/devices";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
-import { InboxCatchUpError, type InboxStore } from "@plannotator/shared/inbox/store";
+import { InboxCatchUpError, type InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
@@ -281,6 +281,8 @@ export interface InboxRelayContext {
   devices: InboxDevices;
   /** A store line as the event stream's `record` event writes it (`eventPayload` in inbox.ts). */
   payload: (line: InboxLine) => unknown;
+  /** `JSON.stringify(payload(line))`, also for a message line read as stored (`eventPayloadText`): the catch-up reads those. */
+  payloadText?: (line: InboxLine | InboxStoredMessageLine) => string;
   /** Apply a command as a device, in-process through the device door (inbox-devices.ts `asDevice`). */
   apply: (deviceId: string, command: { method: string; path: string; body?: unknown; app?: unknown; not_after?: unknown }) => Promise<Response>;
   /** Where a new mailbox is made. Default: `relayUrl()`. */
@@ -592,13 +594,14 @@ export function createInboxRelay(context: InboxRelayContext) {
    * (`too_large: true`), and the cursor moves past it: one oversized line
    * must not hold every later line and every command behind a reconnect loop.
    */
-  const recordFrame = async (deviceId: string, line: InboxLine, after: number, key: string): Promise<string> => {
-    const seal = async (plaintext: object) =>
-      JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(JSON.stringify(plaintext), key) });
-    const frame = await seal({ v: 1, type: "record", after, ...(context.payload(line) as object) });
+  const recordFrame = async (deviceId: string, line: InboxLine | InboxStoredMessageLine, after: number, key: string): Promise<string> => {
+    const seal = async (plaintext: string) => JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(plaintext, key) });
+    const payload = context.payloadText ? context.payloadText(line) : (JSON.stringify(context.payload(line as InboxLine)) ?? "{}");
+    // `{ v, type, after, ...payload }` as text: the payload's own keys follow.
+    const frame = await seal(`{"v":1,"type":"record","after":${after}${payload === "{}" ? "" : `,${payload.slice(1, -1)}`}}`);
     if (Buffer.byteLength(frame) <= WEBSOCKET_MESSAGE_LIMIT) return frame;
     log(`record ${line.seq} too large for ${deviceId}`);
-    return seal({ v: 1, type: "record", after, seq: line.seq, kind: line.kind, id: line.id, too_large: true });
+    return seal(JSON.stringify({ v: 1, type: "record", after, seq: line.seq, kind: line.kind, id: line.id, too_large: true }));
   };
 
   /**
@@ -631,7 +634,7 @@ export function createInboxRelay(context: InboxRelayContext) {
           let reached = from;
           let any = false;
           try {
-            for (const line of store.eachChangeSince(from)) {
+            for (const line of context.payloadText ? store.eachChangeSince(from, true) : store.eachChangeSince(from)) {
               any = true;
               if (stopped || !devices.get(deviceId)?.carriage) return;
               const frame = await recordFrame(deviceId, line, reached, key);

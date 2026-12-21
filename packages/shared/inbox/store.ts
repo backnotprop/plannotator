@@ -1133,7 +1133,41 @@ const CHANGES_READ_MAX = 4096;
 const CHANGES_READ_SPAN = 4 * 1024 * 1024;
 const CHANGES_READ_GAP = 64 * 1024;
 
-type InboxAhead = { entry: number; line: InboxLine | undefined; failed?: unknown };
+type InboxAhead = { entry: number; line: InboxLine | InboxStoredMessageLine | undefined; failed?: unknown };
+
+/**
+ * A message's latest line read from its file with its record left as the JSON text written (`json`), for a reader that
+ * sends it on unchanged (`eachChangeSince(cursor, true)`): only lines whose record a reader would send as stored. `first`
+ * is `alertsOn`; `thread` the record's thread.
+ */
+export interface InboxStoredMessageLine {
+  kind: "message";
+  seq: number;
+  id: string;
+  thread: string;
+  first: boolean;
+  json: string;
+}
+
+export const isStoredMessageLine = (line: InboxLine | InboxStoredMessageLine): line is InboxStoredMessageLine => "json" in line;
+
+const AS_STORED_KEYS = ["v", "seq", "at", "kind", "id", "record"];
+
+/**
+ * A message line whose record every reader sends exactly as its JSON text: the line's keys in the order the store
+ * writes them (the record last), nothing read changes it (`normalizeStoredMessage`, a shown subject), and nothing in it
+ * changes what a reader sends (a held or moved alert). Judged before `normalizeStoredMessage`.
+ */
+function servedAsStored(line: InboxLine): boolean {
+  if (line.kind !== "message") return false;
+  const record = line.record;
+  if (record.alert_held_until || record.alerted) return false;
+  if (record.subject && displayInboxSubject(record.subject) !== record.subject) return false;
+  for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return false;
+  let at = 0;
+  for (const key in line) if (key !== AS_STORED_KEYS[at++]) return false;
+  return at === AS_STORED_KEYS.length;
+}
 
 /**
  * A catch-up stopped at a line it could not read: every line after `reached` up to the one at `seq` is still owed.
@@ -1662,6 +1696,7 @@ export class InboxStore {
       if (line.seq > this.seq) this.seq = line.seq;
       return;
     }
+    const asStored = servedAsStored(line);
     if (line.kind === "message") normalizeStoredMessage(line.record);
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
@@ -1687,7 +1722,7 @@ export class InboxStore {
     this.cache.busy(thread, true);
     try {
       const held = entry >= 0 ? this.messages.get(line.id) : undefined;
-      this.applyRecord(line, place, id, held && { ...line, record: held }, thread);
+      this.applyRecord(line, place, id, held && { ...line, record: held }, thread, asStored);
     } finally {
       this.cache.busy(thread, false);
     }
@@ -1697,14 +1732,14 @@ export class InboxStore {
    * `apply` from where the record's thread is known (and, for a message, in memory). `previous`: the record's latest
    * line before this one (for a message, only its record is read).
    */
-  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null): void {
+  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null, asStored = false): void {
     const addsActions = line.kind === "message" && !!(line.record.page_actions as { added?: boolean } | undefined)?.added;
     // Where the cache keeps the record: a line that only adds page actions does not give the record back alone.
     const kept: InboxKept | null = line.kind === "message" ? { thread: thread!, bytes: place && !addsActions ? place.length : null } : null;
     // A message's latest line is read from its file when asked for (`latestLine`); one that cannot be stays here.
     if (kept && kept.bytes !== null) this.latest.delete(id);
     else this.latest.set(id, line);
-    const entry = this.records.put(line, thread, place, addsActions);
+    const entry = this.records.put(line, thread, place, addsActions, asStored && !!kept && kept.bytes !== null && line.kind === "message" && line.record.thread_id === thread);
     this.entryKeys[entry] = id;
     switch (line.kind) {
       case "message": {
@@ -1978,7 +2013,10 @@ export class InboxStore {
    * `changesSince`, one line at a time, for a reader that sends them as it goes. A record written while the reader
    * waits comes later with its new seq; a re-read (a deletion) meanwhile starts over past the last seq given.
    */
-  *eachChangeSince(cursor: number): Generator<InboxLine> {
+  eachChangeSince(cursor: number): Generator<InboxLine>;
+  /** `stored`: a message line whose record is sent as written comes as its JSON text (`InboxStoredMessageLine`), not parsed. */
+  eachChangeSince(cursor: number, stored: true): Generator<InboxLine | InboxStoredMessageLine>;
+  *eachChangeSince(cursor: number, stored = false): Generator<InboxLine | InboxStoredMessageLine> {
     let reached = cursor;
     let records: InboxRecordDirectory | null = null;
     let epoch = -1;
@@ -2000,7 +2038,7 @@ export class InboxStore {
       // later with its new seq.
       if (at < aheadFrom || at >= aheadFrom + ahead.length) {
         aheadFrom = at;
-        ahead = this.latestLinesAt(records, at, batch);
+        ahead = this.latestLinesAt(records, at, batch, stored);
         batch = Math.min(CHANGES_READ_MAX, batch * 4);
       }
       const { entry, line, failed } = ahead[at - aheadFrom]!;
@@ -2018,7 +2056,7 @@ export class InboxStore {
    * The latest lines of the records at `from` and after in the directory's put order, `count` of them at most. Lines
    * held in memory come from there; messages' lines are read from their files in offset order, neighbours in one read.
    */
-  private latestLinesAt(records: InboxRecordDirectory, from: number, count: number): InboxAhead[] {
+  private latestLinesAt(records: InboxRecordDirectory, from: number, count: number, stored: boolean): InboxAhead[] {
     const end = Math.min(records.orderLength(), from + count);
     const out: InboxAhead[] = [];
     const byFile = new Map<string, { slot: number; entry: number; offset: number; length: number }[]>();
@@ -2051,7 +2089,8 @@ export class InboxStore {
           const bytes = readExactly(fd, start, stop - start);
           for (let k = i; k <= j; k++) {
             const want = list[k]!;
-            out[want.slot]!.line = this.checkedMessageLine(bytes.toString("utf8", want.offset - start, want.offset - start + want.length), want.entry, file, want.offset);
+            const text = bytes.toString("utf8", want.offset - start, want.offset - start + want.length);
+            out[want.slot]!.line = (stored && records.asStored(want.entry) && this.storedMessageLine(text, want.entry)) || this.checkedMessageLine(text, want.entry, file, want.offset);
           }
           i = j + 1;
         }
@@ -2062,6 +2101,25 @@ export class InboxStore {
       }
     }
     return out;
+  }
+
+  /** A message's latest line with its record as written; null when the text is not laid out as the store writes it. */
+  private storedMessageLine(text: string, entry: number): InboxStoredMessageLine | null {
+    const cut = text.indexOf(',"record":');
+    let end = text.length - 1;
+    while (end > cut && text.charCodeAt(end) !== 125) {
+      if (text.charCodeAt(end) > 32) return null;
+      end--;
+    }
+    if (cut < 0 || end <= cut + 10) return null;
+    const seq = this.records.latestSeqOf(entry);
+    const id = this.entryKeys[entry]!.slice("message:".length);
+    const idText = `"id":${JSON.stringify(id)}`;
+    const seqText = `"seq":${seq},`;
+    if (text.lastIndexOf(idText, cut) !== cut - idText.length || !text.includes(seqText) || text.indexOf(seqText) > cut) return null;
+    const thread = this.records.threadOf(entry);
+    if (thread === null) return null;
+    return { kind: "message", seq, id, thread, first: seq === this.messageSeq.get(id), json: text.slice(cut + 10, end) };
   }
 
   /** A message's latest line as read from its file, checked against its directory entry. */
