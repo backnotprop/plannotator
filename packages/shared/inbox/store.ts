@@ -1605,7 +1605,7 @@ export class InboxStore {
    * Per thread, the person's latest send (`personLastSent`) with the `threadVersion` it was read at: a list read with
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
-  private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
+  private readonly lastSends = new Map<string, { reloads: number; lines: number; sent: InboxRowLastSent | null }>();
   /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
   private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
@@ -11676,16 +11676,16 @@ export class InboxStore {
    * it (`last_sent`): never anything an agent reads.
    */
   personLastSent(threadId: string): InboxRowLastSent | null {
-    const version = this.threadVersion(threadId);
+    const lines = this.threadLines.get(threadId) ?? 0;
     const kept = this.lastSends.get(threadId);
-    if (kept?.version === version) return kept.sent;
+    if (kept?.reloads === this.reloads && kept.lines === lines) return kept.sent;
     const ids = this.memberIds(threadId);
     let sent: InboxRowLastSent | null = null;
     for (let i = ids.length - 1; i >= 0 && !sent; i--) {
       const message = this.messages.get(ids[i]!);
       if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message], (id) => this.sentCommentWords(threadId, id));
     }
-    this.lastSends.set(threadId, { version, sent });
+    this.lastSends.set(threadId, { reloads: this.reloads, lines, sent });
     return sent;
   }
 
