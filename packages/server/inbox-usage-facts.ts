@@ -13,7 +13,6 @@
  * next day's check (the counts are kept up to USAGE_MAX_DAYS_BACK days).
  */
 import { inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3 } from "@plannotator/core/inbox-types";
-import { decisionRowOf } from "@plannotator/shared/inbox/decision-data";
 import { USAGE_AGENT_KINDS, type UsageAgentKind, type UsageArtifactKind, type UsageInboxCap } from "@plannotator/core/usage-metrics";
 import {
   inboxCanvasOn,
@@ -27,7 +26,7 @@ import {
 import { USAGE_NO_HOST, type UsageDayInput } from "@plannotator/shared/inbox/usage-days";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
-import { inboxKeepingUp, keepingUpFacts, usageNoArchive } from "./inbox-usage-keeping-up";
+import { inboxKeepingUp, keepingUpFacts, usageRows } from "./inbox-usage-keeping-up";
 
 /** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
 export const USAGE_FACTS_BUDGET_MS = 250;
@@ -82,12 +81,9 @@ export function usageAgentKind(host: unknown): UsageAgentKind {
 
 const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
 
-/** The UTC day of a time in ms, or null when it is not a time a Date can hold. */
-function dayOfMs(at: unknown): string | null {
-  if (typeof at !== "number" || !Number.isFinite(at)) return null;
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
-}
+const DAY_MS = 86_400_000;
+/** A time a Date can hold (ECMAScript's TimeClip). */
+const dateTime = (at: unknown): at is number => typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15;
 
 /** The Inbox switches, resolved as the Inbox resolves them (env first where it applies). */
 export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Record<UsageInboxCap, boolean> {
@@ -152,15 +148,15 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   out["inbox.sessions"] = days.sessionsOn(day);
   out["inbox.threads.active"] = days.activeOn(day);
 
-  for (const q of input.questions) {
+  const dayStart = Date.parse(`${day}T00:00:00Z`);
+  const onDay = (at: number) => at >= dayStart && at < dayStart + DAY_MS;
+  for (const row of usageRows(input)) {
     tick();
-    const row = decisionRowOf(q, input.byId, input.headOf, usageNoArchive);
     if (!row) continue;
     // A time that is not a date skips this question only, never the day's whole report.
-    const asked = dayOfMs(row.asked_at);
-    if (asked === null) continue;
-    if (asked === day) inc("inbox.questions.asked");
-    if (row.answered_at !== null && dayOfMs(row.answered_at) === day) {
+    if (!dateTime(row.asked_at)) continue;
+    if (onDay(row.asked_at)) inc("inbox.questions.asked");
+    if (row.answered_at !== null && onDay(row.answered_at)) {
       if (row.fate === "answered") inc("inbox.questions.answered");
       else if (row.fate === "skipped") inc("inbox.questions.skipped");
     }

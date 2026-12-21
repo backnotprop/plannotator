@@ -49,7 +49,7 @@
 import { isAgentAuthor, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
-import { decisionRowOf, reaskedLookup } from "@plannotator/shared/inbox/decision-data";
+import { decisionRowOf, reaskedLookup, type DecisionRow } from "@plannotator/shared/inbox/decision-data";
 import type { UsageDayInput, UsageMessage } from "@plannotator/shared/inbox/usage-days";
 
 export interface InboxKeepingUp {
@@ -71,21 +71,28 @@ const DAY = 24 * HOUR;
 export const KEEPING_UP_IDLE_DAYS = 7;
 
 const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
-const msOf = (iso: unknown): number | null => {
-  if (typeof iso !== "string") return null;
+const msOfText = (iso: string): number | null => {
   const at = Date.parse(iso);
   return Number.isFinite(at) ? at : null;
 };
 const hasWords = (text: unknown): boolean => typeof text === "string" && text.trim() !== "";
 
 /** The usage facts count no fate the archive decides (archived, open, picked unsent): a row's archive is never asked. */
-export const usageNoArchive = (): boolean => false;
+const usageNoArchive = (): boolean => false;
+
+const rowsRead = new WeakMap<UsageDayInput, (DecisionRow | null)[]>();
+/** Each question's row (`decisionRowOf`), by its place in `input.questions`: worked out once for the day's facts. */
+export function usageRows(input: UsageDayInput): (DecisionRow | null)[] {
+  let rows = rowsRead.get(input);
+  if (!rows) rowsRead.set(input, (rows = input.questions.map((q) => decisionRowOf(q, input.byId, input.headOf, usageNoArchive))));
+  return rows;
+}
 
 /**
  * When a question or action item stopped waiting on the person (ms), Infinity while it still waits, or null when it
  * never waited on them (not an agent's, taken back, unreadable).
  */
-function settledAt(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageMessage>, "get">): number | null {
+function settledAt(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageMessage>, "get">, msOf: (iso: unknown) => number | null): number | null {
   const asked = byId.get(q.message_id);
   const askedAt = asked ? msOf(asked.created_at) : null;
   if (!asked || !isAgentAuthor(asked.author) || asked.taken_back_at || askedAt === null) return null;
@@ -119,6 +126,14 @@ export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => vo
   };
 
   const days = input.days;
+  // A message's time is read for several questions: each written time is parsed once.
+  const parsed = new Map<string, number | null>();
+  const msOf = (iso: unknown): number | null => {
+    if (typeof iso !== "string") return null;
+    let at = parsed.get(iso);
+    if (at === undefined) parsed.set(iso, (at = msOfText(iso)));
+    return at;
+  };
   const hours = new Set<number>();
   const addHour = (at: number | null) => {
     if (at !== null && at >= start && at < end) hours.add(new Date(at).getUTCHours());
@@ -139,28 +154,33 @@ export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => vo
   }
   const isReasked = reaskedLookup(input);
   const newest = days.newestUpTo(day);
+  const dayStart = new Map<string, number>();
   const openThreads = new Set<string>();
   for (const root of days.rootList()) {
     if (root.day > day || (root.resolved && root.resolved <= day)) continue;
     out.open++;
     openThreads.add(root.thread);
     const last = newest.get(root.thread);
-    if (last && (start - Date.parse(`${last}T00:00:00Z`)) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
+    if (!last) continue;
+    let lastStart = dayStart.get(last);
+    if (lastStart === undefined) dayStart.set(last, (lastStart = Date.parse(`${last}T00:00:00Z`)));
+    if ((start - lastStart) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
   }
 
+  const rows = usageRows(input);
   const waiting = new Set<string>();
-  for (const q of input.questions) {
+  for (const [i, q] of input.questions.entries()) {
     tick();
     const asked = input.byId.get(q.message_id);
     if (asked && openThreads.has(asked.thread_id) && !waiting.has(asked.thread_id) && msOf(asked.created_at)! < end) {
-      const settled = settledAt(q, input.byId);
+      const settled = settledAt(q, input.byId, msOf);
       // As the Inbox's own waiting count: one a still-waiting Re-ask lists is the agent's to ask again.
       if (settled !== null && settled >= end && !isReasked(asked.thread_id, q.id)) waiting.add(asked.thread_id);
     }
     // The person's own mark on an action item (Done, Can't do it, Skip) answers it.
     const mark = q.action_result;
     if (mark) addHour(mark.by === "person" ? (mark.staged ? null : msOf(mark.at)) : msOf(mark.person?.at));
-    const row = decisionRowOf(q, input.byId, input.headOf, usageNoArchive);
+    const row = rows[i];
     if (!row) continue;
     if (row.fate === "replaced") {
       const by = q.superseded_by ? msOf(input.byId.get(q.superseded_by.message_id)?.created_at) : null;

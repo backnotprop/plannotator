@@ -72,6 +72,8 @@ const reasks = (m: InboxMessage) => isPersonAuthor(m.author) && (m.reask?.length
 const hostOf = (m: InboxMessage) => (m.author as { host?: unknown }).host;
 const sessionOf = (m: InboxMessage) => (m.author as { session?: unknown }).session;
 const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+/** A UTC time written out (`…T…Z`, not hour 24): its first ten characters are its UTC day, so days sort as times do. */
+const utcWritten = (iso: string) => iso.length >= 20 && iso.charCodeAt(10) === 84 && iso.charCodeAt(iso.length - 1) === 90 && !(iso.charCodeAt(11) === 50 && iso.charCodeAt(12) === 52);
 
 function sameKinds(a: InboxMessage["attachments"], b: InboxMessage["attachments"]): boolean {
   if ((a?.length ?? 0) !== (b?.length ?? 0)) return false;
@@ -127,6 +129,16 @@ export class InboxUsageDays {
   /** Per thread, the person's Re-ask notes, taken back or not: a thread with none has no question to ask again. */
   private readonly reaskNotes = new Tally();
 
+  /** The last day read, so the many messages of one day hold one string. */
+  private lastDay = "";
+
+  private dayOf(iso: unknown): string {
+    const day = usageDayOf(iso);
+    if (day === this.lastDay) return this.lastDay;
+    this.lastDay = day;
+    return day;
+  }
+
   message(prev: InboxMessage | undefined, next: InboxMessage): void {
     if (prev && sameUsage(prev, next)) return;
     if (prev) this.count(prev, -1);
@@ -140,10 +152,10 @@ export class InboxUsageDays {
       else this.launchOf.delete(m.id);
     }
     if (reasks(m)) this.reaskNotes.add(m.thread_id, by);
-    const resolved = usageDayOf(m.resolved_at);
+    const resolved = this.dayOf(m.resolved_at);
     if (root && resolved) this.archived.add(resolved, by);
     if (m.taken_back_at) return;
-    const day = usageDayOf(m.created_at);
+    const day = this.dayOf(m.created_at);
     if (!day) return;
     addIn(this.threads, day, m.thread_id, by);
     if (root) {
@@ -161,7 +173,7 @@ export class InboxUsageDays {
         const first = this.firstAgent.get(m.thread_id);
         if (by < 0) {
           if (first === at) this.firstAgent.set(m.thread_id, null);
-        } else if (isoDay(at) !== day) this.firstAgent.set(m.thread_id, null);
+        } else if (!utcWritten(m.created_at)) this.firstAgent.set(m.thread_id, null);
         else if (first === undefined || (first !== null && at < first)) this.firstAgent.set(m.thread_id, at);
       }
     } else if (!root && usagePersonAnswer(m)) {
