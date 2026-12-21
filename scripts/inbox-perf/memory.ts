@@ -220,7 +220,7 @@ function store(dataDir: string): void {
 }
 
 /** A catch-up from nothing against its floors: the files read whole and split into lines, then every line parsed too. */
-function catchup(dataDir: string): void {
+async function catchup(dataDir: string): Promise<void> {
   refuseRealDataDir(dataDir, "memory catchup");
   const store = InboxStore.open(dataDir);
   const out: Record<string, unknown> = {};
@@ -243,6 +243,20 @@ function catchup(dataDir: string): void {
   for (const line of store.eachChangeSince(0)) chars += JSON.stringify(line).length;
   out.eachSerializedMs = Math.round(performance.now() - t);
   out.serializedChars = chars;
+  // The same as the events route and the relay send it: message records as written where nothing changes them.
+  const payloads = await import("../../packages/server/inbox-event-payload").catch(() => null);
+  if (payloads) {
+    t = performance.now();
+    let sent = 0;
+    let firstPayload = -1;
+    for (const line of store.eachChangeSince(0, true)) {
+      sent += payloads.inboxEventPayloadText(store, line).length;
+      if (firstPayload < 0) firstPayload = performance.now() - t;
+    }
+    out.eachPayloadMs = Math.round(performance.now() - t);
+    out.firstPayloadMs = Math.round(firstPayload * 100) / 100;
+    out.payloadChars = sent;
+  }
   const files = readdirSync(join(dataDir, "inbox", "projects")).flatMap((p) =>
     readdirSync(join(dataDir, "inbox", "projects", p)).filter((f) => f.endsWith(".jsonl")).map((f) => join(dataDir, "inbox", "projects", p, f)),
   );
@@ -264,7 +278,7 @@ function catchup(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
-if (mode === "catchup") catchup(args[0]!);
+if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
