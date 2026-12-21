@@ -11,12 +11,12 @@ import { join, resolve } from "node:path";
 /** Red from `ratio` times the release and at least `floor` more. How they were chosen: README.md. */
 export const LIMITS = {
   refreshMs: { what: "Refresh pressed → rows drawn, ms", ratio: 1.5, floor: 50 },
-  openLongMs: { what: "Long thread opened → drawn, ms", ratio: 1.5, floor: 50 },
-  listP50: { what: "List read p50, ms", ratio: 1.5, floor: 10 },
+  openLongMs: { what: "Long thread opened → drawn, ms", ratio: 1.4, floor: 50 },
+  listP50: { what: "List read p50, ms", ratio: 1.25, floor: 10 },
   listP95: { what: "List read p95, ms", ratio: 1.5, floor: 30 },
-  blockedPct: { what: "Server loop blocked, % of time", ratio: 1.5, floor: 3 },
-  longest: { what: "Worst stall, ms", ratio: 1.5, floor: 50 },
-  rssMb: { what: "Server memory, MB", ratio: 1.3, floor: 50 },
+  blockedPct: { what: "Server loop blocked, % of time", ratio: 1.25, floor: 3 },
+  longest: { what: "Worst stall, ms", ratio: 1.4, floor: 50 },
+  rssMb: { what: "Server memory, MB", ratio: 1.2, floor: 50 },
 } as const;
 export type Measured = Record<keyof typeof LIMITS, number>;
 export type Pair = { base: Measured; now: Measured };
@@ -59,7 +59,7 @@ async function main() {
   const run = async (args: string[]): Promise<string> => {
     const child = Bun.spawn([process.execPath, ...args], { stdout: "pipe", stderr: "inherit" });
     const out = await new Response(child.stdout).text();
-    if ((await child.exited) !== 0) throw new Error(`failed: ${args[0]}`);
+    if ((await child.exited) !== 0) throw new Error(`failed: bun ${args.join(" ")}`);
     return out;
   };
   // This build's worlds, written by the release's own store: what a person who updates has.
