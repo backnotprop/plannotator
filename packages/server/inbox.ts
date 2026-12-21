@@ -136,7 +136,6 @@ import {
   type InboxProjectRepo,
   type InboxRestartAgents,
   type InboxTag,
-  inboxStepsProgress,
 } from "@plannotator/core/inbox-types";
 import { checkServerSession, createServerSessionNonce, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
@@ -350,7 +349,7 @@ import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
-import { INBOX_CONTEXT_SINCE_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader } from "@plannotator/shared/inbox/connection";
+import { INBOX_CONTEXT_SINCE_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader, inboxStepsWakeLine } from "@plannotator/shared/inbox/connection";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -613,7 +612,7 @@ import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { FAR_WOKEN_HOSTS, farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
 import { farAgentReply, farReplyDeps } from "./inbox-mcp-far-reply";
 import { createThreadPullStates, createThreadPullsRoute, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
-import { createInboxStepsRoute, inboxStepsStale, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
+import { createInboxStepsRoute, inboxStepsStale, inboxStepsWakeOf, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
 import { createInboxDebugLog } from "./inbox-debug-log";
 import { keepPullClose } from "./inbox-pull-closes";
 import { createInboxDevices, DOOR_PREFIX, MACHINE_PLATFORM, type InboxDoorCaller, type InboxDoorTimers } from "./inbox-devices";
@@ -6046,8 +6045,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls };
     const list = store.stepsOf(reply.thread_id, receiver);
     if (!list) return { ...command, ...context, ...withPulls, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
-    const { done, total, doing } = inboxStepsProgress(list.steps);
-    return { ...command, ...context, ...withPulls, ...(total > 0 ? { steps: { done, total, doing } } : {}) };
+    const steps = inboxStepsWakeOf(list, Date.now());
+    return { ...command, ...context, ...withPulls, ...(steps ? { steps } : {}) };
   };
   /**
    * What the person changed in a thread's PRs since `session` last saw the thread (a read, a delivery to it, its own
@@ -8500,6 +8499,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return runSteps.work(id).filter((one) => !("file" in one) || inProject(one.file));
     },
     manages: coordinatorManages,
+    staleChecklist: (c, session, at) => {
+      const list = agentStepsOn() ? store.stepsOf(c.thread_id, session) : null;
+      const wake = list && inboxStepsWakeOf(list, at);
+      return wake?.stale ? inboxStepsWakeLine(wake) : null;
+    },
     messageAt: (c, id) => store.messageWrittenAt(c.thread_id, id),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
