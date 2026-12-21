@@ -191,8 +191,8 @@ describe("inboxUsageFacts", () => {
 
   test("past the budget the run is abandoned", () => {
     let t = 0;
-    // Each look at the clock is 100 ms later: the third look is past 250 ms.
-    expect(() => inboxUsageFacts(DAY, { ...seeded(200, 25), clock: () => (t += 100) })).toThrow(UsageFactsBudgetError);
+    // Each look at the clock is 300 ms later: the look at the end is past 250 ms.
+    expect(() => inboxUsageFacts(DAY, { ...seeded(200, 25), clock: () => (t += 300) })).toThrow(UsageFactsBudgetError);
   });
 });
 
