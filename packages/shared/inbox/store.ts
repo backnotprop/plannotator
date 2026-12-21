@@ -269,6 +269,8 @@ import {
   type InboxThreadPullState,
 } from "@plannotator/core/inbox-types";
 import type { InboxActivityModel } from "@plannotator/core/inbox-types";
+import type { InboxGridNudgeRow } from "@plannotator/core/inbox-types";
+import { gridNudgeNeverStale, gridNudgeOfThread } from "./grid-nudge-row";
 import {
   inboxHashtags,
   inboxInitiativeBareName,
@@ -1608,6 +1610,7 @@ export class InboxStore {
   private readonly lastSends = new Map<string, { reloads: number; lines: number; sent: InboxRowLastSent | null }>();
   /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
   private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
+  private readonly nudges = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
   private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
@@ -3851,8 +3854,9 @@ export class InboxStore {
     const facts = this.threadFacts(threadId);
     if (facts) {
       this.keptFacts.set(threadId, facts);
-      // The list's last send too, while the thread's messages are in memory.
+      // The list's last send and Nudge too, while the thread's messages are in memory.
       this.personLastSent(threadId);
+      if (!gridNudgeNeverStale(facts.row)) this.threadNudge(threadId);
     }
     return facts;
   }
@@ -11691,6 +11695,16 @@ export class InboxStore {
    * When the person last sent in the thread (`personLastSent`'s time alone), or null. Never reads a send's words or
    * comments; kept per thread until one of its messages changes, worked out again from the newest message back.
    */
+  /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept per thread until one of its lines changes. */
+  threadNudge(threadId: string): InboxGridNudgeRow | undefined {
+    const version = this.threadVersion(threadId);
+    const kept = this.nudges.get(threadId);
+    if (kept?.version === version) return kept.value;
+    const value = gridNudgeOfThread(this, threadId);
+    this.nudges.set(threadId, { version, value });
+    return value;
+  }
+
   personLastSentAt(threadId: string): string | null {
     const version = this.threadVersion(threadId);
     const kept = this.lastSentAts.get(threadId);
