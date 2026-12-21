@@ -1435,6 +1435,12 @@ export class InboxStore {
   private readonly questionRefs = new Map<string, UsageMessage | null>();
   /** Each question as the usage facts read it, worked out again when it or a message it names changes. */
   private readonly usageQuestions = new Map<string, UsageQuestion>();
+  /**
+   * The usage counts' first day (`usageCountsFrom`), taken from the clock at the replay's first message line: a store
+   * that starts empty counts every day, and its clock is read only when there is a message to count.
+   */
+  private usageSince: string | null = null;
+  private usageReplay = false;
   /** Whether `usageQuestions` is built: once, from the questions and the messages they name, never during the start. */
   private usageQuestionsBuilt = false;
   /** The questions a sent reply or a replacing message is named by (the asking message's are `messageQuestions`). */
@@ -1694,8 +1700,8 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
-    const countFrom = usageCountsFrom(this.now());
-    this.messageIndexes.usageDays.countFrom(countFrom);
+    this.usageSince = null;
+    this.usageReplay = true;
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
     // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
     // the rest are worked out once it ends, so the first list reads none from disk.
@@ -1703,7 +1709,7 @@ export class InboxStore {
     try {
       if (!this.log.replay(apply)) {
         this.clearRecords();
-        this.messageIndexes.usageDays.countFrom(countFrom);
+        if (this.usageSince !== null) this.messageIndexes.usageDays.countFrom(this.usageSince);
         this.log.replay(apply, { sort: true });
       }
       this.repairUnsentAnswers();
@@ -1723,6 +1729,7 @@ export class InboxStore {
       }
     } finally {
       this.cache.replaying(false);
+      this.usageReplay = false;
     }
   }
 
@@ -1933,6 +1940,7 @@ export class InboxStore {
         }
         const first = this.records.firstSeqOf(entry) === line.seq;
         this.placeMessage(record, line.seq, first, kept!);
+        if (this.usageReplay && this.usageSince === null) this.messageIndexes.usageDays.countFrom((this.usageSince = usageCountsFrom(this.now())));
         this.messageIndexes.message(prev, record, entry, this.isGhostSay(record), !!prev && this.isGhostSay(prev));
         if (this.questionRefs.has(record.id)) this.usageRefChanged(record);
         this.factsChanged(record.thread_id);
