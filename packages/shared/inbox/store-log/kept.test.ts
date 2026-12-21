@@ -1,19 +1,20 @@
 /**
  * The record directory, the message indexes and the thread summaries (`InboxStore.kept()`) say what today's maps and
- * scans say, on generated Inboxes with deletions: while written, after a restart, after more writes, and after a
- * torn last line.
+ * scans say, on generated Inboxes with deletions: while written, after a restart read a few bytes at a time, after
+ * more writes, after a torn last line, and after a file out of seq order.
  *
  * The failures this guards: a directory entry that points at another line, seq or thread; an index a line forgot to
  * update; a summary a line changed without dropping it. Once reads move onto them, each serves a wrong record, sends
  * twice or never, or draws a wrong row.
  */
 import { afterAll, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { InboxError, MESSAGES_FILE, INBOX_PROJECTS_DIR } from "../schema";
 import { InboxStore } from "../store";
+import { jsonlInboxLog } from "./jsonl-log";
 import { keptAgainstToday } from "./kept-check";
 import { type InboxWorld, writeInboxWorld } from "./world";
 
@@ -61,7 +62,7 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
   }
 }
 
-test("the kept structures say what today's maps say, written, restarted and torn", () => {
+test("the kept structures say what today's maps say, written, restarted, torn and out of order", () => {
   fc.assert(
     fc.property(fc.integer({ min: 1, max: 2 ** 31 - 1 }), (seed) => {
       const dataDir = mkdtempSync(join(tmpdir(), "plannotator-kept-"));
@@ -79,17 +80,22 @@ test("the kept structures say what today's maps say, written, restarted and torn
       });
       same(world.store);
 
-      const restarted = InboxStore.open(dataDir, { now: world.now });
+      const restarted = InboxStore.open(dataDir, { now: world.now, log: (dir) => jsonlInboxLog(dir, { readBytes: 97 }) });
       same(restarted);
       writeMore(restarted, world, 1);
       same(restarted);
 
       // A torn last line: the next append starts on a fresh line, and every place after it counts the fragment.
       const project = restarted.allProjects().find((p) => restarted.threadIds().some((id) => restarted.message(id)?.project_id === p.id))!;
-      appendFileSync(join(dataDir, "inbox", INBOX_PROJECTS_DIR, project.key, MESSAGES_FILE), '{"v":1,"seq":');
+      const messages = join(dataDir, "inbox", INBOX_PROJECTS_DIR, project.key, MESSAGES_FILE);
+      appendFileSync(messages, '{"v":1,"seq":');
       const torn = InboxStore.open(dataDir, { now: world.now });
       writeMore(torn, world, 2);
       same(torn);
+      same(InboxStore.open(dataDir, { now: world.now }));
+
+      // A file out of seq order: the store reads every line again, sorted, and the places still point at each line.
+      writeFileSync(messages, `${readFileSync(messages, "utf8").split("\n").filter(Boolean).reverse().join("\n")}\n`);
       same(InboxStore.open(dataDir, { now: world.now }));
     }),
     { numRuns: 4 },
