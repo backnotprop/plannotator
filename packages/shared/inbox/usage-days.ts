@@ -314,20 +314,48 @@ export class InboxUsageDays {
     }
   }
 
-  archivedOn = (day: string) => this.archived.get(day);
-  rootsOn = (day: string) => this.roots.get(day);
-  activeOn = (day: string) => this.threads.get(day)?.counts.size ?? 0;
-  hostsOn = (day: string): Iterable<string> => this.hosts.get(day)?.counts.keys() ?? [];
-  sessionsOn = (day: string) => this.sessions.get(day)?.counts.size ?? 0;
-  attachmentsOn = (day: string): Iterable<[string, number]> => this.attachments.get(day)?.counts ?? [];
-  nudgesOn = (day: string) => this.nudges.get(day);
-  runsOn = (day: string) => this.runs.get(day);
-  failedOn = (day: string) => this.failed.get(day);
-  agentMessagesOn = (day: string) => this.agentMessages.get(day);
-  repliesOn = (day: string): Iterable<[string, readonly number[]]> => this.replies.get(day) ?? [];
-  rootList = (): Iterable<{ thread: string; day: string; resolved: string }> => this.rootDays.values();
-  launch = (id: string) => this.launchOf.get(id);
-  hasReaskNotes = (threadId: string) => this.reaskNotes.get(threadId) > 0;
+  archivedOn(day: string) {
+    return this.archived.get(day);
+  }
+  rootsOn(day: string) {
+    return this.roots.get(day);
+  }
+  activeOn(day: string) {
+    return this.threads.get(day)?.counts.size ?? 0;
+  }
+  hostsOn(day: string): Iterable<string> {
+    return this.hosts.get(day)?.counts.keys() ?? [];
+  }
+  sessionsOn(day: string) {
+    return this.sessions.get(day)?.counts.size ?? 0;
+  }
+  attachmentsOn(day: string): Iterable<[string, number]> {
+    return this.attachments.get(day)?.counts ?? [];
+  }
+  nudgesOn(day: string) {
+    return this.nudges.get(day);
+  }
+  runsOn(day: string) {
+    return this.runs.get(day);
+  }
+  failedOn(day: string) {
+    return this.failed.get(day);
+  }
+  agentMessagesOn(day: string) {
+    return this.agentMessages.get(day);
+  }
+  repliesOn(day: string): Iterable<[string, readonly number[]]> {
+    return this.replies.get(day) ?? [];
+  }
+  rootList(): Iterable<{ thread: string; day: string; resolved: string }> {
+    return this.rootDays.values();
+  }
+  launch(id: string) {
+    return this.launchOf.get(id);
+  }
+  hasReaskNotes(threadId: string) {
+    return this.reaskNotes.get(threadId) > 0;
+  }
 
   /** Each thread's newest day on or before `day`, from `since` on (a thread missing had none since). */
   newestUpTo(day: string): Map<string, string> {
