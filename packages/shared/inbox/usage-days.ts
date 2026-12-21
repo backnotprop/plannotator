@@ -150,7 +150,7 @@ export const USAGE_NO_HOST = "\u0000";
 
 const nudged = (m: InboxMessage) => !!m.nudge && !m.nudge.from;
 const runFailed = (m: InboxMessage) => !!(m.scheduled_run?.failed || m.scheduled_run?.skipped);
-const reasks = (m: InboxMessage) => isPersonAuthor(m.author) && (m.reask?.length ?? 0) > 0;
+const reasks = (m: InboxMessage) => (m.reask?.length ?? 0) > 0 && isPersonAuthor(m.author);
 const hostOf = (m: InboxMessage) => (m.author as { host?: unknown }).host;
 const sessionOf = (m: InboxMessage) => (m.author as { session?: unknown }).session;
 const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -265,7 +265,7 @@ export class InboxUsageDays {
       else this.launchOf.delete(m.id);
     }
     if (reasks(m)) this.reaskNotes.add(m.thread_id, by);
-    const resolved = this.dayOf(m.resolved_at);
+    const resolved = root ? this.dayOf(m.resolved_at) : "";
     if (root && resolved) this.archived.add(resolved, by);
     if (m.taken_back_at) return;
     const day = this.dayOf(m.created_at);
