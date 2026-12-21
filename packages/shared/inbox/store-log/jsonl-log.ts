@@ -28,7 +28,7 @@ import {
   STEPS_FILE,
   SWARM_FILE,
 } from "../schema";
-import type { InboxLog, InboxLogLine } from "./log";
+import type { InboxLinePlace, InboxLog, InboxLogLine } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -74,6 +74,7 @@ interface Head {
   order: number;
   lines: FileLines;
   line: InboxLine;
+  place: InboxLinePlace;
 }
 
 class JsonlInboxLog implements InboxLog {
@@ -97,22 +98,22 @@ class JsonlInboxLog implements InboxLog {
    * Each file is in seq order (lines are appended as seqs are handed out), so a merge of the files by seq is the
    * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
    */
-  replay(apply: (line: InboxLine) => void, options: { sort?: boolean } = {}): boolean {
+  replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean } = {}): boolean {
     this.tornFiles.clear();
     const files = this.storeFiles();
     if (options.sort) {
-      const lines: InboxLine[] = [];
+      const lines: { line: InboxLine; place: InboxLinePlace }[] = [];
       for (const path of files) {
         const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
         if (!reader) continue;
         for (let raw = reader.next(); raw; raw = reader.next()) {
           const line = parseInboxLine(raw.toString("utf8"));
-          if (line) lines.push(line);
+          if (line) lines.push({ line, place: { file: path, offset: reader.at, length: raw.length } });
         }
         if (reader.torn) this.tornFiles.add(path);
       }
-      lines.sort((a, b) => a.seq - b.seq);
-      for (const line of lines) apply(line);
+      lines.sort((a, b) => a.line.seq - b.line.seq);
+      for (const { line, place } of lines) apply(line, place);
       return true;
     }
     const readBytes = this.readBytes ?? Math.min(MAX_READ, Math.max(MIN_READ, Math.floor(REPLAY_READ_BUDGET / Math.max(1, files.length))));
@@ -120,7 +121,7 @@ class JsonlInboxLog implements InboxLog {
     files.forEach((path, order) => {
       const lines = FileLines.open(path, readBytes);
       if (!lines) return;
-      const head = { path, order, lines, line: null as unknown as InboxLine };
+      const head = { path, order, lines, line: null as unknown as InboxLine, place: null as unknown as InboxLinePlace };
       if (this.advance(head)) heap.push(head);
     });
     const before = (a: Head, b: Head) => a.line.seq < b.line.seq || (a.line.seq === b.line.seq && a.order < b.order);
@@ -139,7 +140,7 @@ class JsonlInboxLog implements InboxLog {
     while (heap.length > 0) {
       const head = heap[0]!;
       const line = head.line;
-      apply(line);
+      apply(line, head.place);
       if (!this.advance(head)) {
         heap[0] = heap[heap.length - 1]!;
         heap.pop();
@@ -155,6 +156,7 @@ class JsonlInboxLog implements InboxLog {
       const line = parseInboxLine(raw.toString("utf8"));
       if (!line) continue;
       head.line = line;
+      head.place = { file: head.path, offset: head.lines.at, length: raw.length };
       return true;
     }
     if (head.lines.torn) this.tornFiles.add(head.path);
@@ -174,11 +176,13 @@ class JsonlInboxLog implements InboxLog {
     return readdirSync(projectsDir).map((key) => join(projectsDir, key));
   }
 
-  append(line: InboxLine, project: InboxProject | null): void {
+  append(line: InboxLine, project: InboxProject | null): InboxLinePlace {
     const file = line.kind === "initiative" || line.kind === "scheduled" || !project ? join(this.dir, FILE_OF[line.kind]) : join(this.folder(project), FILE_OF[line.kind]);
     const prefix = this.tornFiles.has(file) ? "\n" : "";
+    const text = JSON.stringify(line);
+    const place = { file, offset: fileSize(file) + prefix.length, length: Buffer.byteLength(text) };
     try {
-      appendFileSync(file, `${prefix}${JSON.stringify(line)}\n`, { mode: 0o600 });
+      appendFileSync(file, `${prefix}${text}\n`, { mode: 0o600 });
     } catch (error) {
       // A failed append may have left part of the line (disk full): the next
       // append starts on a fresh line so it cannot be glued to the fragment.
@@ -186,26 +190,29 @@ class JsonlInboxLog implements InboxLog {
       throw error;
     }
     this.tornFiles.delete(file);
-    if (!FLOORED.has(line.kind)) return;
+    if (!FLOORED.has(line.kind)) return place;
     try {
       this.keepSeqFloor(line.seq);
     } catch {
       // Best effort: the line is written; only a downgrade would read the floor.
     }
+    return place;
   }
 
   keyTaken(key: string): boolean {
     return existsSync(join(this.dir, INBOX_PROJECTS_DIR, key));
   }
 
-  createProject(project: InboxProject, line: InboxLine): void {
+  createProject(project: InboxProject, line: InboxLine): InboxLinePlace {
     const folder = this.folder(project);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     // The first line, written whole: temp file then rename (a rename appends later lines through append()).
     const path = join(folder, PROJECT_FILE);
     const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    const text = JSON.stringify(line);
+    writeFileSync(temp, `${text}\n`, { mode: 0o600 });
     renameSync(temp, path);
+    return { file: path, offset: 0, length: Buffer.byteLength(text) };
   }
 
   /** Every thread of the batch in one pass per file, read and written a chunk at a time: the same lines go as deleting them one at a time. */
@@ -318,6 +325,14 @@ class JsonlInboxLog implements InboxLog {
   }
 }
 
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * The highest seq in an older store's decisions.jsonl (Decisions were removed
  * in 2026-10; the file is kept on disk and its records are never read), or 0.
@@ -358,6 +373,8 @@ function headOf(raw: Buffer): { kind: InboxLine["kind"]; id: string } | null {
 class FileLines {
   /** The file did not end with a newline: its last line is torn. */
   torn = false;
+  /** Where in the file the line `next` gave last starts. */
+  at = 0;
   private buf: Buffer;
   /** The next unread byte in `buf`, and the end of what it holds. */
   private start = 0;
@@ -389,12 +406,14 @@ class FileLines {
       const newline = this.buf.indexOf(10, this.start);
       if (newline !== -1 && newline < this.end) {
         const line = this.buf.subarray(this.start, newline);
+        this.at = this.pos - this.end + this.start;
         this.start = newline + 1;
         return line;
       }
       if (this.fill()) continue;
       if (this.start === this.end) return null;
       this.torn = true;
+      this.at = this.pos - this.end + this.start;
       const line = this.buf.subarray(this.start, this.end);
       this.start = this.end;
       return line;
