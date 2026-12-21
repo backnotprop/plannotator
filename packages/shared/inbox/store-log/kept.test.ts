@@ -68,6 +68,12 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
       store.ackMessage(plain.message.id, true);
     }
   }
+  // A session on a linked computer: one writes from there, another is tagged there, and a third is also here.
+  const far = `ibx_${String(round).padStart(26, "0")}`;
+  const farRoot = store.message(threads[(round + 3) % threads.length]!)!;
+  refused(() => store.sendMessage({ project_id: farRoot.project_id, author: { kind: "agent", host: "claude-code", session: `ses_far_${round}`, name: null, machine: far }, body: "from far", reply_to: farRoot.id }));
+  const farLast = store.threadMessageIds(farRoot.id).at(-1)!;
+  refused(() => store.sendReply(farLast, { words: "both of you", questions: [], tags: [{ host: "pi", session: `ses_tagged_far_${round}`, wakes: true, machine: far }, { host: "pi", session: "ses_world_c", wakes: true, machine: far }], idempotency_key: `more-far-${round}` }));
   // A swarm line, with no message line beside it, still changes its thread's row.
   const swarmed = store.message(threads[round % threads.length]!)!;
   store.writeSwarm({ id: swarmed.id, thread_id: swarmed.id, project_id: swarmed.project_id, on: true, ghost_id: null, members: [] });

@@ -26,6 +26,14 @@ interface WroteIn {
   moved: number;
 }
 
+interface ThreadRead {
+  version: string;
+  /** Its newest message, from anyone (ms). */
+  moved: number | null;
+  /** Each Codex session's newest message in it: its project, when (ms), its seq; and its first message's seq. */
+  sessions: Map<string, { project: string; at: number; seq: number; first: number }>;
+}
+
 export interface CodexReachable {
   /** Whether a reply reaches `session` and it is listed now (the live sessions' `wakeOnlyHeld`). */
   holds(session: string): boolean;
@@ -39,27 +47,56 @@ export interface CodexReachable {
 
 export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "knownCli" | "status">, now: () => number = Date.now): CodexReachable {
   let cached: { cursor: number; bySession: Map<string, WroteIn> } | null = null;
-  /** The Codex sessions that wrote in a thread here, read again only when the store moved. */
-  const wroteIn = (): Map<string, WroteIn> => {
-    if (cached?.cursor === store.cursor()) return cached.bySession;
-    const threadMoved = new Map<string, number>();
-    const wrote = new Map<string, { root: string; at: number; threads: Set<string> }>();
-    for (const message of store.everyMessage()) {
-      if (message.taken_back_at) continue;
+  /** Per thread a Codex session wrote in, as of its version: when it last moved, and each Codex session's newest message there. */
+  let threadsRead = new Map<string, ThreadRead>();
+  const readThread = (threadId: string): ThreadRead => {
+    const version = store.threadVersion(threadId);
+    const known = threadsRead.get(threadId);
+    if (known?.version === version) return known;
+    const read: ThreadRead = { version, moved: null, sessions: new Map() };
+    for (const id of store.threadMessageIds(threadId)) {
+      const message = store.message(id);
+      if (!message || message.taken_back_at) continue;
       const at = Date.parse(message.created_at);
       if (!Number.isFinite(at)) continue;
-      threadMoved.set(message.thread_id, Math.max(threadMoved.get(message.thread_id) ?? at, at));
+      read.moved = Math.max(read.moved ?? at, at);
       const session = message.author.kind === "agent" && message.author.host === INBOX_CODEX_HOST ? message.author.session : null;
       const project = session ? store.project(message.project_id) : null;
       if (!session || !project) continue;
-      const known = wrote.get(session) ?? { root: project.root, at, threads: new Set<string>() };
-      known.threads.add(message.thread_id);
-      if (at >= known.at) Object.assign(known, { root: project.root, at });
-      wrote.set(session, known);
+      const seq = store.messageCursor(id) ?? 0;
+      const newest = read.sessions.get(session);
+      if (!newest) read.sessions.set(session, { project: project.id, at, seq, first: seq });
+      else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
     }
+    return read;
+  };
+  /** The Codex sessions that wrote in a thread here, read again only when the store moved, each thread only when it moved. */
+  const wroteIn = (): Map<string, WroteIn> => {
+    if (cached?.cursor === store.cursor()) return cached.bySession;
+    const read = new Map<string, ThreadRead>();
+    const wrote: { session: string; first: number; project: string; at: number; seq: number; moved: number }[] = [];
+    for (const session of store.agentSessionsOfHost(INBOX_CODEX_HOST)) {
+      let known: (typeof wrote)[number] | null = null;
+      for (const threadId of store.threadsWrittenBy(INBOX_CODEX_HOST, session)) {
+        const thread = read.get(threadId) ?? readThread(threadId);
+        read.set(threadId, thread);
+        const newest = thread.sessions.get(session);
+        if (!newest) continue;
+        // The newest message wins; of two at one time, the later written, as a walk of every message in log order finds it.
+        if (!known) known = { session, ...newest, moved: thread.moved! };
+        else {
+          known.first = Math.min(known.first, newest.first);
+          known.moved = Math.max(known.moved, thread.moved!);
+          if (newest.at > known.at || (newest.at === known.at && newest.seq > known.seq)) Object.assign(known, { project: newest.project, at: newest.at, seq: newest.seq });
+        }
+      }
+      if (known) wrote.push(known);
+    }
+    threadsRead = read;
     const bySession = new Map<string, WroteIn>();
-    for (const [session, { root, at, threads }] of wrote) {
-      bySession.set(session, { root, at, moved: Math.max(...[...threads].map((thread) => threadMoved.get(thread) ?? at)) });
+    for (const { session, project, at, moved } of wrote.sort((a, b) => a.first - b.first)) {
+      const root = store.project(project)?.root;
+      if (root !== undefined) bySession.set(session, { root, at, moved });
     }
     cached = { cursor: store.cursor(), bySession };
     return bySession;

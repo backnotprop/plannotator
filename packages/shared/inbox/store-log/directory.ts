@@ -3,7 +3,7 @@
  * thread, file, the byte range of its latest line, its first and latest seq, flags), so the store can find a record,
  * walk a thread's records in order or list what changed after a seq without holding the records.
  *
- * Kept beside the store's maps by `InboxStore.apply`; nothing reads it yet. Ids are kept as a 64-bit hash: at a
+ * Kept by `InboxStore.apply`: the event log's catch-up (`eachChangeSince`) and the idempotency keys read it. Ids are kept as a 64-bit hash: at a
  * million records the chance two share one is about 3 in 100 million, and a reader that loads the line by its place
  * confirms the id anyway.
  */
@@ -63,6 +63,16 @@ export class InboxRecordDirectory {
   private readonly threadOrdinals = new Map<string, number>();
   private threadHead = new Int32Array(256);
   private threadTail = new Int32Array(256);
+  /** Every put, in the order applied (seq order): an entry, and the seq it was put at. Only `orderAt`'s position is current. */
+  private order = new Int32Array(1024);
+  private orderSeq = new Float64Array(1024);
+  private orderCount = 0;
+  /** Each entry's current position in `order`. */
+  private orderAt = new Int32Array(1024);
+  /** False once a put came with a lower seq than the one before it: then `seek` starts at the beginning. */
+  private ordered = true;
+  /** Moves when `order` is compacted, so a reader holding a position seeks again. */
+  private compactions = 0;
 
   /** The record's entry, or -1. */
   find(kind: InboxDirectoryKind, id: string): number {
@@ -81,6 +91,7 @@ export class InboxRecordDirectory {
     let entry = this.lookup(high, low);
     if (entry < 0) entry = this.add(high, low, kind, thread, line.seq);
     this.latestSeq[entry] = line.seq;
+    this.pushOrder(entry, line.seq);
     this.flags[entry] = partial ? this.flags[entry]! | DIRECTORY_PARTIAL : this.flags[entry]! & ~DIRECTORY_PARTIAL;
     if (place) this.locate(entry, place);
     else {
@@ -144,11 +155,43 @@ export class InboxRecordDirectory {
     return out;
   }
 
-  /** The records whose latest line is after `cursor`, in seq order. */
+  /** The records whose latest line is after `cursor`, in the order their latest lines were applied (seq order). */
   changedSince(cursor: number): number[] {
     const out: number[] = [];
-    for (let entry = 0; entry < this.count; entry++) if (!(this.flags[entry]! & GONE) && this.latestSeq[entry]! > cursor) out.push(entry);
-    return out.sort((a, b) => this.latestSeq[a]! - this.latestSeq[b]!);
+    for (let at = this.seek(cursor); at < this.orderCount; at++) {
+      const entry = this.current(at);
+      if (entry >= 0 && this.latestSeq[entry]! > cursor) out.push(entry);
+    }
+    return out;
+  }
+
+  /** The first position in the put order that may hold a line after `cursor`. */
+  seek(cursor: number): number {
+    if (!this.ordered) return 0;
+    let low = 0;
+    let high = this.orderCount;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.orderSeq[mid]! <= cursor) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  /** The entry put at position `at` while that put is still its latest (and the record is not gone), else -1. */
+  current(at: number): number {
+    const entry = this.order[at]!;
+    return this.orderAt[entry] === at && !(this.flags[entry]! & GONE) ? entry : -1;
+  }
+
+  /** How many positions the put order has; positions past it come as later lines are put. */
+  orderLength(): number {
+    return this.orderCount;
+  }
+
+  /** Changes whenever positions move (a compaction): a reader seeks again from its last seq. */
+  orderEpoch(): number {
+    return this.compactions;
   }
 
   /** How many records it holds (deleted ones left out). */
@@ -160,8 +203,34 @@ export class InboxRecordDirectory {
 
   /** What its typed arrays take, allocated. */
   bytes(): number {
-    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail];
+    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.order, this.orderSeq, this.orderAt];
     return arrays.reduce((sum, array) => sum + array.byteLength, 0);
+  }
+
+  /** Past twice the records, the put order keeps only each entry's current position, in the same order. */
+  private pushOrder(entry: number, seq: number): void {
+    if (this.orderCount > 0 && seq < this.orderSeq[this.orderCount - 1]!) this.ordered = false;
+    if (this.orderCount === this.order.length) {
+      if (this.orderCount >= 2 * this.count) {
+        let kept = 0;
+        for (let at = 0; at < this.orderCount; at++) {
+          const e = this.order[at]!;
+          if (this.orderAt[e] !== at) continue;
+          this.order[kept] = e;
+          this.orderSeq[kept] = this.orderSeq[at]!;
+          this.orderAt[e] = kept++;
+        }
+        this.orderCount = kept;
+        this.compactions++;
+      }
+      if (this.orderCount === this.order.length) {
+        this.order = grown(this.order, this.order.length * 2);
+        this.orderSeq = grown(this.orderSeq, this.orderSeq.length * 2);
+      }
+    }
+    this.order[this.orderCount] = entry;
+    this.orderSeq[this.orderCount] = seq;
+    this.orderAt[entry] = this.orderCount++;
   }
 
   private lookup(high: number, low: number): number {
@@ -228,5 +297,6 @@ export class InboxRecordDirectory {
     this.length = grown(this.length, size);
     this.firstSeq = grown(this.firstSeq, size);
     this.latestSeq = grown(this.latestSeq, size);
+    this.orderAt = grown(this.orderAt, size);
   }
 }
