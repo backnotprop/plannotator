@@ -7,8 +7,7 @@
  * review, SQL, Mermaid and a ZIP; the person pastes a sketch into their reply.
  *
  * - The header's right side is icons only with component tooltips:
- *   Artifacts with its count (11), Expand all, Archive, then the close; Mark
- *   read keeps its label and its E.
+ *   Artifacts with its count (11) on its icon, ⋯, then the close.
  * - Artifacts swaps the messages for one grid, newest message first, each tile
  *   with its preview, name, kind and size, sender and time, "in text", the
  *   changed chip and the comment count; the address carries `&artifacts`.
@@ -244,8 +243,8 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   await expect(button).not.toHaveAttribute('title');
   // No read button in the bar (it leads the ⋯ menu, the owner 2026-11-11).
   await expect(header().locator('.ib-readbtn')).toHaveCount(0);
-  // No number on it, and no Expand all in the bar (the owner, 2026-12-19).
-  await expect(button).toHaveText('');
+  // Its number on the icon (the owner, PR #6032), and no Expand all in the bar (2026-12-19).
+  await expect(button.locator('.ib-artbtn-n')).toHaveText('11');
   await expect(header().locator('[data-expand-all]')).toHaveCount(0);
   // The order: the thread's full screen and its hairline lead (approval "inbox-files-tabs", amendment 2026-10-30, B);
   // at the right Artifacts, ⋯, a hairline, the close.
