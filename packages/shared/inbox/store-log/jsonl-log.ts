@@ -9,8 +9,8 @@
  * chunk at a time, never whole.
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
   ANNOTATIONS_FILE,
@@ -95,6 +95,8 @@ class JsonlInboxLog implements InboxLog {
   private readonly tornFiles = new Set<string>();
   /** Deletions and swaps so far: a compaction snapshot taken before one is not swapped in. */
   private rewrites = 0;
+  /** Files put back from their kept original at this log's first replay (`restoreBrokenSwaps`). */
+  private restored: string[] | null = null;
 
   constructor(
     private readonly dir: string,
@@ -115,6 +117,7 @@ class JsonlInboxLog implements InboxLog {
    * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
    */
   replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean } = {}): boolean {
+    if (!this.view && !this.restored) this.restored = this.restoreBrokenSwaps();
     this.tornFiles.clear();
     const files = this.storeFiles();
     if (options.sort) {
@@ -340,6 +343,35 @@ class JsonlInboxLog implements InboxLog {
     dropKept: () => this.dropCompactLeftovers(),
   };
 
+  /**
+   * A swap's copy lost to a power cut (the rename on disk, the copy's data not): before anything reads the files, each
+   * file whose kept original it does not follow is put back from it, with the lines appended since that still read.
+   */
+  private restoreBrokenSwaps(): string[] {
+    const restored: string[] = [];
+    for (const folder of this.projectFolders()) {
+      let names: string[];
+      try {
+        names = readdirSync(folder);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (!name.endsWith(PRE_COMPACT_SUFFIX)) continue;
+        const kept = join(folder, name);
+        const path = kept.slice(0, -PRE_COMPACT_SUFFIX.length);
+        try {
+          if (followsKept(path, kept)) continue;
+          restoreKept(path, kept, this.readBytes ?? MAX_READ);
+          restored.push(path);
+        } catch {
+          // Left as it is: the next start tries again.
+        }
+      }
+    }
+    return restored;
+  }
+
   /** Synchronous, so it sees no append half done: every file's length at one point of the seq order. */
   private compactionSnapshot(project: InboxProject): InboxCompactionSnapshot | null {
     const folder = this.folder(project);
@@ -398,13 +430,15 @@ class JsonlInboxLog implements InboxLog {
       }
       step?.();
       renameSync(temp, path);
+      syncDir(dirname(path));
       swapped?.(copy, bytesOf.get(path)!);
     }
     step?.();
     return true;
   }
 
-  private dropCompactLeftovers(): void {
+  private dropCompactLeftovers(): { restored: string[]; held: string[] } {
+    const held: string[] = [];
     for (const folder of this.projectFolders()) {
       let names: string[];
       try {
@@ -412,8 +446,22 @@ class JsonlInboxLog implements InboxLog {
       } catch {
         continue;
       }
-      for (const name of names) if (COMPACT_LEFTOVER.test(name)) rmSync(join(folder, name), { force: true });
+      for (const name of names) {
+        if (!COMPACT_LEFTOVER.test(name)) continue;
+        const leftover = join(folder, name);
+        try {
+          // An original whose file does not follow it stays: the next start puts it back.
+          if (name.endsWith(PRE_COMPACT_SUFFIX) && !followsKept(leftover.slice(0, -PRE_COMPACT_SUFFIX.length), leftover)) {
+            held.push(leftover);
+            continue;
+          }
+          rmSync(leftover, { force: true });
+        } catch {
+          // Held open (Windows): the next start tries again.
+        }
+      }
     }
+    return { restored: this.restored ?? [], held };
   }
 
   private folder(project: InboxProject): string {
@@ -455,7 +503,7 @@ function endHash(path: string, bytes: number): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-/** Append `from`'s bytes after `start` to `to`, then flush `to` to disk. */
+/** Append `from`'s bytes after `start` to `to`, then flush `to` to the disk itself. */
 function appendRange(from: string, start: number, to: string): void {
   const input = openSync(from, "r");
   const output = openSync(to, "a");
@@ -467,10 +515,133 @@ function appendRange(from: string, start: number, to: string): void {
       for (let written = 0; written < read; ) written += writeSync(output, buf, written, read - written);
       at += read;
     }
-    fsyncSync(output);
+    syncToDisk(output);
   } finally {
     closeSync(input);
     closeSync(output);
+  }
+}
+
+/** macOS's fsync leaves the data in the drive's cache; Node's asks for F_FULLFSYNC, Bun's does not. */
+const F_FULLFSYNC = 51;
+let fullFsync: ((fd: number) => boolean) | null | undefined;
+
+function syncToDisk(fd: number): void {
+  if (fullFsync === undefined) {
+    fullFsync = null;
+    if (process.platform === "darwin" && process.versions.bun) {
+      try {
+        const { dlopen, FFIType } = require("bun:ffi") as typeof import("bun:ffi");
+        const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", { fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
+        fullFsync = (fd) => symbols.fcntl(fd, F_FULLFSYNC) === 0;
+      } catch {
+        // fsync, then.
+      }
+    }
+  }
+  if (!fullFsync?.(fd)) fsyncSync(fd);
+}
+
+/** A rename in `dir` on disk; Windows opens no folder to flush. */
+function syncDir(dir: string): void {
+  if (process.platform === "win32") return;
+  try {
+    const fd = openSync(dir, "r");
+    try {
+      syncToDisk(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // The rename stands; only its timing on disk is left to the system.
+  }
+}
+
+/**
+ * Whether a swapped file still holds what its kept original did: a copy keeps the original's latest line and every
+ * line after it, and writes no NUL byte the original did not have (a copy whose data never reached the disk reads
+ * as nothing, or as NULs).
+ */
+function followsKept(path: string, kept: string): boolean {
+  if (!existsSync(path)) return false;
+  if (lastSeq(path) < lastSeq(kept)) return false;
+  return !hasNul(path) || hasNul(kept);
+}
+
+/** The original back in place of a broken copy, with the copy's readable lines after the original's last. */
+function restoreKept(path: string, kept: string, readBytes: number): void {
+  const after = lastSeq(kept);
+  const salvaged: Buffer[] = [];
+  const reader = existsSync(path) ? FileLines.open(path, readBytes) : null;
+  if (reader) {
+    for (let raw = reader.next(); raw; raw = reader.next()) {
+      const line = parseInboxLine(raw.toString("utf8"));
+      if (line && line.seq > after) salvaged.push(Buffer.from(raw));
+    }
+  }
+  const fd = openSync(kept, "a+");
+  try {
+    const size = fstatSync(fd).size;
+    if (salvaged.length > 0) {
+      const last = Buffer.alloc(1);
+      const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
+      const text = Buffer.concat([...(torn ? [NEWLINE] : []), ...salvaged.flatMap((raw) => [raw, NEWLINE])]);
+      for (let at = 0; at < text.length; ) at += writeSync(fd, text, at, text.length - at);
+    }
+    syncToDisk(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(kept, path);
+  syncDir(dirname(path));
+}
+
+/** The seq of a file's last readable line, read back from its end; 0 for none. */
+function lastSeq(path: string): number {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return 0;
+  }
+  try {
+    let rest = Buffer.alloc(0);
+    for (let pos = fstatSync(fd).size; pos > 0; ) {
+      const length = Math.min(MIN_READ, pos);
+      pos -= length;
+      const chunk = Buffer.allocUnsafe(length);
+      for (let at = 0; at < length; ) {
+        const read = readSync(fd, chunk, at, length - at, pos + at);
+        if (read <= 0) return 0;
+        at += read;
+      }
+      const buf = Buffer.concat([chunk, rest]);
+      let end = buf.length;
+      for (let newline = end > 0 ? buf.lastIndexOf(10, end - 1) : -1; newline !== -1; newline = end > 0 ? buf.lastIndexOf(10, end - 1) : -1) {
+        const seq = parseInboxLine(buf.toString("utf8", newline + 1, end))?.seq;
+        if (seq) return seq;
+        end = newline;
+      }
+      rest = buf.subarray(0, end);
+    }
+    return parseInboxLine(rest.toString("utf8"))?.seq ?? 0;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function hasNul(path: string): boolean {
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.allocUnsafe(MAX_READ);
+    for (let pos = 0; ; ) {
+      const read = readSync(fd, buf, 0, buf.length, pos);
+      if (read <= 0) return false;
+      if (buf.subarray(0, read).includes(0)) return true;
+      pos += read;
+    }
+  } finally {
+    closeSync(fd);
   }
 }
 
