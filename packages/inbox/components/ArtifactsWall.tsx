@@ -15,8 +15,7 @@ import { INBOX_ARTIFACTS_PAGE, INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow, 
 import { inboxApi } from '../api';
 import { keepWallPlace, wallPlace } from '../app/wallReturn';
 import { holdWallScroll } from '../app/wallScroll';
-import { htmlArtifactName } from '../artifacts';
-import { wallArtifact } from './wallRows';
+import { nameOf, wallArtifact } from './wallRows';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { useArtifactPins } from '../artifactPins';
 import { dayWords, formatCount, plural } from '../format';
@@ -41,11 +40,6 @@ const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'other', name: 'Other files' },
 ];
 
-function nameOf(row: InboxArtifactRow): string {
-  if (row.html) return htmlArtifactName(row.html);
-  return row.attachment ? row.attachment.name : (row.guide?.title ?? 'Guided review');
-}
-
 /** A tile's press: an html block is asked to open big first, so its thread opens on it (closing comes back here). */
 function openWallRow(row: InboxArtifactRow, onOpen: (row: InboxArtifactRow) => void): void {
   if (row.html && !row.attachment) openHtmlArtifact(row.thread_id, row.key, { fromWall: true });
@@ -53,19 +47,19 @@ function openWallRow(row: InboxArtifactRow, onOpen: (row: InboxArtifactRow) => v
 }
 
 /** "Today", "Yesterday", "Nov 5": the day a row's message came. */
-function dayOf(iso: string): string {
+export function dayOf(iso: string): string {
   const words = dayWords(iso);
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxArtifactRow) => void }) {
+export const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxArtifactRow) => void }) {
   const artifact = wallArtifact(row);
   const name = nameOf(row);
   const pages = usePdfPages(row.attachment);
   const type = wallTypeLabel(row, pages);
   return (
     <>
-      <button type="button" className="ib-wall-tile" onClick={() => openWallRow(row, onOpen)} aria-label={`${name}, ${type}, in ${row.thread_title}, ${artifact.sender} at ${artifact.sentAt}`}>
+      <button type="button" className="ib-wall-tile" onClick={() => onOpen(row)} aria-label={`${name}, ${type}, in ${row.thread_title}, ${artifact.sender} at ${artifact.sentAt}`}>
         <span className="ib-wall-stage">
           <WallFace row={row} guide={artifact.type === 'guide' ? artifact : null} pages={pages} />
         </span>
@@ -158,7 +152,7 @@ export interface ArtifactsWallProps {
 
 export function ArtifactsWall(props: ArtifactsWallProps) {
   if (props.shelf === 'trash') return <ArtifactsTrash read={props.read} />;
-  if (props.shelf === 'archived') return <ArtifactsArchived read={props.read} render={(row) => <WallTile row={row} onOpen={props.onOpen} />} />;
+  if (props.shelf === 'archived') return <ArtifactsArchived read={props.read} render={(row) => <WallTile row={row} onOpen={(at) => openWallRow(at, props.onOpen)} />} />;
   return <ArtifactsWallMain {...props} />;
 }
 
@@ -288,7 +282,7 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
     size === 'mini' ? (
       <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id} label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
     ) : (
-      <WallTile row={row} onOpen={open} />
+      <WallTile row={row} onOpen={(at) => openWallRow(at, open)} />
     );
 
   return (

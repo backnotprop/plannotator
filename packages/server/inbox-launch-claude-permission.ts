@@ -303,13 +303,11 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         // A held call alone no longer proves the prompt is live: Claude Code can resolve it (a timeout, its own
         // dialog, the turn moving on) without ending the hook, which then long-polls on. An idle session is blocked
         // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
-        // holds is, however the hook keeps calling.
-        if (options.sessionIdle?.(root.launch!.id) === true) {
-          questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
+        // holds is, however the hook keeps calling. An ended hook (the person answered in Terminal) goes on to the rule below.
+        if (lease.holding > 0) {
+          if (options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
           continue;
         }
-        // A held call is the hook, alive and waiting: never withdrawn under it.
-        if (lease.holding > 0) continue;
         const state = options.host.stateOf(root.launch!.session_ref);
         const fresh = options.host.readAt() >= lease.askedAt + HOST_SETTLE_MS;
         const polling = lease.lastHeldAt !== undefined && t < lease.lastHeldAt + PERMISSION_POLL_GRACE_MS;

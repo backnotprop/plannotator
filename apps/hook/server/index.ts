@@ -301,20 +301,22 @@ import {
 // when a server first needs one (then kept). Not `type: "text"`: from Bun 1.4
 // that stores each page as its own embedded file, in UTF-16 when it holds any
 // character past Latin-1 (these do), so the three ~20 MB pages cost twice
-// their size in the binary (+64 MB, #2215). As files they are stored as built.
+// their size in the binary (+64 MB, #2215). Stored zstd-compressed
+// (build/compress-embedded.ts): 91 MB of pages embed as 21 MB, which every
+// update downloads, unpacks, checksums and has macOS scan before first run.
 // The read is from the binary's embedded files, which Bun holds from startup:
 // replacing the binary (the installer renames a new one over it) does not
 // change what a running process reads (smoke-binaries checks this).
 // @ts-ignore - Bun import attribute for file
-import planHtmlPath from "../dist/index.html" with { type: "file" };
+import planHtmlPath from "../dist/embedded-pages/index.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import reviewHtmlPath from "../dist/review.html" with { type: "file" };
+import reviewHtmlPath from "../dist/embedded-pages/review.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import inboxHtmlPath from "../dist/inbox.html" with { type: "file" };
+import inboxHtmlPath from "../dist/embedded-pages/inbox.html.zst" with { type: "file" };
 
 function embeddedPage(path: unknown): () => string {
   let html: string | undefined;
-  return () => (html ??= readFileSync(path as string, "utf8"));
+  return () => (html ??= Bun.zstdDecompressSync(readFileSync(path as string)).toString("utf8"));
 }
 const planHtmlContent = embeddedPage(planHtmlPath);
 const reviewHtmlContent = embeddedPage(reviewHtmlPath);

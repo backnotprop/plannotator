@@ -1289,6 +1289,10 @@ for (const phone of [false, true]) {
       await expect.poll(saved).toBe('Back to this');
       await toggle.click();
       await expect(review.locator('[data-decision-close]')).toHaveCount(0);
+      // Where the person is and what is done, on either computer; an answered question stays in the count, done.
+      const where = review.locator('[data-review-where]');
+      await expect(where).toHaveAccessibleName(/^1 of \d+, 0 done$/);
+      const total = (await where.getAttribute('aria-label'))!.split(' of ')[1]!.split(',')[0];
       await expect(review.locator('[data-decision-send]')).toHaveText('Accept recommended');
       await expect(review.getByRole('button', { name: 'Accept recommended', exact: true })).toHaveCount(1);
       await expect(review.getByText('Tuesday', { exact: true }).first()).toBeVisible();
@@ -1310,6 +1314,12 @@ for (const phone of [false, true]) {
       }
       await review.locator('[data-decision-send]').click();
       await expect(review.locator('.ib-look-words')).toContainText(words);
+      await expect(where).toHaveAccessibleName(`2 of ${total}, 1 done`);
+      await where.click();
+      await expect(view.locator('[data-review-list] [data-done][aria-disabled="true"]')).toContainText('Which day for release?');
+      await view.keyboard.press('Escape');
+      await expect(view.locator('[data-review-list]')).toHaveCount(0);
+      await expect(review).toBeVisible();
       const answered = await read<{ thread: { messages: { body: string }[] } }>(owner, `/api/inbox/threads/${root}`);
       const answer = answered.thread.messages.at(-1)!.body;
       expect(answer).toContain(phone ? 'Thursday' : 'Tuesday');
