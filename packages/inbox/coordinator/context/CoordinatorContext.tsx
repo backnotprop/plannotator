@@ -53,6 +53,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
   return (
     <div className="ib-wc-roster" role="group" aria-labelledby={`ib-cx-files-${coordinator.id}`} data-cx-files="">
       <span className="ib-wc-label" id={`ib-cx-files-${coordinator.id}`}>Files</span>
+      <p className="ib-wc-hint" data-cx-files-how="">Your coordinator reads these in every project and hears when you add or remove one.</p>
       {(coordinator.files ?? []).map((file) => (
         <div className="ib-cx-file" key={file.id} data-cx-file={file.id}>
           <a className="ib-cx-open" href={inboxUrl(`/coordinators/${coordinator.id}/files/${file.id}`, undefined, machine)} target="_blank" rel="noopener">
