@@ -12271,9 +12271,8 @@ export class InboxStore {
   /**
    * Started: the root moves from its placeholder to the real session. `delivered`: the start put the root in as the
    * session's first turn (T3 Code), so the same snapshot records it delivered: no wake ever sees it addressed to the
-   * session and undelivered, even if the Inbox stops right after. With it (T3 Code only), a reply the person wrote
-   * while it started was addressed to the placeholder: it moves too (one snapshot each), so the T3 wake sends it like
-   * any later reply. Other starts leave such a reply where it is, as before (their session takes its placeholder's).
+   * session and undelivered, even if the Inbox stops right after. What was written while it started (the person's
+   * replies, a coordinator's tells) is addressed to the placeholder, which no session polls: it moves too, undelivered.
    */
   private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
     const placeholder = message.to?.session ?? null;
@@ -12294,13 +12293,13 @@ export class InboxStore {
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     if (next.handoff && !message.handoff) this.moveUnreadTo(next, next.handoff.from?.session ?? null);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
-    // or to the chat's Orca id goes to that session too, but what another connection holds now.
-    const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : outcome.delivered === true && placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
+    // or to the chat's Orca id goes to that session too. Never what another connection holds now.
+    const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
     if (from) {
       for (const later of this.threadMessages(message.thread_id)) {
         if (later.id === message.id || !isPersonAuthor(later.author) || later.delivery || later.launch) continue;
         if (!later.to || !from.has(later.to.session)) continue;
-        if (outcome.rebind === true && this.handover.handedTo(later.to.session).includes(later.id)) continue;
+        if (this.handover.handedTo(later.to.session).includes(later.id)) continue;
         const { t3_wait: _wait, ...rest } = later;
         this.appendMessage({ ...rest, to }, this.stamp());
       }
