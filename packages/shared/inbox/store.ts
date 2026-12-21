@@ -1973,6 +1973,7 @@ export class InboxStore {
   }
 
   private endLoad(full: boolean): void {
+    this.records.trim();
     if (full) {
       this.repairUnsentAnswers();
       this.loadPins();
