@@ -105,7 +105,11 @@ export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => vo
     out.open++;
     openThreads.add(root.thread);
     const last = newest.get(root.thread);
-    if (!last) continue;
+    // None since the counts' first day: a week or more before any day a report asks.
+    if (!last) {
+      out.idle7d++;
+      continue;
+    }
     let lastStart = dayStart.get(last);
     if (lastStart === undefined) dayStart.set(last, (lastStart = Date.parse(`${last}T00:00:00Z`)));
     if ((start - lastStart) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;

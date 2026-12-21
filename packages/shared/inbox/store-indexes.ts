@@ -386,7 +386,6 @@ export class InboxMessageIndexes {
     if (pictured) this.pictured.set(id, pictured);
     else if (this.pictured.size > 0) this.pictured.delete(id);
     this.marks(prev, next, picturedBefore, pictured);
-    this.usageDays.message(prev, next);
     setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
     const prevPerson = !!prev && isPersonAuthor(prev.author);
     const repliedBefore = prevPerson ? prev!.reply_to : null;

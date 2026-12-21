@@ -20,7 +20,7 @@ import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
 import type { InboxDecideFacts, InboxStore } from "../store";
 import { picturedOf } from "../store-indexes";
-import { InboxUsageDays, usageFirstAgentOf, usageMessageOf, usageQuestionOf } from "../usage-days";
+import { InboxUsageDays, usageFirstAgentOf, usageFirstBefore, usageMessageOf, usageQuestionOf } from "../usage-days";
 
 const ALL_DAYS = "9999-12-31";
 
@@ -245,11 +245,17 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     marks: threads.map((id) => scanMarks(id, store.threadMessageIds(id).map((m) => store.message(m)!))),
     agentHosts: scanAgentHosts(threads.flatMap((id) => store.threadMessageIds(id).map((m) => store.message(m)!))),
     usageDays: ((days) => {
+      days.countFrom(indexes.usageDays.countsFrom);
       for (const m of messages) days.message(undefined, m);
       return days.snapshot();
     })(new InboxUsageDays()),
-    usageFirstAgent: ((byThread) => threads.map((id) => usageFirstAgentOf(byThread.get(id) ?? [], ALL_DAYS)))(
+    usageFirstAgent: ((byThread, sinceMs) =>
+      threads.map((id) => {
+        const first = usageFirstAgentOf(byThread.get(id) ?? [], ALL_DAYS);
+        return first !== undefined && first < sinceMs ? usageFirstBefore(sinceMs) : first;
+      }))(
       messages.reduce((out, m) => ((out.get(m.thread_id) ?? out.set(m.thread_id, []).get(m.thread_id)!).push(m), out), new Map<string, InboxMessage[]>()),
+      indexes.usageDays.countsFrom ? Date.parse(`${indexes.usageDays.countsFrom}T00:00:00Z`) : Number.NEGATIVE_INFINITY,
     ),
     ...((byId) => ({
       usageRefs: questionRefIds(store).map((id) => (byId.has(id) ? usageMessageOf(byId.get(id)!) : null)),

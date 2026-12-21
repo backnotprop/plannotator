@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type { InboxTidyReach } from "@plannotator/core/inbox-types";
 import { ownApprovals } from "../approvals";
 import type { InboxStore } from "../store";
+import type { InboxUsageDays } from "../usage-days";
 import { inboxTidyPlan, inboxTidyRun, type InboxTidyOptions } from "../tidy";
 
 export interface EveryReadOptions {
@@ -23,6 +24,28 @@ export interface EveryReadOptions {
   threadSessions?: (threadId: string) => readonly string[];
   /** Compare Settings → Storage's byte counts too (same log on both sides). */
   bytes: boolean;
+  /**
+   * The first day the usage counts are compared from (`usageComparedFrom`): a store restored from a saved index counts
+   * from the day its index was first built, one read from the files from two weeks before it opened.
+   */
+  usageFrom?: string;
+}
+
+/** The later of the stores' first counted days: each counts every day from its own on. */
+export function usageComparedFrom(...stores: InboxStore[]): string {
+  return stores.map((store) => store.kept().indexes.usageDays.countsFrom).reduce((a, b) => (a > b ? a : b), "");
+}
+
+/** The usage counts a report reads: per-day counts from `from` on, and each thread's earliest agent message before it as one. */
+function usageAsReported(days: InboxUsageDays, firstAgent: (number | undefined)[], from: string): { days: unknown; firstAgent: unknown[] } {
+  const { oldAgents: _old, ...snapshot } = days.snapshot() as Record<string, Record<string, unknown>>;
+  for (const key of ["archived", "roots", "threads", "hosts", "sessions", "attachments", "nudges", "runs", "failed", "agentMessages", "replies"]) {
+    snapshot[key] = Object.fromEntries(Object.entries(snapshot[key]!).filter(([day]) => day >= from));
+  }
+  // A root archived before `from` is open on no day compared.
+  snapshot.rootDays = Object.fromEntries(Object.entries(snapshot.rootDays!).filter(([, root]) => !(root as { resolved: string }).resolved || (root as { resolved: string }).resolved >= from));
+  const fromMs = from ? Date.parse(`${from}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
+  return { days: snapshot, firstAgent: firstAgent.map((at) => (at !== undefined && at < fromMs ? "before" : at)) };
 }
 
 /** A plain value: Maps and Sets as sorted arrays, functions dropped, so `toEqual` compares what a reader sees. */
@@ -210,8 +233,11 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield [
     "usageDays",
     {
-      days: usage.days.snapshot(),
-      firstAgent: threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
+      ...usageAsReported(
+        usage.days,
+        threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
+        options.usageFrom ?? usage.days.countsFrom,
+      ),
       questions: [...usage.questions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
       launches: [...usage.launches()],
     },

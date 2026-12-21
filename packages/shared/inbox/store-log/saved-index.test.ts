@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { readInboxPins, writeInboxPins } from "../pins";
 import { InboxStore } from "../store";
 import { inboxDir } from "../schema";
-import { everyRead } from "./reads";
+import { everyRead, usageComparedFrom } from "./reads";
 import { jsonlInboxLog } from "./jsonl-log";
 import { deserialize, serialize } from "bun:jsc";
 import { inboxIndexPath, readInboxIndex, writeInboxIndex } from "./saved-index";
@@ -37,12 +37,14 @@ function saves(dataDir: string, now: () => Date, restored?: boolean) {
   if (restored !== undefined) expect(saved.restored).toBe(restored);
 }
 
-const reads = (store: InboxStore) => everyRead(store, { sessions: SESSIONS, bytes: true });
+const reads = (store: InboxStore, usageFrom?: string) => everyRead(store, { sessions: SESSIONS, bytes: true, usageFrom });
 
 function sameAsRebuilt(dataDir: string, now: () => Date, restored: boolean) {
   const fromIndex = InboxStore.open(dataDir, { now, savedIndex: true });
   expect(fromIndex.indexStatus().restored).toBe(restored);
-  expect(reads(fromIndex)).toEqual(reads(InboxStore.open(dataDir, { now })));
+  const rebuilt = InboxStore.open(dataDir, { now });
+  const from = usageComparedFrom(fromIndex, rebuilt);
+  expect(reads(fromIndex, from)).toEqual(reads(rebuilt, from));
 }
 
 test("a start from the saved index reads what a start from the files reads, with lines written after it by this store and by one without an index", () => {
