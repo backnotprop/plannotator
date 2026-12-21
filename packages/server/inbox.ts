@@ -6615,7 +6615,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * A Codex thread a launch of this Inbox started (not deleted): only its host takes the thread's items. Not one an
    * Orca chat runs (a Codex started in Orca): its items go the wake's own way, as any Codex thread's.
    */
-  const launchedCodex = (session: string) => launchedSessions("codex", (m) => m.launch?.agent === INBOX_CODEX_HOST && !inboxLaunchInOrca(m.launch) && m.to?.host === INBOX_CODEX_HOST).has(session);
+  const launchedCodex = (session: string) => launchedSessions("codex:not-orca", (m) => m.launch?.agent === INBOX_CODEX_HOST && !inboxLaunchInOrca(m.launch) && m.to?.host === INBOX_CODEX_HOST).has(session);
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
   const t3Local = createT3Local({ environment: agentEnvironment });
   // A Codex thread the person started in T3 Code: its T3 thread, for whether a turn runs there (inbox-t3-turns.ts).

@@ -75,7 +75,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --seed 7 --out /tmp/inbox-perf/fa
 bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --far /tmp/inbox-perf/far --label main
 ```
 
-`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `results/`.
+`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
 
 ## 4. Tables
 
