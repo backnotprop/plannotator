@@ -304,7 +304,7 @@ import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from ".
 import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
-import { deserializeInboxIndex, INBOX_INDEX_VERSION, inboxIndexBuild, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
+import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_VERSION, inboxIndexBuild, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1855,12 +1855,23 @@ export class InboxStore {
         },
         { from },
       );
-      if (!replayed || !later || !this.indexAgrees()) return false;
+      if (!replayed || !later || !this.sameFilesReplayed(saved.meta.files) || !this.indexAgrees()) return false;
       this.endLoad(full);
     } finally {
       this.cache.replaying(false);
     }
     this.indexSaved = { seq: saved.meta.seq, restored: true };
+    return true;
+  }
+
+  /** The replay read the files the index covered, not ones a compaction swap put back after they were checked. */
+  private sameFilesReplayed(files: readonly InboxIndexFile[]): boolean {
+    const read = this.log.replayedTo?.();
+    if (!read) return false;
+    for (const file of files) {
+      if (file.covered === 0) continue;
+      if (read.get(join(this.dir, file.path))?.ino !== file.ino) return false;
+    }
     return true;
   }
 
