@@ -58,12 +58,13 @@ const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const ACTIONS: readonly UpdateAction[] = ['script', 'copy', 'pi', 'opencode'];
 
 /** The server's advert, validated (anything malformed is no advert). */
-export function parseUpdateAdvert(value: unknown): UpdateAdvert | null {
+/** `managed`: the server's config says the company's own server answers (managedOffline), so its release link is not GitHub's. */
+export function parseUpdateAdvert(value: unknown, managed = false): UpdateAdvert | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   if (typeof v.version !== 'string' || !VERSION.test(v.version)) return null;
   if (typeof v.current !== 'string' || !VERSION.test(v.current)) return null;
-  if (typeof v.releaseUrl !== 'string' || !/^https:\/\/github\.com\//.test(v.releaseUrl)) return null;
+  if (typeof v.releaseUrl !== 'string' || !(managed ? /^https?:\/\/[^\s]+$/ : /^https:\/\/github\.com\//).test(v.releaseUrl)) return null;
   if (typeof v.action !== 'string' || !ACTIONS.includes(v.action as UpdateAction)) return null;
   if (typeof v.command !== 'string' || !v.command || v.command.length > 500) return null;
   return {

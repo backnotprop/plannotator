@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { everyRead } from "../shared/inbox/store-log/reads";
+import { everyRead, usageComparedFrom } from "../shared/inbox/store-log/reads";
 import { writeInboxWorld } from "../shared/inbox/store-log/world";
 import { startInboxIndexSaves } from "./inbox-index";
 
@@ -41,7 +41,10 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the save", body: "Replayed from the tail." });
   const restarted = InboxStore.open(dataDir, { now, savedIndex: true });
   expect(restarted.indexStatus().restored).toBe(true);
-  expect(everyRead(restarted, { sessions: SESSIONS, bytes: true })).toEqual(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: true }));
+  const rebuilt = InboxStore.open(dataDir, { now });
+  // The child reads its own clock: its usage counts start two weeks before it ran (usageCountsFrom).
+  const usageFrom = usageComparedFrom(restarted, rebuilt);
+  expect(everyRead(restarted, { sessions: SESSIONS, bytes: true, usageFrom })).toEqual(everyRead(rebuilt, { sessions: SESSIONS, bytes: true, usageFrom }));
 }, 120_000);
 
 function fakeStore(seqsSince: { value: number }) {

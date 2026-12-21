@@ -31,7 +31,7 @@ export { useChatAgent };
 export { coordinatorName };
 
 /** The header and sidebar are also the anchors for the Tot picker. */
-export function CoordinatorFace({ chat, host, name, size, checking = false, turn, asking, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; asking?: boolean; status?: boolean; place?: TotPlace }) {
+export function CoordinatorFace({ chat, host, name, size, checking = false, turn, asking, prompt, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; asking?: boolean; prompt?: boolean; status?: boolean; place?: TotPlace }) {
   const agent = useChatAgent(chat);
   const agentMark = useRexMarkOf(status && agent ? agent.id : null);
   const mark = agentMark ?? (place !== 'nav' && turn ? { state: turn } : null);
@@ -62,7 +62,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={faceOf} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, { prompt, open: asking })} /> : <StillFace agent={faceOf} host={host} />}
       {(checking || working) && (
         <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
@@ -93,11 +93,11 @@ export function CoordinatorTitle({ coordinator, thread, turn, prompt, obscured }
     if (!e.currentTarget.contains(e.target as Node)) return;
     if (hold.swallowClick() || closeTotPickerOn(chat)) e.stopPropagation();
   };
-  const asking = prompt || thread.messages.some(m => m.questions?.some(q => q.state === 'open' && q.kind !== 'action'));
+  const asking = thread.messages.some(m => m.questions?.some(q => q.state === 'open' && q.kind !== 'action'));
   // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
   return (
     <div className="ib-co-head" ref={head} data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
-      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} asking={asking} status place="head" />
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} asking={asking} prompt={prompt} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
     </div>
   );

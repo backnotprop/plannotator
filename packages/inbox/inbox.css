@@ -2617,8 +2617,14 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
 .ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
 .ib-tab-file-head { min-height: 0; }
-.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+/* The dock takes no presses, so the verdict must. A phone's sits where full screen's bar would, clear of the tool
+   strip and Contents, and gathers with the tools; elsewhere Contents moves below it. */
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; pointer-events: auto; }
 .ib-tab-verdict:empty { display: none; }
+.ib-fvdock-phone > .ib-tab-verdict { top: auto; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + max(var(--ib-fvfoot, 0px), env(safe-area-inset-bottom))); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); }
+.ib-fvdock-phone > .ib-tab-verdict > :is(.ib-apv-done, .ib-apv-held, .ib-apv-err) { padding: 8px 12px; border-radius: 10px; background: var(--popover); box-shadow: var(--ib-float-s, var(--card-shadow)); }
+.ib-fvdock-phone[data-bar="tucked"] > .ib-tab-verdict { visibility: hidden; pointer-events: none; }
+.pn-inbox .ib-view:not(.ib-phone):has(> :is(.ib-fvdock, .ib-tab-file-head) > .ib-tab-verdict:not(:empty)) .ib-contents-open { top: 44px; }
 .pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
 .ib-file-head .ib-fn { margin-inline-end: 6px; }
 .ib-file-head .ib-stepper { flex: none; margin-right: 6px; }

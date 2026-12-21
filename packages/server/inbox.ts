@@ -764,6 +764,8 @@ export const INBOX_WINDOW_HEARTBEAT_MS = 10_000;
 const DEFAULT_HEALTH_TICK_MS = 60_000;
 /** How often a running Inbox checks the daily ping (it sends at most once a UTC day). */
 const DAILY_PING_CHECK_MS = 60 * 60 * 1000;
+/** When the usage facts' question summaries are worked out after the start: away from the first window's load, before the first report. */
+const USAGE_PREPARE_MS = 60_000;
 /** How often the sidebar's "Reload Claude Code N" is checked against the live sessions (a session restarted or went away). */
 const INBOX_RESTART_WATCH_MS = 5_000;
 /** How often the live sessions' delivery signature is compared while a window listens (`event: deliveries`). */
@@ -1911,6 +1913,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let lastDailyPingCheck = 0;
   // The anonymous usage totals (inbox-usage.ts). Its hourly part is a no-op until the Inbox has finished starting.
   let usageTick: () => void = () => {};
+  let usagePrepare: ReturnType<typeof setTimeout> | undefined;
   const usage = createInboxUsage({
     dataDir,
     version,
@@ -5981,11 +5984,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const said = habitSaid.get(key);
     if (said !== undefined) return said;
     const threadOf = (question: InboxQuestionRecord) => store.message(question.message_id)?.thread_id ?? null;
-    const now = [...store.allQuestionRecords()].filter((question) => {
-      const asker = question.sent_reply_id === reply.id ? store.message(question.message_id)?.author : undefined;
+    const now = store.sentBy(reply.id).filter((question) => {
+      const asker = store.message(question.message_id)?.author;
       return asker?.kind === "agent" && asker.session === session;
     });
-    const text = inboxHabitParagraph(inboxHabits(now, store.allQuestionRecords(), threadOf, Date.parse(reply.created_at)), reply.id);
+    const at = Date.parse(reply.created_at);
+    const text = inboxHabitParagraph(inboxHabits(now, { [Symbol.iterator]: () => store.habitAnswersBefore(at) }, threadOf, at), reply.id);
     if (habitSaid.size > 500) habitSaid.clear();
     habitSaid.set(key, text);
     return text;
@@ -13024,6 +13028,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
     phones = devices;
     usageTick = () => usage.tick();
+    // Worked out once, a minute after the start (the first report waits five at least), from memory: no thread is read.
+    usagePrepare = setTimeout(() => {
+      try {
+        store.prepareUsageFacts();
+      } catch {
+        // Worked out on first use instead.
+      }
+    }, USAGE_PREPARE_MS);
+    usagePrepare.unref?.();
     machines = createInboxMachines({
       ownStepsWatched: () => outsideWatchChanged(),
       dataDir,
@@ -13177,6 +13190,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (stopped) return;
     stopped = true;
     clearTimeout(lazyAssetWarm);
+    clearTimeout(usagePrepare);
     stopImageCopies();
     stopCompaction();
     stopLoopWatch?.();

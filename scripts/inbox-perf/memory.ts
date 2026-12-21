@@ -17,7 +17,8 @@
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
  * `server-loops` opens the store with the thread cache's limits, reads the list, empties the cache, then times each server
  * read of every thread twice (cold, then again) with the threads it read back from disk (with `keep`, every thread held
- * and the cache never emptied, as the app runs today), with the heap and resident memory after each. `walks`
+ * and the cache never emptied, as the app runs today; first the usage facts' counts the server builds after its start),
+ * with the heap and resident memory after each. `walks`
  * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with
  * thread reads, the server's reads that walked every thread (inbox-store-walks.ts; on a tree without its indexes, the
  * walks they replaced) and search's build, with the heap and resident memory at each step (after a full collection
@@ -369,6 +370,14 @@ async function serverLoops(dataDir: string, keep: boolean, collect: boolean): Pr
   out.listMs = Math.round(performance.now() - t);
   out.afterList = memory();
   if (!keep) store.kept().cache.evictAll();
+  // What the server does a minute after its start: the usage facts' counts, built once (a no-op where the load built them).
+  const prepare = (store as { prepareUsageFacts?: () => void }).prepareUsageFacts;
+  if (prepare) {
+    const before = store.kept().cache.stats().reads;
+    t = performance.now();
+    prepare.call(store);
+    out.usagePrepare = { ms: ms(performance.now() - t), reads: store.kept().cache.stats().reads - before };
+  }
   const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   const reads: [string, () => unknown][] = [
     ["wall", () => inboxWallEntries(store, false).length],
