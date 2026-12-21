@@ -85,8 +85,9 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   /** Threads the person started, with the session each went to. */
   const personRoots: { id: string; to: Agent }[] = [];
   const agentMessages: string[] = [];
-  /** Agents' messages that show a picture. */
+  /** Agents' messages that show a picture, and those whose question has picture choices. */
   const shown: string[] = [];
+  const pictured: string[] = [];
   let n = 0;
 
   const words = (count: number) => Array.from({ length: count }, () => pick(WORDS)).join(" ");
@@ -117,6 +118,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     if (chance(0.15)) parts.push("", actionBlock());
     const picture = more() < 0.15 ? pictureQuestion() : null;
     if (picture) parts.push("", picture.block);
+    let files: InboxAttachment[] | undefined;
+    const lookOf = () => (files?.[0]?.kind === "image" && more() < 0.6 ? { look: { word: morePick(["new", "picked", "redone"] as const), name: more() < 0.5 ? null : morePick(["header", "footer"]) } } : {});
     const sent = store.sendMessage({
       project_id: project.id,
       author,
@@ -125,13 +128,15 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
       reply_to: reply ? pick(roots) : null,
       thread: !reply && chance(0.3) ? `lane-${Math.floor(random() * 6)}` : null,
       idempotency_key: chance(0.1) ? `k-${Math.floor(random() * 40)}` : null,
-      attachments: chance(0.1) ? [attachment()] : undefined,
+      attachments: (files = chance(0.1) ? [attachment()] : undefined),
+      ...lookOf(),
       ...(picture ? { inline_images: [picture.image] as never } : {}),
       wakes: chance(0.3),
     });
     if (!roots.includes(sent.message.thread_id)) roots.push(sent.message.thread_id);
     agentMessages.push(sent.message.id);
-    if (picture || sent.message.attachments?.some((a) => a.kind === "image")) shown.push(sent.message.id);
+    if (sent.message.attachments?.some((a) => a.kind === "image")) shown.push(sent.message.id);
+    if (picture) pictured.push(sent.message.id);
   };
 
   const personPicks = () => {
@@ -271,12 +276,24 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     () => store.markLook(morePick(shown.length > 0 ? shown : agentMessages), more() < 0.7),
     () => store.ackMessage(morePick(shown.length > 0 ? shown : agentMessages), true),
     () => store.sendReply(morePick(shown.length > 0 ? shown : agentMessages), { words: morePick(WORDS), questions: [], idempotency_key: `rs-${n++}` }),
+    () => {
+      // A picture choice picked and sent.
+      const id = morePick(pictured.length > 0 ? pictured : agentMessages);
+      const q = store.questionsOf(id).find((x) => x.state === "open" && x.choices.some((c) => c.image));
+      if (!q) return;
+      const [saved] = store.savePicks(id, [{ key: q.key, revision: q.revision, answer: answerFor(q, q.choices[0]!.label) }]);
+      if (saved) store.sendReply(id, { questions: [{ key: q.key, revision: saved.revision }], idempotency_key: `rp-${n++}` });
+    },
     () => store.linkApproval(morePick(agentMessages), "", { told: more() < 0.8 ? { at: now().toISOString(), quote: morePick(WORDS) } : null }),
     () => {
       const to = morePick(AGENTS);
       const { notes } = store.sendTidy({ run: `tdy-${n}`, to: addressOf(to), threadIds: [morePick(roots), morePick(roots)], body: morePick(WORDS), idempotency_key: `t-${n++}` });
       const wake = notes[0];
-      if (wake && more() < 0.7) store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
+      if (!wake || more() < 0.3) return;
+      store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
+      // The session tidies: it writes in a thread it was asked about.
+      const listed = store.message(morePick(notes).thread_id);
+      if (listed && more() < 0.6) agentMessages.push(store.sendMessage({ project_id: listed.project_id, author: to, body: morePick(WORDS), reply_to: listed.id }).message.id);
     },
   ];
   if (!options.growOnly) {
