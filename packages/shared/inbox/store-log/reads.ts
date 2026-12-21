@@ -212,7 +212,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     {
       days: usage.days.snapshot(),
       firstAgent: threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
-      refs: [...new Set(usage.questions.flatMap((q) => [q.message_id, q.sent_reply_id ?? "", q.superseded_by?.message_id ?? ""]))].sort().map((id) => usage.byId.get(id) ?? null),
+      questions: [...usage.questions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
       launches: [...usage.launches()],
     },
   ];

@@ -4,7 +4,8 @@
  * A day is `created_at`'s first ten characters, as the report reads it. Kept by `InboxMessageIndexes`;
  * `store-log/kept.test.ts` holds it to a fresh walk of every message.
  */
-import { isInboxCoordinatorReply, isInboxNote, isPersonAuthor, type InboxLaunchRecord, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { decisionRowOf, type DecisionFate } from "../../core/inbox-decision-rules";
+import { isAgentAuthor, isInboxCoordinatorReply, isInboxNote, isPersonAuthor, type InboxLaunchRecord, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import type { DecisionDataInput } from "./decision-data";
 
 export const usageDayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
@@ -27,18 +28,89 @@ export type UsageMessage = Pick<InboxMessage, "id" | "thread_id" | "created_at" 
 
 export const usageMessageOf = (m: InboxMessage): UsageMessage => ({ id: m.id, thread_id: m.thread_id, created_at: m.created_at, author: m.author, taken_back_at: m.taken_back_at });
 
-/** What the day facts read: the per-day counts, and the questions with the few messages they name. */
+/**
+ * One question as the day facts read it, from the question and the messages it names (asking, sent reply, replacing):
+ * nothing in it depends on the day, so it is kept and worked out again only when one of those changes.
+ */
+export interface UsageQuestion {
+  id: string;
+  messageId: string;
+  /** The asking message's thread and time (`Date.parse`), while that message exists. */
+  thread: string | null;
+  askedAt: number | null;
+  /** The asking message's day while it is an agent's and not taken back (its "ask nothing" share). */
+  agentDay: string | null;
+  /** When it stopped waiting on the person (ms), Infinity while it waits, null when it never waited on them. */
+  settled: number | null;
+  /** The person's mark on an action item (ms). */
+  markAt: number | null;
+  /** Its Decision data row's fate, null for no row (`decisionRowOf`), and the row's times. */
+  fate: DecisionFate | null;
+  rowAsked: number;
+  answered: number | null;
+  took: boolean | null;
+  /** A replaced one's replacing message's time. */
+  replacedAt: number | null;
+  /** Answered in the person's own words (an Other, a note or a written answer). */
+  ownWords: boolean;
+}
+
+/** What the day facts read: the per-day counts, and the questions. */
 export interface UsageDayInput {
   days: InboxUsageDays;
   /** The thread's earliest agent message (ms) on or before `day`, taken back ones left out; undefined for none. */
   firstAgentAt(threadId: string, day: string): number | undefined;
   /** The launched roots' launches (undefined for a root whose launch is gone). */
   launches(): Iterable<InboxLaunchRecord | undefined>;
-  questions: readonly InboxQuestionRecord[];
-  /** The messages the questions name (asking, sent reply, replacing), as they are now. */
-  byId: Pick<ReadonlyMap<string, UsageMessage>, "get">;
-  headOf: (projectId: string) => string;
+  questions: Iterable<UsageQuestion>;
   reaskListedIds: (threadId: string) => ReadonlySet<string>;
+}
+
+const hasWords = (text: unknown): boolean => typeof text === "string" && text.trim() !== "";
+/** The facts count no fate the archive decides (archived, open, picked unsent), nor a row's project. */
+const noArchive = (): boolean => false;
+const sameProject = (id: string) => id;
+
+/**
+ * When a question or action item stopped waiting on the person (ms), Infinity while it still waits, or null when it
+ * never waited on them (not an agent's, taken back, unreadable).
+ */
+function settledAt(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageMessage>, "get">): number | null {
+  const asked = byId.get(q.message_id);
+  const askedAt = asked ? msOf(asked.created_at) : null;
+  if (!asked || !isAgentAuthor(asked.author) || asked.taken_back_at || askedAt === null) return null;
+  // Each way it can stop waiting, at its own moment; one whose moment cannot be read counts from when it was asked.
+  const times: (number | null)[] = [];
+  if (q.superseded_by) times.push(msOf(byId.get(q.superseded_by.message_id)?.created_at));
+  if (q.set_aside) times.push(msOf(q.set_aside.at));
+  if (q.answered_in_reply) times.push(msOf(q.answered_in_reply.at));
+  if (q.action_result) times.push(msOf(q.action_result.person?.at) ?? msOf(q.action_result.at));
+  if (q.answer && q.revision > 0 && q.sent_revision === q.revision) times.push(msOf(q.sent_reply_id ? byId.get(q.sent_reply_id)?.created_at : null) ?? msOf(q.picked_at));
+  let at = Number.POSITIVE_INFINITY;
+  for (const t of times) at = Math.min(at, t ?? askedAt);
+  return at;
+}
+
+export function usageQuestionOf(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageMessage>, "get">): UsageQuestion {
+  const asked = byId.get(q.message_id);
+  const row = decisionRowOf(q, byId, sameProject, noArchive);
+  const mark = q.action_result;
+  const answer = q.answer;
+  return {
+    id: q.id,
+    messageId: q.message_id,
+    thread: asked ? asked.thread_id : null,
+    askedAt: asked ? msOf(asked.created_at) : null,
+    agentDay: asked && asked.author.kind === "agent" && !asked.taken_back_at ? usageDayOf(asked.created_at) : null,
+    settled: settledAt(q, byId),
+    markAt: mark ? (mark.by === "person" ? (mark.staged ? null : msOf(mark.at)) : msOf(mark.person?.at)) : null,
+    fate: row ? row.fate : null,
+    rowAsked: row ? row.asked_at : 0,
+    answered: row ? row.answered_at : null,
+    took: row ? row.took : null,
+    replacedAt: row?.fate === "replaced" && q.superseded_by ? msOf(byId.get(q.superseded_by.message_id)?.created_at) : null,
+    ownWords: hasWords(answer?.other) || hasWords(answer?.note) || hasWords(answer?.text),
+  };
 }
 
 /** Positive counts by key. */
@@ -287,9 +359,7 @@ export function usageDayInputOf(input: DecisionDataInput, launchedRoots: readonl
       return kept !== null ? kept : usageFirstAgentOf(byThread.get(threadId) ?? [], day);
     },
     launches: () => launchedRoots.map((root) => root.launch),
-    questions: input.questions,
-    byId: input.byId,
-    headOf: input.headOf,
+    questions: input.questions.map((q) => usageQuestionOf(q, input.byId)),
     reaskListedIds: input.reaskListedIds,
   };
 }

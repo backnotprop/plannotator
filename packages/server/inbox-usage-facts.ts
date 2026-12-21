@@ -26,7 +26,7 @@ import {
 import { USAGE_NO_HOST, type UsageDayInput } from "@plannotator/shared/inbox/usage-days";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
-import { inboxKeepingUp, keepingUpFacts, usageRows } from "./inbox-usage-keeping-up";
+import { inboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
 
 /** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
 export const USAGE_FACTS_BUDGET_MS = 250;
@@ -150,15 +150,15 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
 
   const dayStart = Date.parse(`${day}T00:00:00Z`);
   const onDay = (at: number) => at >= dayStart && at < dayStart + DAY_MS;
-  for (const row of usageRows(input)) {
+  for (const q of input.questions) {
     tick();
-    if (!row) continue;
+    if (q.fate === null) continue;
     // A time that is not a date skips this question only, never the day's whole report.
-    if (!dateTime(row.asked_at)) continue;
-    if (onDay(row.asked_at)) inc("inbox.questions.asked");
-    if (row.answered_at !== null && onDay(row.answered_at)) {
-      if (row.fate === "answered") inc("inbox.questions.answered");
-      else if (row.fate === "skipped") inc("inbox.questions.skipped");
+    if (!dateTime(q.rowAsked)) continue;
+    if (onDay(q.rowAsked)) inc("inbox.questions.asked");
+    if (q.answered !== null && onDay(q.answered)) {
+      if (q.fate === "answered") inc("inbox.questions.answered");
+      else if (q.fate === "skipped") inc("inbox.questions.skipped");
     }
   }
 

@@ -18,7 +18,7 @@ import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
 import type { InboxStore } from "../store";
 import { picturedOf } from "../store-indexes";
-import { InboxUsageDays, usageFirstAgentOf, usageMessageOf } from "../usage-days";
+import { InboxUsageDays, usageFirstAgentOf, usageMessageOf, usageQuestionOf } from "../usage-days";
 
 const ALL_DAYS = "9999-12-31";
 
@@ -161,6 +161,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     usageDays: indexes.usageDays.snapshot(),
     usageFirstAgent: ((input) => threads.map((id) => input.firstAgentAt(id, ALL_DAYS)))(store.usageDayInput()),
     usageRefs: questionRefIds(store).map((id) => store.usageQuestionRef(id) ?? null),
+    usageQuestions: [...store.allQuestionRecords()].map((q) => q.id).sort().map((id) => store.usageQuestion(id) ?? null),
     rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
     htmlMessages: [...indexes.htmlMessages].sort(),
     questionsWaiting: [...questionsWaiting].sort(),
@@ -215,7 +216,10 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     usageFirstAgent: ((byThread) => threads.map((id) => usageFirstAgentOf(byThread.get(id) ?? [], ALL_DAYS)))(
       messages.reduce((out, m) => ((out.get(m.thread_id) ?? out.set(m.thread_id, []).get(m.thread_id)!).push(m), out), new Map<string, InboxMessage[]>()),
     ),
-    usageRefs: ((byId) => questionRefIds(store).map((id) => (byId.has(id) ? usageMessageOf(byId.get(id)!) : null)))(new Map(messages.map((m) => [m.id, m]))),
+    ...((byId) => ({
+      usageRefs: questionRefIds(store).map((id) => (byId.has(id) ? usageMessageOf(byId.get(id)!) : null)),
+      usageQuestions: [...store.allQuestionRecords()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((q) => usageQuestionOf(q, byId)),
+    }))(new Map(messages.map((m) => [m.id, m]))),
     rootAgentHosts: [...new Set(messages.flatMap((m) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host ? [m.author.host] : [])))].sort(),
     htmlMessages: messages.filter((m) => m.author.kind === "agent" && mayHoldInboxHtmlBlock(m.body)).map((m) => m.id).sort(),
     questionsWaiting: [...store.allQuestionRecords()]
