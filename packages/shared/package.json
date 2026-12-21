@@ -273,6 +273,7 @@
     "./inbox/session-off-file": "./inbox/session-off-file.ts",
     "./inbox/pi-session-claim": "./inbox/pi-session-claim.ts",
     "./inbox/opencode-launch": "./inbox/opencode-launch.ts",
+    "./inbox/priority": "./inbox/priority.ts",
     "./inbox/qwen-sessions": "./inbox/qwen-sessions.ts",
     "./inbox/devices": "./inbox/devices.ts",
     "./inbox/agent-pairing": "./inbox/agent-pairing.ts",

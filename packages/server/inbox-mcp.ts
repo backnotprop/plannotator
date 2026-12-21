@@ -59,7 +59,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
-import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
+import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire, InboxPriorityItemInput } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
@@ -88,7 +88,8 @@ import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } fr
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
 import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
-import { applyAgentPriority, priorityLine, PRIORITY_FIELD } from "./inbox-mcp-priority";
+import { INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
+import { applyAgentPriority, applyPriorityItem, priorityLine, PRIORITY_FIELD, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
@@ -370,6 +371,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * Absent: on, as before the switch.
    */
   boardOn?: () => boolean;
+  /** The Priority ranking (experimental `priority-ranking`): `priority` is an item, and read_thread reads the list. */
+  rankingOn?: () => boolean;
   /**
    * Whether agents have thread steps (approval "inbox-thread-steps"): on for
    * every agent whatever the person's Checklist switch says, off only while
@@ -711,8 +714,8 @@ export type AgentSendInput = {
   look?: unknown;
   look_name?: unknown;
   answered_in_reply?: { question: string; reply?: string; quote?: string }[];
-  /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority (inbox-mcp-priority.ts). */
-  priority?: boolean;
+  /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority, or the agent's item in the ranking (inbox-mcp-priority.ts). */
+  priority?: boolean | InboxPriorityItemInput;
   agent_session?: string;
   agent_name?: string;
   agent_host?: string;
@@ -1019,7 +1022,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; unaskedFiles: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; unaskedFiles: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null; priorityText: string }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1145,7 +1148,8 @@ export async function sendAgentMessage(
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
   // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
-  const priority = applyAgentPriority(store, message.thread_id, input.priority);
+  const ranked = context.rankingOn?.() && input.priority !== undefined && !result.replayed ? applyPriorityItem(store, message, input.priority) : null;
+  const priority = context.rankingOn?.() ? (ranked?.priority ?? null) : applyAgentPriority(store, message.thread_id, input.priority as boolean | undefined);
   const landed = store.project(message.project_id)!;
   // A question inside an attached file (issue #2828) names the file it is in.
   const questions = (message.questions ?? []).filter((q) => q.kind !== "action").map((q) => ({ key: q.key, kind: q.kind, prompt: q.prompt, ...(q.attachment ? { file: q.attachment.name } : {}) }));
@@ -1231,6 +1235,7 @@ export async function sendAgentMessage(
     replayed: result.replayed,
     naming: result.naming ?? null,
     priority,
+    priorityText: ranked?.line ?? priorityLine(priority),
     questions: questions.length,
     asked: (message.questions ?? []).map((q) => ({ key: q.key, prompt: q.prompt })),
     attachments: message.attachments?.length ?? 0,
@@ -1533,7 +1538,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // A thread's PRs (approval "inbox-pr-binding"): added to the thread the message lands in. Always on.
           pulls: PULLS_FIELD.optional(),
           // The person's Priority: the agent marks or unmarks the thread (inbox-mcp-priority.ts). Always on.
-          priority: PRIORITY_FIELD.optional(),
+          priority: context.rankingOn?.() ? PRIORITY_ITEM_FIELD.optional() : PRIORITY_FIELD.optional(),
           // Thread steps (approval "inbox-thread-steps"): a message and its list together, for every agent (not while code review only).
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
@@ -1733,7 +1738,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         const result = ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${sent.priorityText}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
         if (checklist?.kept) store.acknowledgeStepCorrections(checklist.id, checklist.kept);
@@ -1758,6 +1763,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           before: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages before this message id or cursor."),
           after: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages after this message id or cursor (what is new)."),
           format: z.enum(["full"]).optional().describe("Every message as its full record (large)."),
+          ...(context.rankingOn?.() ? { priority_list: z.boolean().optional().describe(INBOX_PRIORITY_LIST_DESCRIPTION) } : {}),
           agent_session: z.string().optional().describe(AGENT_SESSION_DESCRIPTION),
         })
         .strict(),
@@ -1765,6 +1771,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
+        if ((asked as { priority_list?: boolean }).priority_list) return readPriorityList(context, asked.agent_session?.trim() || null);
         const input = {
           ...asked,
           message_id: ownMessageId(store, asked.message_id),

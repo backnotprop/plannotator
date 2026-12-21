@@ -46,6 +46,7 @@ import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NA
 import { INBOX_CALL_ACTIONS, INBOX_COMMAND_USAGE } from "./cli";
 import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
+import { INBOX_PRIORITY_COMMAND_LINE, INBOX_PRIORITY_ITEM_DESCRIPTION, INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
 import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
 import { commandTree } from "./inbox-cli/help";
@@ -127,6 +128,8 @@ export const INBOX_REPLACES_EXAMPLE = [
  */
 export const INBOX_HELP_CODE_EXAMPLES = ["run.sh", "build.mjs", "app.ts", "main.py", "View.swift", "Makefile"] as const;
 
+const PRIORITY_HELP_LINE = `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`;
+
 /** One block per MCP tool, in INBOX_MCP_TOOLS order. */
 export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   send_message: {
@@ -142,7 +145,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       `- \`attachments\`: files to show the person beside your message, e.g. \`["docs/plan.md", "proto/admin.html", "/tmp/demo.mp4"]\`: absolute (anywhere you can read) or relative to \`project_path\`. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, of any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time, \`At 1:42 (102.4 s of 7:41)\`, and the path of the paused frame, which you can read); source code, scripts (${INBOX_HELP_CODE_EXAMPLES.map(code).join(", ")} and the like) and any other text open as code with line comments (text over 16 MB is offered as a download); PDFs and every other file are offered as a download. The kind is read from the bytes, so an image, video or PDF needs no particular name. Folders and \`.env\` files are refused, and one refused file refuses the whole send. The Inbox keeps the version you sent and shows the file as it is now; the person's annotations, including comments on images and code lines, come back in their reply. Each attachment in the result has a \`kind\` (\`markdown\`, \`text\`, \`html\`, \`mermaid\`, \`graphviz\`, \`code\`, \`image\`, \`video\`, \`pdf\`, \`file\`); treat a kind you do not know as \`file\`.`,
       `- \`approval\`: ${INBOX_APPROVAL_FIELD_DESCRIPTION} A path not in \`attachments\` is added to it; a refused path refuses the send.`,
       `- \`pulls\`: ${INBOX_PULLS_FIELD_DESCRIPTION}`,
-      `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`,
+      PRIORITY_HELP_LINE,
       "- `idempotency_key`: any unique string. Sending again with the same key returns the first message instead of posting twice; the same key with another body, thread, `reply_to`, `supersedes`, `done` or `answered_in_reply` is refused.",
       `- ${INBOX_SHOWING_RULE}`,
       `- Pictures: ${INBOX_PICTURES_RULE}`,
@@ -243,7 +246,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       `steps: ${INBOX_STEPS_LEAD}`,
       "- `thread_id`: the thread (or a message id in it), from send_message's result. `steps`: the whole list, `[{ \"step\": \"Replay the failures in staging\", \"status\": \"doing\", \"note\": \"38 of 40 recovered\" }, ...]`; `[]` clears it. At most 12 steps, 80 characters per step and per note, one line each; past that nothing is written (`validation_error` naming the step).",
       "- The list is your session's own in that thread; another session's list there is its own. send_message takes the same `steps`, so a message and its list go together.",
-      "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
+      "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Once the list has open steps and nobody changed it for a day, the line names those steps instead: send the whole list with each as it stands now (the same list again says it still holds), or clear it. Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
       `- No list of yours in a thread yet: a reply that answers your questions there wakes you with one line, "${INBOX_STEPS_START_WAKE_LINE}"`,
     ],
   },
@@ -341,6 +344,8 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
+  /** Agents rank Priority (experimental `priority-ranking`). Off (the default), the guide says nothing of it. */
+  ranking?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
   /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
@@ -353,8 +358,9 @@ export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform):
   return platform === "win32" ? "windows" : platform === "darwin" ? "mac" : "linux";
 }
 
-function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, looks = false): string[] {
+function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, looks = false, ranking = false): string[] {
   const guide = TOOL_GUIDE[name];
+  const withList = ranking && name === "read_thread";
   // send_message's `steps` field exists whenever the steps action does (not while code review only).
   const withSteps = steps && name === "send_message";
   // submit_guide's `review` and `walkthrough` fields exist only while code review is on (the tool's own words, as served).
@@ -362,10 +368,11 @@ function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, br
   // send_message's `branch` field exists only while Branch reviews is on (and Code review).
   const withBranch = branchReviews && codeReview && name === "send_message";
   const withLook = looks && name === "send_message";
-  const extra = [...(withLook ? ["look", "look_name"] : []), ...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : [])];
+  const extra = [...(withLook ? ["look", "look_name"] : []), ...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : []), ...(withList ? ["priority_list"] : [])];
   const args = guide.args.length > 0 ? [`Arguments: ${[...guide.args, ...extra].map(code).join(", ")}.`, ""] : [];
   const lines = [
-    ...guide.lines,
+    ...guide.lines.map((line) => (ranking && line === PRIORITY_HELP_LINE ? `- \`priority\`: ${INBOX_PRIORITY_ITEM_DESCRIPTION} ${INBOX_PRIORITY_COMMAND_LINE}` : line)),
+    ...(withList ? [`- \`priority_list\`: ${INBOX_PRIORITY_LIST_DESCRIPTION}`] : []),
     ...(withLook ? [`- \`look\`: ${INBOX_LOOK_DESCRIPTION}`, `- \`look_name\`: ${INBOX_LOOK_NAME_DESCRIPTION}`] : []),
     ...(withSteps ? ["- `steps`: your steps in the thread this message lands in, sent with it (see steps)."] : []),
     ...(withBranch ? [`- \`branch\`: ${INBOX_BRANCH_FIELD_DESCRIPTION}`] : []),
@@ -495,7 +502,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
     // `steps` for every agent but one while code review only.
-    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, options.coordinators === true)),
+    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, options.coordinators === true, options.ranking === true)),
     "## Threads",
     "",
     "Where send_message (and submit_guide) puts a message; the first rule that applies wins:",

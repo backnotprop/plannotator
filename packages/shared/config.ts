@@ -3108,6 +3108,9 @@ export const EXPERIMENTAL_FEATURES = {
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
   subagents: "subagents",
+  // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
+  // hidden, no Settings row, until its screen ships.
+  "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

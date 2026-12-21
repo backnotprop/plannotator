@@ -35,6 +35,7 @@ import {
   inboxReplyStillOpenOf,
   inboxFileQuestionKey,
   inboxQuestionsInPlaceOrder,
+  inboxQuestionWaitsForList,
   inboxQuestionWaitsOnPerson,
   inboxRowWaits,
   isInboxQuestionSupersedable,
@@ -100,6 +101,9 @@ import {
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
+  type InboxPriorityItem,
+  type InboxPriorityItemInput,
+  type InboxRankedThread,
   type InboxSupersededBy,
   type InboxListRow,
   type InboxListRowSuper,
@@ -227,7 +231,7 @@ import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } fro
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
-import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
+import { checkInboxPriorityRestore, compareRanked, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
 import { INBOX_CARD_PR_HINT } from "./cards";
@@ -264,7 +268,7 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { inboxStepsAddress, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, inboxStepsLeftOpen, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -1705,7 +1709,7 @@ export class InboxStore {
    * load. Read by nothing that routes, lists or answers an agent; `listRow`
    * never carries it (the server's list model does).
    */
-  private priorityState: InboxPriorityState = { threads: [], off: [] };
+  private priorityState: InboxPriorityState = { threads: [], off: [], items: [] };
   /** Told when the person's Priority changes (no store line is written for it). */
   private readonly priorityListeners = new Set<() => void>();
   private readonly deletionListeners = new Set<() => void>();
@@ -3335,9 +3339,9 @@ export class InboxStore {
   private loadPriority(): void {
     const before = this.priorityState;
     const read = readInboxPriority(this.dir);
-    const kept: InboxPriorityState = { threads: read.threads.filter((e) => this.isThreadRoot(e.thread_id)), off: read.off.filter((e) => this.isThreadRoot(e.thread_id)) };
+    const kept: InboxPriorityState = { threads: read.threads.filter((e) => this.isThreadRoot(e.thread_id)), off: read.off.filter((e) => this.isThreadRoot(e.thread_id)), items: read.items.filter((e) => this.isThreadRoot(e.thread_id)) };
     this.priorityState = kept;
-    if (kept.threads.length !== read.threads.length || kept.off.length !== read.off.length) {
+    if (kept.threads.length !== read.threads.length || kept.off.length !== read.off.length || kept.items.length !== read.items.length) {
       this.writeAfterLoad(() => {
         try {
           writeInboxPriority(this.dir, kept);
@@ -3347,7 +3351,7 @@ export class InboxStore {
       });
     }
     const gone = (list: readonly { thread_id: string }[], now: readonly { thread_id: string }[]) => list.some((e) => !now.some((k) => k.thread_id === e.thread_id));
-    if (gone(before.threads, kept.threads) || gone(before.off, kept.off)) this.priorityChanged();
+    if (gone(before.threads, kept.threads) || gone(before.off, kept.off) || gone(before.items, kept.items)) this.priorityChanged();
   }
 
   /** The person's adds (`threads`) and the asks they took out (`off`). */
@@ -3368,10 +3372,147 @@ export class InboxStore {
     const wasBy = this.priorityState.threads.find((e) => e.thread_id === threadId)?.by;
     if (was.at === next.at && was.off_at === next.off_at && JSON.stringify(wasBy) === JSON.stringify(next.at === null ? undefined : by)) return;
     const put = (list: InboxPriorityState["threads"], at: string | null, who?: InboxLineBy) => [...list.filter((e) => e.thread_id !== threadId), ...(at === null ? [] : [{ thread_id: threadId, at, ...(who ? { by: who } : {}) }])];
-    const state: InboxPriorityState = { threads: put(this.priorityState.threads, next.at, by), off: put(this.priorityState.off, next.off_at) };
+    const state: InboxPriorityState = { threads: put(this.priorityState.threads, next.at, by), off: put(this.priorityState.off, next.off_at), items: this.priorityState.items };
     writeInboxPriority(this.dir, state);
     this.priorityState = state;
     this.priorityChanged();
+  }
+
+  // The Priority ranking: agents' items beside the person's adds. Whether an item still stands is worked out from the
+  // log at each read, so an answer (or its Undo) moves it without a write.
+
+  /** The question still waiting that `ref` (`<message id>/<key>`) names, or the one that replaced it; null when it is settled. */
+  private waitingQuestion(ref: string): InboxQuestion | null {
+    const seen = new Set<string>();
+    for (let at: string | null = ref; at !== null && !seen.has(at); ) {
+      seen.add(at);
+      const [message, key]: string[] = at.split("/");
+      const question: InboxQuestion | undefined = this.questionsOf(message!).find((q) => q.key === key);
+      if (!question) return null;
+      if (inboxQuestionWaitsForList(question)) return question;
+      const next: InboxSupersededBy | null = question.superseded_by;
+      at = next?.key ? `${next.message_id}/${next.key}` : null;
+    }
+    return null;
+  }
+
+  private threadClosed(root: InboxMessage): boolean {
+    return root.resolved_at !== null && !this.agentAfterArchive(root.id);
+  }
+
+  /** Whether something an item says it blocks still waits: unknown names and other computers' ids do. */
+  private stillBlocked(ref: string): boolean {
+    const [id, key] = ref.split("/");
+    const message = this.messages.get(id!);
+    if (!message) return true;
+    if (key) return !this.questionsOf(message.id).some((q) => q.key === key) || this.waitingQuestion(ref) !== null;
+    const root = this.messages.get(message.thread_id);
+    return !root || !this.threadClosed(root);
+  }
+
+  /** What of an item still stands, or null when it has left the ranking. */
+  private standingItem(item: InboxPriorityItem): { blocks: string[]; newest: string } | null {
+    const root = this.messages.get(item.thread_id);
+    if (!root || this.threadClosed(root)) return null;
+    const holds: string[] = [];
+    let newest: string | null = null;
+    for (const ref of item.waits) {
+      const question = ref.includes("/") ? this.waitingQuestion(ref) : null;
+      const message = this.messages.get(question?.message_id ?? ref);
+      if (!message || message.taken_back_at) continue;
+      if (!question && (this.personAnsweredSince(item.thread_id, message.created_at) || (root.person_read_seq ?? 0) > (this.messageSeq.get(message.id) ?? 0))) continue;
+      holds.push(...(question?.holds_up ?? []));
+      if (newest === null || message.created_at > newest) newest = message.created_at;
+    }
+    if (newest === null) return null;
+    const named = item.blocks.length > 0 ? item.blocks : priorityNames(holds);
+    const blocks = named.filter((ref) => this.stillBlocked(ref));
+    return named.length > 0 && blocks.length === 0 ? null : { blocks, newest };
+  }
+
+  /** The person took the thread out, and nothing newer waits there. */
+  private takenOut(threadId: string, newest: string): boolean {
+    const off = this.priorityState.off.find((e) => e.thread_id === threadId);
+    return !!off && off.at >= newest;
+  }
+
+  private commitItem(threadId: string, item: InboxPriorityItem | null): void {
+    const others = this.priorityState.items.filter((e) => e.thread_id !== threadId && this.standingItem(e) !== null);
+    const state: InboxPriorityState = { ...this.priorityState, items: item ? [...others, item] : others };
+    writeInboxPriority(this.dir, state);
+    this.priorityState = state;
+    this.priorityChanged();
+  }
+
+  /**
+   * An agent ranks a thread for what waits on the person there: the open questions of `messageId` (else of the thread),
+   * the blocking ones when any is, else the agent's last message. Writing it again keeps its age. Refused when nothing
+   * waits there, or while the person has taken the thread out.
+   */
+  rankPriority(threadId: string, input: InboxPriorityItemInput, by?: InboxLineBy, messageId?: string): InboxPriorityItem {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (this.threadClosed(root)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
+    const ids = this.memberIds(threadId);
+    const open = (list: readonly string[]) => list.flatMap((id) => this.questionsOf(id)).filter(inboxQuestionWaitsForList);
+    const asked = messageId ? open([messageId]) : [];
+    const waiting = asked.length > 0 ? asked : open(ids);
+    const blocking = waiting.filter((q) => q.stopped !== null || q.holds_up.length > 0);
+    const questions = blocking.length > 0 ? blocking : waiting;
+    const last = messageId ?? ids.findLast((id) => this.messages.get(id)?.author.kind === "agent");
+    const was = this.priorityState.items.find((e) => e.thread_id === threadId);
+    const item: InboxPriorityItem = {
+      thread_id: threadId,
+      at: was && this.standingItem(was) ? was.at : this.now().toISOString(),
+      why: input.why ?? questions[0]?.prompt ?? displayInboxSubject(root.subject ?? ""),
+      urgency: input.urgency ?? "medium",
+      blocks: input.blocks ?? [],
+      blocked_by: input.blocked_by ?? [],
+      waits: questions.length > 0 ? questions.map((q) => `${q.message_id}/${q.key}`) : last ? [last] : [],
+      ...(by ? { by } : {}),
+    };
+    const standing = this.standingItem(item);
+    if (!standing) throw new InboxError("priority_nothing_waits", "Nothing in this thread waits on the person, or what it blocks is already done.");
+    if (this.takenOut(threadId, standing.newest)) throw new InboxError("priority_taken_out", "The person took this thread out of Priority. It stays out until something new waits on them there.");
+    this.commitItem(threadId, item);
+    return item;
+  }
+
+  /** An agent takes its item back; the person's own add stays, an add an agent made by command goes. */
+  unrankPriority(threadId: string): void {
+    if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (this.priorityState.threads.find((e) => e.thread_id === threadId)?.by) this.commitPriority(threadId, { ...this.priorityBefore(threadId), at: null });
+    if (this.priorityState.items.some((e) => e.thread_id === threadId)) this.commitItem(threadId, null);
+  }
+
+  /** The ranking of this computer's threads: the person's own adds, then the agents' items that still stand; a snoozed thread is in neither. */
+  priorityRanking(): InboxRankedThread[] {
+    const pins = new Map(this.priorityState.threads.filter((e) => !e.by).map((e) => [e.thread_id, e.at]));
+    const ranked = new Map(this.priorityState.items.flatMap((item) => {
+      const standing = this.standingItem(item);
+      return standing && (pins.has(item.thread_id) || !this.takenOut(item.thread_id, standing.newest)) ? [[item.thread_id, { ...item, blocks: standing.blocks }] as const] : [];
+    }));
+    const snoozed = this.snoozedThreads();
+    return [...new Set([...pins.keys(), ...ranked.keys()])]
+      .flatMap((id): InboxRankedThread[] => {
+        const row = this.listRow(id);
+        const root = this.messages.get(id);
+        if (!row || !root || this.threadClosed(root) || snoozed.has(id)) return [];
+        const item = ranked.get(id);
+        return [{
+          thread_id: id,
+          name: row.thread_name || row.subject || id,
+          project: row.project.name,
+          pinned: pins.has(id),
+          since: item?.at ?? pins.get(id)!,
+          why: item?.why ?? null,
+          urgency: item?.urgency ?? null,
+          blocks: item?.blocks ?? [],
+          blocked_by: item?.blocked_by ?? [],
+          ...(item?.by ? { by: item.by } : {}),
+        }];
+      })
+      .sort(compareRanked);
   }
 
   /**
@@ -3390,7 +3531,9 @@ export class InboxStore {
       const kept = before.at !== null ? this.priorityState.threads.find((e) => e.thread_id === threadId)?.by : undefined;
       this.commitPriority(threadId, { at: before.at ?? this.now().toISOString(), off_at: null }, by ? (before.at !== null ? kept : by) : undefined);
     } else {
-      this.commitPriority(threadId, { at: null, off_at: before.off_at });
+      // The person's Remove also holds out what an agent ranked; an agent's own `off` is unrankPriority.
+      const item = by ? undefined : this.priorityState.items.find((e) => e.thread_id === threadId);
+      this.commitPriority(threadId, { at: null, off_at: item && this.standingItem(item) ? this.now().toISOString() : before.off_at });
     }
     return before;
   }
@@ -12128,9 +12271,8 @@ export class InboxStore {
   /**
    * Started: the root moves from its placeholder to the real session. `delivered`: the start put the root in as the
    * session's first turn (T3 Code), so the same snapshot records it delivered: no wake ever sees it addressed to the
-   * session and undelivered, even if the Inbox stops right after. With it (T3 Code only), a reply the person wrote
-   * while it started was addressed to the placeholder: it moves too (one snapshot each), so the T3 wake sends it like
-   * any later reply. Other starts leave such a reply where it is, as before (their session takes its placeholder's).
+   * session and undelivered, even if the Inbox stops right after. What was written while it started (the person's
+   * replies, a coordinator's tells) is addressed to the placeholder, which no session polls: it moves too, undelivered.
    */
   private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
     const placeholder = message.to?.session ?? null;
@@ -12151,13 +12293,13 @@ export class InboxStore {
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     if (next.handoff && !message.handoff) this.moveUnreadTo(next, next.handoff.from?.session ?? null);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
-    // or to the chat's Orca id goes to that session too, but what another connection holds now.
-    const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : outcome.delivered === true && placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
+    // or to the chat's Orca id goes to that session too. Never what another connection holds now.
+    const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
     if (from) {
       for (const later of this.threadMessages(message.thread_id)) {
         if (later.id === message.id || !isPersonAuthor(later.author) || later.delivery || later.launch) continue;
         if (!later.to || !from.has(later.to.session)) continue;
-        if (outcome.rebind === true && this.handover.handedTo(later.to.session).includes(later.id)) continue;
+        if (this.handover.handedTo(later.to.session).includes(later.id)) continue;
         const { t3_wait: _wait, ...rest } = later;
         this.appendMessage({ ...rest, to }, this.stamp());
       }
@@ -12839,7 +12981,8 @@ export class InboxStore {
    * empty one clears it). Refused with a validation_error, nothing written,
    * when the list does not read (inboxSteps limits) or the caller has no
    * session; thread_not_found for an unknown thread. A list that reads the
-   * same as the last one writes nothing (`changed` false). `record` is the
+   * same as the last one writes nothing (`changed` false), unless the last one
+   * was stale: then only `checked_at`, that it still stands. `record` is the
    * session's record after the call: null only when it never sent a list and
    * this one is empty (there is no record to name). Only the returned copy
    * carries `kept`, the corrections that prevailed over this call.
@@ -12862,6 +13005,7 @@ export class InboxStore {
     const kept = previous && !input.correction ? keepCorrections(previous, checked.steps, history) : [];
     const receipt = (list: InboxSteps | null) => list && kept.length ? { ...list, kept } : list;
     if (previous ? sameInboxSteps(previous.steps, checked.steps) : checked.steps.length === 0) {
+      if (previous && !input.correction && inboxStepsLeftOpen(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
       return { record: receipt(previous), changed: false };
     }
     const record: InboxSteps = {

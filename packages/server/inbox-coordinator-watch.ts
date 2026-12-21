@@ -35,7 +35,7 @@
  *
  * The recap (`recap`): under the newest of the person's own words in a coordinator's chat, its threads counted.
  */
-import { isInboxActionReport, isInboxNote, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_STEPS_STALE_MS, isInboxActionReport, isInboxNote, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
@@ -137,6 +137,7 @@ export interface CoordinatorWatchDeps<L = unknown> {
   personWaits?: (c: InboxCoordinator, from: number, to: number) => readonly { id: string; at: number; answered_at: number | null }[];
   /** What the chat's agent did with its own hands (`runSteps.work`), a changed file only when it is a project's. Absent, or no agent to hand work to: none. */
   ownWork?: (c: InboxCoordinator) => readonly ({ at: number; file: string } | { at: number; waited: number })[];
+  staleChecklist?: (c: InboxCoordinator, session: string, at: number) => string | null;
   /** It has agents to hand work to (its setup page's workers). Absent: it has. */
   manages?: (c: InboxCoordinator) => boolean;
   /** When a message of the chat was written, in ms, or null (store.messageWrittenAt): an open ask's age. Absent: unknown. */
@@ -567,6 +568,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     slipsTold.set(c.id, at);
     setWatched(c, { slips_to: new Date(at).toISOString() });
   };
+  const checklistTold = new Map<string, number>();
+  const checklistLineOf = (c: InboxCoordinator, session: string, at: number): string | null => {
+    const last = checklistTold.get(c.id) ?? (Date.parse(c.watched?.checklist_at ?? "") || Number.NEGATIVE_INFINITY);
+    return at - last >= INBOX_STEPS_STALE_MS ? (deps.staleChecklist?.(c, session, at) ?? null) : null;
+  };
+  const toldChecklist = (c: InboxCoordinator, at: number) => {
+    checklistTold.set(c.id, at);
+    setWatched(c, { checklist_at: new Date(at).toISOString() });
+  };
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
     if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) {
@@ -970,9 +980,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       else {
         lastSelf.set(c.id, at);
         const asks = askCheckOf(c, at);
-        const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
+        const checklist = checklistLineOf(c, target.session, at);
+        const note = reminderNote(c, due, at, [slipLineOf(c, at), checklist, asksLineOf(asks)].filter(Boolean).join("\n") || null);
         if (deps.note(c, target, note.body)) {
           note.written();
+          if (checklist) toldChecklist(c, at);
           toldAsks(c, asks);
           toldSlips(c, at);
           // A batch that is due goes once the reminder was taken.
@@ -1026,6 +1038,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const prefs = deps.items.prefs(c.id);
     const away = new Set([...prefs.unfollowed, ...heldSnoozes(prefs, deps.items.find(c.id)).map((s) => s.thread)]);
     const open = itemRows(deps.items.find(c.id, { state: "open" }), {}, (item) => waits(item)?.on === "person").filter((row) => !away.has(row.thread));
+    const checklist = checklistLineOf(c, target.session, at);
     const made = coordinatorBatch({
       rows: open.filter((row) => fresh.has(row.thread)),
       events: news.items.length,
@@ -1037,6 +1050,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       asks: asksLineOf(asks),
       goals: coordinatorGoalsPart(goals),
       slip: slipLineOf(c, at),
+      checklist,
       silenced: news.silenced,
     });
     const old = oldPluginsOf(c, threads);
@@ -1048,6 +1062,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     toldAsks(c, asks);
     namedGoals(c, goals, at);
     toldSlips(c, at);
+    if (checklist) toldChecklist(c, at);
     const pace = nextBatchPace(paceOf(c), { full: made.full, urgent: news.causes.some(breaksBatchGap), since: last === null ? null : at - last, every: prefs.every });
     paces.set(c.id, pace);
     lastDigest.set(c.id, at);
@@ -1078,9 +1093,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (due.length) {
       lastSelf.set(c.id, at);
       const asks = askCheckOf(c, at);
-      const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
+      const checklist = checklistLineOf(c, target.session, at);
+      const note = reminderNote(c, due, at, [slipLineOf(c, at), checklist, asksLineOf(asks)].filter(Boolean).join("\n") || null);
       if (deps.note(c, target, note.body)) {
         note.written();
+        if (checklist) toldChecklist(c, at);
         toldAsks(c, asks);
         toldSlips(c, at);
         written += 1;
