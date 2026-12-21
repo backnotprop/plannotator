@@ -181,7 +181,7 @@ async function live(dataDir: string, port: number): Promise<void> {
   console.log(JSON.stringify(out));
 }
 
-function store(dataDir: string, savedIndex: boolean): void {
+async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
   const store = InboxStore.open(dataDir, { savedIndex });
@@ -244,6 +244,24 @@ function store(dataDir: string, savedIndex: boolean): void {
   t = performance.now();
   store.diskUsage();
   out.storageMs = Math.round(performance.now() - t);
+  // Search: the build from the store, how many threads it left in memory, its size, and a few searches.
+  const cache = (store as unknown as { cache: { stats(): { threads: number; bytes: number } } }).cache;
+  out.residentBeforeSearch = cache.stats().threads;
+  const search = new InboxSearchIndex(store);
+  t = performance.now();
+  await search.ensureBuilt();
+  out.searchBuildMs = Math.round(performance.now() - t);
+  const stats = search.lastBuildStats();
+  out.searchLongestSliceMs = stats ? ms(stats.longestSliceMs) : null;
+  out.searchIndexMb = stats ? Math.round(stats.indexBytes / 1048576) : null;
+  out.residentAfterSearch = cache.stats().threads;
+  const queries: number[] = [];
+  for (const q of ["rate limit", "deploy", "bench", "the", "ses", "plan review"]) {
+    t = performance.now();
+    search.search({ q });
+    queries.push(performance.now() - t);
+  }
+  out.searchQueryMs = ms(median(queries));
   out.atEnd = procStatus("self");
   console.log(JSON.stringify(out));
 }
@@ -550,7 +568,7 @@ async function saveStall(dataDir: string): Promise<void> {
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "live") await live(args[0]!, Number(args[1]));
-else if (mode === "store") store(args[0]!, args.includes("index"));
+else if (mode === "store") await store(args[0]!, args.includes("index"));
 else if (mode === "save-index") saveIndex(args[0]!, Number(args[1] ?? 1));
 else if (mode === "save-stall") await saveStall(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!, args.includes("keep"), args.includes("gc"));
