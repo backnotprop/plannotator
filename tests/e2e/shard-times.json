@@ -128,7 +128,6 @@
   "inbox-fullscreen-close.spec.ts": 13,
   "inbox-fullscreen-composer.spec.ts": 44,
   "inbox-fullscreen-keyboard.spec.ts": 45,
-  "inbox-ghost-any-thread.spec.ts": 3,
   "inbox-grid-stale-nudge.spec.ts": 26,
   "inbox-guide-j-unfolds.spec.ts": 25,
   "inbox-guides.spec.ts": 42,

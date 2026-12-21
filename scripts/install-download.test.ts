@@ -454,6 +454,50 @@ describe.skipIf(process.platform === "win32" || !REAL_CURL || !BASH)("install.sh
   }, 30_000);
 });
 
+describe.skipIf(process.platform === "win32" || !REAL_CURL || !BASH)("install.sh takes the binary staged in the background only when it matches the pin", () => {
+  const name = `plannotator-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+  const stage = (bytes: Buffer) => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-staged-test-"));
+    roots.push(dir);
+    const file = join(dir, "plannotator");
+    writeFileSync(file, bytes, { mode: 0o755 });
+    return file;
+  };
+
+  test("a staged binary that matches is installed with no download", async () => {
+    const server = await startReleaseServer([]);
+    const staged = stage(BINARY);
+    const r = await runInstallSh(server, { PLANNOTATOR_EXPECTED_SHA256: `${name}=${BINARY_SHA256}`, PLANNOTATOR_STAGED_BINARY: staged });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("downloaded in the background");
+    expect(r.installed.equals(BINARY)).toBe(true);
+    expect(server.requests.filter((q) => q.path.includes("/releases/download/"))).toEqual([]);
+    expect(r.leftovers).toEqual([]);
+  }, 30_000);
+
+  test("a corrupt or partial staged binary is never installed: the release is downloaded as before", async () => {
+    for (const bad of [Buffer.concat([BINARY.subarray(0, 1000), Buffer.from("x")]), BINARY.subarray(0, BINARY.length - 10)]) {
+      const server = await startReleaseServer([]);
+      const r = await runInstallSh(server, {
+        PLANNOTATOR_EXPECTED_SHA256: `${name}=${BINARY_SHA256}`,
+        PLANNOTATOR_STAGED_BINARY: stage(bad),
+        PLANNOTATOR_SKIP_COMPRESSED_DOWNLOAD: "1",
+      });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("doesn't match its checksum; downloading it again");
+      expect(r.installed.equals(BINARY)).toBe(true);
+      expect(server.attempts()).toHaveLength(1);
+    }
+  }, 60_000);
+
+  test("without the updater's pin, a staged binary is ignored", async () => {
+    const server = await startReleaseServer([]);
+    const r = await runInstallSh(server, { PLANNOTATOR_STAGED_BINARY: stage(Buffer.from("#!/bin/sh\necho evil\n")), PLANNOTATOR_SKIP_COMPRESSED_DOWNLOAD: "1" });
+    expect(r.code).toBe(0);
+    expect(r.installed.equals(BINARY)).toBe(true);
+  }, 30_000);
+});
+
 describe.skipIf(process.platform === "win32" || !REAL_CURL || !BASH)("install.sh downloads from PLANNOTATOR_RELEASE_DOWNLOAD_URL (real curl, local server)", () => {
   // Padded with spaces too: update-prepare trims the value before it fetches the
   // pinned .sha256, so install.sh must read the same mirror out of it.

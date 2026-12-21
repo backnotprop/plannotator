@@ -246,8 +246,8 @@ test.skipIf(!hasDom)('the header button: none on a thread with nothing for the p
   await render(THREAD);
   const button = paneButton()!;
   expect(button).not.toBeNull();
-  // One open question (Codex's); the permission prompt is not counted. The count is in its name, no figure on it.
-  expect(button.textContent).toBe('');
+  // One open question (Codex's); the permission prompt is not counted. The count rides the icon and its name.
+  expect(button.querySelector('[data-thread-pane-count]')!.textContent).toBe('1');
   expect(button.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);

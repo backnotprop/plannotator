@@ -2617,8 +2617,14 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
 .ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
 .ib-tab-file-head { min-height: 0; }
-.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+/* The dock takes no presses, so the verdict must. A phone's sits where full screen's bar would, clear of the tool
+   strip and Contents, and gathers with the tools; elsewhere Contents moves below it. */
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; pointer-events: auto; }
 .ib-tab-verdict:empty { display: none; }
+.ib-fvdock-phone > .ib-tab-verdict { top: auto; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + max(var(--ib-fvfoot, 0px), env(safe-area-inset-bottom))); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); }
+.ib-fvdock-phone > .ib-tab-verdict > :is(.ib-apv-done, .ib-apv-held, .ib-apv-err) { padding: 8px 12px; border-radius: 10px; background: var(--popover); box-shadow: var(--ib-float-s, var(--card-shadow)); }
+.ib-fvdock-phone[data-bar="tucked"] > .ib-tab-verdict { visibility: hidden; pointer-events: none; }
+.pn-inbox .ib-view:not(.ib-phone):has(> :is(.ib-fvdock, .ib-tab-file-head) > .ib-tab-verdict:not(:empty)) .ib-contents-open { top: 44px; }
 .pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
 .ib-file-head .ib-fn { margin-inline-end: 6px; }
 .ib-file-head .ib-stepper { flex: none; margin-right: 6px; }
@@ -6280,7 +6286,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
    selected row and the footer action as the only filled controls. */
 /* The side inset grows with the window, but a card in a column under about 380 px (the percentage: the card's column)
    tapers to 14 px, so its footer keeps one row at 300 px and phone pictures go two across from a 360 px window. */
-.pn-inbox fieldset[data-question-layout="ledger"] { padding: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
+.pn-inbox { --ib-qc-pad: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
+.pn-inbox fieldset[data-question-layout="ledger"] { padding: var(--ib-qc-pad); }
 .pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
 .pn-inbox [data-question-heading] > [data-question-tag] {
   margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);
@@ -7644,13 +7651,24 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    The header's right side is icons only: Artifacts, ⋯ More, a hairline, the close. The Artifacts view swaps the messages for a grid of every artifact, newest message first. */
 .ib-pbody[hidden], .ib-pfoot[hidden] { display: none !important; }
 .pn-inbox .ib-iconbtn.ib-artbtn { width: auto; min-width: 30px; gap: 5px; padding: 0 7px; flex: none; }
+.ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
-/* Off a phone, a header's buttons are 30 px squares with no number (the owner, 2026-12-19, "No numbers": the count is
-   in the tooltip and the name), the coordinator chat's too. */
+/* Off a phone, a header's button is a 30 px square when it has no count, and grows to the right to carry one on its
+   icon's top-right corner (the owner, "Number on the corner", 2026-12-13): a ring of the button's own ground cuts the
+   digits out of the icon's stroke. (Pressed, it is mixed in srgb, as the see-through ground lays over the bar: in oklch
+   it came out pink on white.) What waits on the person (open questions, new Ghost messages) bold in full ink; what the
+   thread or chat holds (Artifacts, PRs, Review) lighter, in the button's colour. The coordinator chat's header too. */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  .ib-phead { gap: 6px; }
+  .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
   .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { width: 30px; padding: 0; justify-content: center; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:has(> .ib-artbtn-n) { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 30px; padding: 0 4px 0 4.5px; gap: 0; justify-content: flex-start; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: relative; flex: none; align-self: flex-start; margin: 3px 0 0 -2.5px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+  .pn-inbox .ib-phead .ib-iconbtn:is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn) > .ib-artbtn-n { font-weight: 700; }
+  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); }
   .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
   .ib-phead .ib-vsep { margin: 0; }
   /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays

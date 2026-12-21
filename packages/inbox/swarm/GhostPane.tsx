@@ -10,14 +10,12 @@ import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
 import { GhostGlyph } from './GhostGlyph';
 import { GhostTo } from './GhostTo';
-import type { SwarmRead } from './swarmApi';
-import { swarmGhostApi, type GhostPaneApi } from './ghostApi';
+import { swarmApi, type SwarmRead } from './swarmApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
 import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
- * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, or the one of any
- * thread with two or more agents (`api`, ghostApi.ts), beside the thread
+ * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, beside the thread
  * the way a file is (useThreadSwarm.ts says when it covers the thread instead). Its header: the ghost (GhostGlyph, the
  * full cut), "Ghost thread" and how many messages it holds. Then the agents' words, oldest first, each headed "X to Y" or
  * "X to everyone", drawn as the thread draws a message (the person's own to the left, like the rest). Its box writes to
@@ -31,10 +29,7 @@ export function GhostPane({
   phone,
   full,
   onClose,
-  api = swarmGhostApi,
 }: {
-  /** Where it reads and writes: a swarm's route, or a thread's with two or more agents (ghostApi.ts). */
-  api?: GhostPaneApi;
   threadId: string;
   /** The thread's title: the way back's words on a phone (and a covered thread). */
   title: string;
@@ -56,7 +51,7 @@ export function GhostPane({
   useEffect(() => {
     let live = true;
     const unread = swarm.ghost_unread ?? 0;
-    (unread > 0 ? api.seen(threadId) : api.read(threadId)).then(
+    (unread > 0 ? swarmApi.seen(threadId) : swarmApi.read(threadId)).then(
       (answer) => {
         if (!live) return;
         setRead(answer);
@@ -152,7 +147,7 @@ export function GhostPane({
         ))}
       </div>
       {on ? (
-        <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} say={api.say} />
+        <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} />
       ) : (
         <p className="ib-ghost-offline" data-ghost-off="">
           The swarm is off: nothing is sent from here.
@@ -201,7 +196,7 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
 }
 
 /** The person's words to the agents: to everyone, or to the one the "to" names. */
-function GhostBox({ threadId, members, onSaid, say }: { threadId: string; members: readonly string[]; onSaid: (read: SwarmRead) => void; say: GhostPaneApi['say'] }) {
+function GhostBox({ threadId, members, onSaid }: { threadId: string; members: readonly string[]; onSaid: (read: SwarmRead) => void }) {
   const [text, setText] = useState('');
   const [to, setTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -215,7 +210,7 @@ function GhostBox({ threadId, members, onSaid, say }: { threadId: string; member
     if (!words || sending) return;
     setSending(true);
     setError(null);
-    say(threadId, words, to).then(
+    swarmApi.say(threadId, words, to).then(
       (read) => {
         setSending(false);
         setText('');

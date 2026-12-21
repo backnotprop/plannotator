@@ -19,7 +19,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { imageQuarterTurned, jpegOrientation } from "@plannotator/shared/review-image";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
 import { inboxMessageImageRoute } from "./inbox-message-images";
-import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, storedCopyWidths, trimInboxImageCopies, COPIES_QUEUE_MAX } from "./inbox-image-copies";
+import { makeInboxImageCopies, makeInboxImageCopiesOnStore, readStoredInboxImageCopy, recentInboxPictures, storedCopyWidths, trimInboxImageCopies, COPIES_QUEUE_MAX } from "./inbox-image-copies";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 const hasImage = typeof (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image === "function";
 
@@ -455,4 +456,29 @@ describe("an import of hundreds of pictures", () => {
       stop();
     }
   }, 30_000);
+});
+
+test("the backfill's pictures read only recent threads with a picture, and are the ones it found reading every thread", () => {
+  const w = everyThreadWorld();
+  try {
+    const now = Date.parse("2026-10-20T00:00:00.000Z");
+    const before = recentInboxPictures(unindexed(w.store), now);
+    expect(before.length).toBeGreaterThan(4);
+    expect(recentInboxPictures(w.store, now)).toEqual(before);
+    const evicted = w.evicted();
+    const { value, reads } = withReads(evicted, () => recentInboxPictures(evicted, now));
+    expect(value).toEqual(before);
+    const since = now - 14 * 86_400_000;
+    const recent = w.store.threadIds().filter((id) => {
+      const ids = w.store.threadMessageIds(id);
+      const messages = ids.map((m) => w.store.message(m)!);
+      return Date.parse(messages.at(-1)!.created_at) >= since && messages.some((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((f) => f.kind === "image"));
+    });
+    expect(reads).toBeLessThanOrEqual(recent.length);
+    // A window that takes in the generated threads' pictures too.
+    const wide = Date.parse("2026-10-14T00:00:00.000Z");
+    expect(recentInboxPictures(w.evicted(), wide)).toEqual(recentInboxPictures(unindexed(w.store), wide));
+  } finally {
+    w.remove();
+  }
 });

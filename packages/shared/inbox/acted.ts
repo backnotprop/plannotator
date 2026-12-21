@@ -9,9 +9,9 @@
  *   from the window or the phone), and a guided review's reviewed ticks or a review's Viewed files changing (the
  *   line's time). Not the Inbox's own notes (Mark read's set-aside note, an Undo's reopened note, the note that carries
  *   a 👍 to the agent, Tidy's), and not a routine's run: none of those is the person doing something in the thread.
- * - `inbox/acted.json`, what the log does not hold: the person opening the thread (the window's opening look says
- *   `opened`), a film played in it, a reply or comment draft saved, a reply draft deleted, and a question asked in
- *   its Ask AI.
+ * - `inbox/acted.json`, what the log does not hold: a film played in the thread, a reply or comment draft saved, a
+ *   reply draft deleted, and a question asked in its Ask AI. Opening the thread is not one of them: a look is not an
+ *   act, so the window's opening look (`opened`) never stamps this, and opening a thread never puts it in Recent.
  *
  *   inbox/acted.json   { v: 1, threads: { <thread id>: <ISO time> } }, 0600, written whole (temp, then rename)
  *

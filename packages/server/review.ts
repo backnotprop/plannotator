@@ -157,7 +157,7 @@ import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "./guide/guide-revi
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "./guide/guide-share";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "@plannotator/shared/guide-store";
 import { assertReviewGuide, reviewReaderUrl } from "@plannotator/shared/review-guide-open";
-import { resolveGuideShareUrl, resolveShareBaseUrl, resolveSharingEnabled } from "@plannotator/shared/config";
+import { resolveGuideShareUrl, resolveGuideSharingEnabled, resolveShareBaseUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import {
   buildGuideSnapshot,
   createGuideHtml,
@@ -2460,7 +2460,7 @@ export async function startReviewServer(
             const config = loadConfig();
             const existing = (await guideStore.locateEnvelope(jobId))?.envelope.share;
             return Response.json({
-              enabled: resolveSharingEnabled(config),
+              enabled: resolveGuideSharingEnabled(config),
               serviceUrl: resolveGuideShareUrl(config),
               ...(existing ? { existing: { url: existing.url, createdAt: existing.createdAt } } : {}),
             });
@@ -2474,7 +2474,7 @@ export async function startReviewServer(
             const config = loadConfig();
             const serviceUrl = resolveGuideShareUrl(config);
             if (req.method === "POST") {
-              if (!resolveSharingEnabled(config)) return Response.json({ error: "sharing disabled" }, { status: 403 });
+              if (!resolveGuideSharingEnabled(config)) return Response.json({ error: "sharing disabled" }, { status: 403 });
               // Every body field is optional, so no body at all means the defaults.
               let body: { public?: unknown; ttlSeconds?: unknown };
               try {

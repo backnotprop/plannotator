@@ -37,18 +37,24 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
+import { access, open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { discoverPluginSkills } from "./plugin-skills";
+import { discoverPluginSkills, discoverPluginSkillsAsync } from "./plugin-skills";
 import { opencodeConfigDir } from "./plugin-skills-opencode";
 import {
   type DiscoveredSkill,
   isDir,
+  isDirAsync,
   isScratchDir,
+  isScratchDirAsync,
   listSubdirs,
+  listSubdirsAsync,
   sandboxAllows,
+  sandboxAllowsAsync,
   type SkillRoot,
   skillsInside,
+  skillsInsideAsync,
 } from "./skill-dirs";
 import {
   enabledFor,
@@ -263,6 +269,86 @@ function skillsInFolder(folder: string, root: SkillRoot, origin: SkillOrigin): S
     root,
     origin,
   }));
+}
+
+/** Async counterpart of `resolveGlobalSkillRoots` for non-blocking discovery. */
+export async function resolveGlobalSkillRootsAsync(): Promise<Array<{ dir: string; root: SkillRoot }>> {
+  const home = process.env.HOME?.trim() || homedir();
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude");
+  const codexHome = process.env.CODEX_HOME?.trim() || join(home, ".codex");
+  const configHome = process.env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+  const opencodeConfig = opencodeConfigDir(home);
+
+  const candidates: Array<{ dir: string; root: SkillRoot }> = [
+    { dir: join(claudeHome, "skills"), root: "claude" },
+    { dir: join(codexHome, "skills"), root: "codex" },
+    { dir: join(opencodeConfig, "skills"), root: "opencode" },
+    { dir: join(opencodeConfig, "skill"), root: "opencode" },
+    { dir: join(home, ".agents", "skills"), root: "universal" },
+    { dir: join(configHome, "agents", "skills"), root: "universal" },
+  ];
+  const synced = join(claudeHome, "skills", "synced");
+  if ((await sandboxAllowsAsync(synced)) && (await isDirAsync(synced))) {
+    for (const account of await listSubdirsAsync(synced)) candidates.push({ dir: join(synced, account), root: "claude" });
+  }
+
+  const seen = new Set<string>();
+  const roots: Array<{ dir: string; root: SkillRoot }> = [];
+  for (const candidate of candidates) {
+    let key: string;
+    try {
+      key = await realpath(candidate.dir);
+    } catch {
+      key = candidate.dir;
+    }
+    if (process.env.PLANNOTATOR_TEST_SANDBOX && !(await isScratchDirAsync(key))) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    roots.push(candidate);
+  }
+  return roots;
+}
+
+async function skillsInFolderAsync(folder: string, root: SkillRoot, origin: SkillOrigin): Promise<SkillWithOrigin[]> {
+  try {
+    await access(folder);
+  } catch {
+    return [];
+  }
+  return (await skillsInsideAsync(folder)).map((dir) => ({
+    name: dir.replace(/^.*[\\/]/, ""),
+    sourcePath: dir,
+    skillMdPath: join(dir, "SKILL.md"),
+    root,
+    origin,
+  }));
+}
+
+async function skillsFromAsync(source: SkillSource): Promise<SkillWithOrigin[]> {
+  switch (source.kind) {
+    case "root":
+      return skillsInFolderAsync(source.dir, source.root, PERSONAL);
+    case "plugins":
+      return (await discoverPluginSkillsAsync()).map((skill) => ({ ...skill, origin: PERSONAL }));
+    case "worktree": {
+      const origin: SkillOrigin = { kind: "repo", key: source.key };
+      const out: SkillWithOrigin[] = [];
+      for (const { path, root } of REPO_SKILL_DIRS) {
+        out.push(...(await skillsInFolderAsync(join(source.repo, path), root, origin)));
+      }
+      return out;
+    }
+  }
+}
+
+/** Async counterpart of `discoverSkills` for non-blocking discovery. */
+export async function discoverSkillsAsync(subject: ReviewSubject): Promise<SkillWithOrigin[]> {
+  const roots = await resolveGlobalSkillRootsAsync();
+  const found: SkillWithOrigin[] = [];
+  for (const source of sourcesFor(subject, roots)) {
+    found.push(...(await skillsFromAsync(source)));
+  }
+  return firstById(found);
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +595,8 @@ export function listReferenceSkills(): ReferenceSkill[] {
  * Inbox's picker adds them for a thread's project (#3112).
  */
 export function listRepoReferenceSkills(repo: string): ReferenceSkill[] {
-  return referenceSkillsOf(discoverSkills({ kind: "local", repo, key: repoKey(repo) }).filter((skill) => skill.origin.kind === "repo"));
+  const worktrees = sourcesFor({ kind: "local", repo, key: repoKey(repo) }, []).filter((source) => source.kind === "worktree");
+  return referenceSkillsOf(firstById(worktrees.flatMap(skillsFrom)));
 }
 
 function referenceSkillsOf(found: SkillWithOrigin[]): ReferenceSkill[] {
@@ -526,6 +613,67 @@ function referenceSkillsOf(found: SkillWithOrigin[]): ReferenceSkill[] {
     skills.push({ name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath });
   }
   return skills;
+}
+
+const REFERENCE_SKILL_HEAD_CONCURRENCY = 16;
+
+async function readFileHeadAsync(
+  path: string,
+  maxBytes: number,
+): Promise<{ text: string; truncated: boolean } | null> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buf, 0, maxBytes, 0);
+    const truncated = (await handle.stat()).size > bytesRead;
+    return { text: buf.subarray(0, bytesRead).toString("utf-8"), truncated };
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function referenceSkillsOfAsync(found: SkillWithOrigin[]): Promise<ReferenceSkill[]> {
+  const discovered = found
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, MAX_REFERENCE_SKILLS);
+  const skills: ReferenceSkill[] = [];
+  for (let i = 0; i < discovered.length; i += REFERENCE_SKILL_HEAD_CONCURRENCY) {
+    const chunk = discovered.slice(i, i + REFERENCE_SKILL_HEAD_CONCURRENCY);
+    const results = await Promise.all(
+      chunk.map(async (skill): Promise<ReferenceSkill | null> => {
+        const head = await readFileHeadAsync(skill.skillMdPath, SKILL_META_HEAD_BYTES);
+        if (head === null) return null;
+        const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
+        return { name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath };
+      }),
+    );
+    for (const item of results) {
+      if (item !== null) skills.push(item);
+    }
+  }
+  return skills;
+}
+
+/** Non-blocking async counterpart of `listReferenceSkills` for the Inbox server. */
+export async function listReferenceSkillsAsync(): Promise<ReferenceSkill[]> {
+  return referenceSkillsOfAsync(await discoverSkillsAsync(NO_REVIEW_SUBJECT));
+}
+
+/** Non-blocking async counterpart of `listRepoReferenceSkills`: scans only `repo`'s worktree skill folders. */
+export async function listRepoReferenceSkillsAsync(repo: string): Promise<ReferenceSkill[]> {
+  const worktrees = sourcesFor({ kind: "local", repo, key: repoKey(repo) }, []).filter((source) => source.kind === "worktree");
+  const found: SkillWithOrigin[] = [];
+  for (const source of worktrees) {
+    found.push(...(await skillsFromAsync(source)));
+  }
+  return referenceSkillsOfAsync(firstById(found));
 }
 
 // ---------------------------------------------------------------------------
@@ -589,17 +737,10 @@ export interface ReferenceSkillContent {
  * file cannot be read, or the body is empty — the client then falls back to
  * naming the skill plus its directory.
  */
-export function readReferenceSkillContent(name: string): ReferenceSkillContent | null {
-  if (!name || name === "." || name === "..") return null;
-  const skill = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === name);
-  if (!skill) return null;
-
-  const head = readFileHead(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
-  if (head === null) {
-    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
-    return null;
-  }
-
+function buildReferenceSkillContent(
+  skill: SkillWithOrigin,
+  head: { text: string; truncated: boolean },
+): ReferenceSkillContent | null {
   // Frontmatter is metadata (name, description, invocation flags), not
   // instruction — strip it, matching how review profiles consume skills.
   const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
@@ -631,6 +772,33 @@ export function readReferenceSkillContent(name: string): ReferenceSkillContent |
     truncated,
     humanOnly: meta.humanOnly,
   };
+}
+
+export function readReferenceSkillContent(name: string): ReferenceSkillContent | null {
+  if (!name || name === "." || name === "..") return null;
+  const skill = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === name);
+  if (!skill) return null;
+
+  const head = readFileHead(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
+  if (head === null) {
+    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
+    return null;
+  }
+  return buildReferenceSkillContent(skill, head);
+}
+
+/** Non-blocking async counterpart of `readReferenceSkillContent` for the Inbox server. */
+export async function readReferenceSkillContentAsync(name: string): Promise<ReferenceSkillContent | null> {
+  if (!name || name === "." || name === "..") return null;
+  const skill = (await discoverSkillsAsync(NO_REVIEW_SUBJECT)).find((s) => s.name === name);
+  if (!skill) return null;
+
+  const head = await readFileHeadAsync(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
+  if (head === null) {
+    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
+    return null;
+  }
+  return buildReferenceSkillContent(skill, head);
 }
 
 // ---------------------------------------------------------------------------

@@ -59,6 +59,22 @@ describe('which rows Recent activity keeps', () => {
     expect(rowRecentlyActed(row('edge', { acted: ago(8) }), NOW)).toBe(true);
   });
 
+  test('qualifies by the person\'s own act, never by last activity: an agent-only thread (fresh last_at, no acted_at) is out; a thread the person acted in stays, however stale its last_at', () => {
+    // The owner, Dec 21: Recent showed threads they never touched - only an agent was active in them. A row keys
+    // off the person's `acted_at` (listFilterRecent.ts `rowRecentlyActed`), never `last_at` (any author's activity).
+    const sections = [
+      section('waiting', [
+        // An agent posted seconds ago, but the person never acted here: out.
+        row('agent-only', { last: ago(1 / 120) }),
+        // The person opened this hours ago; the agent has been quiet for a week: in.
+        row('person-opened', { acted: ago(2), last: ago(24 * 7) }),
+      ]),
+    ];
+    expect(ids(viewed(sections))).toEqual(['waiting:person-opened']);
+    expect(rowRecentlyActed(row('agent-only', { last: ago(1 / 120) }), NOW)).toBe(false);
+    expect(rowRecentlyActed(row('person-opened', { acted: ago(2), last: ago(24 * 7) }), NOW)).toBe(true);
+  });
+
   test('an act this window saw (noteActedHere) brings a row in whose last read act is past the 8 hours; one past them does not', () => {
     const sections = [section('waiting', [row('harbor', { acted: ago(10) }), row('ledger', { acted: ago(10) })])];
     noteActedHere('harbor', ago(0.25));
@@ -66,13 +82,13 @@ describe('which rows Recent activity keeps', () => {
     expect(ids(viewed(sections))).toEqual(['waiting:harbor']);
   });
 
-  test("within the filter's real picks; the Snoozed band keeps the filter's rows, so its count is never the view's", () => {
+  test("within the filter's real picks; the Snoozed band holds only the threads acted in lately too", () => {
     const sections = [
       section('waiting', [row('charlie', { acted: ago(2) }), { ...row('ada', { acted: ago(3) }), unread: true } as InboxListRow, row('bob')]),
       section(INBOX_SNOOZED_BAND.id, [row('snoozed-acted', { acted: ago(1) }), row('snoozed-never')]),
     ];
-    // No pick: the view alone. The band keeps both its rows.
-    expect(ids(viewed(sections))).toEqual(['waiting:charlie,ada', `${INBOX_SNOOZED_BAND.id}:snoozed-acted,snoozed-never`]);
+    // No pick: the view alone. The band keeps only the row acted in.
+    expect(ids(viewed(sections))).toEqual(['waiting:charlie,ada', `${INBOX_SNOOZED_BAND.id}:snoozed-acted`]);
     // Not seen picked as well: the recent threads it keeps (Ada's), the band as Not seen leaves it.
     const notSeen = filterListSections(sections, { ...NO_LIST_FILTER, notSeen: true }, NOW);
     expect(ids(viewed(sections, notSeen))).toEqual(['waiting:ada', `${INBOX_SNOOZED_BAND.id}:`]);

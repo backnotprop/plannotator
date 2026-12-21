@@ -88,6 +88,7 @@ export type PermissionAnswer =
  */
 export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
+  if (!store.threadMayAsk(root.thread_id) || !store.threadHasPermissionAsks(root.thread_id)) return out;
   const ids = store.threadMessageIds(root.thread_id);
   const others = new Set<string>();
   if (store.hasCoordinatorSwitch(root.thread_id)) {
@@ -115,6 +116,7 @@ export function openPermissionSince(store: InboxStore, root: InboxMessage): numb
 /** When the person last answered a permission question of a launched thread (their reply's time), or null. */
 export function lastPermissionAnswerAt(store: InboxStore, threadId: string): number | null {
   let latest: number | null = null;
+  if (!store.threadHasPermissionAsks(threadId)) return latest;
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
     if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session)) continue;
