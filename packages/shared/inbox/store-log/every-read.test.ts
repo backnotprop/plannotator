@@ -4,14 +4,16 @@
  *
  * The failures this guards: a record log that loses or changes a record, a seq, an order, an archive line, a
  * PR event, a card's history or a deletion, so that after a restart a list row, a thread, an agent's pending
- * replies, the Board or Decision data reads differently.
+ * replies, the Board or Decision data reads differently. The JSONL log also runs reading 97 bytes at a time, so
+ * every line crosses a read and many are longer than one; and with a file out of seq order.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { InboxStore } from "../store";
+import { jsonlInboxLog } from "./jsonl-log";
 import { LOGS_UNDER_TEST } from "./logs-under-test";
 import { everyRead } from "./reads";
 import { writeInboxWorld } from "./world";
@@ -23,7 +25,9 @@ afterAll(() => {
 
 const SESSIONS = ["ses_world_a", "ses_world_b", "ses_world_c"];
 
-describe.each(LOGS_UNDER_TEST)("every read through the $name log", ({ name, log }) => {
+const LOGS = [...LOGS_UNDER_TEST, { name: "jsonl read 97 bytes at a time", log: (dir: string) => jsonlInboxLog(dir, { readBytes: 97 }) }];
+
+describe.each(LOGS)("every read through the $name log", ({ name, log }) => {
   test(
     "a generated Inbox reads the same while written and after a restart",
     () => {
@@ -43,4 +47,19 @@ describe.each(LOGS_UNDER_TEST)("every read through the $name log", ({ name, log 
     },
     120_000,
   );
+});
+
+test("a store file out of seq order reads as if it were in order", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-read-order-"));
+  roots.push(dataDir);
+  const world = writeInboxWorld({ dataDir, seed: 5, steps: 220 });
+  const inOrder = everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true });
+  const projects = join(dataDir, "inbox", "projects");
+  const largest = readdirSync(projects)
+    .map((key) => join(projects, key, "messages.jsonl"))
+    .sort((a, b) => readFileSync(b, "utf8").length - readFileSync(a, "utf8").length)[0]!;
+  const lines = readFileSync(largest, "utf8").split("\n").filter(Boolean);
+  expect(lines.length).toBeGreaterThan(2);
+  writeFileSync(largest, `${lines.reverse().join("\n")}\n`);
+  expect(everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true })).toEqual(inOrder);
 });

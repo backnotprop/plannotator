@@ -36,13 +36,14 @@ function readOnlyLog(realInboxDir: string): () => InboxLog {
     throw new Error("inbox-usage-week is read-only");
   };
   return () => ({
-    read: () => log.read(),
+    seqFloor: () => log.seqFloor(),
+    replay: (apply, options) => log.replay(apply, options),
     keyTaken: (key) => log.keyTaken(key),
     cardLines: (project, cardId) => log.cardLines(project, cardId),
-    usage: (project) => log.usage(project),
+    usage: (project, onLine) => log.usage(project, onLine),
     append: refuse,
     createProject: refuse,
-    deleteThread: refuse,
+    deleteThreads: refuse,
     deleteProject: refuse,
   });
 }

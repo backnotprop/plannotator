@@ -1,7 +1,7 @@
 /**
  * Plannotator Inbox store: the record log (`store-log/log.ts`; today per-project
- * append-only JSONL under `${dataDir}/inbox/`, `store-log/jsonl-log.ts`), read
- * whole at start and kept in memory.
+ * append-only JSONL under `${dataDir}/inbox/`, `store-log/jsonl-log.ts`), replayed
+ * line by line at start and kept in memory.
  *
  * One writer: the Inbox server process. Every change is ONE line, a full
  * snapshot of the record, persisted through the log; the in-memory view is
@@ -1348,8 +1348,7 @@ export class InboxStore {
     } catch {
       // Best effort (Windows, a filesystem without modes).
     }
-    const contents = this.log.read();
-    this.seq = Math.max(this.seq, contents.seqFloor);
+    this.seq = Math.max(this.seq, this.log.seqFloor());
     this.replyDrafts.clear();
     this.replyDraftRemovals.clear();
     this.replyDraftSentAs.clear();
@@ -1358,9 +1357,11 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
-    const lines = contents.lines;
-    lines.sort((a, b) => a.seq - b.seq);
-    for (const line of lines) this.apply(line);
+    const apply = (line: InboxLine) => this.apply(line);
+    if (!this.log.replay(apply)) {
+      this.clearRecords();
+      this.log.replay(apply, { sort: true });
+    }
     this.repairUnsentAnswers();
     this.loadPins();
     this.loadArtifactPins();
@@ -1440,6 +1441,8 @@ export class InboxStore {
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
     if (previous && previous.seq > line.seq) return;
+    // Lines apply in seq order, so moving a record's entry to the end keeps `latest` in seq order (`eachChangeSince`).
+    if (previous) this.latest.delete(id);
     this.latest.set(id, line);
     switch (line.kind) {
       case "message": {
@@ -1696,9 +1699,29 @@ export class InboxStore {
 
   /** The current snapshot of every record changed after `cursor`, in seq order. */
   changesSince(cursor: number): InboxLine[] {
-    const out: InboxLine[] = [];
-    for (const line of this.latest.values()) if (line.seq > cursor) out.push(line);
-    return out.sort((a, b) => a.seq - b.seq);
+    return [...this.eachChangeSince(cursor)];
+  }
+
+  /**
+   * `changesSince`, one line at a time, for a reader that sends them as it goes. A record written while the reader
+   * waits comes later with its new seq; a re-read (a deletion) meanwhile starts over past the last seq given.
+   */
+  *eachChangeSince(cursor: number): Generator<InboxLine> {
+    let reached = cursor;
+    for (;;) {
+      const reloads = this.reloads;
+      let reread = false;
+      for (const line of this.latest.values()) {
+        if (this.reloads !== reloads) {
+          reread = true;
+          break;
+        }
+        if (line.seq <= reached) continue;
+        reached = line.seq;
+        yield line;
+      }
+      if (!reread) return;
+    }
   }
 
   /**
@@ -5609,22 +5632,24 @@ export class InboxStore {
         perThread.set(threadId, threadBytes);
       }
       for (const sha256 of projectBlobs) bytes += blobSizes.get(sha256) ?? 0;
-      const onDisk = this.log.usage(project);
-      bytes += onDisk.bytes;
-      total += onDisk.bytes;
-      for (const { line, bytes: lineBytes } of onDisk.lines) {
+      const onDisk = this.log.usage(project, ({ kind, id, bytes: lineBytes }) => {
         const messageId =
-          line.kind === "message"
-            ? line.record.id
-            : line.kind === "question" || line.kind === "annotation"
-              ? line.record.message_id
-              : line.kind === "steps" || line.kind === "thread_pull"
-                ? line.record.thread_id
-                : null;
+          kind === "message"
+            ? id
+            : kind === "question"
+              ? this.questions.get(id)?.message_id
+              : kind === "annotation"
+                ? this.annotations.get(id)?.message_id
+                : kind === "steps"
+                  ? this.stepsById.get(id)?.thread_id
+                  : kind === "thread_pull"
+                    ? this.pullsById.get(id)?.thread_id
+                    : undefined;
         const threadId = messageId ? this.messages.get(messageId)?.thread_id : undefined;
-        if (!threadId) continue;
-        perThread.set(threadId, (perThread.get(threadId) ?? 0) + lineBytes);
-      }
+        if (threadId) perThread.set(threadId, (perThread.get(threadId) ?? 0) + lineBytes);
+      });
+      bytes += onDisk;
+      total += onDisk;
       const threads = [...perThread.entries()]
         .map(([threadId, threadBytes]) => ({ thread_id: threadId, subject: this.threadSubject(threadId), bytes: threadBytes }))
         .sort((a, b) => b.bytes - a.bytes || a.thread_id.localeCompare(b.thread_id));
@@ -8957,15 +8982,8 @@ export class InboxStore {
     return names;
   }
 
-  /**
-   * Read the store again from disk (after a deletion), then drop the blobs
-   * nothing uses and the deleted records' markups no remaining annotation
-   * names. A markup no annotation names yet (uploaded, its comment not saved)
-   * is never touched.
-   */
-  private reload(deletedMarkups: ReadonlySet<string> = new Set()): void {
-    this.reloads += 1;
-    this.changes += 1;
+  /** Forget every record and what was derived from them, before reading the log again. */
+  private clearRecords(): void {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
@@ -9021,6 +9039,18 @@ export class InboxStore {
     this.tagThreads.clear();
     this.personTagsByMessage.clear();
     this.personTagMessages.clear();
+  }
+
+  /**
+   * Read the store again from disk (after a deletion), then drop the blobs
+   * nothing uses and the deleted records' markups no remaining annotation
+   * names. A markup no annotation names yet (uploaded, its comment not saved)
+   * is never touched.
+   */
+  private reload(deletedMarkups: ReadonlySet<string> = new Set()): void {
+    this.reloads += 1;
+    this.changes += 1;
+    this.clearRecords();
     this.load();
     const used = pendingInboxUploadBlobs(this.dir);
     const attachmentIds = new Set<string>();
