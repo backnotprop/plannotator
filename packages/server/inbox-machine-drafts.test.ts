@@ -1181,6 +1181,22 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     await l.drafts.rowsFor([l.peer], [l.row()]);
     expect(l.gets.filter((r) => r === `threads/${l.far.thread}/draft`)).toHaveLength(1);
   });
+
+  test("concurrent Drafts reads share one in-flight preview request and rowsForPeers filters directly", async () => {
+    const l = linked();
+    l.peer.state = "online";
+    l.far.store.saveReplyDraft(l.far.thread, { body: "Concurrent preview test", base: null });
+    l.peer.list = { marks: ["reply-drafts"], rows: [l.row()] };
+    const [a, b, c] = await Promise.all([
+      l.drafts.rowsForPeers([l.peer]),
+      l.drafts.rowsForPeers([l.peer]),
+      l.drafts.rowsForPeers([l.peer]),
+    ]);
+    expect(a[0]?.reply_preview).toBe("Concurrent preview test");
+    expect(b[0]?.reply_preview).toBe("Concurrent preview test");
+    expect(c[0]?.reply_preview).toBe("Concurrent preview test");
+    expect(l.gets.filter((r) => r === `threads/${l.far.thread}/draft`)).toHaveLength(1);
+  });
 });
 
 describe("one set of draft rules: a held draft becomes what that machine's own store makes of the same saves", () => {
