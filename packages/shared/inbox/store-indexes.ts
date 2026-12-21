@@ -5,9 +5,9 @@
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
 import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import { grillMeShown } from "./grill-me-tip";
-import { lookMarksOf } from "./looks";
+import { lookMayStand } from "./looks";
 import { revealDay } from "./reveals";
 import { routinesIntroSend } from "./routines-intro";
 
@@ -229,9 +229,9 @@ const step = (had: boolean, has: boolean) => (has ? 1 : 0) - (had ? 1 : 0);
 export class InboxThreadMarks {
   /** Files, a guided review, or an agent's text with an html fence (`threadArtifactRefs`). */
   artifacts = 0;
-  /** An agent's message with a picture, film or page to show (Review's looks, `lookMarksOf`). */
+  /** An agent's message with a picture, film or page to show (Review's looks, `Pictured.shows`). */
   lookShows = 0;
-  /** Of those, one that may be an item without the thread's merge. */
+  /** Of those, one that may be an item without the thread's merge (`Pictured.stands`). */
   lookCounts = 0;
   /** An agent's review card (`guide.review`, Reviews). */
   reviews = 0;
@@ -241,6 +241,21 @@ export class InboxThreadMarks {
   lastAt: number | null = null;
   /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
   firstAgentAt: number | null | undefined = undefined;
+export interface Pictured {
+  thread: string;
+  refs: string[];
+  shows: boolean;
+  stands: boolean;
+}
+
+const SHOWN_KINDS: ReadonlySet<string> = new Set(["image", "video", "html"]);
+
+export function picturedOf(message: InboxMessage): Pictured | null {
+  if (message.author.kind !== "agent" || !hasFiles(message)) return null;
+  const inline = message.inline_images ?? [];
+  const shows = [...inline, ...(message.attachments ?? [])].some((file) => SHOWN_KINDS.has(file.kind));
+  if (inline.length === 0 && !shows) return null;
+  return { thread: message.thread_id, refs: inline.flatMap((image) => (typeof image.ref === "string" ? [image.ref] : [])), shows, stands: shows && lookMayStand(message) };
 }
 
 export class InboxMessageIndexes {
@@ -288,8 +303,23 @@ export class InboxMessageIndexes {
   agentHostsLastAtExact = true;
   /** Agent messages whose text may hold an html block (the Wall's artifacts). */
   readonly htmlMessages = new Set<string>();
-  /** Messages with something for Review to show (`lookMarksOf`): 1 shows, 2 may be an item without the merge. */
-  readonly lookMessages = new Map<string, number>();
+  /** Messages holding reopened notes (`reopen_held_at`; `setAsideDue`). */
+  readonly reopenHeld = new Set<string>();
+  /** The person's messages, not taken back, naming questions set aside or reopened (`setAsideDue`). */
+  readonly setAsideNotes = new Map<string, { thread: string; set_aside: readonly string[]; reopened: readonly string[] }>();
+  /** Messages carrying a yes told outside a card (`approvals[""].told`; `approvalThreads`). */
+  readonly approvalsTold = new Set<string>();
+  /** Agents' messages with a Looks good or a 👍 that is no reaction (`approvalThreads`). */
+  readonly goodMarks = new Set<string>();
+  /**
+   * Agents' messages with a picture inline, or a picture, video or page attached (`approvalThreads`): their thread, the
+   * inline pictures' refs, whether they show anything, and whether they may be a Review item by themselves.
+   */
+  readonly pictured = new Map<string, Pictured>();
+  /** The messages the person's messages answer (`reply_to`; `approvalThreads`). */
+  readonly personReplied = new Counted();
+  /** Per session, the threads of the person's messages addressed to it (`to`; `sessionThreads`). */
+  readonly personTo = new Map<string, Counted>();
   /** Each root's `person_seen_seq`, when it is a number. */
   readonly rootSeen = new Map<string, number>();
   /** Per thread, the latest `created_at` (ms) of its agent messages, taken back or not. */
@@ -340,7 +370,31 @@ export class InboxMessageIndexes {
       if (ids) ids.add(id);
       else this.reviewLive.set(next.review_live.key, new Set([id]));
     }
-    this.marks(prev, next);
+    setWhile(this.reopenHeld, id, next.reopen_held_at != null);
+    const person = isPersonAuthor(next.author);
+    if (person && !next.taken_back_at && (next.set_aside?.length || next.reopened?.length)) {
+      this.setAsideNotes.set(id, { thread: next.thread_id, set_aside: next.set_aside ?? [], reopened: next.reopened ?? [] });
+    } else if (this.setAsideNotes.size > 0) this.setAsideNotes.delete(id);
+    setWhile(this.approvalsTold, id, !!next.approvals?.[""]?.told);
+    const picturedBefore = prev && this.pictured.size > 0 ? this.pictured.get(id) : undefined;
+    const pictured = picturedOf(next);
+    if (pictured) this.pictured.set(id, pictured);
+    else if (this.pictured.size > 0) this.pictured.delete(id);
+    this.marks(prev, next, picturedBefore, pictured);
+    setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
+    const prevPerson = !!prev && isPersonAuthor(prev.author);
+    const repliedBefore = prevPerson ? prev!.reply_to : null;
+    const replied = person ? next.reply_to : null;
+    if (repliedBefore !== replied) {
+      if (repliedBefore) this.personReplied.change(repliedBefore, -1);
+      if (replied) this.personReplied.change(replied, 1);
+    }
+    const toBefore = prevPerson ? prev!.to?.session : undefined;
+    const to = person ? next.to?.session : undefined;
+    if (toBefore !== to) {
+      if (toBefore) this.personTo.get(toBefore)?.change(next.thread_id, -1);
+      if (to) (this.personTo.get(to) ?? this.personTo.set(to, new Counted()).get(to)!).change(next.thread_id, 1);
+    }
     this.threadFacts(prev, next);
     if (next.guide || hasFiles(next)) {
       this.files.set(id, { project: next.project_id, thread: next.thread_id, blobs: blobsOf(next), attachments: (next.attachments ?? []).map((a) => a.id) });
@@ -357,7 +411,7 @@ export class InboxMessageIndexes {
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
   }
 
-  private marks(prev: InboxMessage | undefined, next: InboxMessage): void {
+  private marks(prev: InboxMessage | undefined, next: InboxMessage, picturedBefore: Pictured | undefined, pictured: Pictured | null): void {
     const author = next.author;
     const agent = author.kind === "agent";
     const hostBefore = prev ? rootAgentHost(prev) : null;
@@ -373,7 +427,7 @@ export class InboxMessageIndexes {
       }
     } else if ((prev.author.kind === "agent") !== agent || (agent && ((prev.author as { host?: string | null }).host !== author.host || prev.created_at !== next.created_at))) this.agentHostsLastAtExact = false;
 
-    // What a message's earlier line gave is kept by id, so its record (most likely out of the processor's caches) is not read again.
+    // A message's earlier html and pictures are kept by id: its earlier record (likely out of the processor's caches) is not read again.
     const id = next.id;
     const html = agent && typeof next.body === "string" && mayHoldInboxHtmlBlock(next.body);
     const hadHtml = !!prev && this.htmlMessages.size > 0 && this.htmlMessages.has(id);
@@ -382,15 +436,8 @@ export class InboxMessageIndexes {
     const reviews = step(!!prev && holdsReview(prev), holdsReview(next));
     const image = holdsImage(next);
     const images = step(!!prev && holdsImage(prev), image);
-    const lookBefore = (prev && this.lookMessages.get(id)) || 0;
-    const looked = hasFiles(next) ? lookMarksOf(next) : null;
-    const lookAfter = looked ? (looked.shows ? 1 : 0) | (looked.counts ? 2 : 0) : 0;
-    if (lookAfter !== lookBefore) {
-      if (lookAfter) this.lookMessages.set(id, lookAfter);
-      else this.lookMessages.delete(id);
-    }
-    const shows = step(!!(lookBefore & 1), !!(lookAfter & 1));
-    const counts = step(!!(lookBefore & 2), !!(lookAfter & 2));
+    const shows = step(!!picturedBefore?.shows, !!pictured?.shows);
+    const counts = step(!!picturedBefore?.stands, !!pictured?.stands);
     const moved = !!prev && prev.created_at !== next.created_at;
     const turned = !!prev && (prev.author.kind === "agent") !== agent;
     // Most later lines change none of it: the thread's marks are not looked up.

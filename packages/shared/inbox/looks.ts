@@ -13,6 +13,23 @@ import type { InboxStore } from "./store";
 
 const IMAGE = /!\[([^\]]*)\]\(\s*<?([^)>\s]+(?: [^)>"']+)*)>?(?:\s+["'][^)]*)?\s*\)/g;
 
+/**
+ * From the message alone, whether it may be a Review item by itself (`inboxLooksOf`): it shows something and is marked,
+ * or its pictures say before and after. A question's pictures are not left out, so it may say yes where `lookViews`
+ * would not, never the other way.
+ */
+export function lookMayStand(message: InboxMessage): boolean {
+  const alt = new Map<string, string>();
+  for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
+  const views: InboxLookView[] = [];
+  for (const file of [...(message.inline_images ?? []), ...(message.attachments ?? [])] as (InboxAttachment & { ref?: string })[]) {
+    if (file.kind !== "image" && file.kind !== "video" && file.kind !== "html") continue;
+    const label = (file.ref !== undefined && alt.get(file.ref)) || file.name;
+    views.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: null, height: null });
+  }
+  return views.length > 0 && (!!message.look || inboxLookUnmarked(views));
+}
+
 /** What an agent's message shows the person: its pictures and films in place, then its attached ones and pages. */
 export function lookViews(store: InboxStore, message: InboxMessage): InboxLookView[] {
   const inline = message.inline_images ?? [];
@@ -26,48 +43,19 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
     for (const [, , ref] of value.matchAll(IMAGE)) asked.add(ref!);
     return value;
   });
-  const alt = altsOf(message.body);
+  const alt = new Map<string, string>();
+  for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
   const seen = new Set<string>();
   const out: InboxLookView[] = [];
   for (const file of [...inline, ...files] as (InboxAttachment & { ref?: string })[]) {
     const ref = file.ref ?? null;
-    if (!shown(file) || (ref !== null && asked.has(ref)) || seen.has(file.sent_sha256)) continue;
+    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && asked.has(ref)) || seen.has(file.sent_sha256)) continue;
     seen.add(file.sent_sha256);
-    out.push(viewOf(file, alt));
+    const label = (ref !== null && alt.get(ref)) || file.name;
+    out.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null });
   }
   return out;
 }
-
-type Shown = InboxAttachment & { kind: "image" | "video" | "html"; ref?: string };
-const shown = (file: InboxAttachment): file is Shown => file.kind === "image" || file.kind === "video" || file.kind === "html";
-
-function altsOf(body: string): Map<string, string> {
-  const alt = new Map<string, string>();
-  for (const [, words, ref] of body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
-  return alt;
-}
-
-function viewOf(file: Shown, alt: ReadonlyMap<string, string>): InboxLookView {
-  const ref = file.ref ?? null;
-  const label = (ref !== null && alt.get(ref)) || file.name;
-  return { attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null };
-}
-
-/**
- * From an agent's message alone, never its questions: `shows`, it has a picture, film or page to show; `counts`, it may
- * be an item without the thread's merge (marked, or a before and an after). Its question's pictures and repeats are
- * counted too, so neither is ever false where `lookViews` would make it true.
- */
-export function lookMarksOf(message: InboxMessage): { shows: boolean; counts: boolean } {
-  if (message.author.kind !== "agent") return NOT_SHOWN;
-  const files = [...(message.inline_images ?? []), ...(message.attachments ?? [])].filter(shown);
-  if (files.length === 0) return NOT_SHOWN;
-  if (message.look) return COUNTS;
-  const alt = altsOf(message.body);
-  return { shows: true, counts: inboxLookUnmarked(files.map((file) => viewOf(file, alt))) };
-}
-const NOT_SHOWN = { shows: false, counts: false };
-const COUNTS = { shows: true, counts: true };
 
 /** What they wrote, else their comments on the pictures; "" when they only sent a file; null when the reply carries neither (an answer with its files, action items). */
 function personWords(store: InboxStore, message: InboxMessage, marked: () => ReadonlySet<string>): string | null {
