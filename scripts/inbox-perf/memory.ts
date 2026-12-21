@@ -212,6 +212,9 @@ function store(dataDir: string): void {
   t = performance.now();
   out.catchUpAllLines = store.changesSince(0).length;
   out.catchUpAllMs = Math.round(performance.now() - t);
+  t = performance.now();
+  store.diskUsage();
+  out.storageMs = Math.round(performance.now() - t);
   out.atEnd = procStatus("self");
   console.log(JSON.stringify(out));
 }
