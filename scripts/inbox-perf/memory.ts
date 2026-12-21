@@ -247,6 +247,86 @@ function store(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
+/** A catch-up from nothing against its floors: the files read whole and split into lines, then every line parsed too. */
+async function catchup(dataDir: string): Promise<void> {
+  refuseRealDataDir(dataDir, "memory catchup");
+  const store = InboxStore.open(dataDir);
+  const out: Record<string, unknown> = {};
+  let t = performance.now();
+  const lines = store.changesSince(0);
+  out.changesSinceMs = Math.round(performance.now() - t);
+  out.lines = lines.length;
+  t = performance.now();
+  let first = -1;
+  let n = 0;
+  for (const _line of store.eachChangeSince(0)) {
+    if (first < 0) first = performance.now() - t;
+    n++;
+  }
+  out.firstLineMs = ms(first);
+  out.eachMs = Math.round(performance.now() - t);
+  // What a newly paired phone or a tab's once=1 costs end to end on this side: every line read and written as JSON.
+  t = performance.now();
+  let chars = 0;
+  for (const line of store.eachChangeSince(0)) chars += Buffer.from(JSON.stringify(line)).length;
+  out.eachSerializedMs = Math.round(performance.now() - t);
+  out.serializedChars = chars;
+  // The same as the events route and the relay send it: message records as written where nothing changes them.
+  const payloads = await import("../../packages/server/inbox-event-payload").catch(() => null);
+  if (payloads) {
+    t = performance.now();
+    let sent = 0;
+    let firstPayload = -1;
+    for (const line of store.eachChangeSince(0, true)) {
+      const chunks = new payloads.InboxByteChunks();
+      for (const piece of payloads.inboxEventPayloadParts(store, line)) chunks.add(piece);
+      sent += chunks.take().length;
+      if (firstPayload < 0) firstPayload = performance.now() - t;
+    }
+    out.eachPayloadMs = Math.round(performance.now() - t);
+    out.firstPayloadMs = Math.round(firstPayload * 100) / 100;
+    out.payloadChars = sent;
+  }
+  // What a newly paired phone's catch-up costs on this side: each line sealed for the relay (relay-sealed frames).
+  const { encryptWithKey } = await import("../../packages/core/crypto");
+  const relay = (await import("../../packages/server/inbox-relay").catch(() => null)) as { sealForRelay?: (plain: string | Uint8Array, key: string) => string } | null;
+  const sealOne = relay?.sealForRelay ? async (plain: string | Uint8Array, key: string) => relay.sealForRelay!(plain, key) : encryptWithKey;
+  const key = Buffer.alloc(32, 7).toString("base64url");
+  t = performance.now();
+  let sealed = 0;
+  if (payloads) {
+    for (const line of store.eachChangeSince(0, true)) {
+      const [first, ...rest] = payloads.inboxEventPayloadParts(store, line);
+      const head = `{"v":1,"type":"record","after":0,${first.slice(1)}`;
+      const plain = rest.length ? Buffer.concat([Buffer.from(head), ...rest.map((piece) => (typeof piece === "string" ? Buffer.from(piece) : piece))]) : head;
+      sealed += (await sealOne(plain, key)).length;
+    }
+  } else {
+    for (const line of store.eachChangeSince(0)) sealed += (await sealOne(JSON.stringify({ v: 1, type: "record", after: 0, ...line }), key)).length;
+  }
+  out.sealAllMs = Math.round(performance.now() - t);
+  out.sealedChars = sealed;
+  const files = readdirSync(join(dataDir, "inbox", "projects")).flatMap((p) =>
+    readdirSync(join(dataDir, "inbox", "projects", p)).filter((f) => f.endsWith(".jsonl")).map((f) => join(dataDir, "inbox", "projects", p, f)),
+  );
+  t = performance.now();
+  let bytes = 0;
+  let count = 0;
+  const texts: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    bytes += text.length;
+    for (const line of text.split("\n")) if (line) (count++, texts.push(line));
+  }
+  out.readSplitMs = Math.round(performance.now() - t);
+  out.fileLines = count;
+  out.fileChars = bytes;
+  t = performance.now();
+  for (const text of texts) JSON.parse(text);
+  out.parseAllMs = Math.round(performance.now() - t);
+  console.log(JSON.stringify(out));
+}
+
 async function serverLoops(dataDir: string, keep: boolean, collect: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory server-loops");
   // Imported here: the other modes' numbers never carry the server's modules.
@@ -436,12 +516,13 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
 }
 
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
+else if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!, args.includes("keep"), args.includes("gc"));
 else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|live|store|server-loops|loops|walks …");
+  console.error("usage: memory.ts scale|catchup|live|store|server-loops|loops|walks …");
   process.exit(2);
 }

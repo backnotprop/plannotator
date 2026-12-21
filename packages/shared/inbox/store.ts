@@ -1124,8 +1124,125 @@ function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): bool
 /** Where `apply` puts a message in the thread cache: its thread, and its line's length (null: not readable back alone). */
 type InboxKept = { thread: string; bytes: number | null };
 
-/** Every thread's records stay in memory (the cache never evicts). */
+/** Every thread's messages stay in memory (the cache never evicts). */
 const INBOX_KEEP_EVERY_THREAD: InboxThreadCacheLimits = { maxThreads: Number.POSITIVE_INFINITY, maxBytes: Number.POSITIVE_INFINITY, idleMs: Number.POSITIVE_INFINITY };
+
+/** How many latest lines `eachChangeSince` reads at once: the first batch, and the most once it has grown. */
+const CHANGES_READ_FIRST = 64;
+const CHANGES_READ_MAX = 4096;
+/** One read covers neighbouring lines of a file up to this span, across gaps (older versions) up to this size. */
+const CHANGES_READ_SPAN = 4 * 1024 * 1024;
+const CHANGES_READ_GAP = 64 * 1024;
+
+type InboxAhead = { entry: number; line: InboxLine | InboxStoredMessageLine | undefined; failed?: unknown };
+
+/**
+ * A message's latest line read from its file with its record left as the JSON bytes written (`json`), for a reader that
+ * sends it on unchanged (`eachChangeSince(cursor, true)`): only lines whose record a reader would send as stored. `first`
+ * is `alertsOn`; `thread` the record's thread.
+ */
+export interface InboxStoredMessageLine {
+  kind: "message";
+  seq: number;
+  id: string;
+  thread: string;
+  first: boolean;
+  json: Uint8Array;
+}
+
+export const isStoredMessageLine = (line: InboxLine | InboxStoredMessageLine): line is InboxStoredMessageLine => "json" in line;
+
+const AS_STORED_KEYS = ["v", "seq", "at", "kind", "id", "record"];
+
+/**
+ * A message line whose record every reader sends exactly as its JSON text: today's version and the keys in the order
+ * the store writes them (the record last), nothing read changes it (`normalizeStoredMessage`, a shown subject), and
+ * nothing in it changes what a reader sends (a held or moved alert). Judged before `normalizeStoredMessage`. The bytes
+ * before its record as the store writes them (`storedHeadOf`), or 0.
+ */
+function storedHeadOf(line: InboxLine): number {
+  if (line.kind !== "message" || line.v !== INBOX_RECORD_VERSION) return 0;
+  const record = line.record;
+  if (record.alert_held_until || record.alerted) return 0;
+  if (record.subject && !PLAIN_SUBJECT.test(record.subject) && displayInboxSubject(record.subject) !== record.subject) return 0;
+  for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return 0;
+  let at = 0;
+  for (const key in line) if (key !== AS_STORED_KEYS[at++]) return 0;
+  if (at !== AS_STORED_KEYS.length || typeof line.at !== "string" || !PLAIN_ID.test(line.id) || !PLAIN_ID.test(line.at)) return 0;
+  // `{"v":1,"seq":` seq `,"at":"` at `","kind":"message","id":"` id `","record":`, one byte a character.
+  const head = 13 + String(line.seq).length + 7 + line.at.length + 25 + line.id.length + 11;
+  return head < 0xffff ? head : 0;
+}
+
+/** A subject shown as stored (`displayInboxSubject` changes nothing): no line break, control, bidi mark or `<`, no space at either end. */
+const PLAIN_SUBJECT = /^(?!\s)[^<\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}]*(?<!\s)$/u;
+
+/** Text written in JSON as itself (no escapes, one byte a character). */
+const PLAIN_ID = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
+
+/** Whether `bytes` at `at` hold `text` (ASCII). */
+function bytesHold(bytes: Uint8Array, at: number, text: string): boolean {
+  if (at < 0 || at + text.length > bytes.length) return false;
+  for (let i = 0; i < text.length; i++) if (bytes[at + i] !== text.charCodeAt(i)) return false;
+  return true;
+}
+
+/**
+ * A catch-up stopped at a line it could not read: every line after `reached` up to the one at `seq` is still owed.
+ * The reader keeps its cursor at `reached` and asks again later; nothing is skipped.
+ */
+export class InboxCatchUpError extends Error {
+  constructor(
+    readonly reached: number,
+    readonly seq: number,
+    cause: unknown,
+  ) {
+    super(`Inbox catch-up stopped before seq ${seq}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
+/** One buffer the catch-up reads into, again and again: a line is copied or decoded out of it before the next read. */
+let readScratch = Buffer.allocUnsafe(0);
+
+function readInto(fd: number, offset: number, length: number): Buffer {
+  if (length > CHANGES_READ_SPAN * 2) return readExactly(fd, offset, length);
+  if (readScratch.length < length) readScratch = Buffer.allocUnsafe(Math.max(length, CHANGES_READ_SPAN));
+  return readExactly(fd, offset, length, readScratch);
+}
+
+function readExactly(fd: number, offset: number, length: number, into?: Buffer): Buffer {
+  const bytes = into ?? Buffer.allocUnsafe(length);
+  let at = 0;
+  while (at < length) {
+    const read = readSync(fd, bytes, at, length - at, offset + at);
+    if (read <= 0) throw new Error(`Inbox file ended before byte ${offset + length}.`);
+    at += read;
+  }
+  return bytes;
+}
+
+/** Lines read by their places, each file opened once until `close`. */
+class InboxLineReader {
+  private readonly fds = new Map<string, number>();
+
+  read(place: InboxLinePlace): string {
+    let fd = this.fds.get(place.file);
+    if (fd === undefined) this.fds.set(place.file, (fd = openSync(place.file, "r")));
+    const bytes = Buffer.allocUnsafe(place.length);
+    let at = 0;
+    while (at < place.length) {
+      const read = readSync(fd, bytes, at, place.length - at, place.offset + at);
+      if (read <= 0) break;
+      at += read;
+    }
+    return bytes.toString("utf8", 0, at);
+  }
+
+  close(): void {
+    for (const fd of this.fds.values()) closeSync(fd);
+    this.fds.clear();
+  }
+}
 
 /** Older stores kept the raw root ID in an attachment's `diagram_id`: only that derived field is normalized, in place, as a message is read. */
 function normalizeStoredMessage(record: InboxMessage): void {
@@ -1173,6 +1290,8 @@ export class InboxStore {
   /** Messages, held by thread while in use and read from their lines otherwise (store-log/thread-cache.ts). */
   private readonly cache: InboxThreadCache;
   private readonly messages: InboxRecordView;
+  /** Tests only (`kept().failReads`): a catch-up's read of a file it returns true for fails. */
+  private readFault: ((file: string) => boolean) | null = null;
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
@@ -1464,7 +1583,8 @@ export class InboxStore {
 
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
-   * default. `threadCache`: how many threads' records stay in memory (every one, by default).
+   * default. `threadCache`: how many threads' messages stay in memory (every one, by default, until every read of all
+   * threads reads summaries or indexes: with limits, such a read would read each evicted thread from disk).
    */
   static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
     const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_KEEP_EVERY_THREAD);
@@ -1492,7 +1612,8 @@ export class InboxStore {
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Every thread the replay writes stays in memory until it ends: a later line of it would read it back otherwise.
+    // Every thread the replay writes stays in memory until the load ends (a later line of it would read it back
+    // otherwise), and every summary the list reads is worked out from it before the threads leave memory.
     this.cache.hold();
     try {
       if (!this.log.replay(apply)) {
@@ -1500,14 +1621,15 @@ export class InboxStore {
         this.log.replay(apply, { sort: true });
       }
       this.repairUnsentAnswers();
+      this.loadPins();
+      this.loadArtifactPins();
+      this.loadSnoozes();
+      this.loadPriority();
+      this.loadThreadTags();
+      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) for (const threadId of this.threadMembers.keys()) this.summaryOf(threadId);
     } finally {
       this.cache.release();
     }
-    this.loadPins();
-    this.loadArtifactPins();
-    this.loadSnoozes();
-    this.loadPriority();
-    this.loadThreadTags();
   }
 
   /**
@@ -1563,33 +1685,19 @@ export class InboxStore {
     if (threadId) this.keptFacts.delete(threadId);
   }
 
-  /** The thread a message is kept under in the cache: its directory entry's (fixed at its first line), else its own. */
-  private cachedThread(id: string, threadId: string): string {
-    const entry = this.records.find("message", id);
-    return (entry < 0 ? null : this.records.threadOf(entry)) ?? threadId;
-  }
-
   /**
    * Every message of a thread, read from its latest line by its place in the record directory, as `apply` put it in
    * memory. A line that does not read back as its entry says (another record, another seq) means the directory no
    * longer matches the files: it throws rather than give a wrong record.
    */
   private readThread(threadId: string, put: (id: string, record: InboxMessage, bytes: number) => void): void {
-    const fds = new Map<string, number>();
+    const reader = new InboxLineReader();
     try {
       for (const entry of this.records.threadEntries(threadId)) {
         if (this.records.kindOf(entry) !== "message") continue;
         const place = this.records.placeOf(entry);
         if (!place || this.records.partial(entry)) throw new Error(`Inbox message in thread ${threadId} has no line to read it back from.`);
-        let fd = fds.get(place.file);
-        if (fd === undefined) fds.set(place.file, (fd = openSync(place.file, "r")));
-        const bytes = Buffer.allocUnsafe(place.length);
-        for (let at = 0; at < place.length; ) {
-          const read = readSync(fd, bytes, at, place.length - at, place.offset + at);
-          if (read <= 0) break;
-          at += read;
-        }
-        const line = parseInboxLine(bytes.toString("utf8"));
+        const line = parseInboxLine(reader.read(place));
         if (!line || line.kind !== "message" || line.seq !== this.records.latestSeqOf(entry) || this.records.find("message", line.id) !== entry) {
           throw new Error(`Inbox message line at ${place.file}:${place.offset} is not the one the record directory names.`);
         }
@@ -1597,7 +1705,7 @@ export class InboxStore {
         put(line.id, line.record, place.length);
       }
     } finally {
-      for (const fd of fds.values()) closeSync(fd);
+      reader.close();
     }
   }
 
@@ -1631,6 +1739,7 @@ export class InboxStore {
       if (line.seq > this.seq) this.seq = line.seq;
       return;
     }
+    const storedHead = storedHeadOf(line);
     if (line.kind === "message") normalizeStoredMessage(line.record);
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
@@ -1642,28 +1751,38 @@ export class InboxStore {
     } else if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
-    const previous = this.latest.get(id);
-    if (previous && previous.seq > line.seq) return;
-    // A message's thread in memory before anything reads the record as it was (an evicted thread is read back first).
-    const thread = line.kind === "message" ? this.cachedThread(line.id, line.record.thread_id) : this.threadOfLine(line);
-    if (line.kind !== "message") return this.applyRecord(line, place, id, previous, thread);
-    this.cache.use(thread!);
+    if (line.kind !== "message") {
+      const previous = this.latest.get(id);
+      if (previous && previous.seq > line.seq) return;
+      return this.applyRecord(line, place, id, previous, this.threadOfLine(line));
+    }
+    // A message's record as it was lives in its thread (read back first when evicted), its latest seq in the directory.
+    const entry = this.records.find("message", line.id);
+    if (entry >= 0 && this.records.latestSeqOf(entry) > line.seq) return;
+    const thread = (entry >= 0 ? this.records.threadOf(entry) : null) ?? line.record.thread_id;
+    this.cache.use(thread);
     // Nothing the line's apply reads may evict the thread it writes to.
-    this.cache.busy(thread!, true);
+    this.cache.busy(thread, true);
     try {
-      this.applyRecord(line, place, id, previous, thread);
+      const held = entry >= 0 ? this.messages.get(line.id) : undefined;
+      this.applyRecord(line, place, id, held && { ...line, record: held }, thread, storedHead);
     } finally {
-      this.cache.busy(thread!, false);
+      this.cache.busy(thread, false);
     }
   }
 
-  /** `apply` from where the record's thread is known (and, for a message, question or annotation, in memory). */
-  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null): void {
-    this.latest.set(id, line);
+  /**
+   * `apply` from where the record's thread is known (and, for a message, in memory). `previous`: the record's latest
+   * line before this one (for a message, only its record is read).
+   */
+  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null, storedHead = 0): void {
     const addsActions = line.kind === "message" && !!(line.record.page_actions as { added?: boolean } | undefined)?.added;
-    const entry = this.records.put(line, thread, place, addsActions);
     // Where the cache keeps the record: a line that only adds page actions does not give the record back alone.
     const kept: InboxKept | null = line.kind === "message" ? { thread: thread!, bytes: place && !addsActions ? place.length : null } : null;
+    // A message's latest line is read from its file when asked for (`latestLine`); one that cannot be stays here.
+    if (kept && kept.bytes !== null) this.latest.delete(id);
+    else this.latest.set(id, line);
+    const entry = this.records.put(line, thread, place, addsActions, kept && kept.bytes !== null && line.kind === "message" && line.record.thread_id === thread ? storedHead : 0);
     this.entryKeys[entry] = id;
     switch (line.kind) {
       case "message": {
@@ -1952,26 +2071,141 @@ export class InboxStore {
    * `changesSince`, one line at a time, for a reader that sends them as it goes. A record written while the reader
    * waits comes later with its new seq; a re-read (a deletion) meanwhile starts over past the last seq given.
    */
-  *eachChangeSince(cursor: number): Generator<InboxLine> {
+  eachChangeSince(cursor: number): Generator<InboxLine>;
+  /** `stored`: a message line whose record is sent as written comes as its JSON text (`InboxStoredMessageLine`), not parsed. */
+  eachChangeSince(cursor: number, stored: true): Generator<InboxLine | InboxStoredMessageLine>;
+  *eachChangeSince(cursor: number, stored = false): Generator<InboxLine | InboxStoredMessageLine> {
     let reached = cursor;
     let records: InboxRecordDirectory | null = null;
     let epoch = -1;
     let at = 0;
+    let ahead: InboxAhead[] = [];
+    let aheadFrom = 0;
+    let batch = CHANGES_READ_FIRST;
     for (;;) {
       // The directory's put order is the order lines were applied; a compaction or a re-read seeks again past `reached`.
       if (records !== this.records || epoch !== records.orderEpoch()) {
         records = this.records;
         epoch = records.orderEpoch();
         at = records.seek(reached);
+        ahead = [];
       }
       if (at >= records.orderLength()) return;
-      const entry = records.current(at++);
-      if (entry < 0) continue;
-      const line = this.latest.get(this.entryKeys[entry]!);
-      if (!line || line.seq <= reached) continue;
+      // A batch of latest lines read at once (no file stays open while the reader waits; small first, so the first
+      // lines go out at once, then larger), each checked again when its turn comes: a record written meanwhile comes
+      // later with its new seq.
+      if (at < aheadFrom || at >= aheadFrom + ahead.length) {
+        aheadFrom = at;
+        ahead = this.latestLinesAt(records, at, batch, stored);
+        batch = Math.min(CHANGES_READ_MAX, batch * 4);
+      }
+      const { entry, line, failed } = ahead[at - aheadFrom]!;
+      at++;
+      if (entry < 0 || records.current(at - 1) !== entry) continue;
+      // A line that could not be read ends the catch-up just before it: the reader asks again from `reached`.
+      if (failed) throw new InboxCatchUpError(reached, records.latestSeqOf(entry), failed);
+      if (!line || line.seq <= reached || records.latestSeqOf(entry) !== line.seq) continue;
       reached = line.seq;
       yield line;
     }
+  }
+
+  /**
+   * The latest lines of the records at `from` and after in the directory's put order, `count` of them at most. Lines
+   * held in memory come from there; messages' lines are read from their files in offset order, neighbours in one read.
+   */
+  private latestLinesAt(records: InboxRecordDirectory, from: number, count: number, stored: boolean): InboxAhead[] {
+    const end = Math.min(records.orderLength(), from + count);
+    const out: InboxAhead[] = [];
+    /** Slots read from files, sorted by file then offset. */
+    const wanted: number[] = [];
+    for (let at = from; at < end; at++) {
+      const entry = records.current(at);
+      const fromFile = entry >= 0 && records.kindOf(entry) === "message" && !records.partial(entry) && records.fileOf(entry) >= 0;
+      out.push({ entry, line: entry < 0 || fromFile ? undefined : this.latest.get(this.entryKeys[entry]!) });
+      if (fromFile) wanted.push(out.length - 1);
+    }
+    const entryAt = (slot: number) => out[slot]!.entry;
+    wanted.sort((a, b) => records.fileOf(entryAt(a)) - records.fileOf(entryAt(b)) || records.offsetOf(entryAt(a)) - records.offsetOf(entryAt(b)));
+    for (let i = 0; i < wanted.length; ) {
+      const fileId = records.fileOf(entryAt(wanted[i]!));
+      let last = i;
+      while (last + 1 < wanted.length && records.fileOf(entryAt(wanted[last + 1]!)) === fileId) last++;
+      const file = records.fileName(fileId);
+      let fd: number | null = null;
+      try {
+        if (this.readFault?.(file)) throw new Error(`Inbox read of ${file} failed (test).`);
+        fd = openSync(file, "r");
+        for (let k = i; k <= last; ) {
+          const start = records.offsetOf(entryAt(wanted[k]!));
+          let stop = start + records.lengthOf(entryAt(wanted[k]!));
+          let j = k;
+          while (j < last) {
+            const next = entryAt(wanted[j + 1]!);
+            const offset = records.offsetOf(next);
+            if (offset - stop > CHANGES_READ_GAP || offset + records.lengthOf(next) - start > CHANGES_READ_SPAN) break;
+            stop = Math.max(stop, offset + records.lengthOf(next));
+            j++;
+          }
+          const bytes = readInto(fd, start, stop - start);
+          for (let m = k; m <= j; m++) {
+            const slot = wanted[m]!;
+            const entry = entryAt(slot);
+            const at = records.offsetOf(entry) - start;
+            const length = records.lengthOf(entry);
+            const head = stored ? records.storedHead(entry) : 0;
+            out[slot]!.line =
+              (head > 0 && this.storedMessageLine(bytes, at, at + length, entry, head)) ||
+              this.checkedMessageLine(bytes.toString("utf8", at, at + length), entry, file, records.offsetOf(entry));
+          }
+          k = j + 1;
+        }
+      } catch (error) {
+        for (let k = i; k <= last; k++) if (!out[wanted[k]!]!.line) out[wanted[k]!]!.failed = error;
+      } finally {
+        if (fd !== null) closeSync(fd);
+      }
+      i = last + 1;
+    }
+    return out;
+  }
+
+  /**
+   * A message's latest line with its record's bytes as written (copied out of `bytes`), checked where the store writes
+   * its seq, id and record; null when the line is not laid out that way.
+   */
+  private storedMessageLine(bytes: Buffer, start: number, stop: number, entry: number, head: number): InboxStoredMessageLine | null {
+    let end = stop - 1;
+    while (end > start + head && bytes[end] !== 125) {
+      if (bytes[end]! > 32) return null;
+      end--;
+    }
+    if (end <= start + head) return null;
+    const seq = this.records.latestSeqOf(entry);
+    const key = this.entryKeys[entry]!;
+    const id = key.slice(8);
+    if (!bytesHold(bytes, start, `{"v":${INBOX_RECORD_VERSION},"seq":${seq},"at":"`) || !bytesHold(bytes, start + head - id.length - 19, `","id":"${id}","record":`)) return null;
+    const thread = this.records.threadOf(entry);
+    if (thread === null) return null;
+    return { kind: "message", seq, id, thread, first: seq === this.messageSeq.get(id), json: Buffer.from(bytes.subarray(start + head, end)) };
+  }
+
+  /** A message's latest line as read from its file, checked against its directory entry. */
+  private checkedMessageLine(text: string, entry: number, file: string, offset: number): InboxLine {
+    const read = parseInboxLine(text);
+    if (!read || read.kind !== "message" || read.seq !== this.records.latestSeqOf(entry) || this.entryKeys[entry] !== `message:${read.id}`) {
+      throw new Error(`Inbox message line at ${file}:${offset} is not the one the record directory names.`);
+    }
+    normalizeStoredMessage(read.record);
+    return read;
+  }
+
+  /** A record's latest line: in memory, or for a message, read from its place in its file. */
+  private latestLine(entry: number, reader: InboxLineReader): InboxLine | undefined {
+    const line = this.latest.get(this.entryKeys[entry]!);
+    if (line || this.records.kindOf(entry) !== "message") return line;
+    const place = this.records.placeOf(entry);
+    return place ? this.checkedMessageLine(reader.read(place), entry, place.file, place.offset) : undefined;
   }
 
   /**
@@ -3537,6 +3771,9 @@ export class InboxStore {
       directory: this.records,
       indexes: this.messageIndexes,
       cache: this.cache,
+      failReads: (fault: ((file: string) => boolean) | null) => {
+        this.readFault = fault;
+      },
       questionsWaiting: this.questionsWaiting as ReadonlySet<string>,
       scanEveryThread: (on: boolean) => {
         this.scanEveryThread = on;
@@ -3549,7 +3786,19 @@ export class InboxStore {
         return facts ? this.decoratedRow(threadId, facts) : null;
       },
       /** Every record's latest line in seq order and every annotation: what the scans the indexes replaced read. */
-      latestLines: () => [...this.latest.values()].sort((a, b) => a.seq - b.seq),
+      latestLines: () => {
+        const reader = new InboxLineReader();
+        try {
+          const out: InboxLine[] = [];
+          for (let entry = 0; entry < this.entryKeys.length; entry++) {
+            const line = this.latestLine(entry, reader);
+            if (line) out.push(line);
+          }
+          return out.sort((a, b) => a.seq - b.seq);
+        } finally {
+          reader.close();
+        }
+      },
       annotations: () => [...this.annotations.values()],
     };
   }
