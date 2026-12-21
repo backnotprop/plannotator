@@ -2383,7 +2383,7 @@ export class InboxStore {
   }
 
   private isThreadRoot(threadId: string): boolean {
-    return this.messages.get(threadId)?.thread_id === threadId;
+    return this.messageThread(threadId) === threadId;
   }
 
   /** The pinned threads, in pin order (the sidebar's order). */
