@@ -284,6 +284,13 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
       const [saved] = store.savePicks(id, [{ key: q.key, revision: q.revision, answer: answerFor(q, q.choices[0]!.label) }]);
       if (saved) store.sendReply(id, { questions: [{ key: q.key, revision: saved.revision }], idempotency_key: `rp-${n++}` });
     },
+    () => {
+      // The forge says where a PR stands: merged ones make the last picture shown an item.
+      const pulls = store.allThreadPulls();
+      if (pulls.length === 0) return;
+      const pull = morePick(pulls);
+      store.setThreadPullState(pull.thread_id, pull.pull, { state: morePick(["merged", "merged", "closed", "open"] as const), title: null, base: null, head: null });
+    },
     () => store.linkApproval(morePick(agentMessages), "", { told: more() < 0.8 ? { at: now().toISOString(), quote: morePick(WORDS) } : null }),
     () => {
       const to = morePick(AGENTS);
