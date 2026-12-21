@@ -13,8 +13,9 @@
  * Eviction takes the least recently used threads first, never a pinned one (`InboxThreadSource.pinned`: unsent work),
  * one a store call is writing to (`busy`), or one holding a message its latest line does not give back (a line that
  * only adds page actions to the lines before it, a log with no files). It runs when a read goes over the limits, on
- * `sweep` (idle threads, or all under memory pressure), and never while `hold` is on (the start's replay, a deletion's
- * re-read). Synchronous like the store.
+ * `sweep` (idle threads, or all under memory pressure), and never while a leaving thread's summary is worked out
+ * (`leaving`). The start's replay holds nothing: a thread leaves as at any time, and a later line reads it back.
+ * Synchronous like the store.
  */
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 
@@ -32,6 +33,9 @@ export interface InboxThreadCacheLimits {
 /** 64 MB or 300 threads, whichever comes first; idle threads go after 10 minutes. */
 export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 300, maxBytes: 64 * 1024 * 1024, idleMs: 10 * 60_000 };
 
+/** While the start's replay runs (`replaying`), this many times `maxBytes` stay, so a thread it writes again soon is not read back. */
+const REPLAY_WINDOW = 8;
+
 /**
  * Memory a message takes per byte of its JSON line, measured on generated data: a message held about 4 KB for a
  * 1.4 KB line (strings in two bytes per character, an object per value).
@@ -45,6 +49,8 @@ export interface InboxThreadSource {
   read(threadId: string, put: (id: string, record: InboxMessage, bytes: number) => void): void;
   /** A thread that must stay in memory now (unsent work). */
   pinned(threadId: string): boolean;
+  /** The thread is about to leave memory: what is kept of it (its summary) is worked out now, while its messages are here. */
+  leaving?(threadId: string): void;
 }
 
 interface Slot {
@@ -105,6 +111,7 @@ export class InboxThreadCache {
   private readonly slots = new Map<string, Slot>();
   private bytes = 0;
   private holding = 0;
+  private replay = false;
   /** Threads a store call is writing to now (`busy`): never evicted until it is done. */
   private readonly busyThreads = new Map<string, number>();
   /** Threads read from disk so far, and evicted (`stats`). */
@@ -117,18 +124,14 @@ export class InboxThreadCache {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** The start's replay runs (`on`) until it ends: only bytes bound it, `REPLAY_WINDOW` times `maxBytes`. */
+  replaying(on: boolean): void {
+    this.replay = on;
+    if (!on) this.trim(null);
+  }
+
   state(threadId: string): InboxThreadState {
     return this.slots.get(threadId)?.state ?? "absent";
-  }
-
-  /** No eviction until the matching `release` (the start's replay: every thread it writes stays until it ends). */
-  hold(): void {
-    this.holding++;
-  }
-
-  release(): void {
-    this.holding = Math.max(0, this.holding - 1);
-    if (this.holding === 0) this.trim(null);
   }
 
   /** The thread is about to take a write, or a reader is about to read it whole: resident from here, used now. */
@@ -136,7 +139,7 @@ export class InboxThreadCache {
     const slot = this.slots.get(threadId);
     if (slot?.state === "loading") throw new Error(`Inbox thread ${threadId} used while it is being read.`);
     if (slot) {
-      // While held (the replay) nothing is evicted, so the order and the time need no upkeep.
+      // While a leaving thread's summary is worked out nothing is evicted, so the order and the time need no upkeep.
       if (this.holding > 0) return;
       this.slots.delete(threadId);
       this.slots.set(threadId, slot);
@@ -229,15 +232,26 @@ export class InboxThreadCache {
   /** Back under the limits, least recently used first; `keep`: the thread just read or written. */
   private trim(keep: string | null): void {
     if (this.holding > 0) return;
-    if (this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes) return;
-    for (const [threadId, slot] of [...this.slots]) {
-      if (this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes) return;
+    const within = () => (this.replay ? this.bytes <= this.limits.maxBytes * REPLAY_WINDOW : this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes);
+    if (within()) return;
+    // The live map, not a copy: copying every slot on each trim made a replay with a wide window quadratic.
+    for (const [threadId, slot] of this.slots) {
+      if (within()) return;
       if (threadId !== keep) this.evict(threadId, slot);
     }
   }
 
   private evict(threadId: string, slot: Slot, force = false): void {
     if (!force && (slot.unbacked.size > 0 || slot.state === "loading" || this.busyThreads.has(threadId) || this.source.pinned(threadId))) return;
+    if (!force && this.source.leaving) {
+      this.holding++;
+      try {
+        this.source.leaving(threadId);
+      } finally {
+        this.holding--;
+      }
+      if (this.slots.get(threadId) !== slot) return;
+    }
     for (const id of slot.messages.keys()) this.messages.drop(id);
     this.bytes -= slot.bytes;
     this.slots.delete(threadId);

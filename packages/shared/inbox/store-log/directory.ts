@@ -13,6 +13,7 @@ import type { InboxLinePlace } from "./log";
 const KINDS = ["project", "message", "question", "annotation", "card", "steps", "thread_pull", "initiative", "scheduled", "swarm"] as const;
 export type InboxDirectoryKind = (typeof KINDS)[number];
 const KIND_CODE = new Map<string, number>(KINDS.map((kind, code) => [kind, code]));
+const MESSAGE = KIND_CODE.get("message")!;
 
 /** The record is gone (its thread or project was deleted): skipped by every read, its slot kept for probing. */
 const GONE = 1;
@@ -64,6 +65,11 @@ export class InboxRecordDirectory {
   private readonly threadOrdinals = new Map<string, number>();
   private threadHead = new Int32Array(256);
   private threadTail = new Int32Array(256);
+  /** Each thread's messages, counted: a thread with none is not one the store lists. */
+  private threadMessages = new Int32Array(256);
+  private messageThreads = 0;
+  /** Each thread's newest message time (ms), as the store notes it (`noteThreadTime`). */
+  private threadLastAt = new Float64Array(256);
   /** Every put, in the order applied (seq order): an entry, and the seq it was put at. Only `orderAt`'s position is current. */
   private order = new Int32Array(1024);
   private orderSeq = new Float64Array(1024);
@@ -178,6 +184,43 @@ export class InboxRecordDirectory {
     return file === 0xffffffff ? null : { file: this.files[file]!, offset: this.offset[entry]!, length: this.length[entry]! };
   }
 
+  /** The threads holding a message, in the order their first record came. */
+  threadsWithMessages(): string[] {
+    const out: string[] = [];
+    for (let ordinal = 0; ordinal < this.threadIds.length; ordinal++) if (this.threadMessages[ordinal]! > 0) out.push(this.threadIds[ordinal]!);
+    return out;
+  }
+
+  /** How many threads hold a message. */
+  messageThreadCount(): number {
+    return this.messageThreads;
+  }
+
+  noteThreadTime(threadId: string, ms: number): void {
+    const ordinal = this.threadOrdinals.get(threadId);
+    if (ordinal !== undefined && ms > this.threadLastAt[ordinal]!) this.threadLastAt[ordinal] = ms;
+  }
+
+  /** The newest message time noted for the thread (ms), 0 when none. */
+  threadTime(threadId: string): number {
+    const ordinal = this.threadOrdinals.get(threadId);
+    return ordinal === undefined ? 0 : this.threadLastAt[ordinal]!;
+  }
+
+  hasMessages(threadId: string): boolean {
+    const ordinal = this.threadOrdinals.get(threadId);
+    return ordinal !== undefined && this.threadMessages[ordinal]! > 0;
+  }
+
+  /** A thread's messages, oldest first line first. */
+  threadMessageEntries(threadId: string): number[] {
+    const ordinal = this.threadOrdinals.get(threadId);
+    const out: number[] = [];
+    if (ordinal === undefined) return out;
+    for (let entry = this.threadHead[ordinal]!; entry >= 0; entry = this.next[entry]!) if (this.kind[entry] === MESSAGE && !(this.flags[entry]! & GONE)) out.push(entry);
+    return out;
+  }
+
   /** A thread's records (every kind), oldest first line first. */
   threadEntries(threadId: string): number[] {
     const ordinal = this.threadOrdinals.get(threadId);
@@ -235,7 +278,7 @@ export class InboxRecordDirectory {
 
   /** What its typed arrays take, allocated. */
   bytes(): number {
-    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.head, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.order, this.orderSeq, this.orderAt];
+    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.head, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.threadMessages, this.threadLastAt, this.order, this.orderSeq, this.orderAt];
     return arrays.reduce((sum, array) => sum + array.byteLength, 0);
   }
 
@@ -286,6 +329,7 @@ export class InboxRecordDirectory {
     this.firstSeq[entry] = seq;
     this.next[entry] = -1;
     this.thread[entry] = thread === null ? -1 : this.joinThread(thread, entry);
+    if (kind === MESSAGE && thread !== null && this.threadMessages[this.thread[entry]!]!++ === 0) this.messageThreads++;
     this.place(entry);
     return entry;
   }
@@ -298,6 +342,8 @@ export class InboxRecordDirectory {
       if (ordinal === this.threadHead.length) {
         this.threadHead = grown(this.threadHead, ordinal * 2);
         this.threadTail = grown(this.threadTail, ordinal * 2);
+        this.threadMessages = grown(this.threadMessages, ordinal * 2);
+        this.threadLastAt = grown(this.threadLastAt, ordinal * 2);
       }
       this.threadHead[ordinal] = entry;
     } else this.next[this.threadTail[ordinal]!] = entry;
