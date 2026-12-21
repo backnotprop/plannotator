@@ -1180,7 +1180,6 @@ export function createInboxLiveSessions(options: {
       }
       for (const tag of message.tags ?? []) inThread.add(tag.session);
     });
-    let wroteInProject: Set<string> | null = null;
     // Every folder of a combined project: a session in either can take the thread.
     const roots = new Set([project.root, ...store.projectGroup(project.id).flatMap((id) => store.project(id)?.root ?? [])]);
     const out: (InboxLiveSession & { order: number; started: number })[] = [];
@@ -1192,13 +1191,7 @@ export function createInboxLiveSessions(options: {
         if (entry.root !== null) {
           if (!roots.has(entry.root)) continue;
         } else {
-          wroteInProject ??= new Set(
-            store
-              .threadsOf(project.id)
-              .flatMap((summary) => store.thread(summary.thread_id)?.messages ?? [])
-              .flatMap((message) => (message.author.kind === "agent" && message.author.session ? [message.author.session] : [])),
-          );
-          if (!wroteInProject.has(session)) continue;
+          if (!store.wroteInProject(session, project.id)) continue;
         }
       }
       out.push({

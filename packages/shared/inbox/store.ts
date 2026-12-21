@@ -5293,6 +5293,15 @@ export class InboxStore {
     return this.messageIndexes.agentThreadsBySession.get(session) ?? EMPTY_IDS;
   }
 
+  /** Whether `session` wrote in a thread of the project (or one combined with it): no thread is read from disk. */
+  wroteInProject(session: string, projectId: string): boolean {
+    for (const threadId of this.threadsSessionWroteIn(session)) {
+      const facts = this.summaryOf(threadId);
+      if (facts && this.sameProject(facts.root.project_id, projectId)) return true;
+    }
+    return false;
+  }
+
   /**
    * Lightweight summary dates for every thread `session` wrote in, for `createSharedSessions` (`inbox-shared-session.ts`):
    * avoids building full decorated rows (delivery, launch checks, sorting) or scanning unrelated threads.

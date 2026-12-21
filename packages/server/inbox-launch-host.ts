@@ -24,7 +24,8 @@ import type { ChildInput } from "./child-input";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
 import type { INBOX_T3_HOST, InboxCloudFacts, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
@@ -276,6 +277,18 @@ export interface LaunchChild {
   /** On boat: its machine up, woken if it sleeps, and this process goes on there. `over`: it did not last (`slept`). */
   up?(): Promise<"up" | "woke" | "over">;
   kill(signal?: NodeJS.Signals): void;
+}
+
+const DATA_DIR_ARG_MS = 10_000;
+
+/** The Inbox's data dir for an agent it starts or a terminal runs; null when that agent finds it alone. Asked per launch on every list read, so the folders are looked at once per `DATA_DIR_ARG_MS`. */
+export function launchDataDirArg(ctx: Pick<LaunchHostContext, "dataDir" | "homeDir">): () => string | null {
+  let known: { arg: string | null; at: number } | null = null;
+  return () => {
+    const at = Date.now();
+    if (!known || at - known.at >= DATA_DIR_ARG_MS || at < known.at) known = { arg: resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir, at };
+    return known.arg;
+  };
 }
 
 export interface LaunchHostContext {
