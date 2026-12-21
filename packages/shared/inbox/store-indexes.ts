@@ -4,8 +4,9 @@
  * the previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import { grillMeShown } from "./grill-me-tip";
+import { lookMayStand } from "./looks";
 import { revealDay } from "./reveals";
 import { routinesIntroSend } from "./routines-intro";
 
@@ -213,6 +214,23 @@ function samePlaces(a: string[] | null, b: string[] | null): boolean {
   return a.length === b.length && a.every((place, i) => place === b[i]);
 }
 
+export interface Pictured {
+  thread: string;
+  refs: string[];
+  shows: boolean;
+  stands: boolean;
+}
+
+const SHOWN_KINDS: ReadonlySet<string> = new Set(["image", "video", "html"]);
+
+export function picturedOf(message: InboxMessage): Pictured | null {
+  if (message.author.kind !== "agent" || !hasFiles(message)) return null;
+  const inline = message.inline_images ?? [];
+  const shows = [...inline, ...(message.attachments ?? [])].some((file) => SHOWN_KINDS.has(file.kind));
+  if (inline.length === 0 && !shows) return null;
+  return { thread: message.thread_id, refs: inline.flatMap((image) => (typeof image.ref === "string" ? [image.ref] : [])), shows, stands: shows && lookMayStand(message) };
+}
+
 export class InboxMessageIndexes {
   readonly keys = new InboxKeyIndex();
   /** 👍s inside their Undo window (`acksPending`, `settleAcks`). */
@@ -249,6 +267,23 @@ export class InboxMessageIndexes {
   readonly reviewLive = new Map<string, Set<string>>();
   /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
   readonly files = new Map<string, { project: string; thread: string; blobs: string[]; attachments: string[] }>();
+  /** Messages holding reopened notes (`reopen_held_at`; `setAsideDue`). */
+  readonly reopenHeld = new Set<string>();
+  /** The person's messages, not taken back, naming questions set aside or reopened (`setAsideDue`). */
+  readonly setAsideNotes = new Map<string, { thread: string; set_aside: readonly string[]; reopened: readonly string[] }>();
+  /** Messages carrying a yes told outside a card (`approvals[""].told`; `approvalThreads`). */
+  readonly approvalsTold = new Set<string>();
+  /** Agents' messages with a Looks good or a 👍 that is no reaction (`approvalThreads`). */
+  readonly goodMarks = new Set<string>();
+  /**
+   * Agents' messages with a picture inline, or a picture, video or page attached (`approvalThreads`): their thread, the
+   * inline pictures' refs, whether they show anything, and whether they may be a Review item by themselves.
+   */
+  readonly pictured = new Map<string, Pictured>();
+  /** The messages the person's messages answer (`reply_to`; `approvalThreads`). */
+  readonly personReplied = new Counted();
+  /** Per session, the threads of the person's messages addressed to it (`to`; `sessionThreads`). */
+  readonly personTo = new Map<string, Counted>();
   /** Each root's `person_seen_seq`, when it is a number. */
   readonly rootSeen = new Map<string, number>();
   /** Per thread, the latest `created_at` (ms) of its agent messages, taken back or not. */
@@ -298,6 +333,29 @@ export class InboxMessageIndexes {
       const ids = this.reviewLive.get(next.review_live.key);
       if (ids) ids.add(id);
       else this.reviewLive.set(next.review_live.key, new Set([id]));
+    }
+    setWhile(this.reopenHeld, id, next.reopen_held_at != null);
+    const person = isPersonAuthor(next.author);
+    if (person && !next.taken_back_at && (next.set_aside?.length || next.reopened?.length)) {
+      this.setAsideNotes.set(id, { thread: next.thread_id, set_aside: next.set_aside ?? [], reopened: next.reopened ?? [] });
+    } else if (this.setAsideNotes.size > 0) this.setAsideNotes.delete(id);
+    setWhile(this.approvalsTold, id, !!next.approvals?.[""]?.told);
+    const pictured = picturedOf(next);
+    if (pictured) this.pictured.set(id, pictured);
+    else if (this.pictured.size > 0) this.pictured.delete(id);
+    setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
+    const prevPerson = !!prev && isPersonAuthor(prev.author);
+    const repliedBefore = prevPerson ? prev!.reply_to : null;
+    const replied = person ? next.reply_to : null;
+    if (repliedBefore !== replied) {
+      if (repliedBefore) this.personReplied.change(repliedBefore, -1);
+      if (replied) this.personReplied.change(replied, 1);
+    }
+    const toBefore = prevPerson ? prev!.to?.session : undefined;
+    const to = person ? next.to?.session : undefined;
+    if (toBefore !== to) {
+      if (toBefore) this.personTo.get(toBefore)?.change(next.thread_id, -1);
+      if (to) (this.personTo.get(to) ?? this.personTo.set(to, new Counted()).get(to)!).change(next.thread_id, 1);
     }
     this.threadFacts(prev, next);
     if (next.guide || hasFiles(next)) {
