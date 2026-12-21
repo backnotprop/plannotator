@@ -36,6 +36,7 @@
     "./update-prepare": "./update-prepare.ts",
     "./update-stage": "./update-stage.ts",
     "./inbox-compact": "./inbox-compact.ts",
+    "./inbox-index": "./inbox-index.ts",
     "./update-log": "./update-log.ts",
     "./project": "./project.ts",
     "./pr": "./pr.ts",

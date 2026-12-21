@@ -4,7 +4,7 @@
  * and an index that is torn, or whose files were changed or rewritten, is not used.
  */
 import { afterAll, expect, test } from "bun:test";
-import { copyFileSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, mkdtempSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "../store";
@@ -65,7 +65,7 @@ test("an index saved while a line was half written covers the file only to the l
   const { dataDir, store, now } = world(5);
   const project = store.ensureProject({ name: "api", root: "/work/api" });
   const sent = store.sendMessage({ project_id: project.id, author: AGENT, thread: "Half written", body: "A line cut in two." }).message;
-  const file = jsonlInboxLog(inboxDir(dataDir)).files!().find((path) => readFileSync(path, "utf8").includes(sent.id))!;
+  const file = jsonlInboxLog(inboxDir(dataDir)).files!().find((path) => existsSync(path) && readFileSync(path, "utf8").includes(sent.id))!;
   const whole = readFileSync(file);
   const cut = whole.length - 20;
   truncateSync(file, cut);
