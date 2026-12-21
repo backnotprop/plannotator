@@ -249,7 +249,8 @@ export function useMentionAutocomplete(options: {
       // transiently reopening the menu on the just-replaced query.
       setDismissedStart(trigger.from);
       setTimeout(() => {
-        if (!el || !el.isConnected) return;
+        // Words typed since the pick (a fast typist, a busy page): the caret is already where they go.
+        if (!el || !el.isConnected || el.value !== result.text) return;
         el.focus();
         el.setSelectionRange(result.caret, result.caret);
       }, 0);
