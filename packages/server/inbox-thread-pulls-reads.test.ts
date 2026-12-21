@@ -36,7 +36,7 @@ function tempDir(): string {
   return dir;
 }
 
-/** THREADS threads, each with two or three PRs (one in four shares a PR with the thread before), some merged, closed, open or never read; checklists, an agent back after a merge, archived threads. */
+/** THREADS threads, each with two or three PRs (one in four shares a PR with the thread before), some merged, closed, open or never read; checklists (some waiting on the person), the person's replies, an agent back after a merge, archived threads. */
 function writeWorld(dataDir: string): void {
   let clock = T0;
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 60_000)) });
@@ -55,7 +55,8 @@ function writeWorld(dataDir: string): void {
       const state = (["merged", "closed", "open", "draft", null] as const)[(t + i) % 5];
       if (state) store.setThreadPullState(root.id, ref.key, { state: t % 3 === 0 ? "merged" : state, title: `PR ${ref.key}`, base: "main", head: `b${t}-${i}` });
     }
-    if (t % 3 === 0) store.setThreadSteps({ thread_id: root.id, agent: author, steps: [{ step: "Ship it", status: "done" }] });
+    if (t % 3 === 0) store.setThreadSteps({ thread_id: root.id, agent: author, steps: [{ step: "Ship it", status: t % 9 === 0 ? "waiting" : "done" }] });
+    if (t % 5 === 0) store.sendReply(root.id, { words: "Looks right.", idempotency_key: `reply-${t}` });
     if (t % 6 === 0) {
       clock += 3 * 3_600_000;
       store.sendMessage({ project_id: project.id, author, body: "One more thing.", reply_to: root.id });

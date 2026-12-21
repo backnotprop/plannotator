@@ -2,8 +2,9 @@
  * The saved index (`store-log/saved-index.ts`), written by a child of this binary at background priority: it reads
  * the store as this Inbox writes it (from the last index and the lines since, or every line) and writes the index, so
  * the Inbox's loop and memory never carry it. Written a minute after a start that read every line, once
- * `SAVE_SEQS` were written after the last one, and when the store has been quiet `QUIET_TICKS` minutes with
- * anything written since or its files compacted (`stale`: a swapped file is never read from an index). Never at stop: a restart replays the lines after the last one.
+ * `SAVE_SEQS` were written after the last one, when the store has been quiet `QUIET_TICKS` minutes with anything
+ * written since, and `AFTER_STALE_MS` after its files were compacted or a thread deleted (`stale`: a swapped file is
+ * never read from an index, so a restart before the next save reads every line). Never at stop: a restart replays the lines after the last one.
  * One child at a time; after a save that fails, the next waits `RETRY_MS`, doubling each failure to `RETRY_MAX_MS`.
  */
 import { setPriority, constants as osConstants } from "node:os";
@@ -16,6 +17,7 @@ import { atBackgroundPriority } from "./update-stage";
 export const INBOX_INDEX_COMMAND = "inbox-index";
 
 const AFTER_REBUILD_MS = 60_000;
+const AFTER_STALE_MS = 60_000;
 const SAVE_SEQS = 20_000;
 const QUIET_TICKS = 10;
 const RETRY_MS = 60_000;
@@ -27,6 +29,7 @@ export interface InboxIndexSavesOptions {
   run?: InboxIndexRun;
   invocation?: { binary: string; entry: string };
   afterRebuildMs?: number;
+  afterStaleMs?: number;
   log?: (event: string, data: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -42,6 +45,15 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
   let stale = false;
   let failures = 0;
   let retryAt = 0;
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  const saveSoon = () => {
+    if (soon) clearTimeout(soon);
+    soon = setTimeout(() => {
+      soon = null;
+      void save();
+    }, options.afterStaleMs ?? AFTER_STALE_MS);
+    soon.unref?.();
+  };
   const failed = (wasStale: boolean) => {
     stale ||= wasStale;
     failures += 1;
@@ -66,6 +78,7 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
       options.log?.("index_save_failed", { error: String(error).slice(0, 200), failures });
     } finally {
       running = false;
+      if (stale && failures === 0 && !abort.signal.aborted) saveSoon();
     }
   };
   const first = store.indexStatus().restored ? null : setTimeout(() => void save(), options.afterRebuildMs ?? AFTER_REBUILD_MS);
@@ -79,10 +92,12 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
     },
     stale: () => {
       stale = true;
+      saveSoon();
     },
     stop: () => {
       abort.abort();
       if (first) clearTimeout(first);
+      if (soon) clearTimeout(soon);
     },
   };
 }

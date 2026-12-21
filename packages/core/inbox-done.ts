@@ -8,7 +8,8 @@
  * place (`back`), except an agent's own wrap-up just after the end. Pure: no runtime APIs.
  */
 
-import { inboxRowWaitsOnPerson, type InboxListRow } from "./inbox-types";
+import { inboxRowWaitsOnPerson, isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxListRow, type InboxMessage } from "./inbox-types";
+import { isPersonAuthor } from "./inbox-author";
 import type { InboxThreadPullState } from "./inbox-thread-pulls";
 
 /** The Done band under the list's groups. Not a section a row is placed in: the window draws it from the row. */
@@ -127,6 +128,16 @@ export function inboxRowInDone(row: InDoneRow): boolean {
  * person's (a request nobody answered kept the thread out of Done, so it did not come back from there). `log`: the
  * thread's messages in order.
  */
+/** The thread's messages as the return reads them: agents' and the person's own, in order; the Inbox's notes left out. */
+export function inboxDoneLogOf(messages: readonly InboxMessage[]): InboxDoneLogEntry[] {
+  const out: InboxDoneLogEntry[] = [];
+  for (const message of messages) {
+    if (message.taken_back_at || isInboxNote(message) || isInboxActionReport(message) || isInboxRunDivider(message)) continue;
+    if (message.author.kind === "agent" || isPersonAuthor(message.author)) out.push({ by: message.author.kind, at: message.created_at });
+  }
+  return out;
+}
+
 export function inboxDoneBackAt(endAt: string, log: readonly InboxDoneLogEntry[]): string | null {
   const after = Date.parse(endAt) + INBOX_DONE_WRAP_UP_MS;
   let lastBy: InboxDoneLogEntry["by"] | null = null;

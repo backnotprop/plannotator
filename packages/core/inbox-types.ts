@@ -451,27 +451,36 @@ export function isInboxNote(message: {
  * waits on the person") reads it, on the server (the row's `steps_waiting`) and in the window (the foot's button),
  * so the two agree. `messages` may be the store's or the wire's (a 👍 rides its agent message on both).
  */
-export function inboxPersonAnsweredSince(
-  messages: readonly {
-    author: { kind: string };
-    created_at: string;
-    ack?: { at: string } | null;
-    set_aside?: readonly string[] | null;
-    reopened?: readonly string[] | null;
-    not_marked?: readonly string[] | null;
-    ack_of?: string | null;
-    tidy?: InboxTidyMark | null;
-    coordinator_note?: { kind: string } | null;
-  }[],
-  since: string,
-): boolean {
-  const after = Date.parse(since) || 0;
-  return messages.some(
-    (message) =>
-      // A coordinator's answer to the thread's question counts: what the agent waited for has come. Its plan press does not.
-      (message.author.kind === "person" && !isInboxNote(message) && message.coordinator_note?.kind !== "plan" && Date.parse(message.created_at) >= after) ||
-      (message.author.kind === "agent" && message.ack != null && Date.parse(message.ack.at) >= after),
-  );
+export function inboxPersonAnsweredSince(messages: readonly InboxAnswerMessage[], since: string): boolean {
+  return (inboxPersonAnsweredAt(messages) ?? Number.NEGATIVE_INFINITY) >= (Date.parse(since) || 0);
+}
+
+type InboxAnswerMessage = {
+  author: { kind: string };
+  created_at: string;
+  ack?: { at: string } | null;
+  set_aside?: readonly string[] | null;
+  reopened?: readonly string[] | null;
+  not_marked?: readonly string[] | null;
+  ack_of?: string | null;
+  tidy?: InboxTidyMark | null;
+  coordinator_note?: { kind: string } | null;
+};
+
+/** The latest time (ms) `inboxPersonAnsweredSince` counts as the person's answer, or null. */
+export function inboxPersonAnsweredAt(messages: readonly InboxAnswerMessage[]): number | null {
+  let latest: number | null = null;
+  for (const message of messages) {
+    // A coordinator's answer to the thread's question counts: what the agent waited for has come. Its plan press does not.
+    const at =
+      message.author.kind === "person" && !isInboxNote(message) && message.coordinator_note?.kind !== "plan"
+        ? Date.parse(message.created_at)
+        : message.author.kind === "agent" && message.ack != null
+          ? Date.parse(message.ack.at)
+          : Number.NaN;
+    if (!Number.isNaN(at) && (latest === null || at > latest)) latest = at;
+  }
+  return latest;
 }
 
 /**
