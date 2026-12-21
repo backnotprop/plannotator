@@ -112,13 +112,12 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
 
   const scans = scansAgainstStore(store, messages, latestLines(), annotations(), cursors);
 
-  // Every message and question read back from its line on disk (the thread cache emptied first) against the record
-  // `latest` holds.
-  const { cache, record } = store.kept();
-  const held = latestLines().filter((line) => line.kind === "message" || line.kind === "question");
+  // Every message read back from its line on disk (the thread cache emptied first) against the record `latest` holds.
+  const { cache } = store.kept();
+  const held = latestLines().filter((line) => line.kind === "message");
   cache.evictAll();
-  const readBack = held.map((line) => [`${line.kind}:${line.id}`, record(line.kind as "message", line.id) ?? null]);
-  const heldRecords = held.map((line) => [`${line.kind}:${line.id}`, line.record]);
+  const readBack = held.map((line) => [line.id, store.message(line.id)]);
+  const heldRecords = held.map((line) => [line.id, line.record]);
 
   const kept = {
     scans: scans.kept,
