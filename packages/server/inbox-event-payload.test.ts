@@ -82,7 +82,7 @@ for (const seed of [3, 17]) {
     const reordered = next(replies[4]!, replies[4]!.record as InboxMessage);
     add(replies[4]!, JSON.stringify({ record: reordered.record, v: reordered.v, seq: reordered.seq, at, kind: "message", id: replies[4]!.id }));
     add(replies[5]!, JSON.stringify({ ...next(replies[5]!, replies[5]!.record as InboxMessage), legacy: true }));
-    // An older version's line, laid out as today's: served as stored.
+    // An older version's line, laid out as today's.
     add(replies[6]!, JSON.stringify({ ...next(replies[6]!, replies[6]!.record as InboxMessage), v: 0 }));
     // A line with no seq (refused as before).
     const { seq: _dropped, ...noSeq } = next(subjects[2]!, { ...(subjects[2]!.record as InboxMessage), subject: "Never read" });
@@ -100,9 +100,9 @@ for (const seed of [3, 17]) {
         expect(sent(store, stored[i]!)).toBe(JSON.stringify(inboxEventPayload(store, parsed[i]!)));
       }
       expect(asStored).toBeGreaterThan(parsed.filter((line) => line.kind === "message").length / 2);
-      // Only the line laid out as today's goes as stored; every other variant is parsed.
+      // Every variant is parsed; today's lines (the world's) go as stored.
       const storedIds = new Set(stored.filter(isStoredMessageLine).map((line) => line.id));
-      expect(variants.filter((variant) => variant.id !== subjects[2]!.id && storedIds.has(variant.id)).map((variant) => variant.id)).toEqual([replies[6]!.id]);
+      expect(variants.filter((variant) => variant.id !== subjects[2]!.id && storedIds.has(variant.id)).map((variant) => variant.id)).toEqual([]);
       // A tail catch-up from part way reads the same.
       const from = parsed[Math.floor(parsed.length / 2)]!.seq;
       expect([...store.eachChangeSince(from, true)].map((line) => sent(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));

@@ -1152,22 +1152,34 @@ export interface InboxStoredMessageLine {
 export const isStoredMessageLine = (line: InboxLine | InboxStoredMessageLine): line is InboxStoredMessageLine => "json" in line;
 
 const AS_STORED_KEYS = ["v", "seq", "at", "kind", "id", "record"];
-const RECORD_KEY = Buffer.from(',"record":');
 
 /**
- * A message line whose record every reader sends exactly as its JSON text: the line's keys in the order the store
- * writes them (the record last), nothing read changes it (`normalizeStoredMessage`, a shown subject), and nothing in it
- * changes what a reader sends (a held or moved alert). Judged before `normalizeStoredMessage`.
+ * A message line whose record every reader sends exactly as its JSON text: today's version and the keys in the order
+ * the store writes them (the record last), nothing read changes it (`normalizeStoredMessage`, a shown subject), and
+ * nothing in it changes what a reader sends (a held or moved alert). Judged before `normalizeStoredMessage`. The bytes
+ * before its record as the store writes them (`storedHeadOf`), or 0.
  */
-function servedAsStored(line: InboxLine): boolean {
-  if (line.kind !== "message") return false;
+function storedHeadOf(line: InboxLine): number {
+  if (line.kind !== "message" || line.v !== INBOX_RECORD_VERSION) return 0;
   const record = line.record;
-  if (record.alert_held_until || record.alerted) return false;
-  if (record.subject && displayInboxSubject(record.subject) !== record.subject) return false;
-  for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return false;
+  if (record.alert_held_until || record.alerted) return 0;
+  if (record.subject && displayInboxSubject(record.subject) !== record.subject) return 0;
+  for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return 0;
   let at = 0;
-  for (const key in line) if (key !== AS_STORED_KEYS[at++]) return false;
-  return at === AS_STORED_KEYS.length;
+  for (const key in line) if (key !== AS_STORED_KEYS[at++]) return 0;
+  if (at !== AS_STORED_KEYS.length || !PLAIN_ID.test(line.id) || typeof line.at !== "string") return 0;
+  const head = Buffer.byteLength(`{"v":${line.v},"seq":${line.seq},"at":${JSON.stringify(line.at)},"kind":"message","id":"${line.id}","record":`);
+  return head < 0xffff ? head : 0;
+}
+
+/** An id written in JSON as itself (no escapes, one byte a character). */
+const PLAIN_ID = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
+
+/** Whether `bytes` at `at` hold `text` (ASCII). */
+function bytesHold(bytes: Uint8Array, at: number, text: string): boolean {
+  if (at < 0 || at + text.length > bytes.length) return false;
+  for (let i = 0; i < text.length; i++) if (bytes[at + i] !== text.charCodeAt(i)) return false;
+  return true;
 }
 
 /**
@@ -1184,8 +1196,17 @@ export class InboxCatchUpError extends Error {
   }
 }
 
-function readExactly(fd: number, offset: number, length: number): Buffer {
-  const bytes = Buffer.allocUnsafe(length);
+/** One buffer the catch-up reads into, again and again: a line is copied or decoded out of it before the next read. */
+let readScratch = Buffer.allocUnsafe(0);
+
+function readInto(fd: number, offset: number, length: number): Buffer {
+  if (length > CHANGES_READ_SPAN * 2) return readExactly(fd, offset, length);
+  if (readScratch.length < length) readScratch = Buffer.allocUnsafe(Math.max(length, CHANGES_READ_SPAN));
+  return readExactly(fd, offset, length, readScratch);
+}
+
+function readExactly(fd: number, offset: number, length: number, into?: Buffer): Buffer {
+  const bytes = into ?? Buffer.allocUnsafe(length);
   let at = 0;
   while (at < length) {
     const read = readSync(fd, bytes, at, length - at, offset + at);
@@ -1697,7 +1718,7 @@ export class InboxStore {
       if (line.seq > this.seq) this.seq = line.seq;
       return;
     }
-    const asStored = servedAsStored(line);
+    const storedHead = storedHeadOf(line);
     if (line.kind === "message") normalizeStoredMessage(line.record);
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
@@ -1723,7 +1744,7 @@ export class InboxStore {
     this.cache.busy(thread, true);
     try {
       const held = entry >= 0 ? this.messages.get(line.id) : undefined;
-      this.applyRecord(line, place, id, held && { ...line, record: held }, thread, asStored);
+      this.applyRecord(line, place, id, held && { ...line, record: held }, thread, storedHead);
     } finally {
       this.cache.busy(thread, false);
     }
@@ -1733,14 +1754,14 @@ export class InboxStore {
    * `apply` from where the record's thread is known (and, for a message, in memory). `previous`: the record's latest
    * line before this one (for a message, only its record is read).
    */
-  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null, asStored = false): void {
+  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null, storedHead = 0): void {
     const addsActions = line.kind === "message" && !!(line.record.page_actions as { added?: boolean } | undefined)?.added;
     // Where the cache keeps the record: a line that only adds page actions does not give the record back alone.
     const kept: InboxKept | null = line.kind === "message" ? { thread: thread!, bytes: place && !addsActions ? place.length : null } : null;
     // A message's latest line is read from its file when asked for (`latestLine`); one that cannot be stays here.
     if (kept && kept.bytes !== null) this.latest.delete(id);
     else this.latest.set(id, line);
-    const entry = this.records.put(line, thread, place, addsActions, asStored && !!kept && kept.bytes !== null && line.kind === "message" && line.record.thread_id === thread);
+    const entry = this.records.put(line, thread, place, addsActions, kept && kept.bytes !== null && line.kind === "message" && line.record.thread_id === thread ? storedHead : 0);
     this.entryKeys[entry] = id;
     switch (line.kind) {
       case "message": {
@@ -2060,71 +2081,77 @@ export class InboxStore {
   private latestLinesAt(records: InboxRecordDirectory, from: number, count: number, stored: boolean): InboxAhead[] {
     const end = Math.min(records.orderLength(), from + count);
     const out: InboxAhead[] = [];
-    const byFile = new Map<string, { slot: number; entry: number; offset: number; length: number }[]>();
+    /** Slots read from files, sorted by file then offset. */
+    const wanted: number[] = [];
     for (let at = from; at < end; at++) {
       const entry = records.current(at);
-      const held = entry < 0 ? undefined : this.latest.get(this.entryKeys[entry]!);
-      out.push({ entry, line: held });
-      if (entry < 0 || held || records.kindOf(entry) !== "message") continue;
-      const place = records.placeOf(entry);
-      if (!place) continue;
-      const list = byFile.get(place.file);
-      const want = { slot: out.length - 1, entry, offset: place.offset, length: place.length };
-      if (list) list.push(want);
-      else byFile.set(place.file, [want]);
+      const fromFile = entry >= 0 && records.kindOf(entry) === "message" && !records.partial(entry) && records.fileOf(entry) >= 0;
+      out.push({ entry, line: entry < 0 || fromFile ? undefined : this.latest.get(this.entryKeys[entry]!) });
+      if (fromFile) wanted.push(out.length - 1);
     }
-    for (const [file, list] of byFile) {
-      list.sort((a, b) => a.offset - b.offset);
+    const entryAt = (slot: number) => out[slot]!.entry;
+    wanted.sort((a, b) => records.fileOf(entryAt(a)) - records.fileOf(entryAt(b)) || records.offsetOf(entryAt(a)) - records.offsetOf(entryAt(b)));
+    for (let i = 0; i < wanted.length; ) {
+      const fileId = records.fileOf(entryAt(wanted[i]!));
+      let last = i;
+      while (last + 1 < wanted.length && records.fileOf(entryAt(wanted[last + 1]!)) === fileId) last++;
+      const file = records.fileName(fileId);
       let fd: number | null = null;
       try {
         if (this.readFault?.(file)) throw new Error(`Inbox read of ${file} failed (test).`);
         fd = openSync(file, "r");
-        for (let i = 0; i < list.length; ) {
-          const start = list[i]!.offset;
-          let stop = start + list[i]!.length;
-          let j = i;
-          while (j + 1 < list.length && list[j + 1]!.offset - stop <= CHANGES_READ_GAP && list[j + 1]!.offset + list[j + 1]!.length - start <= CHANGES_READ_SPAN) {
+        for (let k = i; k <= last; ) {
+          const start = records.offsetOf(entryAt(wanted[k]!));
+          let stop = start + records.lengthOf(entryAt(wanted[k]!));
+          let j = k;
+          while (j < last) {
+            const next = entryAt(wanted[j + 1]!);
+            const offset = records.offsetOf(next);
+            if (offset - stop > CHANGES_READ_GAP || offset + records.lengthOf(next) - start > CHANGES_READ_SPAN) break;
+            stop = Math.max(stop, offset + records.lengthOf(next));
             j++;
-            stop = Math.max(stop, list[j]!.offset + list[j]!.length);
           }
-          const bytes = readExactly(fd, start, stop - start);
-          for (let k = i; k <= j; k++) {
-            const want = list[k]!;
-            const from = want.offset - start;
-            out[want.slot]!.line =
-              (stored && records.asStored(want.entry) && this.storedMessageLine(bytes, from, from + want.length, want.entry)) ||
-              this.checkedMessageLine(bytes.toString("utf8", from, from + want.length), want.entry, file, want.offset);
+          const bytes = readInto(fd, start, stop - start);
+          for (let m = k; m <= j; m++) {
+            const slot = wanted[m]!;
+            const entry = entryAt(slot);
+            const at = records.offsetOf(entry) - start;
+            const length = records.lengthOf(entry);
+            const head = stored ? records.storedHead(entry) : 0;
+            out[slot]!.line =
+              (head > 0 && this.storedMessageLine(bytes, at, at + length, entry, head)) ||
+              this.checkedMessageLine(bytes.toString("utf8", at, at + length), entry, file, records.offsetOf(entry));
           }
-          i = j + 1;
+          k = j + 1;
         }
       } catch (error) {
-        for (const want of list) if (!out[want.slot]!.line) out[want.slot]!.failed = error;
+        for (let k = i; k <= last; k++) if (!out[wanted[k]!]!.line) out[wanted[k]!]!.failed = error;
       } finally {
         if (fd !== null) closeSync(fd);
       }
+      i = last + 1;
     }
     return out;
   }
 
-  /** A message's latest line with its record as written; null when the text is not laid out as the store writes it. */
-  private storedMessageLine(bytes: Buffer, start: number, stop: number, entry: number): InboxStoredMessageLine | null {
-    const cut = bytes.indexOf(RECORD_KEY, start);
-    if (cut < 0 || cut >= stop) return null;
+  /**
+   * A message's latest line with its record's bytes as written (copied out of `bytes`), checked where the store writes
+   * its seq, id and record; null when the line is not laid out that way.
+   */
+  private storedMessageLine(bytes: Buffer, start: number, stop: number, entry: number, head: number): InboxStoredMessageLine | null {
     let end = stop - 1;
-    while (end > cut && bytes[end] !== 125) {
+    while (end > start + head && bytes[end] !== 125) {
       if (bytes[end]! > 32) return null;
       end--;
     }
-    if (end <= cut + RECORD_KEY.length) return null;
+    if (end <= start + head) return null;
     const seq = this.records.latestSeqOf(entry);
-    const id = this.entryKeys[entry]!.slice("message:".length);
-    const head = bytes.toString("latin1", start, cut);
-    const idText = `"id":${JSON.stringify(id)}`;
-    const seqAt = head.indexOf(`"seq":${seq},`);
-    if (!head.endsWith(idText) || seqAt < 0) return null;
+    const key = this.entryKeys[entry]!;
+    const id = key.slice(8);
+    if (!bytesHold(bytes, start, `{"v":${INBOX_RECORD_VERSION},"seq":${seq},"at":"`) || !bytesHold(bytes, start + head - id.length - 19, `","id":"${id}","record":`)) return null;
     const thread = this.records.threadOf(entry);
     if (thread === null) return null;
-    return { kind: "message", seq, id, thread, first: seq === this.messageSeq.get(id), json: bytes.subarray(cut + RECORD_KEY.length, end) };
+    return { kind: "message", seq, id, thread, first: seq === this.messageSeq.get(id), json: Buffer.from(bytes.subarray(start + head, end)) };
   }
 
   /** A message's latest line as read from its file, checked against its directory entry. */
