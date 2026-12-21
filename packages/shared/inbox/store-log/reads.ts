@@ -39,9 +39,11 @@ export function usageComparedFrom(...stores: InboxStore[]): string {
 /** The usage counts a report reads: per-day counts from `from` on, and each thread's earliest agent message before it as one. */
 function usageAsReported(days: InboxUsageDays, firstAgent: (number | undefined)[], from: string): { days: unknown; firstAgent: unknown[] } {
   const { oldAgents: _old, ...snapshot } = days.snapshot() as Record<string, Record<string, unknown>>;
-  for (const key of ["threads", "hosts", "sessions", "attachments", "nudges", "runs", "failed", "agentMessages", "replies"]) {
+  for (const key of ["archived", "roots", "threads", "hosts", "sessions", "attachments", "nudges", "runs", "failed", "agentMessages", "replies"]) {
     snapshot[key] = Object.fromEntries(Object.entries(snapshot[key]!).filter(([day]) => day >= from));
   }
+  // A root archived before `from` is open on no day compared.
+  snapshot.rootDays = Object.fromEntries(Object.entries(snapshot.rootDays!).filter(([, root]) => !(root as { resolved: string }).resolved || (root as { resolved: string }).resolved >= from));
   const fromMs = from ? Date.parse(`${from}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
   return { days: snapshot, firstAgent: firstAgent.map((at) => (at !== undefined && at < fromMs ? "before" : at)) };
 }

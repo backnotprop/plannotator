@@ -265,6 +265,20 @@ export class InboxUsageDays {
       else this.launchOf.delete(m.id);
     }
     if (reasks(m)) this.reaskNotes.add(m.thread_id, by);
+    const created = m.created_at;
+    // Written before the first day counted: only a root open or archived since, and the thread's agent messages.
+    if (typeof created === "string" && utcWritten(created) && created < this.since) {
+      if (root) {
+        const resolved = this.dayOf(m.resolved_at);
+        if (resolved >= this.since) this.archived.add(resolved, by);
+        if (!m.taken_back_at && (!resolved || resolved >= this.since)) {
+          if (by > 0) this.rootDays.set(m.id, { thread: m.thread_id, day: this.dayOf(created), resolved });
+          else this.rootDays.delete(m.id);
+        }
+      }
+      if (!m.taken_back_at && m.author.kind === "agent") this.oldAgents.add(m.thread_id, by);
+      return;
+    }
     const resolved = root ? this.dayOf(m.resolved_at) : "";
     if (root && resolved) this.archived.add(resolved, by);
     if (m.taken_back_at) return;
