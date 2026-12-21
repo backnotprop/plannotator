@@ -7648,7 +7648,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-pos[data-phone] .ib-st-card { width: 44px; height: 44px; border-radius: 8px; margin-right: 0; }
 
 /* ── A thread's Artifacts (approval "inbox-thread-artifacts", variant Swap) ──
-   The header's right side is icons only: Artifacts, ⋯ More, a hairline, the close. The Artifacts view swaps the messages for a grid of every artifact, newest message first. */
+   The header's right side is icons only: Artifacts, Expand / Fold all, ⋯ More, a hairline, the close. The Artifacts view swaps the messages for a grid of every artifact, newest message first. */
 .ib-pbody[hidden], .ib-pfoot[hidden] { display: none !important; }
 .pn-inbox .ib-iconbtn.ib-artbtn { width: auto; min-width: 30px; gap: 5px; padding: 0 7px; flex: none; }
 .ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }

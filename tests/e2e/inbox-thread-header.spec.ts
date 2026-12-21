@@ -174,7 +174,7 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await shot(page, '1-desktop', ['light', 'dark']);
   // Work and decisions (threadPane/; its question waits, so the thread offers it), then the questions view's switch
   // (its question waits; thread/QuestionsOnly.tsx), left of Artifacts.
-  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'more', 'close']);
+  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
   // The title leads the bar, up to Artifacts. A named thread shows its name (the list's rule, the owner's 2026-11-02
   // call) with its subject after it, the thread's only heading (2026-11-15: none in the body); the meta line has no
   // pill repeating the name.
@@ -233,6 +233,8 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.keyboard.press('Tab');
   await expect(pane.locator('[data-artifacts-button]')).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(pane.locator('[data-expand-all]')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(pane.locator('[data-thread-more]')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeFocused();
@@ -262,7 +264,7 @@ test('Archive is in the ⋯ menu, not the header: it archives (the thread closes
   await page.goto(`${world.url}#thread=${threads.invoices}`);
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-pfoot')).not.toContainText('Archived. The next message from');
-  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'more', 'close']);
+  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
 
   const { defaultBrowserType: _ignored, ...options } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const context = await browser.newContext({ ...options, colorScheme: 'light' });
@@ -312,7 +314,7 @@ test('the thread in full screen: the sidebar and the list hide; ‹ Inbox, Escap
   await expect(sidebar).toBeHidden();
   await expect(leave).toBeFocused();
   await expect(leave).toHaveAccessibleName('Back to Inbox');
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   const measure = await pane.locator('.ib-pbody').evaluate((b) => {
     const s = getComputedStyle(b);
@@ -389,7 +391,7 @@ test('the thread in full screen with a file: the file opens beside it; closing t
   await expect(pane).not.toHaveAttribute('data-full', '');
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await expect(pane.locator('[data-full-back]')).toHaveCount(0);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await shot(page, '1c-thread-full-screen-with-file', ['light', 'dark']);
   // The file's ×: back to the thread in full screen, not to the list.
   await view.getByRole('button', { name: 'Close invoice-plan.md' }).click();
@@ -543,7 +545,7 @@ test('a stacked window: ‹ Inbox, then Mark read and Snooze; ⋯ More ends the 
     const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
     await expect(pane.locator('[data-stack-back]')).toBeVisible();
     await shot(page, '2-stacked-1000');
-    expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'more']);
+    expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
     await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   } finally {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -558,13 +560,13 @@ test('a file beside the thread: ‹ Inbox, then Mark read and Snooze; ⋯ More e
   await expect(view).toBeVisible();
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await shot(page, '3-file-beside', ['light', 'dark']);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await view.getByRole('button', { name: 'Full screen' }).click();
   await expect(view).toHaveClass(/ib-full/);
   await shot(page, '4-file-full-screen');
   await chooseSideBySide(page);
   await expect(view).not.toHaveClass(/ib-full/);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
 });
 
 test('a thread that came back from the archive, and an archived one: the same order, Unarchive in the foot', async () => {
@@ -574,7 +576,7 @@ test('a thread that came back from the archive, and an archived one: the same or
   await expect(backPane.locator('[data-came-back]')).toBeVisible();
   await shot(page, '5-came-back');
   // A thread that came back is not resolved for the window, so Mark read is offered: it leads the ⋯ menu.
-  expect(await headerOrder(backPane)).toEqual(['pane', 'questions', 'more', 'close']);
+  expect(await headerOrder(backPane)).toEqual(['pane', 'questions', 'expand', 'more', 'close']);
   await backPane.locator('[data-thread-more]').click();
   await expect(page.locator('[data-thread-menu] [role="menuitem"]').first()).toHaveAttribute('data-thread-read-item', '');
   await page.keyboard.press('Escape');
@@ -611,7 +613,7 @@ for (const phone of [
       const given = fit.includes('pane');
       const questionsGiven = fit.includes('questions');
       if (phone.name === '320 px') expect(given, 'at 320 px the bar gives Work and decisions to the ⋯ sheet').toBe(true);
-      expect(await headerOrder(pane)).toEqual(['back', ...(given ? [] : ['pane']), ...(questionsGiven ? [] : ['questions']), 'artifacts', 'more']);
+      expect(await headerOrder(pane)).toEqual(['back', ...(given ? [] : ['pane']), ...(questionsGiven ? [] : ['questions']), 'artifacts', 'expand', 'more']);
       // The title (this named thread's name, its subject after it) is drawn with room to read (approval "inbox-thread-header").
       const title = pane.locator('.ib-phead [data-header-subject]');
       await expect(title.locator('[data-header-name-words]')).toHaveText('invoices');

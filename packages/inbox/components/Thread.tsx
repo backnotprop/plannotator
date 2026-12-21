@@ -1,6 +1,6 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { focusSentReply, revealMoveLine } from '../thread/focusSentReply';
-import { perfKeystroke } from '../perfMarks';
+import { perfInteraction, perfKeystroke } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
@@ -14,6 +14,7 @@ import { useOpeningPlace } from '../thread/openingPlace';
 import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
+import { openOrder, useOpenAll } from '../thread/openAll';
 import { capturePlace, holdPlace, landingBlock, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -255,7 +256,7 @@ import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePa
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, targetsAtPress, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
@@ -706,13 +707,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (!reviewView && reviewPlan.current.left.size > 0) reviewPlan.current = { ...reviewPlan.current, left: NO_IDS };
   const foldRef = useRef(fold);
   foldRef.current = fold;
-  // Opened from Reviews: what came before the first review stays out of this view until the thread opens whole or a link shows it.
+  // Opened from Reviews: what came before the first review stays out of this view until the thread opens whole, expand-all or a link shows it.
   const [earlierShownIn, setEarlierShownIn] = useState<string | null>(null);
   const hiddenEarlier = earlierShownIn !== thread.thread_id ? reviewPlan.current.left : NO_IDS;
   if (landing && hiddenEarlier.has(landing.messageId)) setEarlierShownIn(thread.thread_id);
   const walks = useMessageWalks(thread.messages, fresh, sendsDrawn, fold);
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const earlierPress = useEarlierUsage(thread.thread_id, !parked && !coordinatorChat, fold.folded.size > 0 || hiddenNow.size > 0 || !!fold.omitted);
+  const allOpen = !fold.omitted && thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
   const boxAway = useBoxAway({ persistent: coordinatorChat, threadId: thread.thread_id, open: box.open, mine: threadSends.wordsAway.has(thread.thread_id), earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
   useWorkerLinks(sectionRef);
@@ -764,14 +766,21 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /**
    * The message the person just opened with its head: its body fades in
    * (inbox.css). Folding is instant, and nothing else that opens messages
-   * (the first draw, a jump) animates.
+   * (the first draw, Expand all, a jump) animates.
    */
   const [revealedId, setRevealedId] = useState<string | null>(null);
+  const keepTop = (jumpedTo: string | null = null) => {
+    const id = jumpedTo && inView(bodyRef.current, articleOf(jumpedTo)) ? jumpedTo : topVisibleMessage(bodyRef.current);
+    anchorRef.current = { id, top: id ? (articleOf(id)?.getBoundingClientRect().top ?? 0) : 0, focus: null, folding: false };
+    return id;
+  };
+  const openAll = useOpenAll(thread.thread_id, bodyRef, keepTop);
   const toggleMessage = (id: string) => {
-    const folding = !fold.folded.has(id);
+    const folding = !fold.folded.has(id) && !openAll.waits(id);
     if (folding) setHeaderOpen(id, false);
     setRevealedId(folding ? null : id);
     anchorRef.current = { id, top: articleOf(id)?.getBoundingClientRect().top ?? 0, focus: id, folding };
+    if (openAll.waits(id)) return void openAll.openNow(id);
     setFoldState((current) => {
       if (!current) return current;
       const folded = new Set(current.folded);
@@ -780,6 +789,24 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // Only a step's own lines fade in, once: a line folded again later draws still.
       return { ...current, folded, stepped: NO_IDS };
     });
+  };
+  const expandLoaded = () => {
+    perfInteraction('expand-all', thread.messages.length);
+    const at = keepTop();
+    if (allOpen) {
+      openAll.stop();
+      const last = thread.messages[thread.messages.length - 1]!;
+      // The last real message stays open with it when notes trail it (it carries the reply's line).
+      const lastReal = lastNonNote(thread.messages);
+      setFoldState((current) => (current ? { ...current, folded: new Set(thread.messages.filter((m) => m !== last && m !== lastReal).map((m) => m.id)), shown: current.hidden.map(() => 0), stepped: NO_IDS } : current));
+      setHeaderFiles({ threadId: thread.thread_id, open: new Set([...headerOpen].filter((id) => id === last.id)) });
+      announce('Earlier messages folded');
+    } else {
+      openAll.start(openOrder(thread.messages.map((m) => m.id), new Set([...fold.folded, ...hiddenNow]), at), new Set([...fold.folded].filter((id) => !hiddenNow.has(id))));
+      setFoldState((current) => (current ? { ...current, folded: new Set(), shown: current.hidden.map((ids) => ids.length), stepped: NO_IDS } : current));
+      setEarlierShownIn(thread.thread_id);
+      announce(`All ${thread.messages.length} messages open`);
+    }
   };
   // Anchor the message below the fold. The newly shown messages fill the space above it.
   const stepLoaded = (index: number, all: boolean) => {
@@ -799,12 +826,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const left = rest.length - n + (index === 0 ? fold.omitted ?? 0 : 0);
     announce(`${plural(n, 'earlier message')} shown${left > 0 ? `, ${formatCount(left)} still folded` : ''}`);
   };
-  const earlier = useFirstHistory(thread, loadHistory, !!(landing || file || artifactsRoute || linksRoute || decide || !coordinatorChat), stepLoaded);
+  const earlier = useFirstHistory(thread, loadHistory, !!(landing || file || artifactsRoute || linksRoute || decide || !coordinatorChat), stepLoaded, expandLoaded);
+  const expandAll = () => { if (!allOpen) earlierPress('all'); earlier.expand(); };
   const stepRun = (i: number, all: boolean) => earlier.step(i, all, fold.hidden[i]!.length - (fold.shown[i] ?? 0));
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const history = useRef<ChatHistory>(null);
   const unfold = useCallback((messageId: string): boolean => {
-    const showing = history.current?.reveal(messageId) ?? false;
+    const showing = openAll.openNow(messageId) || (history.current?.reveal(messageId) ?? false);
     const current = foldRef.current;
     const run = current.hidden.findIndex((ids, index) => stillHidden(ids, current.shown[index]).includes(messageId));
     if (!current.folded.has(messageId) && run < 0) return showing;
@@ -1599,7 +1627,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The arrivals still to be seen (and those seen whose look is not recorded yet): the pill counts these first. */
   const arrivalIds = useMemo(() => new Set(arrivals.map((m) => m.id)), [arrivals]);
   useWatchNew(pillWatch, arrivalIds, showNew ? fresh : NO_IDS, arms.element);
-  const candidates = arrivals.filter((m) => !sightedIds.has(m.id) && !fold.folded.has(m.id) && !hiddenNow.has(m.id)).map((m) => m.id);
+  const candidates = arrivals.filter((m) => !sightedIds.has(m.id) && !fold.folded.has(m.id) && !hiddenNow.has(m.id) && !openAll.waits(m.id)).map((m) => m.id);
   /** A file over the thread: full screen, or where it cannot sit beside it (a phone, a stacked window). */
   const fileCovers = file !== null && shownFull;
   const arrivalsRef = useRef(arrivals);
@@ -1923,7 +1951,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // Whatever changed (an arrival, a send, a fold), borrowed room keeps only its part in view.
     if (!anchor?.room) shrinkRoom();
     updateChrome();
-  }, [foldState, thread, file?.id, updateChrome, sighted, paneCovered, shrinkRoom, returnPlace.here]);
+  }, [foldState, openAll.opening, thread, file?.id, updateChrome, sighted, paneCovered, shrinkRoom, returnPlace.here]);
 
   /**
    * n goes to the first new message (at the divider); the pill to what it
@@ -4537,7 +4565,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             )}
           </>
         )}
-        {/* The bar: the subject first, then icons with tooltips (approval "inbox-thread-artifacts"): Artifacts, ⋯ More (read actions, Snooze, Archive), the close. */}
+        {/* The bar: the subject first, then icons with tooltips (approval "inbox-thread-artifacts"): Artifacts, Expand / Fold all, ⋯ More (read actions, Snooze, Archive), the close. */}
         {phone && artifactsOn && !worker ? null : (
           <>
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
@@ -4580,6 +4608,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                       {linksOnly ? linkList.count : artifactCount}
                     </span>
                   )}
+                </button>
+              </Tip>
+            )}
+            {!one && !artifactsOn && !coordinatorChat && !worker && (
+              <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
+                <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
+                  <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
                 </button>
               </Tip>
             )}
@@ -4753,7 +4788,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           // "Back from snooze" takes that line's words when it sits there, and otherwise draws the same line itself.
           // With more than 20 new, the older new ones start behind a fold (planFolds): the line sits above that fold.
           const backHere = snoozeBackPlace.current?.above === message.id;
-          if (run < 0 && hiddenNow.has(message.id)) return before;
+          const waits = openAll.waits(message.id);
+          // The line above the first new message stays drawn while that message waits its turn.
+          if (run < 0 && (hiddenNow.has(message.id) || (waits === 'undrawn' && walks.firstFresh !== index))) return before;
           const markers = work.markersAt(index);
           if (markers) before.push(...markers);
           if (isNew && index > 0 && walks.firstFresh === index) {
@@ -4770,7 +4807,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             );
           }
           if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} stepsOnly={coordinatorChat} press={earlierPress} />);
-          if (hiddenNow.has(message.id)) return before;
+          if (hiddenNow.has(message.id) || waits === 'undrawn') return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
           const isAgent = message.author.kind === 'agent';
           // A named session's message keeps its agent's name and adds the session's after it, quieter (issue #2450,
@@ -4808,7 +4845,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             before.push(<RunDivider key={message.id} message={message} messages={thread.messages} run={runLine} tail={tail} />);
             return before;
           }
-          const open = one || !fold.folded.has(message.id);
+          const open = one || (!fold.folded.has(message.id) && !waits);
           if (!open) {
             const holdings = holdingsOf(message, {
               delivered: !coordinatorChat && isDelivered(message, root),

@@ -216,6 +216,7 @@ function bar(): string[] {
     else if (el.hasAttribute('data-header-subject')) names.push('subject');
     else if (el.hasAttribute('data-phone-back')) names.push('‹ Inbox');
     else if (el.hasAttribute('data-artifacts-button')) names.push('Artifacts');
+    else if (el.hasAttribute('data-expand-all')) names.push('Expand');
     else names.push(el.getAttribute('aria-label') ?? el.textContent?.trim() ?? '?');
   }
   return names;
@@ -262,23 +263,23 @@ test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its 
   }
 });
 
-test.skipIf(!hasDom)('the bar has no read button, no Snooze clock and no Expand all (desktop and phone): the subject comes first, then Artifacts, ⋯ (and × off a phone)', async () => {
+test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop and phone): the subject comes first, then Artifacts, Expand, ⋯ (and × off a phone)', async () => {
   for (const state of [OPENED, WAITING, MARKED]) {
     await render(state);
-    expect(bar()).toEqual(['subject', 'Artifacts', 'More', '|', 'Close the thread']);
+    expect(bar()).toEqual(['subject', 'Artifacts', 'Expand', 'More', '|', 'Close the thread']);
     act(() => root!.unmount());
     host!.remove();
   }
   await render(OPENED, true);
-  expect(bar()).toEqual(['‹ Inbox', 'subject', 'Artifacts', 'More']);
-  expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze], [data-expand-all]')).toBeNull();
+  expect(bar()).toEqual(['‹ Inbox', 'subject', 'Artifacts', 'Expand', 'More']);
+  expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is the subject, ⋯ and × alone, desktop and phone', async () => {
+test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is the subject, Expand, ⋯ and × alone, desktop and phone', async () => {
   attachments = [];
   for (const phone of [false, true]) {
     await render(OPENED, phone);
-    expect(bar()).toEqual(phone ? ['‹ Inbox', 'subject', 'More'] : ['subject', 'More', '|', 'Close the thread']);
+    expect(bar()).toEqual(phone ? ['‹ Inbox', 'subject', 'Expand', 'More'] : ['subject', 'Expand', 'More', '|', 'Close the thread']);
     act(() => root!.unmount());
     host!.remove();
   }
