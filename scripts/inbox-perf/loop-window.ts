@@ -65,11 +65,13 @@ try {
   const refresh: number[] = [];
   const open: number[] = [];
   await openInbox();
-  for (let n = 0; n < REFRESHES; n++) {
+  for (let n = 0; refresh.length < REFRESHES; n++) {
+    if (n === REFRESHES * 3) throw new Error("New threads kept coming in without a press");
     const id = await newThread(n);
     await sleep(1_200);
-    refresh.push(await press(nav, row(id)));
-    await sleep(500);
+    // The read behind the press before may still land and bring it in.
+    if (!(await page.evaluate<boolean>(`!!document.querySelector(${JSON.stringify(row(id))})`))) refresh.push(await press(nav, row(id)));
+    await sleep(1_000);
   }
   for (let n = 0; n < OPENS; n++) {
     if (n > 0) await openInbox();

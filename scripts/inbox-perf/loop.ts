@@ -130,7 +130,8 @@ const reads = [0, 1].map((w) => {
     for await (const _ of r.body!) void _;
   }).catch(() => {});
   let since = "";
-  return every(1_000, process.argv.includes("--together") ? 0 : w * 500, async () => {
+  // Out of step with the server's own one-second timers under --window: in step, a read is always behind them or never, by chance.
+  return every(process.argv.includes("--window") ? 870 : 1_000, process.argv.includes("--together") ? 0 : w * 500, async () => {
     const t0 = performance.now();
     const model = (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1&same=1&apart=1&since=${encodeURIComponent(since)}`, { signal, headers: windowHeaders })).json()) as { list_version: string; sections?: { threads: unknown[] }[] };
     if (recording) lists.push(performance.now() - t0);

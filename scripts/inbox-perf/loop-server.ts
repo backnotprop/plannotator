@@ -29,6 +29,7 @@ process.on("SIGUSR1", () => {
   const used = process.cpuUsage(cpu);
   const wall = performance.now() - from;
   const blocked = gaps.filter((gap) => gap >= 20);
+  Bun.gc(true);
   writeFileSync(out, JSON.stringify({ wall, blocked: blocked.reduce((a, b) => a + b, 0), stalls100: gaps.filter((gap) => gap >= 100).length, longest: Math.max(0, ...gaps), cpu: (used.user + used.system) / 1000, rss: process.memoryUsage().rss }));
 });
 writeFileSync(`${out}.ready`, JSON.stringify({ port: server.port, token: server.token }));

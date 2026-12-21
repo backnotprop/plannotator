@@ -2,7 +2,7 @@
  * Is this build's Inbox slower than the last release's? README.md, "Against the last release" (.github/workflows/inbox-speed.yml).
  * Runs loop.ts --window for both checkouts in turn on this machine and judges the ratio inside each pair.
  *
- *   bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built> [--repo <checkout>] [--pairs 3] [--seconds 20]
+ *   bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built> [--repo <checkout>] [--pairs 2] [--seconds 20]
  */
 import { appendFileSync, copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,7 +52,7 @@ async function main() {
   const flag = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
   const base = resolve(flag("--base")!);
   const repo = resolve(flag("--repo") ?? join(import.meta.dir, "..", ".."));
-  const count = Number(flag("--pairs") ?? 3);
+  const count = Number(flag("--pairs") ?? 2);
   const seconds = flag("--seconds") ?? "20";
   for (const checkout of [base, repo]) if (!existsSync(join(checkout, "apps/inbox/dist/index.html"))) throw new Error(`${checkout}: build apps/inbox first`);
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "inbox-release-speed-")));
@@ -75,8 +75,8 @@ async function main() {
     return out;
   };
   const pairs: Pair[] = [];
-  const more = async () => {
-    for (let i = 0; i < count; i++) {
+  const measurePairs = async (n: number) => {
+    for (let i = 0; i < n; i++) {
       const baseFirst = pairs.length % 2 === 0;
       const first = baseFirst ? await measure("release", base) : await measure("now", repo);
       const second = baseFirst ? await measure("now", repo) : await measure("release", base);
@@ -84,9 +84,9 @@ async function main() {
     }
   };
   try {
-    await more();
-    // Red only when as many pairs again still say so.
-    if (slower(pairs).length) await more();
+    await measurePairs(count);
+    // Red only when three more pairs still say so.
+    if (slower(pairs).length) await measurePairs(3);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
