@@ -197,14 +197,18 @@ function eachObject(state: Record<string, unknown>, visit: (value: object) => vo
   }
 }
 
-/** The classes a new store's state holds, in one fixed order: what an index may hold and gives back. */
-export function inboxIndexClasses(state: Record<string, unknown>): object[] {
+/**
+ * The classes a new store's state holds, then `made` (those it makes only as lines are applied), in one fixed order:
+ * what an index may hold and gives back.
+ */
+export function inboxIndexClasses(state: Record<string, unknown>, made: readonly { prototype: object }[]): object[] {
   const classes: object[] = [];
   eachObject(state, (value) => {
     if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
     const proto = Object.getPrototypeOf(value) as object | null;
     if (proto && !PLAIN.has(proto) && !classes.includes(proto)) classes.push(proto);
   });
+  for (const { prototype } of made) if (!classes.includes(prototype)) classes.push(prototype);
   return classes;
 }
 

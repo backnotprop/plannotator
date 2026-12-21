@@ -300,7 +300,7 @@ import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
 import { INBOX_THREAD_CACHE_LIMITS, InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
-import { InboxMessageIndexes } from "./store-indexes";
+import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from "./store-indexes";
 import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
@@ -1726,7 +1726,7 @@ export class InboxStore {
       limits,
     );
     this.messages = this.cache.messages;
-    InboxStore.indexClasses ??= inboxIndexClasses(this.indexFields());
+    InboxStore.indexClasses ??= inboxIndexClasses(this.indexFields(), [InboxThreadMarks, Counted, InboxKeyIndex]);
   }
 
   /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
