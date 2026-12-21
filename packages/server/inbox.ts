@@ -1583,6 +1583,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
   const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), savedIndex: true });
+  const indexFailed = store.indexStatus().failed;
+  if (indexFailed) process.stderr.write(`Inbox: the saved index could not be read (${indexFailed.slice(0, 200)}); started from the files.\n`);
   const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });
   // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
   const threadSweep = setInterval(() => {

@@ -9,6 +9,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 const IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']/g;
+const SCAN = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 
 export function inboxIndexShapeOf(): string {
   const root = realpathSync(join(import.meta.dir, "..", "..", "..", ".."));
@@ -18,11 +19,14 @@ export function inboxIndexShapeOf(): string {
     const file = stack.pop()!;
     if (seen.has(file)) continue;
     seen.add(file);
-    for (const [, spec] of readFileSync(file, "utf8").matchAll(IMPORT)) {
-      if (!spec!.startsWith(".") && !spec!.startsWith("@plannotator/")) continue;
+    const text = readFileSync(file, "utf8");
+    // The pattern also finds type-only imports; the transpiler finds the runtime ones the pattern can lose to quotes in prose.
+    const specs = new Set([...[...text.matchAll(IMPORT)].map((m) => m[1]!), ...SCAN[file.endsWith(".tsx") ? "tsx" : "ts"].scanImports(text).map((i) => i.path)]);
+    for (const spec of specs) {
+      if (!spec.startsWith(".") && !spec.startsWith("@plannotator/")) continue;
       let path: string;
       try {
-        path = realpathSync(Bun.resolveSync(spec!, dirname(file)));
+        path = realpathSync(Bun.resolveSync(spec, dirname(file)));
       } catch {
         continue;
       }

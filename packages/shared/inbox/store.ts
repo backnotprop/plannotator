@@ -1742,7 +1742,7 @@ export class InboxStore {
   /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
   private static indexClasses: object[] | null = null;
   /** When the saved index was last written or read, and whether this start read it. */
-  private indexSaved = { seq: 0, restored: false };
+  private indexSaved: { seq: number; restored: boolean; failed: string | null } = { seq: 0, restored: false, failed: null };
 
   private indexFields(): Record<string, unknown> {
     const self = this as unknown as Record<string, unknown>;
@@ -1765,12 +1765,23 @@ export class InboxStore {
   /** `full`: also what a start does after the lines (repairs, pins, snoozes, Priority, tags); a store read only to save the index does none of it. */
   private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean }, full: boolean): InboxStore {
     const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    let failed: string | null = null;
     if (options.savedIndex) {
-      const fromIndex = make();
-      if (fromIndex.loadFromIndex(full)) return fromIndex;
+      try {
+        const fromIndex = make();
+        if (fromIndex.loadFromIndex(full)) return fromIndex;
+      } catch (error) {
+        failed = error instanceof Error ? error.message : String(error);
+        try {
+          removeInboxIndex(inboxDir(dataDir));
+        } catch {
+          // The next save writes over it.
+        }
+      }
     }
     const store = make();
     store.load(full);
+    store.indexSaved.failed = failed;
     return store;
   }
 
@@ -1824,8 +1835,8 @@ export class InboxStore {
   }
 
   /**
-   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, with this store half
-   * read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
+   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, or a throw, with this
+   * store half read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
    */
   private loadFromIndex(full: boolean): boolean {
     if (!this.log.files) return false;
@@ -1859,7 +1870,7 @@ export class InboxStore {
     } finally {
       this.cache.replaying(false);
     }
-    this.indexSaved = { seq: saved.meta.seq, restored: true };
+    this.indexSaved = { seq: saved.meta.seq, restored: true, failed: null };
     return true;
   }
 
@@ -1897,12 +1908,15 @@ export class InboxStore {
 
   /** The Inbox's child wrote the saved index (`saveIndexFromFiles`), covering the lines to `seq`. */
   noteIndexWritten(seq: number): void {
-    this.indexSaved = { seq: Math.max(this.indexSaved.seq, seq), restored: this.indexSaved.restored };
+    this.indexSaved = { ...this.indexSaved, seq: Math.max(this.indexSaved.seq, seq) };
   }
 
-  /** Whether this start read the saved index, and how many seqs came after the index it read or its child last wrote. */
-  indexStatus(): { restored: boolean; seqsSince: number } {
-    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
+  /**
+   * Whether this start read the saved index, how many seqs came after the index it read or its child last wrote, and
+   * `failed`: the error that made this start drop the index it was reading and read the files instead.
+   */
+  indexStatus(): { restored: boolean; seqsSince: number; failed: string | null } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq, failed: this.indexSaved.failed };
   }
 
   private beginLoad(full: boolean): void {

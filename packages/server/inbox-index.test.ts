@@ -43,3 +43,82 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   expect(restarted.indexStatus().restored).toBe(true);
   expect(everyRead(restarted, { sessions: SESSIONS, bytes: true })).toEqual(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: true }));
 }, 120_000);
+
+function fakeStore(seqsSince: { value: number }) {
+  return {
+    indexStatus: () => ({ restored: true, seqsSince: seqsSince.value, failed: null }),
+    noteIndexWritten: () => {
+      seqsSince.value = 0;
+    },
+  };
+}
+
+const failedSave = { written: false, restored: false, seq: 0, readMs: 0, saveMs: 0, bytes: 0, error: "no room" };
+
+test("a save that keeps failing waits longer each time, and a success resets the wait", async () => {
+  let clock = 0;
+  let runs = 0;
+  let fail = true;
+  const since = { value: 5 };
+  const saves = startInboxIndexSaves(fakeStore(since), "/nowhere", {
+    now: () => clock,
+    run: async () => {
+      runs++;
+      if (fail) throw new Error("inbox-index ended with 1");
+      return { ...failedSave, written: true, error: null };
+    },
+  });
+  const minutes = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      clock += 60_000;
+      saves.tick();
+      await Bun.sleep(0);
+    }
+  };
+  await minutes(60);
+  // Quiet from minute 10: tries at 10, 11, 13, 17, 25, 41.
+  expect(runs).toBe(6);
+  await minutes(24 * 60);
+  // The wait stops doubling at four hours.
+  expect(runs).toBeGreaterThan(6);
+  expect(runs).toBeLessThan(20);
+  fail = false;
+  await minutes(4 * 60);
+  const succeeded = runs;
+  fail = true;
+  since.value = 25_000;
+  await minutes(3);
+  expect(runs - succeeded).toBe(2);
+  saves.stop();
+});
+
+test("a written: false result counts as a failure, and no child starts while one runs", async () => {
+  let clock = 0;
+  const since = { value: 25_000 };
+  let runs = 0;
+  let release: () => void = () => {};
+  const saves = startInboxIndexSaves(fakeStore(since), "/nowhere", {
+    now: () => clock,
+    run: () => {
+      runs++;
+      return new Promise((resolve) => {
+        release = () => resolve(failedSave);
+      });
+    },
+  });
+  for (let i = 0; i < 30; i++) {
+    clock += 60_000;
+    saves.tick();
+    await Bun.sleep(0);
+  }
+  expect(runs).toBe(1);
+  release();
+  await Bun.sleep(0);
+  clock += 30_000;
+  saves.tick();
+  expect(runs).toBe(1);
+  clock += 30_000;
+  saves.tick();
+  expect(runs).toBe(2);
+  saves.stop();
+});
