@@ -337,6 +337,25 @@ test("a whole Claude Code conversation reads the same on boat as here", async ()
   expect(here.boat.machines.size).toBe(0);
 }, 90_000);
 
+for (const onBoat of [false, true]) {
+  test(`what the person and a coordinator write while Claude Code starts reaches it, once each (${onBoat ? "on boat" : "here"})`, async () => {
+    const w = await claudeWorld({ onBoat, cleanup: (undo) => void cleanup.push(undo) });
+    const first = w.begin("Read the notes.");
+    const reply = w.store.sendReply(first.id, { idempotency_key: "early", words: "Skip the appendix." }).reply;
+    const told = w.store.tellAsCoordinator(first.id, { body: "Start with chapter two.", to: w.store.message(first.id)!.to!, coordinator_note: { coordinator: "coo_1", name: "Desk", host: "claude-code", kind: "tell" } })!;
+    expect([reply, told].map((m) => m.to!.session)).toEqual(Array(2).fill(`launch:${first.launch!.id}`));
+    const ids = [first.id, reply.id, told.id];
+    await until("all three delivered", () => (w.look(), ids.every((id) => w.store.message(id)!.delivery)));
+    await until("idle", async () => (w.look(), (await w.launch.runOf(first.id)) === null));
+    const session = w.store.message(first.id)!.to!.session;
+    expect(ids.map((id) => w.store.message(id)!.delivery!.session)).toEqual(Array(3).fill(session));
+    if (onBoat) {
+      const turns = w.stream.turns().map((t) => t.text).join("\n");
+      for (const words of ["Read the notes.", "Skip the appendix.", "Start with chapter two."]) expect(turns.split(words)).toHaveLength(2);
+    }
+  });
+}
+
 test("an Inbox that stops in the middle of a turn: the turn goes on, and the next Inbox has all of it, once", async () => {
   const t = await setup(true);
   // It waits on an approval as the Inbox stops: the same card is there after, and its answer reaches it.

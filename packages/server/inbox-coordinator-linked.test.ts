@@ -472,8 +472,11 @@ describe("a coordinator's agents on a linked computer", () => {
       const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Rounding", body: "Fix the rounding." });
       expect(started).toMatchObject({ status: 200, json: { computer: there.name, started_open: 1 } });
       const thread = started.json.thread as string;
+      // Told before its session is known: it gets that too, once.
+      const early = (await command(here, { verb: "tell", thread, text: "Mind the cents." })).json.message as string;
       await waitFor("the agent there", async () => there.fake.starts().some((s) => s.cwd === there.project.root));
       expect(here.fake.starts().some((s) => s.cwd === there.project.root)).toBe(false);
+      await waitFor("the early tell there", async () => there.fake.delivered().includes(early));
 
       // The coordinator reads it as its own thread, with the answer the agent wrote there.
       await waitFor("its answer, read here", async () => String((await command(here, { verb: "show", thread })).json.last_activity?.words).startsWith("Done: "));
@@ -492,6 +495,7 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(await stuckHere(here)).toEqual({ commands: [], window: {} });
       expect((await command(here, { verb: "restart", thread, text: "Go on." })).json).toMatchObject({ restarted: true });
       await waitFor("the restart's words there", async () => words(there) === before + 2);
+      expect(there.fake.delivered().filter((id) => id === early)).toHaveLength(1);
 
       expect((await command(here, { verb: "close", thread })).code).toBe("not_finished");
       expect((await command(here, { verb: "done", thread })).status).toBe(200);
