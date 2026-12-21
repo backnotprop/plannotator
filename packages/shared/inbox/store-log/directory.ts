@@ -187,6 +187,14 @@ export class InboxRecordDirectory {
     return file === 0xffffffff ? null : { file: this.files[file]!, offset: this.offset[entry]!, length: this.length[entry]! };
   }
 
+  /** Every record of a kind (deleted ones left out), in the order they were first put. */
+  entriesOf(kind: InboxDirectoryKind): number[] {
+    const code = KIND_CODE.get(kind)!;
+    const out: number[] = [];
+    for (let entry = 0; entry < this.count; entry++) if (this.kind[entry] === code && !(this.flags[entry]! & GONE)) out.push(entry);
+    return out;
+  }
+
   /** The threads holding a message, in the order their first record came. */
   threadsWithMessages(): string[] {
     const out: string[] = [];

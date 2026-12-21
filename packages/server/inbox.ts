@@ -5981,11 +5981,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const said = habitSaid.get(key);
     if (said !== undefined) return said;
     const threadOf = (question: InboxQuestionRecord) => store.message(question.message_id)?.thread_id ?? null;
-    const now = [...store.allQuestionRecords()].filter((question) => {
-      const asker = question.sent_reply_id === reply.id ? store.message(question.message_id)?.author : undefined;
+    const now = store.sentBy(reply.id).filter((question) => {
+      const asker = store.message(question.message_id)?.author;
       return asker?.kind === "agent" && asker.session === session;
     });
-    const text = inboxHabitParagraph(inboxHabits(now, store.allQuestionRecords(), threadOf, Date.parse(reply.created_at)), reply.id);
+    const at = Date.parse(reply.created_at);
+    const text = inboxHabitParagraph(inboxHabits(now, { [Symbol.iterator]: () => store.habitAnswersBefore(at) }, threadOf, at), reply.id);
     if (habitSaid.size > 500) habitSaid.clear();
     habitSaid.set(key, text);
     return text;
