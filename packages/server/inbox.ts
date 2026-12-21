@@ -740,9 +740,20 @@ const THEME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Remote mode's fixed port: the Inbox never takes it. */
 export const INBOX_FORBIDDEN_PORT = 19432;
 const SSE_HEARTBEAT_MS = 15_000;
-/** How often threads' messages are let go (store-log/thread-cache.ts sweep), and below what share of free memory all go. */
+/** How often idle threads' messages are let go (store-log/thread-cache.ts sweep), and below what share of available memory all go. */
 const INBOX_THREAD_SWEEP_MS = 60_000;
-const INBOX_MEMORY_SHORT = 0.05;
+const INBOX_MEMORY_SHORT = 0.1;
+
+async function inboxMemoryShort(): Promise<boolean> {
+  if (process.platform !== "darwin") return freemem() < totalmem() * INBOX_MEMORY_SHORT;
+  // macOS's freemem counts only free pages (under 10% on a Mac with most memory available); the kernel's level is what its memory pressure reads.
+  try {
+    const level = Number((await new Response(Bun.spawn(["sysctl", "-n", "kern.memorystatus_level"], { stderr: "ignore" }).stdout).text()).trim());
+    return Number.isFinite(level) && level > 0 && level < INBOX_MEMORY_SHORT * 100;
+  } catch {
+    return false;
+  }
+}
 /** The cards read's list rows per initiative for its tagged threads: what the preview lists, plus the thread it is opened in (left out there). */
 const INITIATIVE_THREAD_ROWS = INBOX_INITIATIVE_PEEK_THREADS + 1;
 /**
@@ -1576,7 +1587,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
   const store = InboxStore.open(dataDir, options.storeNow ? { now: options.storeNow } : {});
   // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
-  const threadSweep = setInterval(() => store.sweepThreads({ pressure: freemem() < totalmem() * INBOX_MEMORY_SHORT }), INBOX_THREAD_SWEEP_MS);
+  const threadSweep = setInterval(() => void inboxMemoryShort().then((pressure) => store.sweepThreads({ pressure })), INBOX_THREAD_SWEEP_MS);
   threadSweep.unref?.();
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
   const storeLoadMs = performance.now() - storeLoadStarted;
