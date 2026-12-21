@@ -14,7 +14,7 @@ const text = `$ plannotator update --check\n${update.stdout}${update.stderr}`;
 await page.setContent(`<body style="margin:0;background:#111"><pre style="margin:0;padding:28px 36px;color:#e6e6e6;font:20px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre></body>`);
 await page.setViewportSize({ width: 1440, height: 260 });
 await page.screenshot({ path: join(out, `update-check-${mode}.png`) });
-await page.setViewportSize({ width: 1440, height: 900 });
+await page.setViewportSize({ width: 1900, height: 1000 });
 
 writeFileSync(join(work, "n.md"), "# Notes\n\nhello\n");
 writeFileSync(join(work, "in.json"), JSON.stringify({ hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "# Plan\n\n1. step one\n2. step two\n" }, session_id: "s1", cwd: work }));
@@ -27,7 +27,9 @@ await page.waitForTimeout(1500);
 await page.getByRole("button", { name: "Continue" }).click({ timeout: 5000, force: true }).catch((e) => console.log("continue", String(e).slice(0, 80)));
 for (let i = 0; i < 4 && await page.getByText("Choose how plans look").isVisible(); i++) { await page.getByRole("button", { name: "Continue" }).click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(1200); }
 await page.waitForTimeout(4500);
-await page.mouse.click(1023, 67);
+await page.keyboard.press("Control+.");
+await page.waitForTimeout(500);
+await page.mouse.click(1483, 67);
 await page.waitForTimeout(700);
 await page.getByRole("button", { name: "Options" }).first().click({ timeout: 5000 }).catch(() => {});
 await page.waitForTimeout(800);
