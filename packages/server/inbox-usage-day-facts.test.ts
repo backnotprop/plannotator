@@ -6,6 +6,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { USAGE_MAX_DAYS_BACK } from "@plannotator/core/usage-metrics";
+import { keptAgainstToday } from "../shared/inbox/store-log/kept-check";
 import { everyThreadWorld, withReads } from "../../tests/helpers/every-thread-world";
 import { walkUsageFacts } from "../../tests/helpers/usage-facts-walk";
 import { inboxUsageFacts } from "./inbox-usage-facts";
@@ -50,11 +51,17 @@ test("opened later, from the files or from an index saved before, every day a re
     expect(later.kept().indexes.usageDays.countsFrom > times[0]!.slice(0, 10)).toBe(true);
     const fromIndex = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held, savedIndex: true });
     expect(fromIndex.indexStatus().restored).toBe(true);
+    // One thread in memory at a time: each is counted as it leaves, and a later line of it reads it back.
+    const leaving = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });
+    const { kept, today } = keptAgainstToday(leaving);
+    expect(kept.usageDays).toEqual(today.usageDays);
+    expect(kept.usageFirstAgent).toEqual(today.usageFirstAgent);
     for (let back = 0; back <= USAGE_MAX_DAYS_BACK; back++) {
       const day = new Date(at - back * 86_400_000).toISOString().slice(0, 10);
       const walked = sorted(walkUsageFacts(day, { ...deps, store: w.store }));
       expect(sorted(inboxUsageFacts(day, { ...deps, store: later }))).toEqual(walked);
       expect(sorted(inboxUsageFacts(day, { ...deps, store: fromIndex }))).toEqual(walked);
+      expect(sorted(inboxUsageFacts(day, { ...deps, store: leaving }))).toEqual(walked);
     }
   }
 });
