@@ -59,6 +59,43 @@ export interface InboxLog {
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
   /** What a project takes on disk: its bytes, with each of its thread lines to `onLine`. */
   usage(project: InboxProject, onLine: (line: InboxLogLine) => void): number;
+  /** Dropping a project's old record versions (`compact.ts`); a log without it is never compacted. */
+  compaction?: InboxLogCompaction;
+}
+
+/** A project's files as they stood at one moment of the write path: what a compaction run reads, and only that. */
+export interface InboxCompactionSnapshot {
+  project: string;
+  /** Every file a replay of this project reads (the global files, every project's project.json, this project's files), with its length then. */
+  files: { path: string; bytes: number }[];
+  /** The files that may be compacted, of `files`. */
+  compact: string[];
+  /** Checks the swap repeats: deletions since, and each compact file's last bytes before its length. */
+  rewrites: number;
+  ends: Record<string, string>;
+}
+
+/** A compacted copy of one file: `keptBytes`, its length; `moves`, each kept line's offset in the file then in the copy. */
+export interface InboxCompactedCopy {
+  path: string;
+  temp: string;
+  keptBytes: number;
+  moves: readonly number[];
+}
+
+export interface InboxLogCompaction {
+  snapshot(project: InboxProject): InboxCompactionSnapshot | null;
+  /**
+   * Put each compacted copy (`temp`, the kept lines of the file's first `bytes`) in place of its file, with the lines
+   * appended since; the file as it was stays beside it as `<file>.pre-compact`. False, nothing changed, when the
+   * files moved on in a way the copy does not follow (a deletion, a file shorter or changed). `step` runs between
+   * each two disk changes: a test throws there to stand in for a stop at that point. `swapped` runs as each file is in
+   * place, with the file's length the copy holds the lines of: the store's own (`logCompaction`) moves that file's
+   * places in its record directory there.
+   */
+  swap(snapshot: InboxCompactionSnapshot, compacted: readonly InboxCompactedCopy[], step?: () => void, swapped?: (copy: InboxCompactedCopy, bytes: number) => void): boolean;
+  /** Remove what earlier runs left: originals kept until this start, and copies never put in place. */
+  dropKept(): void;
 }
 
 /** Builds a store's log for its inbox folder (`<dataDir>/inbox`). */

@@ -341,6 +341,7 @@ import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLa
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-copies";
+import { startInboxCompaction } from "./inbox-compact";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
@@ -13211,6 +13212,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (store.handoffsPending() > 0) scheduleHandoffSettle();
   }, 0);
 
+  // Old record versions dropped in the background, a project at a time, in a child at low priority (inbox-compact.ts).
+  const stopCompaction = startInboxCompaction(store, { log: (event, data) => debugLog?.note(event, data) });
+
   let stopped = false;
   /** The tailnet port whose take-down failed at the stop, for the data-gone message. */
   let tailnetStopFailedPort: number | null = null;
@@ -13219,6 +13223,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped = true;
     clearTimeout(lazyAssetWarm);
     stopImageCopies();
+    stopCompaction();
     stopLoopWatch?.();
     releasePerfPhases?.();
     // The debug log's kept lines go in now (it keeps lines in memory for a moment).

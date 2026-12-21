@@ -103,6 +103,13 @@ export class InboxRecordDirectory {
     this.length[entry] = place.length;
   }
 
+  /** Every place in `file` moves to `offsetOf(offset)` (a compaction put a copy in its place). */
+  relocateFile(file: string, offsetOf: (offset: number) => number): void {
+    const id = this.fileIds.get(file);
+    if (id === undefined) return;
+    for (let entry = 0; entry < this.count; entry++) if (this.file[entry] === id) this.offset[entry] = offsetOf(this.offset[entry]!);
+  }
+
   /** A deleted record: no read finds it again. */
   forget(kind: InboxDirectoryKind, id: string): void {
     const entry = this.find(kind, id);

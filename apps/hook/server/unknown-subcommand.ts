@@ -8,6 +8,7 @@ const INTERNAL_SUBCOMMANDS = [
   "install-runtime",
   "update-prepare",
   "update-stage",
+  "inbox-compact",
   "update-host",
   "claude-run-companion",
   "opencode-plan",
