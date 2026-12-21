@@ -35,7 +35,7 @@ const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
 const GATE = 'Heavy CI (all green)';
 /** The suites heavy.yml calls: never on a PR or a push, no timer of their own. */
-const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'dast.yml'];
+const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'dast.yml', 'inbox-speed.yml'];
 const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml');
 /** No test run on a PR or a merge (the owner, 2026-12-16): these once ran there and must not again. */
 const NO_PR_OR_PUSH = ['test.yml', 'security.yml', 'release.yml', 'mobile-contract.yml'];
@@ -194,7 +194,7 @@ describe('CI tiers', () => {
       ] as const) expect(Boolean(evaluate(apps!.if!, { github, needs })), JSON.stringify(needs)).toBe(runs);
       const handed = Object.entries(suites).filter(([, job]) => (job as { with?: Record<string, string> }).with?.apps === 'heavy-apps');
       // Not Test: only its OpenCode 2 job builds the apps, and its plan, Checks and lanes must not wait for them.
-      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-pi']);
+      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-pi', 'inbox-speed']);
       expect(needsOf(suites.test!)).not.toContain('apps');
       for (const [id, job] of handed) {
         expect(needsOf(job), id).toContain('apps');

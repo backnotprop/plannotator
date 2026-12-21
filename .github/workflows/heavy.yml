@@ -230,6 +230,16 @@ jobs:
     with:
       apps: heavy-apps
 
+  inbox-speed:
+    name: Inbox speed
+    needs: [head, pick, apps]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-speed')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/inbox-speed.yml
+    with:
+      apps: heavy-apps
+
   # The one check of a heavy run. Passes only when every suite above ran and
   # succeeded (a skipped suite is a failure here) and no browser test was flaky
   # (passed only on its retry) both in this run and in the previous finished
@@ -245,7 +255,7 @@ jobs:
   # so nothing that reads `Heavy CI (all green)` can take it for a full run.
   heavy-ci:
     name: "${{ inputs.lanes && 'Heavy CI (partial run)' || 'Heavy CI (all green)' }}"
-    needs: [head, pick, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, dast]
+    needs: [head, pick, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, dast, inbox-speed]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

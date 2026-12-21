@@ -1,9 +1,10 @@
 /**
  * What holds the Inbox server's event loop on a busy Inbox: README.md, "Loop under load". One sandboxed Inbox from
- * `--repo` over a copy of a seeded world, three stand-in linked machines, every seeded session polling, a coordinator,
+ * `--repo` over a copy of a seeded world, three stand-in linked machines, every seeded session polling, three coordinators,
  * two windows reading the list once a second each (half a second apart; `--together`: at the same moment, as an event makes them), agents writing. Prints one JSON line.
+ * `--window`: then, under the same load, a real window (loop-window.ts) on the checkout's built page (apps/inbox/dist).
  *
- *   bun scripts/inbox-perf/loop.ts --repo <checkout> --root <seed.ts folder> --far <another, smaller one> [--seconds 60] [--label main] [--together] [--prof <dir>]
+ *   bun scripts/inbox-perf/loop.ts --repo <checkout> --root <seed.ts folder> --far <another, smaller one> [--seconds 60] [--label main] [--together] [--window] [--prof <dir>]
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +12,10 @@ import { join, resolve } from "node:path";
 import { inboxListSections } from "../../packages/core/inbox-list";
 import { inboxRowArchived } from "../../packages/core/inbox-types";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { E2E_LAUNCH_OFF } from "../../tests/e2e/inbox-scratch";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
+import { markTourDecided } from "../../tests/helpers/tour-decided";
 import type { PerfManifest } from "./seed";
 
 const flag = (name: string) => {
@@ -25,6 +28,7 @@ const farRoot = resolve(flag("--far")!);
 const seconds = Number(flag("--seconds") ?? 60);
 const prof = flag("--prof");
 const MACHINES = 3;
+const COORDINATORS = 3;
 const MANAGED = 100;
 
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as PerfManifest;
@@ -60,9 +64,12 @@ const doors = machineRows.map((rows, m) => {
 writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links: doors.map((door, m) => ({ id: machineId(m), name: `Mini ${m + 1}`, token: `tok_${m}`, transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" })) }), { mode: 0o600 });
 
 const own = InboxStore.open(manifest.dataDir).listRows().filter((row) => !inboxRowArchived(row));
-const chat = manifest.longThread;
-writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [{ id: "coo_01KBZ0000000000000000000AB", thread_id: chat, created_at: new Date().toISOString(), name: "Desk", managed: own.filter((row) => row.thread_id !== chat).slice(0, MANAGED).map((row) => ({ thread_id: row.thread_id, how: "adopted", from_message_id: null, added_at: new Date().toISOString() })) }] }));
-writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: false }, inboxScheduledThreads: false }));
+const free = own.filter((row) => row.thread_id !== manifest.longThread);
+const chats = free.splice(0, COORDINATORS);
+const at0 = new Date().toISOString();
+writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: chats.map((chat, c) => ({ id: `coo_01KBZ0000000000000000000A${"BCD"[c]}`, thread_id: chat.thread_id, created_at: at0, name: `Desk ${c + 1}`, managed: free.slice(c * MANAGED, (c + 1) * MANAGED).map((row) => ({ thread_id: row.thread_id, how: "adopted", from_message_id: null, added_at: at0 })) })) }));
+writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxScheduledThreads: false }));
+markTourDecided(dataDir);
 
 const out = join(scratch, "loop.json");
 const proc = Bun.spawn([join(scratch, "bin", "bun"), ...(prof ? ["--cpu-prof", `--cpu-prof-dir=${resolve(prof)}`] : []), join(import.meta.dir, "loop-server.ts"), repo, dataDir, out], {
@@ -123,7 +130,8 @@ const reads = [0, 1].map((w) => {
     for await (const _ of r.body!) void _;
   }).catch(() => {});
   let since = "";
-  return every(1_000, process.argv.includes("--together") ? 0 : w * 500, async () => {
+  // Out of step with the server's own one-second timers under --window: in step, a read is always behind them or never, by chance.
+  return every(process.argv.includes("--window") ? 870 : 1_000, process.argv.includes("--together") ? 0 : w * 500, async () => {
     const t0 = performance.now();
     const model = (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1&same=1&apart=1&since=${encodeURIComponent(since)}`, { signal, headers: windowHeaders })).json()) as { list_version: string; sections?: { threads: unknown[] }[] };
     if (recording) lists.push(performance.now() - t0);
@@ -172,6 +180,16 @@ for (let i = 0; !existsSync(out) && i < 200; i++) await Bun.sleep(50);
 await Bun.sleep(100);
 const loop = JSON.parse(readFileSync(out, "utf8")) as { wall: number; blocked: number; stalls100: number; longest: number; cpu: number; rss: number };
 const timersAfter = (await (await fetch(`${base}/api/inbox/health?timers=1`)).json()).timers as typeof timersBefore;
+let windowed: Record<string, number> = {};
+if (process.argv.includes("--window")) {
+  const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, "loop-window.ts")], {
+    stdin: new TextEncoder().encode(JSON.stringify({ origin: base, long: manifest.longThread, session: sessions[0]!.session, host: sessions[0]!.host, project: sessions[0]!.folder })),
+    stderr: "inherit",
+  });
+  const said = await new Response(child.stdout).text();
+  if ((await child.exited) !== 0) fail("the window run failed");
+  windowed = JSON.parse(said) as typeof windowed;
+}
 control.abort();
 await Promise.allSettled(reads);
 proc.kill("SIGTERM");
@@ -197,6 +215,6 @@ const timers = timersAfter.flatMap((t) => {
   const runs = t.runs - (was?.runs ?? 0);
   return runs > 0 ? [{ name: t.name, runs, ms: t.ms - (was?.ms ?? 0), max_ms: t.max_ms }] : [];
 }).sort((a, b) => b.ms - a.ms).slice(0, 12);
-console.log(JSON.stringify({ label: flag("--label") ?? "main", listed, seconds, sent, errors: errors.length, error: errors[0], reads: lists.length, listP50: at(lists, 0.5), listP95: at(lists, 0.95), listMax: at(lists, 1), clickP50: at(clicks, 0.5), clickP95: at(clicks, 0.95), clickMax: at(clicks, 1), blockedPct: Math.round((loop.blocked / loop.wall) * 1000) / 10, stalls100: loop.stalls100, longest: Math.round(loop.longest), cpuPct: Math.round((loop.cpu / loop.wall) * 1000) / 10, rssMb: Math.round(loop.rss / 1048576), stalls, timers }));
+console.log(JSON.stringify({ label: flag("--label") ?? "main", listed, seconds, sent, errors: errors.length, error: errors[0], reads: lists.length, listP50: at(lists, 0.5), listP95: at(lists, 0.95), listMax: at(lists, 1), clickP50: at(clicks, 0.5), clickP95: at(clicks, 0.95), clickMax: at(clicks, 1), blockedPct: Math.round((loop.blocked / loop.wall) * 1000) / 10, stalls100: loop.stalls100, longest: Math.round(loop.longest), cpuPct: Math.round((loop.cpu / loop.wall) * 1000) / 10, rssMb: Math.round(loop.rss / 1048576), ...windowed, stalls, timers }));
 rmSync(scratch, { recursive: true, force: true });
 process.exit(0);

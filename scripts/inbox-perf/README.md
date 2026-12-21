@@ -67,7 +67,7 @@ Run one Inbox at a time.
 
 ### Loop under load
 
-`loop.ts` measures what holds the server's event loop while it is in use. It runs one sandboxed Inbox from `--repo` (any checkout, so one driver compares revisions) over a copy of the seed, with three stand-in linked machines, every seeded session polling (one in eight going in and out of a turn), a coordinator of 100 threads, two windows reading the list once a second each and an agent writing every 1.5 s. The loop is sampled every 5 ms inside the server.
+`loop.ts` measures what holds the server's event loop while it is in use. It runs one sandboxed Inbox from `--repo` (any checkout, so one driver compares revisions) over a copy of the seed, with three stand-in linked machines, every seeded session polling (one in eight going in and out of a turn), three coordinators of 100 threads each, two windows reading the list once a second each and an agent writing every 1.5 s. The loop is sampled every 5 ms inside the server.
 
 ```sh
 bun scripts/inbox-perf/seed.ts --preset busy --launched 0.4 --out /tmp/inbox-perf/busy
@@ -77,20 +77,36 @@ bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --f
 
 `--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
 
+`--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
+
+### Against the last release
+
+The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails when this build's Inbox is clearly slower than the last release's. `release-speed.ts` seeds the `busy` world with the release's own store, then runs `loop.ts --window` for the release and this build in turn on one runner and judges the ratio inside each pair, so the runner's speed cancels out. Each release is compared only with the one before it: small slowdowns over several releases can add up unseen.
+
+```sh
+bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built>
+```
+
+It measures two pairs, about 4.5 minutes. When even one pair is past a limit it measures three more, and it is red only if the median of all five is still past it and at least four of the five are slower. A measurement also needs a smallest difference in its own unit (`LIMITS`), so a few ms never count. A request that fails under load, or a missing number, is red too.
+
+The noise, 2026-12-21: 12 pairs of main against v0.29.50 on five GitHub runners (the runners themselves differed by up to 3.5 times), and the limit chosen from it. "Same build" is v0.29.50 against itself, six pairs on a shared cloud machine whose own speed moved 2.5 times during the run: the worst case, and it passed.
+
+| | Ratio in one pair, GitHub | Same build, median of six | Red from |
+|---|---|---:|---:|
+| Refresh pressed → rows drawn | 0.14 to 0.40 (main is faster here) | 0.85 | 1.5 |
+| Long thread opened → drawn | 0.75 to 1.27 | 0.98 | 1.4 |
+| List read p50 | 0.94 to 1.09, once 0.58 | 1.02 | 1.25 |
+| List read p95 | 0.85 to 1.27 | 1.30 | 1.5 |
+| Server loop blocked | 0.94 to 1.14 | 1.06 | 1.25 |
+| Worst stall | 0.90 to 1.15 | 1.27 | 1.4 |
+| Server memory (after a collection, six pairs) | 0.97 to 1.04 | 0.96 (without the collection) | 1.2 |
+
+What it catches, tried on shared cloud machines (not committed): with 30 ms added to each list read (about 60 to 90 ms), this build against itself is red, four runs of four (list p50 1.43, 1.56, 1.52 and 1.32 times), and without them it is green, two of two. Against v0.29.50 it would not be: that release's read took about 100 ms. On a machine whose speed moves during the run a slowdown this small can still pass.
+
+The release is driven by the same selectors and routes as this build. When one of them changes, `loop-window.ts` keeps the old one beside the new until the next release. A slowdown the owner accepts raises that limit in the pull request that brings it, and it goes back after the release.
+
 ## 4. Tables
 
 ```sh
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md
 ```
-
-## A budget check in CI (not wired)
-
-A CI job could seed `medium` (about 1 s), run `bench-store.ts --runs 9`, and compare chosen medians with a checked-in budget file. A job fails when a median is over its budget by more than a margin that covers shared-runner noise (for example 2x). The best candidates are the measurements that grow with sessions × messages:
-
-- `pendingReplies x every session`
-- `launch.signature()`
-- `delivery tick`
-- `list read`
-- `listRows memo check (server presence)`
-
-The cheap reads (thread read, `listRow`) are poor candidates because their noise is larger than their size. A second guard is the ratio `large / medium`. It does not depend on the runner's speed. On the first baseline it was about 2 for an O(messages) path and about 8 for an O(sessions × messages) path, because large has 2x the messages and 3.7x the launched agents of medium.
