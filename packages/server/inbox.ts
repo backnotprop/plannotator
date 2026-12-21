@@ -191,7 +191,7 @@ import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
-import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
+import { combineSuggestions } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
@@ -487,7 +487,6 @@ import {
   revealDay,
   revealAhead,
   revealAsideNow,
-  revealHeavyUse,
   revealLastShown,
   revealLineFree,
   revealLoadId,
@@ -511,9 +510,8 @@ import { swarmTipClaim } from "@plannotator/shared/inbox/swarm-tip";
 import { heldTipClaim, heldTipDue, type HeldTipState } from "@plannotator/shared/inbox/held-tip";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
 import { ticksTipClaim, ticksTipDue, ticksTipSeen, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
-import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
-import { routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
-import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { inboxAgentWork, inboxGrillMeGap, inboxHeavyUse, inboxRoutinesGoodDays } from "./inbox-store-walks";
+import { routinesIntroOpen, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
 import { configStarAskStore, createStarAsk, readStarAskRecord, runGh, starAskEnabled, starAskOpen, type StarAskClaim } from "@plannotator/shared/star-ask";
 import { setLoginPathFolders } from "@plannotator/shared/cli-lookup";
 import { claimInboxStar, inboxStarAction } from "./inbox-star-ask";
@@ -4794,61 +4792,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const at = Date.parse(lineOfferSaved(id)?.shownAt ?? "");
     return !Number.isNaN(at) && revealDay(at) === revealDay(Date.now());
   };
-  /** The agent messages the person has looked at (up to each thread's `person_seen_seq`): heavy use reads their dates. */
-  const seenAgentMessages = function* (): Generator<{ threadId: string; at: string }> {
-    for (const threadId of store.threadIds()) {
-      const seen = store.message(threadId)?.person_seen_seq;
-      if (typeof seen !== "number") continue;
-      for (const id of store.threadMessageIds(threadId)) {
-        const message = store.message(id);
-        const seq = store.messageCursor(id);
-        if (message?.author.kind === "agent" && seq !== null && seq <= seen) yield { threadId, at: message.created_at };
-      }
-    }
-  };
-  /**
-   * What the grill-me tip's gap reads (shared/inbox/grill-me-tip.ts `revealGrillMeGap`), lazily, in its order: every
-   * question block, then the skills the person's own messages named, then thread subjects and names
-   * and agent messages. The rule stops reading as soon as it knows (fewer than three answers: no message is read).
-   */
-  const grillMeUse = () => ({
-    questions: (function* (): Generator<GrillMeTipQuestion> {
-      for (const question of store.allQuestionRecords()) if (store.message(question.message_id)) yield question;
-    })(),
-    skills: (function* (): Generator<string> {
-      for (const threadId of store.threadIds())
-        for (const id of store.threadMessageIds(threadId)) {
-          const message = store.message(id);
-          if (message?.author.kind !== "person" || !message.body.includes("**Skills referenced**")) continue;
-          for (const skill of splitInboxSkillsBlock(message.body)?.skills ?? []) yield skill.name;
-        }
-    })(),
-    texts: (function* (): Generator<string | null | undefined> {
-      for (const threadId of store.threadIds()) {
-        const root = store.message(threadId);
-        yield root?.subject;
-        yield root?.thread_name;
-        for (const id of store.threadMessageIds(threadId)) {
-          const message = store.message(id);
-          if (message?.author.kind === "agent") yield message.body;
-        }
-      }
-    })(),
-  });
   /** Voice's who (inbox-voice.ts), read once the voice module exists. */
   let voiceIntroOpen: () => boolean = () => false;
   /** The Routines intro's who (shared/inbox/routines-intro.ts), read once the routines switch and launch exist. */
   let routinesIntroUndecided: (waits?: () => boolean) => boolean = () => false;
-  /** The times of the person's own sends in this store, thread by thread in the store's order, oldest first (the intro's walk). */
-  const personSends = function* (): Generator<string> {
-    for (const threadId of store.threadIds())
-      for (const id of store.threadMessageIds(threadId)) {
-        const message = store.message(id);
-        if (message && routinesIntroSend(message)) yield message.created_at;
-      }
-  };
-  /** The intro's three good days: walked until found, then kept. */
-  const routinesGoodDays = routinesIntroGoodDaysOnce(personSends);
+  /** The intro's three good days: once found, kept. */
+  let routinesGoodDaysFound = false;
+  const routinesGoodDays = () => (routinesGoodDaysFound ||= inboxRoutinesGoodDays(store));
   const revealState = (now: Date, load: string | null = null): RevealState => {
     const snooze = snoozeIntroSaved();
     const config = loadConfig();
@@ -4897,10 +4847,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const words = reviewOnly.words();
     for (const id of Object.keys(open) as RevealId[]) if (open[id] && !words.reveal(id)) open[id] = false;
     // Read only while an entry that asks for heavy use is still open (a walk of every thread; a release build).
-    state.heavy = snoozeIntroRelease && revealTable.some((entry) => entry.heavyUse && entry.enabled && open[entry.id] === true) && revealHeavyUse(seenAgentMessages(), now);
+    state.heavy = snoozeIntroRelease && revealTable.some((entry) => entry.heavyUse && entry.enabled && open[entry.id] === true) && inboxHeavyUse(store, now);
     // The grill-me tip (reveals.ts `lastResort`): its gap (a walk of the store) is read only while it is unshown, in a
     // release build, and the line has nothing else for this moment; otherwise it could not be claimed anyway.
-    if (open.grill_me_tip) open.grill_me_tip = snoozeIntroRelease && revealMayClaim("grill_me_tip", state, now, revealTable) && revealGrillMeGap(grillMeUse());
+    if (open.grill_me_tip) open.grill_me_tip = snoozeIntroRelease && revealMayClaim("grill_me_tip", state, now, revealTable) && inboxGrillMeGap(store);
     return state;
   };
   /** The line's stamps to save with a claim at `at` (a release build only): the day, the load and, unless `spaced` is false, the spacing clock. */
@@ -9264,40 +9214,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
 
-  /**
-   * Each project folder's agent messages (by the folder's own project id) for
-   * Tidy's "started a folder above" suggestion: who sent each, and the folder
-   * it was sent from (`base_path`). Built on the first read, then kept up by
-   * the store's lines: only a NEW agent message adds to it (a mark-read or any
-   * other rewrite of a message line does not), and a re-read from disk (a
-   * deletion, `reloadCount`) builds it again. Read by group at lookup, so a
-   * combine or an undo needs no rebuild.
-   */
-  let agentWorkIndex: { reloads: number; seen: Set<string>; byProject: Map<string, InboxAgentWork[]> } | null = null;
-  const addAgentWork = (index: NonNullable<typeof agentWorkIndex>, message: InboxMessage) => {
-    if (!isAgentAuthor(message.author) || index.seen.has(message.id)) return;
-    index.seen.add(message.id);
-    const work = index.byProject.get(message.project_id) ?? [];
-    work.push({ session: message.author.session, folder: message.base_path ?? null });
-    index.byProject.set(message.project_id, work);
-  };
-  const unsubscribeAgentWork = store.subscribe((line) => {
-    if (agentWorkIndex && line.kind === "message") addAgentWork(agentWorkIndex, line.record);
-  });
-  const agentWorkOf = (projectId: string): InboxAgentWork[] => {
-    if (agentWorkIndex?.reloads !== store.reloadCount()) {
-      const index = { reloads: store.reloadCount(), seen: new Set<string>(), byProject: new Map<string, InboxAgentWork[]>() };
-      for (const threadId of store.threadIds()) {
-        for (const id of store.threadMessageIds(threadId)) {
-          const message = store.message(id);
-          if (message) addAgentWork(index, message);
-        }
-      }
-      agentWorkIndex = index;
-    }
-    const index = agentWorkIndex;
-    return store.projectGroup(projectId).flatMap((id) => index.byProject.get(id) ?? []);
-  };
+  const agentWorkOf = inboxAgentWork(store);
 
   // Tidy (packages/server/inbox-tidy.ts): the list header's and the Board's ⋮ menu.
   const tidy = createInboxTidy({
@@ -13269,7 +13186,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ownStarts.close();
     unsubscribeCoordinatorGhost();
     unsubscribeConnectPill();
-    unsubscribeAgentWork();
     // Every `:::run` still running stops with the Inbox: no command outlives it.
     runRoutes.stop();
     combine.close();
