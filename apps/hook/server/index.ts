@@ -104,6 +104,7 @@ import { runGuideCli } from "@plannotator/server/guide-cli";
 import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
+import { runUpdateStageCommand } from "@plannotator/server/update-stage";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
 import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
@@ -1261,6 +1262,12 @@ if (args[0] === "update") {
 // checksums into a private temp dir and prints the dir (update-prepare.ts).
 if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
+}
+
+// Internal: the Inbox's background download of a newer release, at low
+// priority (update-stage.ts). The name is UPDATE_STAGE_COMMAND.
+if (args[0] === "update-stage") {
+  process.exit(await runUpdateStageCommand(args.slice(1), { platform: process.platform, dataDir: getPlannotatorDataDir() }));
 }
 
 // Internal: the detached Windows update's host. It runs the update wrapper in

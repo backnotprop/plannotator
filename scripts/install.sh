@@ -1070,7 +1070,12 @@ fi
 
 sha256_of() {
     if [ "$(uname -s)" = "Darwin" ]; then
-        shasum -a 256 "$1" | cut -d' ' -f1
+        # openssl hashes the ~300 MB binary about 4x faster than shasum (perl).
+        if command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 -r "$1" | cut -d' ' -f1
+        else
+            shasum -a 256 "$1" | cut -d' ' -f1
+        fi
     else
         sha256sum "$1" | cut -d' ' -f1
     fi
@@ -1099,6 +1104,21 @@ unpack_release_asset() {
 tmp_file=$(mktemp)
 taken=""
 actual_checksum=""
+# Plannotator downloaded and checked this release in the background
+# (PLANNOTATOR_STAGED_BINARY, set only by its update wrapper, only with a
+# pinned checksum): used when it still matches, else downloaded as before.
+staged_binary="${PLANNOTATOR_STAGED_BINARY:-}"
+if [ -n "$staged_binary" ] && [ -n "$pinned_checksum" ] && [ -f "$staged_binary" ] && [ ! -L "$staged_binary" ]; then
+    if [ "$(sha256_of "$staged_binary")" = "$expected_checksum" ]; then
+        rm -f "$tmp_file"
+        tmp_file="$staged_binary"
+        actual_checksum="$expected_checksum"
+        taken="staged"
+    else
+        echo "The update downloaded in the background doesn't match its checksum; downloading it again."
+    fi
+fi
+[ -z "$taken" ] || packed_suffixes=""
 for packed_suffix in $packed_suffixes; do
     can_unpack "$packed_suffix" || continue
     curl -fsSLI -o /dev/null --connect-timeout 30 --max-time 60 "${binary_url}${packed_suffix}" 2>/dev/null || continue
@@ -1127,7 +1147,11 @@ if [ -z "$taken" ]; then
     fi
     taken="$binary_name"
 fi
-echo "Downloaded ${taken}."
+if [ "$taken" = "staged" ]; then
+    echo "Using ${binary_name} ${latest_tag}, downloaded in the background."
+else
+    echo "Downloaded ${taken}."
+fi
 
 [ -n "$actual_checksum" ] || actual_checksum=$(sha256_of "$tmp_file")
 

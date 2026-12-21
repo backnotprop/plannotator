@@ -34,6 +34,7 @@
     "./auto-update": "./auto-update.ts",
     "./claude-run-companion": "./claude-run-companion.ts",
     "./update-prepare": "./update-prepare.ts",
+    "./update-stage": "./update-stage.ts",
     "./update-log": "./update-log.ts",
     "./project": "./project.ts",
     "./pr": "./pr.ts",
