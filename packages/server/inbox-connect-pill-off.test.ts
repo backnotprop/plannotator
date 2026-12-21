@@ -221,10 +221,6 @@ test("the first agent is the store's oldest agent message, across threads; the p
     rmSync(dir, { recursive: true, force: true });
   }
 });
-  expect(firstAgentMessageAt(store(["a1", "b1", "c1"]))).toBe("2026-11-03T00:00:00.000Z");
-  expect(firstAgentMessageAt(store(["c1"]))).toBeNull();
-  expect(firstAgentMessageAt(store([]))).toBeNull();
-});
 
 test("the first agent's time reads no thread: the same as the walk of every thread's messages", () => {
   const w = everyThreadWorld();

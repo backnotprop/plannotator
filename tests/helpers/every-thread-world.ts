@@ -7,8 +7,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAttachment, InboxAuthor, InboxGuideRef } from "@plannotator/core/inbox-types";
-import { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxAttachment, InboxAuthor, InboxGuideRef } from "../../packages/core/inbox-types";
+import { InboxStore } from "../../packages/shared/inbox/store";
 import { writeInboxWorld } from "../../packages/shared/inbox/store-log/world";
 
 const READ_BACK = { maxThreads: 1, maxBytes: 0, idleMs: 0 };
