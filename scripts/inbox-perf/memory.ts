@@ -219,7 +219,47 @@ function store(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
-if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
+/** A catch-up from nothing against its floors: the files read whole and split into lines, then every line parsed too. */
+function catchup(dataDir: string): void {
+  refuseRealDataDir(dataDir, "memory catchup");
+  const store = InboxStore.open(dataDir);
+  const out: Record<string, unknown> = {};
+  let t = performance.now();
+  const lines = store.changesSince(0);
+  out.changesSinceMs = Math.round(performance.now() - t);
+  out.lines = lines.length;
+  t = performance.now();
+  let first = -1;
+  let n = 0;
+  for (const _line of store.eachChangeSince(0)) {
+    if (first < 0) first = performance.now() - t;
+    n++;
+  }
+  out.firstLineMs = ms(first);
+  out.eachMs = Math.round(performance.now() - t);
+  const files = readdirSync(join(dataDir, "inbox", "projects")).flatMap((p) =>
+    readdirSync(join(dataDir, "inbox", "projects", p)).filter((f) => f.endsWith(".jsonl")).map((f) => join(dataDir, "inbox", "projects", p, f)),
+  );
+  t = performance.now();
+  let bytes = 0;
+  let count = 0;
+  const texts: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    bytes += text.length;
+    for (const line of text.split("\n")) if (line) (count++, texts.push(line));
+  }
+  out.readSplitMs = Math.round(performance.now() - t);
+  out.fileLines = count;
+  out.fileChars = bytes;
+  t = performance.now();
+  for (const text of texts) JSON.parse(text);
+  out.parseAllMs = Math.round(performance.now() - t);
+  console.log(JSON.stringify(out));
+}
+
+if (mode === "catchup") catchup(args[0]!);
+else if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
 else {
