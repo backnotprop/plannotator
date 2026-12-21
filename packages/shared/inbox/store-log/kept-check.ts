@@ -2,8 +2,8 @@
  * What the record directory, the message indexes and the thread summaries (`InboxStore.kept()`) say, beside what
  * today's maps and scans say, as two plain values to compare whole: every record's kind, seqs, thread and the line
  * its place points at on disk; every thread's messages in order; what changed after a seq; every idempotency key's
- * messages; what waits to settle; sessions by host; blobs and attachments; and each thread's summary against its
- * list row without the read-time decoration.
+ * messages; what waits to settle; sessions by host; blobs and attachments; and each thread's kept summary against
+ * the one worked out again from its messages, with and without the read-time decoration.
  *
  * Test-only.
  */
@@ -40,7 +40,7 @@ function lineAt(place: { file: string; offset: number; length: number } | null):
 const HOSTS = ["claude-code", "codex", "pi"];
 
 export function keptAgainstToday(store: InboxStore): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const { directory, indexes, summary, row, latestLines, annotations } = store.kept();
+  const { directory, indexes, summary, row, freshRow, latestLines, annotations } = store.kept();
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const messages = [...store.everyMessage()];
@@ -105,7 +105,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
   );
   const todayRows = Object.fromEntries(
     threads.map((id) => {
-      const listed: InboxListRow | null = store.listRow(id);
+      const listed: InboxListRow | null = freshRow(id);
       return [id, { row: undecorated(listed), decorated: listed }];
     }),
   );
