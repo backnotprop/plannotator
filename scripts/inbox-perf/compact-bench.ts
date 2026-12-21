@@ -9,7 +9,7 @@
  * 3, with its peak memory) before and after; each child's time and peak memory; and that a whole-store replay reads the
  * same before and after (`everyReadDigest`, in fresh processes). Works on a copy of `--root`'s data dir.
  */
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxError } from "../../packages/shared/inbox/schema";
@@ -26,12 +26,17 @@ const arg = (name: string) => {
   return at === -1 ? undefined : process.argv[at + 1];
 };
 const NOW = new Date("2027-01-01T00:00:00.000Z");
+// Linux keeps a process's peak memory across exec, so a child spawned from this big process would report this one's: VmHWM is its own.
+const peakMb = () => {
+  const hwm = existsSync("/proc/self/status") ? /VmHWM:\s+(\d+) kB/.exec(readFileSync("/proc/self/status", "utf8"))?.[1] : undefined;
+  return hwm ? Number(hwm) / 1024 : process.resourceUsage().maxRSS / 1024;
+};
 
 // Child modes: one open, one digest, one compaction job (stdin), each printing JSON.
 if (process.argv[2] === "--open") {
   const started = performance.now();
   InboxStore.open(process.argv[3]!, { now: () => NOW });
-  console.log(JSON.stringify({ ms: performance.now() - started, maxRssMb: process.resourceUsage().maxRSS / 1024 }));
+  console.log(JSON.stringify({ ms: performance.now() - started, maxRssMb: peakMb() }));
   process.exit(0);
 }
 if (process.argv[2] === "--digest") {
@@ -42,7 +47,7 @@ if (process.argv[2] === "--digest") {
 if (process.argv[2] === "inbox-compact") {
   const { runInboxCompactCommand } = await import("../../packages/server/inbox-compact");
   const code = await runInboxCompactCommand();
-  process.stderr.write(JSON.stringify({ maxRssMb: process.resourceUsage().maxRSS / 1024 }));
+  process.stderr.write(JSON.stringify({ maxRssMb: peakMb() }));
   process.exit(code);
 }
 
