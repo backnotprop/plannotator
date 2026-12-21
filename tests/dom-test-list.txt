@@ -1361,3 +1361,4 @@ packages/inbox/newMessageProjectSkills.test.tsx
 packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/simpleIntroKeys.test.tsx
 packages/inbox/compose/laterPage.test.tsx
+packages/review-editor/components/guide/GuideEmptyState.antigravity.dom.test.tsx

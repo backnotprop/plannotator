@@ -437,20 +437,94 @@ describe("createGuideSession with Copilot CLI (#3798)", () => {
   });
 });
 
-// Antigravity (an ACP engine) runs code reviews only. A guide job naming it,
-// sent straight to the API, must never be built (it would run through agy).
+// Antigravity (an ACP engine) runs Guided Reviews over `agy acp --sandbox`
+// using the shared marker-block contract, with prompt delivered via stdinPrompt.
 // guide-review.ts is vendored into the Pi server, so this covers both runtimes.
-describe("createGuideSession refuses an ACP engine", () => {
-  for (const repair of [undefined, { payload: '{"sections": [' }]) {
-    it(repair ? "for a repair" : "for a guide", async () => {
-      const session = createGuideSession();
-      await expect(session.buildCommand({
-        cwd: "/tmp",
-        patch: "diff --git a/small.ts b/small.ts\n+const line = 1;\n",
-        diffType: "uncommitted" as DiffType,
-        config: { engine: "antigravity" },
-        ...(repair && { repair }),
-      })).rejects.toThrow("code reviews only");
+describe("createGuideSession supports Antigravity (ACP marker engine)", () => {
+  it("builds a sandboxed ACP guide command with prompt on stdinPrompt and parses its marker output", async () => {
+    const session = createGuideSession();
+    const built = await session.buildCommand({
+      cwd: "/tmp",
+      patch: "diff --git a/small.ts b/small.ts\n+const line = 1;\n",
+      diffType: "uncommitted" as DiffType,
+      changedFiles: [{ path: "small.ts", additions: 1, deletions: 0 }],
+      config: { engine: "antigravity", model: "gemini-4-neon-high", thinking: "low" },
     });
-  }
+    expect(built.engine).toBe("antigravity");
+    expect(built.label).toBe("Guided Review");
+    expect(built.command).toEqual(["agy", "acp", "--sandbox"]);
+    expect(built.captureStdout).toBe(true);
+    expect(built.model).toBe("gemini-4-neon-high");
+    expect(built.thinking).toBe("low");
+    expect(built.stdinPrompt).toBe(built.prompt);
+    expect(built.prompt).toContain("Run each command on its own as one simple invocation");
+    const nonce = extractMarkerNonce(built.prompt ?? "");
+    expect(nonce).not.toBeNull();
+
+    const guide = {
+      title: "Add line constant",
+      intent: "Introduces a single constant in small.ts.",
+      sections: [
+        {
+          title: "Constant definition",
+          overview: "Adds `line` to `small.ts`.",
+          diffs: [{ file: "small.ts", summary: "Defines `line = 1`." }],
+        },
+      ],
+      unplacedFiles: [],
+    };
+    const stdout = [
+      JSON.stringify({ type: "session", model: "gemini-4-neon-high", effort: "low" }),
+      JSON.stringify({ type: "text", text: `Done.\n${markerOpen(nonce!)}\n${JSON.stringify(guide)}\n${markerClose(nonce!)}\n` }),
+      JSON.stringify({ type: "end", stopReason: "end_turn" }),
+    ].join("\n");
+
+    const completed = await session.onJobComplete({
+      job: { id: "agy-guide-1", engine: "antigravity", prompt: built.prompt },
+      meta: { stdout },
+      changedFiles: ["small.ts"],
+    });
+    expect(completed.error).toBeUndefined();
+    expect(completed.summary?.correctness).toBe("Guide Generated");
+    expect(session.getGuide("agy-guide-1")?.sections[0]?.diffs[0]?.file).toBe("small.ts");
+  });
+
+  it("uses low effort (not minimal) for Antigravity repair jobs", async () => {
+    const session = createGuideSession();
+    const brokenPayload = '{"title":"T","sections":[{"title":"S","overview":"O","diffs":[{"file":"small.ts",';
+    const built = await session.buildCommand({
+      cwd: "/tmp",
+      patch: "diff --git a/small.ts b/small.ts\n+const line = 1;\n",
+      diffType: "uncommitted" as DiffType,
+      config: { engine: "antigravity", model: "gemini-4-neon-high" },
+      repair: { payload: brokenPayload },
+    });
+    expect(built.engine).toBe("antigravity");
+    expect(built.label).toBe("Guide Repair");
+    expect(built.command).toEqual(["agy", "acp", "--sandbox"]);
+    expect(built.thinking).toBe("low");
+    expect(built.stdinPrompt).toBe(built.prompt);
+    expect(built.prompt).toContain(brokenPayload);
+  });
+
+  it("surfaces ACP stopReason errors when marker parsing fails", async () => {
+    const session = createGuideSession();
+    const built = await session.buildCommand({
+      cwd: "/tmp",
+      patch: "diff --git a/small.ts b/small.ts\n+const line = 1;\n",
+      diffType: "uncommitted" as DiffType,
+      config: { engine: "antigravity" },
+    });
+    const stdout = [
+      JSON.stringify({ type: "text", text: "Truncated response without marker." }),
+      JSON.stringify({ type: "end", stopReason: "max_tokens" }),
+    ].join("\n");
+    const completed = await session.onJobComplete({
+      job: { id: "agy-guide-err", engine: "antigravity", prompt: built.prompt },
+      meta: { stdout },
+      changedFiles: ["small.ts"],
+    });
+    expect(completed.summary).toBeNull();
+    expect(completed.error).toBe("Antigravity reached its token limit before it finished.");
+  });
 });

@@ -8,8 +8,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
-import { ACP_REVIEW_CANCEL_GRACE_MS, ACP_REVIEW_SIGNED_OUT, acpCommandOf, acpReviewPermission, startAcpReview } from "./acp-review";
+import { ACP_REVIEW_CANCEL_GRACE_MS, ACP_REVIEW_SIGNED_OUT, acpCommandOf, acpReviewPermission, startAcpReview, withMacosSandboxGitPath } from "./acp-review";
 import { createAgentJobHandler, type AgentJobInfo } from "./agent-jobs";
+import { createGuideSession } from "./guide/guide-review";
 import {
   buildMarkerCommand,
   buildMarkerOutputContract,
@@ -154,7 +155,7 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(res!.status).toBe(400);
   });
 
-  test("offered with agy on PATH from PATH alone: the capabilities never start agy, and it never turns on Guided Review", async () => {
+  test("offered with agy on PATH from PATH alone: the capabilities never start agy, and it turns on Guided Review", async () => {
     useFake({ configOptions: [MODELS, EFFORTS] });
     const h = handler(makeMarkerNonce(), new Map());
     const providers = await capabilities(h);
@@ -162,7 +163,7 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(agy.available).toBe(true);
     expect(agy.models).toBeUndefined();
     expect(agy.efforts).toBeUndefined();
-    expect(providers.find((p) => p.id === "guide")!.available).toBe(false);
+    expect(providers.find((p) => p.id === "guide")!.available).toBe(true);
     await capabilities(h);
     await new Promise((r) => setTimeout(r, 200));
     expect(fake.execs()).toEqual([]);
@@ -578,8 +579,10 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(lines.join("\n")).not.toContain("VALUE-CANARY");
     // Fields that cannot change what runs are passed over.
     lines = [];
-    expect(await ask("execute", { CommandLine: "git status", Cwd: dir, SafeToAutoRun: true, WaitMsBeforeAsync: 500, Blocking: true, description: "Check status", timeout: 30 })).toBe(true);
+    expect(await ask("execute", { CommandLine: "git status", Cwd: dir, SafeToAutoRun: true, WaitMsBeforeAsync: 500, NotificationTimeoutSeconds: 60, IsDaemon: false, toolSummary: "Check git status", Blocking: true, description: "Check status", timeout: 30 })).toBe(true);
     expect(lines).toEqual([]);
+    // Daemon processes are never allowed in a review.
+    expect(await ask("execute", { CommandLine: "git status", IsDaemon: true, toolSummary: "Daemon" })).toBe(false);
   });
 
   test("wc counts only files inside the folder, symlinks resolved", async () => {
@@ -593,6 +596,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(await ask("read", { path: join(dir, "src", "ledger.ts") })).toBe(true);
     expect(await ask("read", { file_path: "src/ledger.ts" })).toBe(true);
     expect(await ask("read", { AbsolutePath: join(dir, "src", "ledger.ts"), StartLine: 1, EndLine: 20 })).toBe(true);
+    expect(await ask("read", { Path: join(dir, "src", "ledger.ts"), StartLine: 1, EndLine: 20 })).toBe(true);
     expect(await ask("read", { uri: `file://${join(dir, "src", "ledger.ts")}` })).toBe(true);
     expect(await ask("search", { SearchPath: dir, Query: "total", Includes: ["*.ts"] })).toBe(true);
     expect(await ask("search", { DirectoryPath: join(dir, "src") })).toBe(true);
@@ -603,6 +607,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     const declined: unknown[] = [
       { path: `${dir}/src/../../outside-gate.txt` },
       { path: join(root, "outside-gate.txt") },
+      { Path: join(root, "outside-gate.txt") },
       { TargetFile: "/etc/hosts" },
       { path: join(dir, "src", "file-link") },
       { SearchDirectory: join(dir, "src", "out-link") },
@@ -616,7 +621,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     for (const rawInput of declined) expect([rawInput, await ask("read", rawInput)]).toEqual([rawInput, false]);
     expect(await ask("search")).toBe(false);
     expect(lines.length).toBe(declined.length + 1);
-    expect(lines[6]).toContain("Query");
+    expect(lines[7]).toContain("Query");
     expect(lines.join("\n")).not.toContain("outside-gate");
     expect(lines.join("\n")).not.toContain("example.test");
   });
@@ -717,5 +722,73 @@ describe.if(posix)("acp-review: the review job's environment", () => {
       expect([env.ANTIGRAVITY_LS_ADDRESS, env.ANTIGRAVITY_CSRF_TOKEN, env.ANTIGRAVITY_CONVERSATION_ID]).toEqual([undefined, undefined, undefined]);
       expect(env.ANTIGRAVITY_USER_CUSTOM).toBe("keep-me");
     }
+  });
+
+  test("guided review runs over agy acp --sandbox with chosen model and effort and parses the guide", async () => {
+    useFake({ configOptions: [MODELS, EFFORTS] });
+    const guide = createGuideSession();
+    const fakeGuide = {
+      title: "Ledger total constant",
+      intent: "Exports the initial total value.",
+      sections: [
+        { title: "Total export", overview: "Adds `total` in `src/ledger.ts`.", diffs: [{ file: "src/ledger.ts", summary: "Exports `total = 1`." }] },
+      ],
+      unplacedFiles: [],
+    };
+    const h = createAgentJobHandler({
+      mode: "review",
+      getServerUrl: () => "http://localhost:1234",
+      getCwd: () => root,
+      async buildCommand(provider, config) {
+        if (provider !== "guide") return null;
+        const built = await guide.buildCommand({
+          cwd: root,
+          patch: "diff --git a/src/ledger.ts b/src/ledger.ts\n+export const total = 1;\n",
+          diffType: "uncommitted",
+          changedFiles: [{ path: "src/ledger.ts", additions: 1, deletions: 0 }],
+          config,
+        });
+        const promptNonce = extractMarkerNonce(built.prompt ?? "") ?? "";
+        fake.set({
+          title: null,
+          turnMs: 20,
+          configOptions: [MODELS, EFFORTS],
+          reply: `Done.\n${markerOpen(promptNonce)}\n${JSON.stringify(fakeGuide)}\n${markerClose(promptNonce)}\n`,
+        });
+        return built;
+      },
+      async onJobComplete(job, meta) {
+        await guide.onJobComplete({ job, meta, changedFiles: ["src/ledger.ts"] });
+      },
+    });
+    const res = await req(h, "/api/agents/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "guide", engine: "antigravity", model: "gemini-pro-test", thinking: "high" }),
+    });
+    expect(res!.status).toBe(201);
+    const { job } = (await res!.json()) as { job: AgentJobInfo };
+    const done = await terminal(h, job.id);
+    expect(done.status).toBe("done");
+    expect(done.engine).toBe("antigravity");
+    expect(done.command).toEqual(["agy", "acp", "--sandbox"]);
+    expect(fake.execs().map((e) => e.argv)).toEqual([["acp", "--sandbox"]]);
+    expect(fake.rpc("session/set_config_option").map((c) => c.params.value)).toEqual(["gemini-pro-test", "high"]);
+    expect(guide.getGuide(job.id)?.title).toBe("Ledger total constant");
+    expect(guide.getGuide(job.id)?.sections[0]?.diffs[0]?.file).toBe("src/ledger.ts");
+  });
+
+  test("withMacosSandboxGitPath inserts CommandLineTools before /usr/bin only when no earlier git exists on darwin", () => {
+    const clt = "/Library/Developer/CommandLineTools/usr/bin";
+    const cltOnly = (p: string) => p === `${clt}/git`;
+    expect(withMacosSandboxGitPath({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" }, { platform: "darwin", exists: cltOnly }).PATH)
+      .toBe(`/opt/homebrew/bin:${clt}:/usr/bin:/bin`);
+    // Earlier Homebrew git wins untouched.
+    const brewGit = (p: string) => p === "/opt/homebrew/bin/git" || p === `${clt}/git`;
+    expect(withMacosSandboxGitPath({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" }, { platform: "darwin", exists: brewGit }).PATH)
+      .toBe("/opt/homebrew/bin:/usr/bin:/bin");
+    // Non-darwin platforms stay untouched.
+    expect(withMacosSandboxGitPath({ PATH: "/usr/bin:/bin" }, { platform: "linux", exists: cltOnly }).PATH)
+      .toBe("/usr/bin:/bin");
   });
 });

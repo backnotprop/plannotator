@@ -20,7 +20,6 @@ export const GUIDE_ENGINE_LABEL = {
   opencode: 'OpenCode',
   pi: 'Pi',
   copilot: 'Copilot',
-  // A review agent only (never a guide engine); named here with the others.
   antigravity: 'Antigravity',
 } as const;
 

@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, unlink } from "node:fs/promises";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexAskAiConfigArgs, readCodexConfigTexts } from "@plannotator/ai/providers/ask-ai-env";
 import { loadConfig, resolveClaudeSandbox, resolveCursorSandbox } from "../config";
-import { claudeJobIsolationArgs, claudeJobToolArgs, findClaudeStructuredOutput, type ClaudeJobCommandOptions } from "../claude-review";
+import { CLAUDE_JOB_SHELL_GUIDANCE, claudeJobIsolationArgs, claudeJobToolArgs, findClaudeStructuredOutput, type ClaudeJobCommandOptions } from "../claude-review";
 import {
   GUIDE_NO_SECTIONS_ERROR,
   GUIDE_REVIEW_PROMPT,
@@ -243,8 +243,13 @@ chapter over dumping it in unplacedFiles.`;
  * + the user message. Mirrors composeMarkerReviewPrompt's shape; guide has no
  * custom-profile concept, so there is no "replace the methodology" branch.
  */
-export function composeGuideMarkerPrompt(userMessage: string, nonce: string, extraInstructions?: string): string {
-  return composeGuideMethodology(extraInstructions) + "\n\n" + buildGuideMarkerOutputContract(nonce) + "\n\n---\n\n" + userMessage;
+export function composeGuideMarkerPrompt(userMessage: string, nonce: string, extraInstructions?: string, shellGuidance?: string): string {
+  const parts = [
+    composeGuideMethodology(extraInstructions),
+    ...(shellGuidance ? [`## Shell access\n${shellGuidance}`] : []),
+    buildGuideMarkerOutputContract(nonce),
+  ];
+  return parts.join("\n\n") + "\n\n---\n\n" + userMessage;
 }
 
 // ---------------------------------------------------------------------------
@@ -703,10 +708,6 @@ export function createGuideSession(): GuideSession {
 
     async buildCommand({ cwd, patch, diffType, options, prMetadata, changedFiles, config, repair }) {
       const engine = (typeof config?.engine === "string" ? config.engine : "claude") as "claude" | "codex" | MarkerEngineId;
-      // An ACP engine (Antigravity) runs code reviews only: a guide job naming
-      // one, sent straight to the API, is refused before anything starts.
-      const acpEngine = MARKER_ENGINES[engine as MarkerEngineId];
-      if (acpEngine?.acp) throw new Error(`${acpEngine.name} runs code reviews only, not Guided Reviews.`);
       const explicitModel = typeof config?.model === "string" && config.model ? config.model : null;
       // "sonnet" is a Claude model, so we must NOT pass it to Codex or the
       // marker engines (Cursor, OpenCode, Pi) when no model is explicitly
@@ -724,7 +725,8 @@ export function createGuideSession(): GuideSession {
         // re-analysis, and should be fast and cheap.
         const markerEngine = MARKER_ENGINES[engine as MarkerEngineId];
         if (markerEngine) {
-          const thinking = "minimal";
+          // "low" for ACP engines (Antigravity offers low..max, not minimal).
+          const thinking = markerEngine.acp ? "low" : "minimal";
           const nonce = makeMarkerNonce();
           const markerPrompt = composeGuideMarkerRepairPrompt(repair.payload, nonce);
           const { command, stdinPrompt } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
@@ -758,17 +760,17 @@ export function createGuideSession(): GuideSession {
         : prMetadata;
       const userMessage = buildGuideUserMessage(patch, diffType, options, promptPRMetadata, changedFiles);
 
-      // Marker engines (Cursor, OpenCode, Pi) — none has a schema flag, so the
-      // guide contract's marker-delimited JSON block (composeGuideMarkerPrompt)
-      // is the only way to get structured output back. Mirrors review.ts's
-      // marker branch: per-job nonce embedded in the prompt, recovered from
-      // job.prompt at parse time in onJobComplete below. captureStdout is
-      // required — the marker block comes back on stdout NDJSON.
+      // Marker engines (Cursor, OpenCode, Pi, Copilot, Antigravity) — none has a
+      // schema flag, so the guide contract's marker-delimited JSON block
+      // (composeGuideMarkerPrompt) is the only way to get structured output back.
+      // Mirrors review.ts's marker branch: per-job nonce embedded in the prompt,
+      // recovered from job.prompt at parse time in onJobComplete below.
+      // captureStdout is required — the marker block comes back on stdout NDJSON.
       const markerEngine = MARKER_ENGINES[engine as MarkerEngineId];
       if (markerEngine) {
         const thinking = typeof config?.thinking === "string" && config.thinking ? config.thinking : undefined;
         const nonce = makeMarkerNonce();
-        const markerPrompt = composeGuideMarkerPrompt(userMessage, nonce, extraInstructions);
+        const markerPrompt = composeGuideMarkerPrompt(userMessage, nonce, extraInstructions, markerEngine.acp ? CLAUDE_JOB_SHELL_GUIDANCE : undefined);
         const { command, stdinPrompt } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
         return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt: markerPrompt, cwd, label: "Guided Review", captureStdout: true, engine: markerEngine.id, model, thinking };
       }

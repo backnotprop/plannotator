@@ -268,8 +268,8 @@ export interface MarkerEngine {
    * spawn the argv as a one-shot CLI but runs one ACP prompt turn through
    * acp-review.ts, which writes the turn as this engine's NDJSON events
    * (`acpReviewEvent`). Its models come from the session's config options,
-   * not `modelsArgv`. Review only: Guided Review never offers it. `args` is
-   * what follows the program for both the review and its model-list read.
+   * not `modelsArgv`. `args` is what follows the program for the run and its
+   * model-list read.
    */
   acp?: { args: readonly string[] };
 }
@@ -1129,10 +1129,10 @@ function antigravityFormatLogEvent(event: MarkerStreamEvent): string | null {
 }
 
 /**
- * What a review (and its model-list read) runs after `agy`: the ACP server in
- * Antigravity's sandbox mode, whose terminal restrictions apply to commands
- * Antigravity runs without asking. The Inbox launch is not a review and does
- * not use it. Never `--dangerously-skip-permissions`.
+ * What a review or Guided Review (and its model-list read) runs after `agy`: the
+ * ACP server in Antigravity's sandbox mode, whose terminal restrictions apply to
+ * commands Antigravity runs without asking. The Inbox launch is not a review and
+ * does not use it. Never `--dangerously-skip-permissions`.
  */
 export const ANTIGRAVITY_REVIEW_ARGS: readonly string[] = ["acp", "--sandbox"];
 
@@ -1449,11 +1449,13 @@ export function composeMarkerReviewPrompt(
   profile: ResolvedReviewProfile | undefined,
   userMessage: string,
   nonce: string,
+  shellGuidance?: string,
 ): string {
   const head = profileHasCustomSection(profile)
     ? (profile as ResolvedReviewProfile).instructions.trim()
     : MARKER_REVIEW_METHODOLOGY;
-  return head + "\n\n" + buildMarkerOutputContract(nonce) + "\n\n---\n\n" + userMessage;
+  const parts = [head, ...(shellGuidance ? [`## Shell access\n${shellGuidance}`] : []), buildMarkerOutputContract(nonce)];
+  return parts.join("\n\n") + "\n\n---\n\n" + userMessage;
 }
 
 // ---------------------------------------------------------------------------

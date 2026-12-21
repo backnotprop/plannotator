@@ -80,6 +80,8 @@ export const DEFAULT_GUIDE_OPENCODE_MODEL = '';
 export const DEFAULT_GUIDE_PI_MODEL = '';
 export const DEFAULT_GUIDE_PI_THINKING = 'medium';
 export const DEFAULT_GUIDE_COPILOT_MODEL = '';
+export const DEFAULT_GUIDE_ANTIGRAVITY_MODEL = '';
+export const DEFAULT_GUIDE_ANTIGRAVITY_EFFORT = '';
 
 interface ClaudeSection {
   model: string;
@@ -115,8 +117,8 @@ interface CopilotSection {
   model: string; // '' (default) or a model id from `copilot help config`
 }
 
-// Antigravity (review only): a model and an effort, both as its ACP session
-// names them; '' is its own default.
+// Antigravity: a model and an effort, both as its ACP session names them; '' is
+// its own default.
 interface AntigravitySection {
   model: string;
   effort: string;
@@ -153,6 +155,7 @@ interface AgentSettingsState {
   guideOpencode: OpencodeSection;
   guidePi: PiSection;
   guideCopilot: CopilotSection;
+  guideAntigravity: AntigravitySection;
 }
 
 const BUILTIN_DEFAULT_PROFILE = 'builtin:default';
@@ -184,6 +187,7 @@ const initialState: AgentSettingsState = {
   guideOpencode: { model: DEFAULT_GUIDE_OPENCODE_MODEL },
   guidePi: { model: DEFAULT_GUIDE_PI_MODEL, thinking: DEFAULT_GUIDE_PI_THINKING },
   guideCopilot: { model: DEFAULT_GUIDE_COPILOT_MODEL },
+  guideAntigravity: { model: DEFAULT_GUIDE_ANTIGRAVITY_MODEL, effort: DEFAULT_GUIDE_ANTIGRAVITY_EFFORT },
 };
 
 // A saved Claude/Codex section. Stale model ids are NOT migrated here: they
@@ -274,6 +278,10 @@ function readCookie(): AgentSettingsState {
       },
       guideCopilot: {
         model: typeof parsed.guideCopilot?.model === 'string' ? parsed.guideCopilot.model : DEFAULT_GUIDE_COPILOT_MODEL,
+      },
+      guideAntigravity: {
+        model: typeof parsed.guideAntigravity?.model === 'string' ? parsed.guideAntigravity.model : DEFAULT_GUIDE_ANTIGRAVITY_MODEL,
+        effort: typeof parsed.guideAntigravity?.effort === 'string' ? parsed.guideAntigravity.effort : DEFAULT_GUIDE_ANTIGRAVITY_EFFORT,
       },
     };
   } catch {
@@ -528,6 +536,14 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     setState((s) => ({ ...s, guideCopilot: { ...s.guideCopilot, model } }));
   }, []);
 
+  const setGuideAntigravityModel = useCallback((model: string) => {
+    setState((s) => ({ ...s, guideAntigravity: { ...s.guideAntigravity, model } }));
+  }, []);
+
+  const setGuideAntigravityEffort = useCallback((effort: string) => {
+    setState((s) => ({ ...s, guideAntigravity: { ...s.guideAntigravity, effort } }));
+  }, []);
+
   return {
     savedModels: {
       claude: state.claude.model,
@@ -543,6 +559,7 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
       guideOpencode: state.guideOpencode.model,
       guidePi: state.guidePi.model,
       guideCopilot: state.guideCopilot.model,
+      guideAntigravity: state.guideAntigravity.model,
     },
     selectedMode: state.selectedMode,
     reviewEngine: state.reviewEngine,
@@ -568,6 +585,8 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     guidePiModel: state.guidePi.model,
     guidePiThinking: state.guidePi.thinking,
     guideCopilotModel: state.guideCopilot.model,
+    guideAntigravityModel: state.guideAntigravity.model,
+    guideAntigravityEffort: state.guideAntigravity.effort,
     setSelectedMode,
     setReviewEngine,
     setReviewProfileId,
@@ -593,5 +612,7 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     setGuidePiModel,
     setGuidePiThinking,
     setGuideCopilotModel,
+    setGuideAntigravityModel,
+    setGuideAntigravityEffort,
   };
 }

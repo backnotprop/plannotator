@@ -148,6 +148,7 @@ import {
 } from "./codex-review";
 import { buildAgentReviewUserMessage, buildAgentReviewUserMessageForTarget, type WorkspaceReviewPromptContext } from "./agent-review-message";
 import {
+  CLAUDE_JOB_SHELL_GUIDANCE,
   composeClaudeReviewPrompt,
   buildClaudeCommand,
   parseClaudeStreamOutput,
@@ -1741,7 +1742,7 @@ export async function startReviewServer(
         // Per-job nonce embedded in the marker contract; recovered from job.prompt
         // at parse time so echoed/quoted bare tags can't be mistaken for the payload.
         const nonce = makeMarkerNonce();
-        const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
+        const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce, markerEngine.acp ? CLAUDE_JOB_SHELL_GUIDANCE : undefined);
         const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
         return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
       }

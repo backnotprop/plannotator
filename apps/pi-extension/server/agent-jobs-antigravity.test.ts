@@ -21,6 +21,7 @@ import {
 	parseMarkerStreamOutput,
 	type MarkerReviewOutput,
 } from "../generated/marker-review.ts";
+import { createGuideSession } from "../generated/guide-review.ts";
 import { createAgentJobHandler } from "./agent-jobs.ts";
 import { requestUrl } from "./helpers.ts";
 import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout.ts";
@@ -107,7 +108,7 @@ afterEach(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe.if(posix)("pi: Antigravity review agent", () => {
-	test("not offered without agy; offered with it from PATH alone (agy not started), never turning on Guided Review", async () => {
+	test("not offered without agy; offered with it from PATH alone (agy not started), turning on Guided Review", async () => {
 		const first = await serve(makeMarkerNonce(), new Map());
 		try {
 			const body = (await (await fetch(`${first.base}/api/agents/capabilities`)).json()) as { providers: { id: string; available: boolean }[] };
@@ -122,7 +123,7 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 			const agy = body.providers.find((p) => p.id === "antigravity")!;
 			expect(agy.available).toBe(true);
 			expect(agy.models).toBeUndefined();
-			expect(body.providers.find((p) => p.id === "guide")!.available).toBe(false);
+			expect(body.providers.find((p) => p.id === "guide")!.available).toBe(true);
 			await new Promise((r) => setTimeout(r, 200));
 			expect(fake.execs()).toEqual([]);
 		} finally {
@@ -245,6 +246,73 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 		} finally {
 			await close(server);
 			names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
+		}
+	});
+
+	test("a guided review runs over agy acp --sandbox with chosen model and parses the guide", async () => {
+		useFake({ configOptions: [MODELS] });
+		const guide = createGuideSession();
+		const fakeGuide = {
+			title: "Ledger total constant",
+			intent: "Exports the initial total value.",
+			sections: [
+				{ title: "Total export", overview: "Adds `total` in `src/ledger.ts`.", diffs: [{ file: "src/ledger.ts", summary: "Exports `total = 1`." }] },
+			],
+			unplacedFiles: [],
+		};
+		const handler = createAgentJobHandler({
+			mode: "review",
+			getServerUrl: () => "http://localhost:1234",
+			getCwd: () => root,
+			async buildCommand(provider, config) {
+				if (provider !== "guide") return null;
+				const built = await guide.buildCommand({
+					cwd: root,
+					patch: "diff --git a/src/ledger.ts b/src/ledger.ts\n+export const total = 1;\n",
+					diffType: "uncommitted",
+					changedFiles: [{ path: "src/ledger.ts", additions: 1, deletions: 0 }],
+					config,
+				});
+				const nonce = extractMarkerNonce(built.prompt ?? "") ?? "";
+				fake.set({
+					title: null,
+					turnMs: 20,
+					configOptions: [MODELS],
+					reply: `Done.\n${markerOpen(nonce)}\n${JSON.stringify(fakeGuide)}\n${markerClose(nonce)}\n`,
+				});
+				return built;
+			},
+			async onJobComplete(job, meta) {
+				await guide.onJobComplete({ job, meta, changedFiles: ["src/ledger.ts"] });
+			},
+		});
+		const server = createServer(async (req, res) => {
+			if (!(await handler.handle(req, res, requestUrl(req)))) {
+				res.writeHead(404);
+				res.end();
+			}
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as { port: number };
+		try {
+			const res = await fetch(`http://127.0.0.1:${address.port}/api/agents/jobs`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ provider: "guide", engine: "antigravity", model: "gemini-pro-test" }),
+			});
+			expect(res.status).toBe(201);
+			const { job } = (await res.json()) as { job: { id: string } };
+			const done = await until(() => {
+				const j = handler.getJob(job.id);
+				return j && j.status !== "running" && j.status !== "starting" ? j : undefined;
+			});
+			expect(done.status).toBe("done");
+			expect(done.engine).toBe("antigravity");
+			expect(done.command).toEqual(["agy", "acp", "--sandbox"]);
+			expect(fake.rpc("session/set_config_option").map((c) => c.params.value)).toEqual(["gemini-pro-test"]);
+			expect(guide.getGuide(job.id)?.title).toBe("Ledger total constant");
+		} finally {
+			await close(server);
 		}
 	});
 });
