@@ -4,10 +4,11 @@
  * Every change appends ONE line, a full snapshot of the record, in a single append-mode write. A line that
  * does not parse is skipped on read (a torn last line after a crash); before the first append to a file whose
  * last line is torn, a newline is appended first so the fragment stays its own unreadable line and the new
- * line stays whole. A deletion rewrites the project's files whole (temp file, then rename) and keeps the
- * highest seq in `seq.json`, so an agent's cursor already past it never sees that number again.
+ * line stays whole. A deletion rewrites the project's files (temp file, then rename) and keeps the
+ * highest seq in `seq.json`, so an agent's cursor already past it never sees that number again. Files are read a
+ * chunk at a time, never whole.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
@@ -27,7 +28,7 @@ import {
   STEPS_FILE,
   SWARM_FILE,
 } from "../schema";
-import type { InboxLog, InboxLogContents, InboxLogUsage } from "./log";
+import type { InboxLog, InboxLogLine } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -49,34 +50,128 @@ const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "threa
 /** Every project file the store reads, in the order it always read them (swarm last: a thread's swarm follows its messages). */
 const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE];
 
-export function jsonlInboxLog(dir: string): InboxLog {
-  return new JsonlInboxLog(dir);
+/** Settings → Storage counts these files; the thread ones line by line. */
+const USAGE_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
+const USAGE_THREAD_FILES: ReadonlySet<string> = new Set([MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]);
+
+/** What a replay's open files may hold in read buffers together; each file reads between the bounds below at a time. */
+const REPLAY_READ_BUDGET = 32 * 1024 * 1024;
+const MIN_READ = 64 * 1024;
+const MAX_READ = 4 * 1024 * 1024;
+
+export interface JsonlInboxLogOptions {
+  /** Bytes read from a file at a time (tests read a few bytes at a time to cross every line boundary). */
+  readBytes?: number;
+}
+
+export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): InboxLog {
+  return new JsonlInboxLog(dir, options.readBytes);
+}
+
+/** One file in a replay's merge: its next readable line. */
+interface Head {
+  path: string;
+  order: number;
+  lines: FileLines;
+  line: InboxLine;
 }
 
 class JsonlInboxLog implements InboxLog {
   /** Files whose last line is torn: the next append starts on a fresh line. */
   private readonly tornFiles = new Set<string>();
 
-  constructor(private readonly dir: string) {}
+  constructor(
+    private readonly dir: string,
+    private readonly readBytes?: number,
+  ) {}
 
-  read(): InboxLogContents {
+  seqFloor(): number {
+    let floor = this.readSeqFloor();
+    // Decisions were removed (2026-10): an older store's decisions.jsonl is left on disk and never applied, but its
+    // seqs still count, so a seq is never handed out twice.
+    for (const folder of this.projectFolders()) floor = Math.max(floor, legacySeqFloor(join(folder, LEGACY_DECISIONS_FILE), this.readBytes ?? MAX_READ));
+    return floor;
+  }
+
+  /**
+   * Each file is in seq order (lines are appended as seqs are handed out), so a merge of the files by seq is the
+   * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
+   */
+  replay(apply: (line: InboxLine) => void, options: { sort?: boolean } = {}): boolean {
     this.tornFiles.clear();
-    let seqFloor = this.readSeqFloor();
-    const lines: InboxLine[] = [];
-    // The Board's initiatives: one file for every project, on the same seq.
-    this.readLines(join(this.dir, INITIATIVES_FILE), lines);
-    this.readLines(join(this.dir, SCHEDULED_FILE), lines);
-    const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
-    if (!existsSync(projectsDir)) return { lines, seqFloor };
-    for (const key of readdirSync(projectsDir)) {
-      const folder = join(projectsDir, key);
-      // Decisions were removed (2026-10): an older store's decisions.jsonl is
-      // left on disk and never applied, but its seqs still count, so a seq is
-      // never handed out twice.
-      seqFloor = Math.max(seqFloor, legacySeqFloor(join(folder, LEGACY_DECISIONS_FILE)));
-      for (const name of PROJECT_FILES) this.readLines(join(folder, name), lines);
+    const files = this.storeFiles();
+    if (options.sort) {
+      const lines: InboxLine[] = [];
+      for (const path of files) {
+        const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
+        if (!reader) continue;
+        for (let raw = reader.next(); raw; raw = reader.next()) {
+          const line = parseInboxLine(raw.toString("utf8"));
+          if (line) lines.push(line);
+        }
+        if (reader.torn) this.tornFiles.add(path);
+      }
+      lines.sort((a, b) => a.seq - b.seq);
+      for (const line of lines) apply(line);
+      return true;
     }
-    return { lines, seqFloor };
+    const readBytes = this.readBytes ?? Math.min(MAX_READ, Math.max(MIN_READ, Math.floor(REPLAY_READ_BUDGET / Math.max(1, files.length))));
+    const heap: Head[] = [];
+    files.forEach((path, order) => {
+      const lines = FileLines.open(path, readBytes);
+      if (!lines) return;
+      const head = { path, order, lines, line: null as unknown as InboxLine };
+      if (this.advance(head)) heap.push(head);
+    });
+    const before = (a: Head, b: Head) => a.line.seq < b.line.seq || (a.line.seq === b.line.seq && a.order < b.order);
+    const down = (from: number) => {
+      for (let i = from; ; ) {
+        const l = 2 * i + 1;
+        let m = i;
+        if (l < heap.length && before(heap[l]!, heap[m]!)) m = l;
+        if (l + 1 < heap.length && before(heap[l + 1]!, heap[m]!)) m = l + 1;
+        if (m === i) return;
+        [heap[i], heap[m]] = [heap[m]!, heap[i]!];
+        i = m;
+      }
+    };
+    for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
+    while (heap.length > 0) {
+      const head = heap[0]!;
+      const line = head.line;
+      apply(line);
+      if (!this.advance(head)) {
+        heap[0] = heap[heap.length - 1]!;
+        heap.pop();
+      } else if (head.line.seq < line.seq) return false;
+      down(0);
+    }
+    return true;
+  }
+
+  /** The file's next readable line into `head`; false at its end (a torn last line noted). */
+  private advance(head: Head): boolean {
+    for (let raw = head.lines.next(); raw; raw = head.lines.next()) {
+      const line = parseInboxLine(raw.toString("utf8"));
+      if (!line) continue;
+      head.line = line;
+      return true;
+    }
+    if (head.lines.torn) this.tornFiles.add(head.path);
+    return false;
+  }
+
+  /** Every store file in the order the store always read them: initiatives, routines, then each project's. */
+  private storeFiles(): string[] {
+    const files = [join(this.dir, INITIATIVES_FILE), join(this.dir, SCHEDULED_FILE)];
+    for (const folder of this.projectFolders()) for (const name of PROJECT_FILES) files.push(join(folder, name));
+    return files;
+  }
+
+  private projectFolders(): string[] {
+    const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
+    if (!existsSync(projectsDir)) return [];
+    return readdirSync(projectsDir).map((key) => join(projectsDir, key));
   }
 
   append(line: InboxLine, project: InboxProject | null): void {
@@ -113,32 +208,36 @@ class JsonlInboxLog implements InboxLog {
     renameSync(temp, path);
   }
 
-  /** Every thread of the batch in one pass per file: the same lines go as deleting them one at a time. */
+  /** Every thread of the batch in one pass per file, read and written a chunk at a time: the same lines go as deleting them one at a time. */
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void {
     this.keepSeqFloor(seq);
     const folder = this.folder(project);
+    const kept = (line: InboxLine): boolean => {
+      if (line.kind === "message") return !threadIds.has(line.record.thread_id);
+      if (line.kind === "question") return !messageIds.has(line.record.message_id);
+      if (line.kind === "annotation") return !threadIds.has(line.record.thread_id);
+      if (line.kind === "steps") return !threadIds.has(line.record.thread_id);
+      if (line.kind === "thread_pull") return !threadIds.has(line.record.thread_id);
+      if (line.kind === "swarm") return !threadIds.has(line.record.thread_id);
+      if (line.kind === "artifact_mark") return !threadIds.has(line.record.thread_id);
+      return true;
+    };
     for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE]) {
       const path = join(folder, name);
-      let text: string;
-      try {
-        text = readFileSync(path, "utf8");
-      } catch {
-        continue;
-      }
-      const kept = text.split("\n").filter((raw) => {
-        const line = parseInboxLine(raw);
-        if (!line) return false;
-        if (line.kind === "message") return !threadIds.has(line.record.thread_id);
-        if (line.kind === "question") return !messageIds.has(line.record.message_id);
-        if (line.kind === "annotation") return !threadIds.has(line.record.thread_id);
-        if (line.kind === "steps") return !threadIds.has(line.record.thread_id);
-        if (line.kind === "thread_pull") return !threadIds.has(line.record.thread_id);
-        if (line.kind === "swarm") return !threadIds.has(line.record.thread_id);
-        if (line.kind === "artifact_mark") return !threadIds.has(line.record.thread_id);
-        return true;
-      });
+      const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
+      if (!reader) continue;
       const temp = `${path}.${process.pid}.tmp`;
-      writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
+      const out = new FileWriter(temp);
+      try {
+        for (let raw = reader.next(); raw; raw = reader.next()) {
+          const line = parseInboxLine(raw.toString("utf8"));
+          if (line && kept(line)) out.line(raw);
+        }
+        out.close();
+      } catch (error) {
+        out.abandon();
+        throw error;
+      }
       renameSync(temp, path);
     }
   }
@@ -158,59 +257,47 @@ class JsonlInboxLog implements InboxLog {
   }
 
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[] {
-    let text = "";
-    try {
-      text = readFileSync(join(this.folder(project), CARDS_FILE), "utf8");
-    } catch {
-      // No file to read (removed under us): the card as it stands is all there is.
-    }
     const lines: { seq: number; card: InboxCard }[] = [];
-    for (const raw of text.split("\n")) {
-      const line = parseInboxLine(raw);
+    // No file to read (removed under us): the card as it stands is all there is.
+    const reader = FileLines.open(join(this.folder(project), CARDS_FILE), this.readBytes ?? MAX_READ);
+    if (!reader) return lines;
+    for (let raw = reader.next(); raw; raw = reader.next()) {
+      const head = headOf(raw);
+      if (head && (head.kind !== "card" || head.id !== cardId)) continue;
+      const line = parseInboxLine(raw.toString("utf8"));
       if (line?.kind === "card" && line.record.id === cardId) lines.push({ seq: line.seq, card: line.record });
     }
     return lines;
   }
 
-  usage(project: InboxProject): InboxLogUsage {
+  /** Byte counts from the file sizes and each thread line's length; a record is parsed only when its line does not start the usual way. */
+  usage(project: InboxProject, onLine: (line: InboxLogLine) => void): number {
     const folder = this.folder(project);
     let bytes = 0;
-    const lines: InboxLogUsage["lines"] = [];
-    for (const name of [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE]) {
-      let text: string;
-      try {
-        text = readFileSync(join(folder, name), "utf8");
-      } catch {
+    for (const name of USAGE_FILES) {
+      const path = join(folder, name);
+      // The project line, an older store's decisions file and the cards count for the project, not a thread.
+      if (!USAGE_THREAD_FILES.has(name)) {
+        try {
+          bytes += statSync(path).size;
+        } catch {
+          // Not there: nothing stored.
+        }
         continue;
       }
-      bytes += Buffer.byteLength(text);
-      // The project line, an older store's decisions file and the cards count for the project, not a thread.
-      if (name === PROJECT_FILE || name === LEGACY_DECISIONS_FILE || name === CARDS_FILE) continue;
-      for (const raw of text.split("\n")) {
-        const line = parseInboxLine(raw);
-        if (line) lines.push({ line, bytes: Buffer.byteLength(raw) + 1 });
+      const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
+      if (!reader) continue;
+      bytes += reader.size;
+      for (let raw = reader.next(); raw; raw = reader.next()) {
+        const head = headOf(raw) ?? parseInboxLine(raw.toString("utf8"));
+        if (head) onLine({ kind: head.kind, id: head.id, bytes: raw.length + 1 });
       }
     }
-    return { bytes, lines };
+    return bytes;
   }
 
   private folder(project: InboxProject): string {
     return join(this.dir, INBOX_PROJECTS_DIR, project.key);
-  }
-
-  /** One store file's lines into `into` (none when it is missing); a torn last line is noted for the next append. */
-  private readLines(path: string, into: InboxLine[]): void {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      return;
-    }
-    if (text.length > 0 && !text.endsWith("\n")) this.tornFiles.add(path);
-    for (const raw of text.split("\n")) {
-      const line = parseInboxLine(raw);
-      if (line) into.push(line);
-    }
   }
 
   /** Keep the highest seq across a deletion: the lines removed may hold it. */
@@ -236,18 +323,15 @@ class JsonlInboxLog implements InboxLog {
  * in 2026-10; the file is kept on disk and its records are never read), or 0.
  * Read leniently: only each line's `seq` counts.
  */
-function legacySeqFloor(path: string): number {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return 0;
-  }
+function legacySeqFloor(path: string, readBytes: number): number {
+  const reader = FileLines.open(path, readBytes);
+  if (!reader) return 0;
   let high = 0;
-  for (const raw of text.split("\n")) {
-    if (!raw.trim()) continue;
+  for (let raw = reader.next(); raw; raw = reader.next()) {
+    const text = raw.toString("utf8");
+    if (!text.trim()) continue;
     try {
-      const seq = (JSON.parse(raw) as { seq?: unknown }).seq;
+      const seq = (JSON.parse(text) as { seq?: unknown }).seq;
       if (typeof seq === "number" && Number.isSafeInteger(seq) && seq > high) high = seq;
     } catch {
       // A torn line: skipped, as the store skips one.
@@ -256,3 +340,142 @@ function legacySeqFloor(path: string): number {
   return high;
 }
 
+/**
+ * A line's kind and id from its first bytes, when it starts as the store writes every line
+ * (`{"v":…,"seq":…,"at":"…","kind":"…","id":"…","record":{`) and ends whole; null otherwise, and the caller parses it.
+ */
+const LINE_HEAD = /^\{"v":\d+,"seq":[1-9]\d*,"at":"[^"\\]*","kind":"([a-z_]+)","id":"([\x21\x23-\x5b\x5d-\x7e]+)","record":\{/;
+function headOf(raw: Buffer): { kind: InboxLine["kind"]; id: string } | null {
+  if (raw[raw.length - 1] !== 0x7d) return null;
+  const match = LINE_HEAD.exec(raw.toString("latin1", 0, Math.min(raw.length, 512)));
+  return match ? { kind: match[1] as InboxLine["kind"], id: match[2]! } : null;
+}
+
+/**
+ * A file's lines, read `readBytes` at a time into one buffer that grows only for a line longer than it: never the
+ * whole file at once. Opened for each read, so a replay over every project's files holds no descriptors.
+ */
+class FileLines {
+  /** The file did not end with a newline: its last line is torn. */
+  torn = false;
+  private buf: Buffer;
+  /** The next unread byte in `buf`, and the end of what it holds. */
+  private start = 0;
+  private end = 0;
+  /** Where the next read starts in the file. */
+  private pos = 0;
+
+  private constructor(
+    private readonly path: string,
+    readonly size: number,
+    readBytes: number,
+  ) {
+    this.buf = Buffer.allocUnsafe(Math.max(1, Math.min(readBytes, size)));
+  }
+
+  /** Null when the file is not there or cannot be read. */
+  static open(path: string, readBytes: number): FileLines | null {
+    try {
+      const stat = statSync(path);
+      return stat.isFile() ? new FileLines(path, stat.size, readBytes) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The next line's bytes without its newline, valid until the next call; null after the last. */
+  next(): Buffer | null {
+    for (;;) {
+      const newline = this.buf.indexOf(10, this.start);
+      if (newline !== -1 && newline < this.end) {
+        const line = this.buf.subarray(this.start, newline);
+        this.start = newline + 1;
+        return line;
+      }
+      if (this.fill()) continue;
+      if (this.start === this.end) return null;
+      this.torn = true;
+      const line = this.buf.subarray(this.start, this.end);
+      this.start = this.end;
+      return line;
+    }
+  }
+
+  private fill(): boolean {
+    if (this.pos >= this.size) return false;
+    const held = this.end - this.start;
+    if (this.start > 0) {
+      this.buf.copyWithin(0, this.start, this.end);
+      this.start = 0;
+      this.end = held;
+    }
+    if (this.end === this.buf.length) {
+      const bigger = Buffer.allocUnsafe(Math.min(this.buf.length * 2, held + (this.size - this.pos)));
+      this.buf.copy(bigger, 0, 0, this.end);
+      this.buf = bigger;
+    }
+    const fd = openSync(this.path, "r");
+    let read: number;
+    try {
+      read = readSync(fd, this.buf, this.end, Math.min(this.buf.length - this.end, this.size - this.pos), this.pos);
+    } finally {
+      closeSync(fd);
+    }
+    if (read <= 0) {
+      this.pos = this.size;
+      return false;
+    }
+    this.end += read;
+    this.pos += read;
+    return true;
+  }
+}
+
+/** Lines written to a new file (owner-only) through one buffer. */
+class FileWriter {
+  private readonly fd: number;
+  private readonly buf = Buffer.allocUnsafe(MAX_READ);
+  private used = 0;
+
+  constructor(private readonly path: string) {
+    this.fd = openSync(path, "w", 0o600);
+  }
+
+  line(bytes: Buffer): void {
+    if (this.used + bytes.length + 1 > this.buf.length) this.flush();
+    if (bytes.length + 1 > this.buf.length) {
+      this.write(bytes);
+      this.write(NEWLINE);
+      return;
+    }
+    bytes.copy(this.buf, this.used);
+    this.buf[this.used + bytes.length] = 10;
+    this.used += bytes.length + 1;
+  }
+
+  close(): void {
+    this.flush();
+    closeSync(this.fd);
+  }
+
+  /** After a failure: the partial file goes. */
+  abandon(): void {
+    try {
+      closeSync(this.fd);
+    } catch {
+      // Closed already.
+    }
+    rmSync(this.path, { force: true });
+  }
+
+  private flush(): void {
+    this.write(this.buf.subarray(0, this.used));
+    this.used = 0;
+  }
+
+  private write(bytes: Buffer): void {
+    for (let at = 0; at < bytes.length; ) at += writeSync(this.fd, bytes, at, bytes.length - at);
+  }
+}
+
+const NEWLINE = Buffer.from("\n");

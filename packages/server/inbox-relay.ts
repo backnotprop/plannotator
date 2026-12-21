@@ -623,10 +623,10 @@ export function createInboxRelay(context: InboxRelayContext) {
         pass: for (;;) {
           const from = sent.get(deviceId);
           if (from === undefined) return;
-          const lines = store.changesSince(from);
-          if (lines.length === 0) break;
           let reached = from;
-          for (const line of lines) {
+          let any = false;
+          for (const line of store.eachChangeSince(from)) {
+            any = true;
             if (!devices.get(deviceId)?.carriage) return;
             const frame = await recordFrame(deviceId, line, reached, key);
             // A carriage frame moved the cursor meanwhile: start again from it.
@@ -635,6 +635,7 @@ export function createInboxRelay(context: InboxRelayContext) {
             reached = line.seq;
             sent.set(deviceId, reached);
           }
+          if (!any) break;
         }
       } while (again.has(deviceId));
     } finally {
