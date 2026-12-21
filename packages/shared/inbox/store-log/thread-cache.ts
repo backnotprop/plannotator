@@ -13,8 +13,9 @@
  * Eviction takes the least recently used threads first, never a pinned one (`InboxThreadSource.pinned`: unsent work),
  * one a store call is writing to (`busy`), or one holding a message its latest line does not give back (a line that
  * only adds page actions to the lines before it, a log with no files). It runs when a read goes over the limits, on
- * `sweep` (idle threads, or all under memory pressure), and never while `hold` is on (the start's replay, a deletion's
- * re-read). Synchronous like the store.
+ * `sweep` (idle threads, or all under memory pressure), and never while a leaving thread's summary is worked out
+ * (`leaving`). The start's replay holds nothing: a thread leaves as at any time, and a later line reads it back.
+ * Synchronous like the store.
  */
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 
@@ -45,6 +46,8 @@ export interface InboxThreadSource {
   read(threadId: string, put: (id: string, record: InboxMessage, bytes: number) => void): void;
   /** A thread that must stay in memory now (unsent work). */
   pinned(threadId: string): boolean;
+  /** The thread is about to leave memory: what is kept of it (its summary) is worked out now, while its messages are here. */
+  leaving?(threadId: string): void;
 }
 
 interface Slot {
@@ -121,22 +124,12 @@ export class InboxThreadCache {
     return this.slots.get(threadId)?.state ?? "absent";
   }
 
-  /** No eviction until the matching `release` (the start's replay: every thread it writes stays until it ends). */
-  hold(): void {
-    this.holding++;
-  }
-
-  release(): void {
-    this.holding = Math.max(0, this.holding - 1);
-    if (this.holding === 0) this.trim(null);
-  }
-
   /** The thread is about to take a write, or a reader is about to read it whole: resident from here, used now. */
   use(threadId: string): void {
     const slot = this.slots.get(threadId);
     if (slot?.state === "loading") throw new Error(`Inbox thread ${threadId} used while it is being read.`);
     if (slot) {
-      // While held (the replay) nothing is evicted, so the order and the time need no upkeep.
+      // While a leaving thread's summary is worked out nothing is evicted, so the order and the time need no upkeep.
       if (this.holding > 0) return;
       this.slots.delete(threadId);
       this.slots.set(threadId, slot);
@@ -238,6 +231,15 @@ export class InboxThreadCache {
 
   private evict(threadId: string, slot: Slot, force = false): void {
     if (!force && (slot.unbacked.size > 0 || slot.state === "loading" || this.busyThreads.has(threadId) || this.source.pinned(threadId))) return;
+    if (!force && this.source.leaving) {
+      this.holding++;
+      try {
+        this.source.leaving(threadId);
+      } finally {
+        this.holding--;
+      }
+      if (this.slots.get(threadId) !== slot) return;
+    }
     for (const id of slot.messages.keys()) this.messages.drop(id);
     this.bytes -= slot.bytes;
     this.slots.delete(threadId);

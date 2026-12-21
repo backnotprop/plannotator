@@ -1616,6 +1616,13 @@ export class InboxStore {
         },
         read: (threadId, put) => this.readThread(threadId, put),
         pinned: (threadId) => this.replyDrafts.has(threadId) || (this.unsentAnnotations.get(threadId) ?? 0) > 0,
+        leaving: (threadId) => {
+          try {
+            this.summaryOf(threadId);
+          } catch {
+            // A record of a shape no summary reads: worked out when a read asks.
+          }
+        },
       },
       limits,
     );
@@ -1657,31 +1664,26 @@ export class InboxStore {
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Every thread the replay writes stays in memory until the load ends (a later line of it would read it back
-    // otherwise), and every summary the list reads is worked out from it before the threads leave memory.
-    this.cache.hold();
-    try {
-      if (!this.log.replay(apply)) {
-        this.clearRecords();
-        this.log.replay(apply, { sort: true });
-      }
-      this.repairUnsentAnswers();
-      this.loadPins();
-      this.loadArtifactPins();
-      this.loadSnoozes();
-      this.loadPriority();
-      this.loadThreadTags();
-      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
-        for (const threadId of this.threadMembers.keys()) {
-          try {
-            this.summaryOf(threadId);
-          } catch {
-            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
-          }
+    // Threads leave memory during the replay as at any time, their summaries worked out as they go (`leaving`); the
+    // rest are worked out once it ends, so the first list reads none from disk.
+    if (!this.log.replay(apply)) {
+      this.clearRecords();
+      this.log.replay(apply, { sort: true });
+    }
+    this.repairUnsentAnswers();
+    this.loadPins();
+    this.loadArtifactPins();
+    this.loadSnoozes();
+    this.loadPriority();
+    this.loadThreadTags();
+    if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+      for (const threadId of this.threadMembers.keys()) {
+        try {
+          this.summaryOf(threadId);
+        } catch {
+          // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
         }
       }
-    } finally {
-      this.cache.release();
     }
   }
 
