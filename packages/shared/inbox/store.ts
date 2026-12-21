@@ -11075,19 +11075,29 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
+    const checkTags = options.tags !== false;
     for (const message of this.deliveryCandidates.values()) {
       if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
-      const candidates: string[] = [];
-      if (message.to) candidates.push(message.to.session);
-      else {
-        const asked = this.askedSession(message);
-        if (asked) candidates.push(asked);
-      }
-      for (const tag of message.tags ?? []) candidates.push(tag.session);
-      for (const session of new Set(candidates)) {
-        if (!sessions.has(session) || !this.pendingFor(message, session, options)) continue;
-        const list = found.get(session) ?? found.set(session, []).get(session)!;
+      const owner = message.to ? message.to.session : this.askedSession(message);
+      if (owner && sessions.has(owner) && this.pendingFor(message, owner, options)) {
+        const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
         list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
+      }
+      const tags = checkTags ? message.tags : undefined;
+      if (tags && tags.length > 0) {
+        let seen: Set<string> | null = null;
+        for (const tag of tags) {
+          const session = tag.session;
+          if (session === owner || !sessions.has(session)) continue;
+          if (tags.length > 1) {
+            seen ??= new Set();
+            if (seen.has(session)) continue;
+            seen.add(session);
+          }
+          if (!this.pendingFor(message, session, options)) continue;
+          const list = found.get(session) ?? found.set(session, []).get(session)!;
+          list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
+        }
       }
     }
     return new Map([...found].map(([session, list]) => [session, list.sort((a, b) => a.seq - b.seq).map((entry) => entry.message)]));

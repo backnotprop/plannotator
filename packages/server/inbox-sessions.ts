@@ -675,14 +675,14 @@ export function createInboxLiveSessions(options: {
    * so a restart starts every clock again (never shorter).
    */
   const waits = new Map<string, Map<string, WaitClock>>();
-  const trackWaitsOf = (session: string, entry: SeenSession | undefined, t: number) => {
+  const trackWaitsOf = (session: string, entry: SeenSession | undefined, t: number, precomputed?: ReadonlyMap<string, InboxMessage[]>) => {
     let clocks = waits.get(session);
     if (!entry || !isLive(entry)) {
       waits.delete(session);
       return;
     }
     if (entry.busy === null && !clocks) return;
-    const pending = pendingOf(session, { tags: entry.tags }).map((item) => item.message);
+    const pending = pendingOf(session, { tags: entry.tags }, precomputed).map((item) => item.message);
     if (clocks) {
       const ids = new Set(pending.map((item) => item.id));
       for (const id of [...clocks.keys()]) if (!ids.has(id)) clocks.delete(id);
@@ -703,7 +703,35 @@ export function createInboxLiveSessions(options: {
   const trackWaits = () => {
     const t = now();
     for (const session of [...waits.keys()]) if (!sessions.has(session)) waits.delete(session);
-    for (const [session, entry] of sessions) trackWaitsOf(session, entry, t);
+    const active: [string, SeenSession][] = [];
+    const withTags = new Set<string>();
+    const withoutTags = new Set<string>();
+    for (const [session, entry] of sessions) {
+      if (!isLive(entry)) {
+        waits.delete(session);
+        continue;
+      }
+      if (entry.busy === null && !waits.has(session)) continue;
+      active.push([session, entry]);
+      const bucket = entry.tags ? withTags : withoutTags;
+      if (continuations.heirOf(session) === null) bucket.add(session);
+      for (const inherited of continuations.inheritedBy(session)) bucket.add(inherited);
+    }
+    if (active.length === 0) return;
+    const pendingTagged = withTags.size > 0 ? store.pendingRepliesFor(withTags, { tags: true }) : new Map<string, InboxMessage[]>();
+    const pendingUntagged = withoutTags.size > 0 ? store.pendingRepliesFor(withoutTags, { tags: false }) : new Map<string, InboxMessage[]>();
+    for (const [session, entry] of active) trackWaitsOf(session, entry, t, entry.tags ? pendingTagged : pendingUntagged);
+  };
+  /** Whether `session` has any item whose auto-send wait clock has started (`waitClockOf` has `autoSince !== null`). */
+  const hasAutoWait = (session: string): boolean => {
+    const standIn = standInOf(session);
+    const clocks = waits.get(standIn?.session ?? session);
+    if (clocks) {
+      for (const clock of clocks.values()) if (clock.autoSince !== null) return true;
+    }
+    if (standIn) return false;
+    const turn = options.turnWaitsOf?.(session);
+    return !!turn && Object.values(turn.items).some((clock) => clock.autoSince !== null);
   };
   /** The clock of an item waiting on `session` (ms), or null. */
   const waitClockOf = (session: string, itemId: string): WaitClock | null => {
@@ -920,13 +948,17 @@ export function createInboxLiveSessions(options: {
    * first. `as` is the session an item waits for (the one its delivery is recorded for). A session another stands in
    * for (taken over while it still polls) is handed none of its own: they are that one's.
    */
-  const pendingOf = (session: string, options: { tags?: boolean } = {}): { message: InboxMessage; as: string }[] => {
-    const own = continuations.heirOf(session) === null ? store.pendingReplies(session, options).map((message) => ({ message, as: session })) : [];
+  const pendingOf = (session: string, options: { tags?: boolean } = {}, precomputed?: ReadonlyMap<string, InboxMessage[]>): { message: InboxMessage; as: string }[] => {
+    const ownList = continuations.heirOf(session) === null ? (precomputed ? (precomputed.get(session) ?? []) : store.pendingReplies(session, options)) : [];
+    const own = ownList.map((message) => ({ message, as: session }));
     const inherited = continuations.inheritedBy(session);
     if (inherited.length === 0) return own;
     const seen = new Set(own.map((item) => item.message.id));
     const out = [...own];
-    for (const [as, list] of store.pendingRepliesFor(new Set(inherited), options)) {
+    const inheritedMap = precomputed
+      ? new Map(inherited.flatMap((id) => { const list = precomputed.get(id); return list ? [[id, list] as const] : []; }))
+      : store.pendingRepliesFor(new Set(inherited), options);
+    for (const [as, list] of inheritedMap) {
       // Taken over while it still polls: an item its own connection claimed before is going in there; never twice.
       // The old id polls throughout a hand-over, so "its connection is there" says nothing about the one process that
       // made the claim: only that claim's own `alive` word does (a claimant rewrites it every few seconds).
@@ -1918,6 +1950,7 @@ export function createInboxLiveSessions(options: {
     steerableSessions,
     autoSendAfterMs,
     trackWaits,
+    hasAutoWait,
     waitClockOf,
     waitOf,
     deliveredIntoTurn,
