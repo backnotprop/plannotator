@@ -5,7 +5,7 @@
  *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
- *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep]
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
@@ -13,8 +13,9 @@
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
  * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads. `walks`
- * opens the store with the cache limits on and times, with thread reads, the server's reads that walked every thread
- * (inbox-store-walks.ts; on a tree without its indexes, the walks they replaced) and search's build.
+ * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with thread reads, the server's reads that walked every thread
+ * (inbox-store-walks.ts; on a tree without its indexes, the walks they replaced) and search's build, with the heap and
+ * resident memory after a full collection at each step.
  * Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
@@ -292,22 +293,27 @@ const oldWalks = {
   },
 };
 
-async function walks(dataDir: string): Promise<void> {
+async function walks(dataDir: string, keep: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory walks");
-  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const store = keep ? InboxStore.open(dataDir) : InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
   const cache = store.kept().cache;
   const indexed = typeof (store as { rootSeenSeq?: unknown }).rootSeenSeq === "function";
   const fresh = indexed ? await import("../../packages/server/inbox-store-walks") : null;
-  const out: Record<string, unknown> = { indexed, threads: store.threadIds().length };
+  const memory = () => {
+    Bun.gc(true);
+    return { heapMb: Math.round(heapStats().heapSize / 1048576), ...procStatus("self") };
+  };
+  const out: Record<string, unknown> = { keep, indexed, threads: store.threadIds().length, notResident: store.threadIds().filter((id) => cache.state(id) !== "resident").length, afterOpen: memory() };
   const measure = async <T>(name: string, run: () => T | Promise<T>) => {
-    cache.evictAll();
+    if (!keep) cache.evictAll();
     const reads = cache.stats().reads;
     const t = performance.now();
     const value = await run();
-    out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value };
+    out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value, after: memory() };
   };
   // The list's summaries once (the first list after a start), as the app has them before any of these runs.
   store.listRows();
+  out.afterList = memory();
   const now = new Date(Math.max(...store.threadIds().slice(-50).map((id) => Date.parse(store.listRow(id)?.last_at ?? "") || 0)));
   await measure("heavyUse", () => (fresh ? fresh.inboxHeavyUse(store, now) : oldWalks.heavy(store, now)));
   await measure("grillMeGap", () => (fresh ? fresh.inboxGrillMeGap(store) : oldWalks.grillMe(store)));
@@ -327,7 +333,7 @@ async function walks(dataDir: string): Promise<void> {
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
-else if (mode === "walks") await walks(args[0]!);
+else if (mode === "walks") await walks(args[0]!, args[1] === "keep");
 else {
   console.error("usage: memory.ts scale|live|store|walks …");
   process.exit(2);
