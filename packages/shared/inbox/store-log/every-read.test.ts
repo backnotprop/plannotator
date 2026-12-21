@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { ownApprovals } from "../approvals";
+import { parseInboxThreadPullRefs } from "@plannotator/core/inbox-types";
 import { InboxStore } from "../store";
 import { inboxTidyPlan } from "../tidy";
 import { jsonlInboxLog } from "./jsonl-log";
@@ -131,6 +132,14 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
   writer.markRead(setAside.id, true);
   const told = send("ses_ended", "done");
   writer.linkApproval(told.id, "", { told: { at: new Date(clock).toISOString(), quote: "yes" } });
+  // A picture nobody marked is an item once its thread's pull request merged: its 👍 is a yes.
+  const shot = { id: `att_${"0".repeat(25)}1`, path: "/work/web/shot.png", named_path: null, name: "shot.png", kind: "image" as const, sent_sha256: "a".repeat(64), size: 1, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
+  const look = writer.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_ended", name: null }, body: "the page", subject: "page", reply_to: null, attachments: [shot] }).message;
+  const refs = parseInboxThreadPullRefs(["o/r#1"], "add");
+  if ("error" in refs) throw new Error(refs.error);
+  const pulls = writer.changeThreadPulls({ thread_id: look.id, add: refs.refs, by: { kind: "person" } });
+  writer.setThreadPullState(look.id, pulls.added[0]!.pull, { state: "merged", title: null, base: null, head: null });
+  writer.ackMessage(look.id, true);
 
   const reachOf = (session: string) => (session === "ses_live" ? ("wakes" as const) : null);
   const reads = () => {
@@ -150,11 +159,15 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
     return { out, count };
   };
   let store = InboxStore.open(dataDir, { now: () => new Date(clock) });
+  store.kept().scanEveryThread(true);
+  const everyThread = reads();
+  store = InboxStore.open(dataDir, { now: () => new Date(clock) });
   const held = reads();
+  expect(held.out).toEqual(everyThread.out);
   store = InboxStore.open(dataDir, { now: () => new Date(clock), threadCache: READ_BACK });
   const readBack = reads();
   expect(readBack.out).toEqual(held.out);
-  expect(held.out).toEqual({ decisions: [`${asking.id}/${writer.questionsOf(asking.id)[0]!.key}`], setAside: [setAside.id], approvals: [told.id], tidy: [[asking.id]] });
+  expect(held.out).toEqual({ decisions: [`${asking.id}/${writer.questionsOf(asking.id)[0]!.key}`], setAside: [setAside.id], approvals: [told.id, look.id], tidy: [[asking.id]] });
   // On every thread before: 43 reads each.
   expect(Object.entries(readBack.count).filter(([, n]) => n > 4)).toEqual([]);
 });
