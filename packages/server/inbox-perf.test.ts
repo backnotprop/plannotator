@@ -214,6 +214,23 @@ test("watchLoopStalls hears a blocked event loop, and stops", async () => {
   expect(stalls.length).toBe(seen);
 });
 
+test("a stall carries the CPU the Inbox used over it and its memory", async () => {
+  const stalls: { ms: number; cause: StallCause }[] = [];
+  const stop = watchLoopStalls((ms, cause) => stalls.push({ ms, cause }));
+  try {
+    await Bun.sleep(300);
+    stalls.length = 0;
+    busy(STALL_BUSY_MS);
+    const own = await firstStall(stalls);
+    expect(Number.isFinite(own!.cause.cpu_ms)).toBe(true);
+    expect(own!.cause.cpu_ms!).toBeGreaterThan(STALL_BUSY_MS / 10);
+    expect(own!.cause.heap_mb!).toBeGreaterThan(0);
+    expect(own!.cause.rss_mb!).toBeGreaterThan(0);
+  } finally {
+    stop();
+  }
+});
+
 /**
  * A block counts from the watch tick it delays, so it can start up to one tick before that tick is due: only a block
  * longer than a tick plus the threshold is sure to be a stall, wherever it falls between ticks. A 300 ms block was

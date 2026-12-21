@@ -13,6 +13,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 | small | 200 | 2,000 | 5 | 4 |
 | medium | 1,000 | 10,000 | 40 | 8 |
 | large | 2,000 | 20,000 | 150 | 12 |
+| busy | 2,000 | 20,000 | 120 | 12 |
 | huge | 5,000 | 60,000 | 400 | 20 |
 
 `--out` must be a new folder in the OS temp dir or `/tmp`. Every line is written through the store's own code (`InboxStore`, `recordInboxAttachments`, `captureInboxInlineImages`). The world has:
@@ -63,6 +64,18 @@ The script copies the data dir, turns launch and routines off, and pins the port
 6. Stops the Inbox by its pid and collects the `loop_stall`, `slow_req` and `store_load` lines from the Inbox's `debug.log`.
 
 Run one Inbox at a time.
+
+### Loop under load
+
+`loop.ts` measures what holds the server's event loop while it is in use. It runs one sandboxed Inbox from `--repo` (any checkout, so one driver compares revisions) over a copy of the seed, with three stand-in linked machines, every seeded session polling (one in eight going in and out of a turn), a coordinator of 100 threads, two windows reading the list once a second each and an agent writing every 1.5 s. The loop is sampled every 5 ms inside the server.
+
+```sh
+bun scripts/inbox-perf/seed.ts --preset busy --launched 0.4 --out /tmp/inbox-perf/busy
+bun scripts/inbox-perf/seed.ts --preset medium --seed 7 --out /tmp/inbox-perf/far
+bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --far /tmp/inbox-perf/far --label main
+```
+
+`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
 
 ## 4. Tables
 
