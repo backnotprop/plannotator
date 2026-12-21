@@ -1,0 +1,45 @@
+/**
+ * The saved index end to end: after a start that read every line, the child (the `inbox-index` command) writes the
+ * index while the Inbox keeps writing, and the next start reads it and shows what a start from the files shows.
+ */
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { everyRead } from "../shared/inbox/store-log/reads";
+import { writeInboxWorld } from "../shared/inbox/store-log/world";
+import { startInboxIndexSaves } from "./inbox-index";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const SESSIONS = ["ses_world_a", "ses_world_b", "ses_world_c"];
+const AGENT = { kind: "agent" as const, host: "claude-code", session: "ses_world_a", name: "Tide" };
+
+test("the child writes the index as the Inbox writes, and the next start reads it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-index-"));
+  roots.push(dataDir);
+  const { now } = writeInboxWorld({ dataDir, seed: 21, steps: 300 });
+  const entry = join(dataDir, "index-entry.ts");
+  writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(resolve(import.meta.dir, "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
+  const store = InboxStore.open(dataDir, { now, savedIndex: true });
+  expect(store.indexStatus().restored).toBe(false);
+  const project = store.ensureProject({ name: "web", root: "/work/web" });
+  const events: { event: string; data: Record<string, unknown> }[] = [];
+  const saves = startInboxIndexSaves(store, dataDir, { afterRebuildMs: 0, invocation: { binary: process.execPath, entry }, log: (event, data) => events.push({ event, data }) });
+  let sent = 0;
+  while (events.length === 0) {
+    store.sendMessage({ project_id: project.id, author: AGENT, thread: `While it saves ${sent++}`, body: "Written while the child reads." });
+    await Bun.sleep(5);
+  }
+  saves.stop();
+  expect(events.map((e) => [e.event, e.data.written, e.data.error])).toEqual([["index_saved", true, null]]);
+  expect(store.indexStatus().seqsSince).toBeLessThan(sent + 1);
+  store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the save", body: "Replayed from the tail." });
+  const restarted = InboxStore.open(dataDir, { now, savedIndex: true });
+  expect(restarted.indexStatus().restored).toBe(true);
+  expect(everyRead(restarted, { sessions: SESSIONS, bytes: true })).toEqual(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: true }));
+}, 120_000);

@@ -300,10 +300,11 @@ import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
 import { INBOX_THREAD_CACHE_LIMITS, InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
-import { InboxMessageIndexes } from "./store-indexes";
+import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from "./store-indexes";
 import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
+import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_VERSION, inboxIndexBuild, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1298,6 +1299,63 @@ function readExactly(fd: number, offset: number, length: number, into?: Buffer):
   return bytes;
 }
 
+/**
+ * The store's fields a saved index leaves out: what this process holds for its own life (the thread cache, live
+ * sessions, listeners, memos, hand-overs) and what a start reads from files of their own (drafts, pins, snoozes,
+ * Priority, tags). The rest is what applying the lines built, and a start from the index takes it back.
+ */
+const INDEX_SKIP = new Set([
+  "dir",
+  "now",
+  "log",
+  "cache",
+  "messages",
+  "messageSeq",
+  "deliveryPresence",
+  "handover",
+  "heldAnswers",
+  "stillOpenWritten",
+  "deliveryAlerts",
+  "usageRefs",
+  "rowsMemo",
+  "rowCommentWords",
+  "previewLines",
+  "askThreads",
+  "launchesRead",
+  "markCuts",
+  "scanEveryThread",
+  "indexSaved",
+  "listeners",
+  "replyDraftListeners",
+  "pinListeners",
+  "artifactPinListeners",
+  "snoozeListeners",
+  "priorityListeners",
+  "deletionListeners",
+  "threadTagListeners",
+  "replyDrafts",
+  "replyDraftRemovals",
+  "replyDraftSentAs",
+  "replyDraftKeys",
+  "pinList",
+  "artifactPinList",
+  "snoozeList",
+  "priorityState",
+  "threadTagMarks",
+  "tagColourState",
+]);
+
+/** What `InboxStore.saveIndexFromFiles` did: read from the last index or every line, and what it wrote. */
+export interface InboxIndexSave {
+  written: boolean;
+  restored: boolean;
+  seq: number;
+  readMs: number;
+  saveMs: number;
+  bytes: number;
+  error: string | null;
+}
+
 /** Lines read by their places, each file opened once until `close`. */
 class InboxLineReader {
   private readonly fds = new Map<string, number>();
@@ -1678,16 +1736,67 @@ export class InboxStore {
       limits,
     );
     this.messages = this.cache.messages;
+    InboxStore.indexClasses ??= inboxIndexClasses(this.indexFields(), [InboxThreadMarks, Counted, InboxKeyIndex]);
+  }
+
+  /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
+  private static indexClasses: object[] | null = null;
+  /** When the saved index was last written or read, and whether this start read it. */
+  private indexSaved = { seq: 0, restored: false };
+
+  private indexFields(): Record<string, unknown> {
+    const self = this as unknown as Record<string, unknown>;
+    const state: Record<string, unknown> = {};
+    for (const key of Object.getOwnPropertyNames(this)) {
+      const value = self[key];
+      if (!INDEX_SKIP.has(key) && typeof value !== "function") state[key] = value;
+    }
+    return state;
   }
 
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
    * default. `threadCache`: how many threads' messages stay in memory (`INBOX_THREAD_CACHE_LIMITS` by default).
    */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
-    store.load();
+  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean } = {}): InboxStore {
+    return InboxStore.openWith(dataDir, options, true);
+  }
+
+  /** `full`: also what a start does after the lines (repairs, pins, snoozes, Priority, tags); a store read only to save the index does none of it. */
+  private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean }, full: boolean): InboxStore {
+    const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    if (options.savedIndex) {
+      const fromIndex = make();
+      if (fromIndex.loadFromIndex(full)) return fromIndex;
+    }
+    const store = make();
+    store.load(full);
     return store;
+  }
+
+  /**
+   * Read the store as another process writes it, and write its saved index (the Inbox runs this in a child, so its
+   * own loop never carries the work): from the last index and the lines after it when that one holds, else from
+   * every line. The index covers each file only as far as this read it. Writes nothing else.
+   */
+  static saveIndexFromFiles(dataDir: string, options: { now?: () => Date; zstd?: number } = {}): InboxIndexSave {
+    const started = performance.now();
+    const store = InboxStore.openWith(dataDir, { now: options.now, log: (dir) => jsonlInboxLog(dir, { readOnly: true }), savedIndex: true }, false);
+    const read = Math.round(performance.now() - started);
+    const out: InboxIndexSave = { written: false, restored: store.indexSaved.restored, seq: store.seq, readMs: read, saveMs: 0, bytes: 0, error: null };
+    const replayed = store.log.replayedTo?.();
+    if (!store.log.files || !replayed) return { ...out, error: "This log keeps no saved index." };
+    const t = performance.now();
+    try {
+      const state = serializeInboxIndex(store.indexFields(), InboxStore.indexClasses!);
+      const files = inboxIndexFiles(store.dir, store.log.files(), replayed);
+      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, build: inboxIndexBuild(), seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
+      out.written = true;
+    } catch (err) {
+      out.error = err instanceof Error ? err.message : String(err);
+    }
+    out.saveMs = Math.round(performance.now() - t);
+    return out;
   }
 
   /** Let idle threads' messages leave memory, or every thread's that may go when memory is short (`pressure`). */
@@ -1697,13 +1806,115 @@ export class InboxStore {
 
   // ─────────────────────────── reading ───────────────────────────
 
-  private load(): void {
-    this.changes += 1;
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  private load(full = true): void {
+    this.beginLoad(full);
+    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
+    // the rest are worked out once it ends, so the first list reads none from disk.
+    this.cache.replaying(true);
     try {
-      chmodSync(this.dir, 0o700);
+      const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
+      if (!this.log.replay(apply)) {
+        this.clearRecords();
+        this.log.replay(apply, { sort: true });
+      }
+      this.endLoad(full);
+    } finally {
+      this.cache.replaying(false);
+    }
+  }
+
+  /**
+   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, with this store half
+   * read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
+   */
+  private loadFromIndex(full: boolean): boolean {
+    if (!this.log.files) return false;
+    this.beginLoad(full);
+    const build = inboxIndexBuild();
+    const saved = readInboxIndex(this.dir, build);
+    if (!saved) return false;
+    const files = this.log.files();
+    const from = inboxIndexCoverage(this.dir, saved.meta.files, files);
+    if (!from) return false;
+    let state: Record<string, unknown>;
+    try {
+      state = deserializeInboxIndex(saved.payload, InboxStore.indexClasses!);
     } catch {
-      // Best effort (Windows, a filesystem without modes).
+      return false;
+    }
+    const self = this as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(state)) self[key] = value;
+    this.seq = Math.max(this.seq, this.log.seqFloor());
+    let later = true;
+    this.cache.replaying(true);
+    try {
+      const replayed = this.log.replay(
+        (line, place) => {
+          if (line.seq <= saved.meta.seq) later = false;
+          if (later) this.apply(line, place);
+        },
+        { from },
+      );
+      if (!replayed || !later || !this.sameFilesReplayed(saved.meta.files) || !this.indexAgrees()) return false;
+      this.endLoad(full);
+    } finally {
+      this.cache.replaying(false);
+    }
+    this.indexSaved = { seq: saved.meta.seq, restored: true };
+    return true;
+  }
+
+  /** The replay read the files the index covered, not ones a compaction swap put back after they were checked. */
+  private sameFilesReplayed(files: readonly InboxIndexFile[]): boolean {
+    const read = this.log.replayedTo?.();
+    if (!read) return false;
+    for (const file of files) {
+      if (file.covered === 0) continue;
+      if (read.get(join(this.dir, file.path))?.ino !== file.ino) return false;
+    }
+    return true;
+  }
+
+  /** A few threads' summaries, worked out again from their lines, equal the index's. */
+  private indexAgrees(): boolean {
+    const threads = [...this.records.threadsWithMessages()];
+    const step = Math.max(1, Math.floor(threads.length / 6));
+    const picked = new Set<string>();
+    for (let i = 0; i < threads.length && picked.size < 6; i += step) picked.add(threads[i]!);
+    for (const threadId of threads.slice(-2)) picked.add(threadId);
+    for (const threadId of picked) {
+      const kept = this.keptFacts.get(threadId);
+      if (!kept) continue;
+      let fresh: InboxThreadFacts | null;
+      try {
+        fresh = this.threadFacts(threadId);
+      } catch {
+        return false;
+      }
+      if (!fresh || !Bun.deepEquals({ ...kept.row }, { ...fresh.row }) || !Bun.deepEquals(kept.decide, fresh.decide) || !Bun.deepEquals(kept.owner, fresh.owner)) return false;
+    }
+    return true;
+  }
+
+  /** The Inbox's child wrote the saved index (`saveIndexFromFiles`), covering the lines to `seq`. */
+  noteIndexWritten(seq: number): void {
+    this.indexSaved = { seq: Math.max(this.indexSaved.seq, seq), restored: this.indexSaved.restored };
+  }
+
+  /** Whether this start read the saved index, and how many seqs came after the index it read or its child last wrote. */
+  indexStatus(): { restored: boolean; seqsSince: number } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
+  }
+
+  private beginLoad(full: boolean): void {
+    this.changes += 1;
+    if (full) {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        chmodSync(this.dir, 0o700);
+      } catch {
+        // Best effort (Windows, a filesystem without modes).
+      }
     }
     this.seq = Math.max(this.seq, this.log.seqFloor());
     this.replyDrafts.clear();
@@ -1714,32 +1925,26 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
-    const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
-    // the rest are worked out once it ends, so the first list reads none from disk.
-    this.cache.replaying(true);
-    try {
-      if (!this.log.replay(apply)) {
-        this.clearRecords();
-        this.log.replay(apply, { sort: true });
-      }
+  }
+
+  private endLoad(full: boolean): void {
+    if (full) {
       this.repairUnsentAnswers();
       this.loadPins();
       this.loadArtifactPins();
       this.loadSnoozes();
       this.loadPriority();
       this.loadThreadTags();
-      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
-        for (const threadId of this.records.threadsWithMessages()) {
-          try {
-            this.summaryOf(threadId);
-          } catch {
-            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
-          }
+    }
+    if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+      for (const threadId of this.records.threadsWithMessages()) {
+        if (this.keptFacts.has(threadId)) continue;
+        try {
+          this.summaryOf(threadId);
+        } catch {
+          // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
         }
       }
-    } finally {
-      this.cache.replaying(false);
     }
   }
 
@@ -6680,8 +6885,8 @@ export class InboxStore {
     const projects: InboxProjectUsage[] = [];
     const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));
     // Every blob once in the total; a project and a thread count each blob they use once.
-    // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted.
-    let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes();
+    // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted. So does the saved index.
+    let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes() + inboxIndexBytes(this.dir);
     // Size and Delete stay per folder: a combined project keeps its own files, so it keeps its own row, by its own name.
     for (const stored of this.allProjects()) {
       const head = this.canonicalProjectId(stored.id);
@@ -10207,6 +10412,8 @@ export class InboxStore {
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
     const stillNamed = this.markupsOf(() => true);
     removeInboxMarkups(this.dir, [...deletedMarkups].filter((name) => !stillNamed.has(name)));
+    // The saved index holds what was deleted: it goes now, and the next one is written without it.
+    removeInboxIndex(this.dir);
     for (const listener of this.deletionListeners) {
       try {
         listener();

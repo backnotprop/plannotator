@@ -343,6 +343,7 @@ import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-copies";
 import { startInboxCompaction } from "./inbox-compact";
+import { startInboxIndexSaves } from "./inbox-index";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
@@ -1581,9 +1582,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadStarted = performance.now();
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
-  const store = InboxStore.open(dataDir, options.storeNow ? { now: options.storeNow } : {});
+  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), savedIndex: true });
+  const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });
   // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
-  const threadSweep = setInterval(() => void inboxMemoryShort().then((pressure) => store.sweepThreads({ pressure })), INBOX_THREAD_SWEEP_MS);
+  const threadSweep = setInterval(() => {
+    void inboxMemoryShort().then((pressure) => store.sweepThreads({ pressure }));
+    indexSaves.tick();
+  }, INBOX_THREAD_SWEEP_MS);
   threadSweep.unref?.();
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
   const storeLoadMs = performance.now() - storeLoadStarted;
@@ -8957,6 +8962,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A deletion writes no record either: the other windows and the linked machines (an older one too) read the list again
   // on the same frame, so a deleted thread's row leaves them.
   const stopDeletionEvents = store.onDeletion(() => {
+    indexSaves.stale();
     for (const listener of pinListeners) listener();
   });
   const stopPriorityEvents = store.onPriorityChange(() => {
@@ -12805,7 +12811,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           let messages = 0;
           const threadIds = store.threadIds();
           for (const id of threadIds) messages += store.threadMessageIds(id).length;
-          debugLog.note("store_load", { ms: Math.round(storeLoadMs), threads: threadIds.length, messages });
+          debugLog.note("store_load", { ms: Math.round(storeLoadMs), threads: threadIds.length, messages, from_index: store.indexStatus().restored });
         }
         return handleMarkingSnoozes(req, via);
       })
@@ -13150,7 +13156,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   }, 0);
 
   // Old record versions dropped in the background, a project at a time, in a child at low priority (inbox-compact.ts).
-  const stopCompaction = startInboxCompaction(store, { version, log: (event, data) => debugLog?.note(event, data) });
+  const stopCompaction = startInboxCompaction(store, {
+    version,
+    log: (event, data) => {
+      if (event === "compacted") indexSaves.stale();
+      debugLog?.note(event, data);
+    },
+  });
 
   let stopped = false;
   /** The tailnet port whose take-down failed at the stop, for the data-gone message. */
@@ -13169,6 +13181,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     acted.flush();
     clearInterval(dataCheck);
     clearInterval(threadSweep);
+    indexSaves.stop();
     windows.stop();
     liveSites.stop();
     for (const timer of setAsideTimers) clearTimeout(timer);
