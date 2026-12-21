@@ -21,7 +21,7 @@ The Inbox tool starts off. Run `plannotator inbox` once: it finds the plugin and
 
 ## Good to know
 
-- Only your own sessions get it: the terminal, the TUI, the Desktop app, and your own direct messages to the bot. Your own direct messages count when you are on that platform's DM admin list (`allow_admin_from`), or when its allowlist names only you. In any other chat the tool refuses and nothing reaches the Inbox.
+- Only your own sessions get it: the terminal, the TUI, the Desktop app, and chats where you wrote the message, whether a direct message to the bot, a channel or a thread. You count as the owner when you are on that platform's admin list (`allow_admin_from`), or when its allowlist names only you. A turn someone else started refuses the tool, and nothing reaches the Inbox. Your reply comes back into the chat that asked, so in a channel the people there see the agent's answer.
 - Your reply waits until the session is idle, then starts a turn. It never goes into a running turn.
 - In Hermes's classic window (`hermes`) the woken turn runs and is saved in the session, but that window does not show it. `hermes --tui` shows your reply and the answer as they happen.
 - Tested on Hermes Agent 0.23.1 on Linux with a stand-in model; not yet on macOS, the Desktop app or real chat accounts.

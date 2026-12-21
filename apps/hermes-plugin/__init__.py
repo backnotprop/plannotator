@@ -11,7 +11,7 @@ from .link import Link, plannotator_command
 
 logger = logging.getLogger(__name__)
 
-NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and their own direct messages."
+NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and chats where they wrote the message (a direct message, a channel or a thread)."
 NO_WAKE = f"Replies will not come back into this session by themselves: Hermes has not allowed the Plannotator plugin to start turns. Read them later with read_thread, or tell the person to run: {hermes.GRANT_COMMAND}"
 START_TIMEOUT_S = 5.0
 REFRESH_S = 5.0
