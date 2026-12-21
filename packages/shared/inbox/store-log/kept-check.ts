@@ -11,6 +11,7 @@ import { closeSync, openSync, readSync } from "node:fs";
 import { inboxQuestionState } from "@plannotator/core/inbox-questions";
 import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "../store";
+import { picturedOf } from "../store-indexes";
 
 /** The row's keys `decoratedRow` adds at read time. */
 const DECORATION = ["unsent", "delivery", "project", "super", "section", "unread", "session_ended"] as const;
@@ -141,7 +142,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     setAsideNotes: Object.fromEntries([...indexes.setAsideNotes].sort(([a], [b]) => a.localeCompare(b))),
     approvalsTold: sortedIds(indexes.approvalsTold),
     goodMarks: sortedIds(indexes.goodMarks),
-    pictured: sortedIds(indexes.pictured),
+    pictured: Object.fromEntries([...indexes.pictured].sort(([a], [b]) => a.localeCompare(b))),
     personReplied: Object.fromEntries([...indexes.personReplied.keys()].sort().map((id) => [id, indexes.personReplied.count(id)])),
     personTo: Object.fromEntries(
       [...indexes.personTo].flatMap(([session, threads]) => [...threads.keys()].map((t) => [`${session} ${t}`, threads.count(t)] as const)).sort(([a], [b]) => a.localeCompare(b)),
@@ -187,7 +188,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     ),
     approvalsTold: ids(messages.filter((m) => m.approvals?.[""]?.told)),
     goodMarks: ids(messages.filter((m) => m.author.kind === "agent" && (m.looked?.at || (m.ack && !m.ack.reaction)))),
-    pictured: ids(messages.filter((m) => m.author.kind === "agent" && (m.inline_images?.length || m.attachments?.some((a) => ["image", "video", "html"].includes(a.kind))))),
+    pictured: Object.fromEntries(messages.flatMap((m) => (picturedOf(m) ? [[m.id, picturedOf(m)] as const] : [])).sort(([a], [b]) => a.localeCompare(b))),
     personReplied: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.reply_to ? [m.reply_to] : []))),
     personTo: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.to?.session ? [`${m.to.session} ${m.thread_id}`] : []))),
     rows: todayRows,

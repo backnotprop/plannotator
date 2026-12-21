@@ -2732,18 +2732,33 @@ export class InboxStore {
     if (all) return all;
     const { approvalsTold, goodMarks, personReplied, pictured } = this.messageIndexes;
     const out = new Set<string>();
-    const add = (id: string) => {
+    for (const id of approvalsTold) {
       const threadId = this.messageThread(id);
       if (threadId) out.add(threadId);
-    };
-    for (const id of approvalsTold) add(id);
-    for (const id of goodMarks) if (pictured.has(id)) add(id);
-    for (const id of personReplied.keys()) if (pictured.has(id)) add(id);
+    }
+    // A look's yes or the person's words on it: only on a message that is an item (marked, before and after, or the
+    // last one shown in a thread whose pull requests merged).
+    for (const id of [...goodMarks, ...personReplied.keys()]) {
+      const shown = pictured.get(id);
+      if (shown?.shows && (shown.stands || this.pullsMerged(shown.thread))) out.add(shown.thread);
+    }
+    // A card's answer, with a picture of its message named in the card.
     for (const record of this.questions.values()) {
-      if (record.kind === "action" || !pictured.has(record.message_id)) continue;
-      if (record.answered_in_reply || record.answer !== null) add(record.message_id);
+      const shown = record.kind === "action" ? undefined : pictured.get(record.message_id);
+      if (!shown?.refs.length || (!record.answered_in_reply && record.answer === null)) continue;
+      const texts = [false, true].map((closed) => JSON.stringify(toInboxQuestion(record, closed)));
+      if (shown.refs.some((ref) => texts.some((text) => text.includes(JSON.stringify(ref).slice(1, -1))))) out.add(shown.thread);
     }
     return out;
+  }
+
+  /** `threadLooks`' merged: every pull request of the thread merged or closed, one merged. */
+  private pullsMerged(threadId: string): boolean {
+    const pulls = [...(this.pullIdsByThread.get(threadId) ?? [])].flatMap((id) => {
+      const pull = this.pullsById.get(id);
+      return pull && pull.removed_at === undefined ? [pull] : [];
+    });
+    return pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
   }
 
   /**

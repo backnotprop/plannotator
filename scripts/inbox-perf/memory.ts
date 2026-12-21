@@ -235,12 +235,13 @@ function loops(dataDir: string): void {
   const live = new Set(latest.slice(0, 10).map(([session]) => session));
   const reachOf = (session: string) => (live.has(session) ? ("wakes" as const) : null);
   const now = Date.now();
+  const yielded = (threads: string[]) => ({ items: threads.length, threads: new Set(threads).size });
   const reads: Record<string, () => unknown> = {
-    decisions: () => store.openDecisions().length,
-    decisionsBare: () => store.openDecisions({ bare: true }).length,
-    setAsideDue: () => store.setAsideDue(0).length + store.setAsideDue(10_000).length,
-    approvals: () => ownApprovals(store).length,
-    tidyPlan: () => inboxTidyPlan(store, { projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.length,
+    decisions: () => yielded(store.openDecisions().map((d) => d.thread.id)),
+    decisionsBare: () => yielded(store.openDecisions({ bare: true }).map((d) => d.thread.id)),
+    setAsideDue: () => yielded([...store.setAsideDue(0), ...store.setAsideDue(10_000)]),
+    approvals: () => yielded(ownApprovals(store).map((a) => a.thread.id)),
+    tidyPlan: () => yielded(inboxTidyPlan(store, { projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.flatMap((a) => a.items.flatMap((i) => (i.thread_id ? [i.thread_id] : [])))),
     tidyRun: () => inboxTidyRun(store, { now, idleSince: () => null, reachOf })?.agents.length ?? null,
   };
   const out: Record<string, unknown> = { threads: store.threadIds().length, live: live.size };
