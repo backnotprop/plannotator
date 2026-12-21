@@ -1350,6 +1350,9 @@ export class InboxStore {
   private readonly candidateAsked = new Map<string, string | null>();
   /** Messages taken back (the start's check of sent answers reads only these). */
   private readonly takenBackIds = new Set<string>();
+  /** Questions open or picked by their records alone (`threadMayAsk`), and the threads holding them as of a seq and change. */
+  private readonly questionsOpenOrPicked = new Set<string>();
+  private askThreads: { seq: number; changes: number; threads: Set<string> } | null = null;
   /** `launchedRoots` and `scheduledRunLaunches` as of `launchesSeq`: each row's wake checks read them. */
   private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[] } | null = null;
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
@@ -1743,6 +1746,22 @@ export class InboxStore {
     const waiting = state === "open" || (state === "picked" && (record.kind !== "action" || (record.action_result?.by === "person" && record.action_result.staged === true)));
     if (waiting) this.questionsWaiting.add(record.id);
     else this.questionsWaiting.delete(record.id);
+    if (state === "open" || state === "picked") this.questionsOpenOrPicked.add(record.id);
+    else this.questionsOpenOrPicked.delete(record.id);
+  }
+
+  /** Whether a question in the thread may be open or picked (an archive may still close it): a filter before reading the thread. */
+  threadMayAsk(threadId: string): boolean {
+    if (this.askThreads?.seq !== this.seq || this.askThreads.changes !== this.changes) {
+      const threads = new Set<string>();
+      for (const id of this.questionsOpenOrPicked) {
+        const record = this.questions.get(id);
+        const thread = record && this.messageThread(record.message_id);
+        if (thread) threads.add(thread);
+      }
+      this.askThreads = { seq: this.seq, changes: this.changes, threads };
+    }
+    return this.askThreads.threads.has(threadId);
   }
 
   /** Only this thread's row reads what changed: the next `listRows()` works out that one again and keeps the others. */
@@ -3814,7 +3833,11 @@ export class InboxStore {
     const kept = this.keptFacts.get(threadId);
     if (kept) return kept;
     const facts = this.threadFacts(threadId);
-    if (facts) this.keptFacts.set(threadId, facts);
+    if (facts) {
+      this.keptFacts.set(threadId, facts);
+      // The list's last send too, while the thread's messages are in memory.
+      this.personLastSent(threadId);
+    }
     return facts;
   }
 
@@ -9991,6 +10014,8 @@ export class InboxStore {
     this.deliveryCandidates.clear();
     this.candidateAsked.clear();
     this.takenBackIds.clear();
+    this.questionsOpenOrPicked.clear();
+    this.askThreads = null;
     this.launchesRead = null;
     this.launchedRootIds.clear();
     this.launchesSeq++;
