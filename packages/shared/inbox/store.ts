@@ -3511,11 +3511,16 @@ export class InboxStore {
    * A thread's messages, taken back too, in `threadMessageIds` order: from memory when the thread is resident, else
    * read from its lines without keeping them, so a walk of every thread neither fills nor empties the thread cache.
    */
-  peekThread(threadId: string): InboxMessage[] {
+  peekThread(threadId: string, questions?: Map<string, InboxQuestionRecord>): InboxMessage[] {
     const ids = this.memberIds(threadId);
     if (this.cache.state(threadId) === "resident") return ids.flatMap((id) => this.messages.get(id) ?? []);
     const read = new Map<string, InboxMessage>();
-    if (ids.length > 0) this.readThread(threadId, (kind, id, record) => kind === "message" && read.set(id, record as InboxMessage));
+    if (ids.length > 0) {
+      this.readThread(threadId, (kind, id, record) => {
+        if (kind === "message") read.set(id, record as InboxMessage);
+        else questions?.set(id, record as InboxQuestionRecord);
+      });
+    }
     return ids.flatMap((id) => read.get(id) ?? this.messages.get(id) ?? []);
   }
 
@@ -3716,9 +3721,9 @@ export class InboxStore {
     return [...(this.annotationsByThread.get(threadId) ?? [])].map((id) => this.annotations.get(id)!);
   }
 
-  private questionRecords(messageId: string): InboxQuestionRecord[] {
+  private questionRecords(messageId: string, get = (id: string) => this.questions.get(id)): InboxQuestionRecord[] {
     const out: InboxQuestionRecord[] = [];
-    for (const id of this.questionIdsOf(messageId)) out.push(this.questions.get(id)!);
+    for (const id of this.questionIdsOf(messageId)) out.push(get(id)!);
     // The body's by position, then each attached file's (issue #2828), the files in the order they were written.
     return inboxQuestionsInPlaceOrder(out);
   }
@@ -3797,11 +3802,12 @@ export class InboxStore {
     return this.questionRecords(messageId).map((record) => toInboxQuestion(record, closed));
   }
 
-  /** `questionsOf` for a message already read with its thread's root (`peekThread`): no message is read again. */
-  questionsOfRead(message: InboxMessage, root: InboxMessage | null): InboxQuestion[] {
+  /** `questionsOf` for a message already read with its thread's root and questions (`peekThread`): nothing is read again. */
+  questionsOfRead(message: InboxMessage, root: InboxMessage | null, peeked?: ReadonlyMap<string, InboxQuestionRecord>): InboxQuestion[] {
     const archiveSeq = this.archiveSeqOf(root?.id === message.thread_id ? root : null);
     const closed = archiveSeq !== null && (this.messageSeq.get(message.id) ?? 0) < archiveSeq;
-    return this.questionRecords(message.id).map((record) => toInboxQuestion(record, closed));
+    const records = peeked ? this.questionRecords(message.id, (id) => peeked.get(id) ?? this.questions.get(id)) : this.questionRecords(message.id);
+    return records.map((record) => toInboxQuestion(record, closed));
   }
 
   private wire(message: InboxStoredMessage): InboxMessageWire {
