@@ -75,13 +75,13 @@ bun scripts/inbox-perf/seed.ts --preset medium --seed 7 --out /tmp/inbox-perf/fa
 bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --far /tmp/inbox-perf/far --label main
 ```
 
-`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions.
+`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
 
 `--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
 
 ### Against the last release
 
-The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails when this build's Inbox is clearly slower than the last release's. `release-speed.ts` seeds the `busy` world with the release's own store, then runs `loop.ts --window` for the release and this build in turn on one runner and judges the ratio inside each pair, so the runner's speed cancels out.
+The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails when this build's Inbox is clearly slower than the last release's. `release-speed.ts` seeds the `busy` world with the release's own store, then runs `loop.ts --window` for the release and this build in turn on one runner and judges the ratio inside each pair, so the runner's speed cancels out. Each release is compared only with the one before it: small slowdowns over several releases can add up unseen.
 
 ```sh
 bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built>

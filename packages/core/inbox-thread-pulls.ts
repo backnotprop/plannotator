@@ -223,7 +223,11 @@ function inPlay(state: InboxThreadPullState): boolean {
  */
 export function inboxThreadPullGroups(pulls: readonly InboxThreadPull[]): InboxThreadPullGroup[] {
   const shaped: InboxPull[] = [];
-  for (const pull of pulls) {
+  const layers = pulls.filter((pull) => pull.base && pull.head && (inPlay(pull.state) || pull.state === "merged"));
+  const heads = new Set(layers.map((pull) => pull.head));
+  // Every list row asks this: with no open PR, or none based on another's head, there is no stack and no URL is parsed.
+  const stackable = layers.some((pull) => inPlay(pull.state)) && layers.some((pull) => heads.has(pull.base));
+  for (const pull of stackable ? layers : []) {
     const ref = inboxThreadPullRefOfKey(pull.pull, pull.url);
     if (!ref || !pull.base || !pull.head || (pull.state !== "open" && pull.state !== "draft" && pull.state !== "merged")) continue;
     shaped.push({

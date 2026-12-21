@@ -855,6 +855,7 @@ export function createInboxLaunch(options: {
     sessions: Map<string, InboxLaunchedSession>;
     claude: Map<string, string>;
     byThread: Map<string, InboxMessage[]>;
+    byLaunch: Map<string, InboxMessage[]>;
   } | null = null;
   const roots = (): readonly InboxMessage[] => {
     const at = store.launchesVersion();
@@ -867,6 +868,7 @@ export function createInboxLaunch(options: {
     const sessions = new Map<string, InboxLaunchedSession>();
     const claude = new Map<string, string>();
     const byThread = new Map<string, InboxMessage[]>();
+    const byLaunch = new Map<string, InboxMessage[]>();
     for (const root of store.launchedRoots()) {
       const list = byThread.get(root.thread_id);
       if (list) list.push(root);
@@ -874,6 +876,9 @@ export function createInboxLaunch(options: {
     }
     for (const root of roots()) {
       const launch = root.launch!;
+      const same = byLaunch.get(launch.id);
+      if (same) same.push(root);
+      else byLaunch.set(launch.id, [root]);
       const session = inboxLaunchedSession(root);
       if (launch.deleted_at || !session) continue;
       if (launch.agent === "claude-code" && !claude.has(session)) claude.set(session, launch.id);
@@ -885,7 +890,7 @@ export function createInboxLaunch(options: {
         });
       }
     }
-    sessionIndexRead = { at, sessions, claude, byThread };
+    sessionIndexRead = { at, sessions, claude, byThread, byLaunch };
     return sessionIndexRead;
   };
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
@@ -988,7 +993,7 @@ export function createInboxLaunch(options: {
       permissions: host.permissions({
         store,
         launchDir,
-        rootOf: (launchId) => roots().find((root) => root.launch!.id === launchId && mine(root)) ?? null,
+        rootOf: (launchId) => sessionIndex().byLaunch.get(launchId)?.find(mine) ?? null,
         roots: () => roots().filter(mine),
         displayFolder: options.displayFolder,
         host: { stateOf: (ref) => sessionIn(host, ref), readAt: () => stateOf(host).view?.at ?? 0 },
