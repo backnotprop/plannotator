@@ -1443,7 +1443,8 @@ export class InboxStore {
   /** Each question's link before each reply that sent it, for a take-back of that reply (take-back.ts `InboxSentBefore`). */
   private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
-  private readonly messageQuestions = new Map<string, Set<string>>();
+  /** Each asking message's question ids: one id alone, more as an array in the order they came. */
+  private readonly messageQuestions = new Map<string, string | string[]>();
   /** The messages questions name (asking, sent reply, replacing), as the usage facts read them; null for one not seen yet. */
   private readonly questionRefs = new Map<string, UsageMessage | null>();
   /** Each question as the usage facts read it, worked out again when it or a message it names changes. */
@@ -2055,8 +2056,10 @@ export class InboxStore {
         this.noteQuestionReplies(line.record);
         this.notePersonAct(this.messageThread(line.record.message_id), personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
-        if (ids) ids.add(line.record.id);
-        else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
+        if (ids === undefined) this.messageQuestions.set(line.record.message_id, line.record.id);
+        else if (typeof ids === "string") {
+          if (ids !== line.record.id) this.messageQuestions.set(line.record.message_id, [ids, line.record.id]);
+        } else if (!ids.includes(line.record.id)) ids.push(line.record.id);
         // Named once, read once: the asking message, a sent reply or a replacing message was just written, so its
         // thread is in memory unless the limits let it go since.
         for (const ref of [line.record.message_id, line.record.sent_reply_id, line.record.superseded_by?.message_id]) {
@@ -3349,7 +3352,7 @@ export class InboxStore {
 
   private questionRecords(messageId: string): InboxQuestionRecord[] {
     const out: InboxQuestionRecord[] = [];
-    for (const id of this.messageQuestions.get(messageId) ?? []) out.push(this.questions.get(id)!);
+    for (const id of this.questionIdsOf(messageId)) out.push(this.questions.get(id)!);
     // The body's by position, then each attached file's (issue #2828), the files in the order they were written.
     return inboxQuestionsInPlaceOrder(out);
   }
@@ -3570,8 +3573,8 @@ export class InboxStore {
     for (const member of this.threadMessages(message.thread_id)) {
       if (!isUnlistedNote(member)) messages += 1;
       if (session && member.author.kind === "agent" && member.author.session === session && !member.author.subagent) latest = member;
-      const ids = this.messageQuestions.get(member.id);
-      if (!ids) continue;
+      const ids = this.questionIdsOf(member.id);
+      if (ids.length === 0) continue;
       const closed = this.closedByArchive(member);
       for (const id of ids) {
         const record = this.questions.get(id)!;
@@ -4147,7 +4150,7 @@ export class InboxStore {
     for (const message of messages) {
       if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
       let waits = false;
-      for (const id of this.messageQuestions.get(message.id) ?? []) if (this.questionsWaiting.has(id)) waits = true;
+      for (const id of this.questionIdsOf(message.id)) if (this.questionsWaiting.has(id)) waits = true;
       if (waits) asks.push(askHead(message));
     }
     return asks.length > 0 ? { asks, reask: this.reaskNotesIn(messages) } : null;
@@ -10005,12 +10008,17 @@ export class InboxStore {
   }
 
   /** What Decision data counts, from memory: the store's records, not a copy of them. */
+  private questionIdsOf(messageId: string): readonly string[] {
+    const ids = this.messageQuestions.get(messageId);
+    return ids === undefined ? [] : typeof ids === "string" ? [ids] : ids;
+  }
+
   private readonly usageRefs = { get: (id: string) => this.questionRefs.get(id) ?? undefined };
 
   /** A message a question names changed: it, and the questions that read it, as the usage facts read them. */
   private usageRefChanged(record: InboxMessage): void {
     this.questionRefs.set(record.id, usageMessageOf(record));
-    for (const id of [...(this.messageQuestions.get(record.id) ?? []), ...(this.refQuestions.get(record.id) ?? [])]) {
+    for (const id of [...(this.questionIdsOf(record.id)), ...(this.refQuestions.get(record.id) ?? [])]) {
       const question = this.questions.get(id);
       if (question) this.usageQuestions.set(id, usageQuestionOf(question, this.usageRefs));
     }
@@ -12054,7 +12062,7 @@ export class InboxStore {
     if (!isPersonAuthor(reply.author) || reply.ack_of) return false;
     for (const member of this.threadMessages(reply.thread_id)) {
       if (!isAgentAuthor(member.author) || member.author.session !== session) continue;
-      for (const id of this.messageQuestions.get(member.id) ?? []) {
+      for (const id of this.questionIdsOf(member.id)) {
         const record = this.questions.get(id);
         if (record && record.kind !== "action" && record.sent_reply_id === reply.id && record.answer && !record.answer.skipped) return true;
       }
@@ -12072,7 +12080,7 @@ export class InboxStore {
     const by = (message: InboxMessage | undefined) => (message?.author.kind === "agent" && message.author.session === session ? (message.author.subagent ?? null) : null);
     let found: { id: string; name: string } | null = null;
     for (const member of this.threadMessages(reply.thread_id)) {
-      for (const id of this.messageQuestions.get(member.id) ?? []) {
+      for (const id of this.questionIdsOf(member.id)) {
         if (this.questions.get(id)?.sent_reply_id !== reply.id) continue;
         const one = by(member);
         if (!one || (found && found.id !== one.id)) return null;
