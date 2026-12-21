@@ -22,8 +22,9 @@ const AGENTS: Agent[] = [
   { kind: "agent", host: "codex", session: "ses_world_b", name: null },
   { kind: "agent", host: "pi", session: "ses_world_c", name: "Pi" },
 ];
-const WORDS = "deploy retry billing worker flag schema cache review merge release webhook invoice queue migration bookmark search".split(" ");
+const WORDS = "deploy retry billing worker flag schema cache review merge release webhook invoice queue migration bookmark search grilling".split(" ");
 const TAGS = ["#Billing", "#Search", "#Release"];
+const SKILLS_BLOCK = "**Skills referenced** (the person is asking you to invoke these skills when acting on this message):\n- `";
 
 function pullRefs(value: string) {
   const parsed = parseInboxThreadPullRefs([value], "add");
@@ -149,7 +150,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     const to = pick(AGENTS);
     // Sometimes named: typed (holds the name), or compose's suggestion (an agent may still replace it).
     const named = chance(0.4) ? { thread_name: `mine-${n}`, thread_name_auto: chance(0.5) } : {};
-    const started = store.startPersonThread({ project_id: pick(projects).id, body: words(8), to: addressOf(to), idempotency_key: `p-${n++}`, ...named });
+    const body = n % 4 === 0 ? `${words(8)}\n\n${SKILLS_BLOCK}${pick(["grill-me", "bro"])}\`` : words(8);
+    const started = store.startPersonThread({ project_id: pick(projects).id, body, to: addressOf(to), idempotency_key: `p-${n++}`, ...named });
     if (!roots.includes(started.message.thread_id)) roots.push(started.message.thread_id);
     personRoots.push({ id: started.message.id, to });
   };

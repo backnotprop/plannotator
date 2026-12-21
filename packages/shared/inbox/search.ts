@@ -548,13 +548,14 @@ export class InboxSearchIndex {
     };
     for (const project of this.store.allProjects()) this.indexProject(project);
     for (const threadId of threadIds) {
+      // Read without keeping the thread in memory (`peekThread`), so the build never empties the thread cache.
+      const messages = this.store.peekThread(threadId);
       // A slice ends between messages, so one thread of long messages never holds the server.
-      for (const id of this.store.threadMessageIds(threadId)) {
-        const message = this.store.message(id);
-        if (message) this.indexMessage(message);
+      for (const message of messages) {
+        this.indexMessage(message);
         if (!(await maybeYield())) return;
       }
-      this.indexThread(threadId, false);
+      this.indexThread(threadId, false, messages);
       if (!(await maybeYield())) return;
     }
     // Finish a growth of the word table still under way, then give back the arrays' growth slack, each step in a slice of its own.
@@ -601,7 +602,10 @@ export class InboxSearchIndex {
       if (project) {
         const renamed = this.projectNames.has(id) && this.projectNames.get(id) !== project.name;
         this.indexProject(project);
-        if (renamed) for (const threadId of this.store.threadIds()) if (this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+        if (renamed) {
+          const roots = this.store.projectRootIds(id);
+          for (const threadId of this.store.threadIds()) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+        }
       }
     }
     this.dirtyProjects.clear();
@@ -710,9 +714,9 @@ export class InboxSearchIndex {
     this.put(`p:${project.id}`, "project", { ref: project.id, threadId: null, projectId: project.id, at: project.created_at, from: null }, projectFields(project), `${project.name}\u0001${project.root}`);
   }
 
-  /** A thread's own document; with `withMessages`, its messages' too (the build). */
-  private indexThread(threadId: string, withMessages: boolean): void {
-    const root = this.store.message(threadId);
+  /** A thread's own document; with `withMessages`, its messages' too. `messages`: the thread's, already read (the build). */
+  private indexThread(threadId: string, withMessages: boolean, messages?: readonly InboxMessage[]): void {
+    const root = messages?.find((message) => message.id === threadId) ?? this.store.message(threadId);
     // A ghost thread (Swarm, `ghost_of`) is reached only through its parent: never found by search.
     if (!root || root.thread_id !== threadId || root.taken_back_at || root.ghost_of) {
       this.remove(`t:${threadId}`);
@@ -723,7 +727,7 @@ export class InboxSearchIndex {
       const message = this.store.message(id);
       if (message) this.indexMessage(message);
     }
-    const facts = this.factsOf(threadId);
+    const facts = this.factsOf(threadId, messages);
     const fields = this.threadFields(root);
     this.put(
       `t:${threadId}`,
@@ -805,15 +809,14 @@ export class InboxSearchIndex {
 
   // ── facts ──
 
-  private factsOf(threadId: string): ThreadFacts | null {
+  private factsOf(threadId: string, messages?: readonly InboxMessage[]): ThreadFacts | null {
     const cached = this.facts.get(threadId);
     if (cached) return cached;
     const row: InboxListRow | null = this.store.listRow(threadId);
     if (!row) return null;
     let agent = false;
     let me = false;
-    for (const id of this.store.threadMessageIds(threadId)) {
-      const message = this.store.message(id);
+    for (const message of messages ?? this.store.threadMessageIds(threadId).map((id) => this.store.message(id))) {
       if (!message) continue;
       if (message.author.kind === "agent") agent = true;
       else if (!isInboxNote(message) && !isInboxRunNote(message)) me = true;
@@ -1218,8 +1221,8 @@ export class InboxSearchIndex {
   private recentThreads(labels: Map<string, InboxSearchProjectRef>): InboxSearchThreadRow[] {
     const looked: { id: string; seq: number }[] = [];
     for (const id of this.store.threadIds()) {
-      const seq = this.store.message(id)?.person_seen_seq;
-      if (typeof seq === "number") looked.push({ id, seq });
+      const seq = this.store.rootSeenSeq(id);
+      if (seq !== null) looked.push({ id, seq });
     }
     looked.sort((a, b) => b.seq - a.seq);
     const out: InboxSearchThreadRow[] = [];

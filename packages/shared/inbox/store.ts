@@ -1136,6 +1136,8 @@ function normalizeStoredMessage(record: InboxMessage): void {
   }
 }
 
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
 export class InboxStore {
@@ -2628,6 +2630,54 @@ export class InboxStore {
   /** The seq of a message's first line. */
   messageCursor(id: string): number | null {
     return this.messageSeq.get(id) ?? null;
+  }
+
+  /** Whether the store holds the message, from the record directory: no message is read. */
+  hasMessage(id: string): boolean {
+    return this.records.find("message", id) >= 0;
+  }
+
+  /** The thread root's `person_seen_seq`, when it is a number: no message is read. */
+  rootSeenSeq(threadId: string): number | null {
+    return this.messageIndexes.rootSeen.get(threadId) ?? null;
+  }
+
+  /** The latest `created_at` (ms) of the thread's agent messages, taken back or not; null when it has none. */
+  agentLatestAt(threadId: string): number | null {
+    return this.messageIndexes.agentLatestAt.get(threadId) ?? null;
+  }
+
+  /** The threads that hold an agent message of the project (its own id, not its group's), possibly more. */
+  agentProjectThreads(projectId: string): ReadonlySet<string> {
+    return this.messageIndexes.agentProjectThreads.get(projectId) ?? EMPTY_IDS;
+  }
+
+  /** Threads whose root was ever in the project (its own id): a reader checks the root's project. */
+  projectRootIds(projectId: string): ReadonlySet<string> {
+    return this.rootsByProject.get(projectId) ?? EMPTY_IDS;
+  }
+
+  /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`), in log order. */
+  grillMeMessages(): InboxMessage[] {
+    return this.inLogOrder(this.messageIndexes.grillMe);
+  }
+
+  /** How many sends of the person's own (routines-intro.ts `routinesIntroSend`) each local day holds. */
+  personSendsPerDay(): number[] {
+    const { sendDays } = this.messageIndexes;
+    return [...sendDays.keys()].map((day) => sendDays.count(day));
+  }
+
+  /**
+   * A thread's messages, taken back too, in `threadMessageIds` order: from memory when the thread is resident, else
+   * read from its lines without keeping them, so a walk of every thread neither fills nor empties the thread cache.
+   */
+  peekThread(threadId: string): InboxMessage[] {
+    const ids = this.threadMembers.get(threadId) ?? [];
+    if (this.cache.state(threadId) === "resident") return ids.flatMap((id) => this.messages.get(id) ?? []);
+    const read = new Map<string, InboxMessage>();
+    if (ids.length > 0) this.readThread(threadId, (id, record) => read.set(id, record));
+    return ids.flatMap((id) => read.get(id) ?? this.messages.get(id) ?? []);
   }
 
   /** The message's alert waits a moment (do-it.ts): it is no news and waits on nobody yet, wherever it is read. */
