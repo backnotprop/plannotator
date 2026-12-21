@@ -64,7 +64,8 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
     }
     if (i % 3 === 1) refused(() => store.ackMessage(last, true));
   }
-  refused(() => store.settleAcks(0));
+  expect(store.acksPending()).toBeGreaterThan(0);
+  expect(store.settleAcks(0).length).toBeGreaterThan(0);
   const started = store.startPersonThread({ project_id: store.message(threads[0]!)!.project_id, body: "for a one-off session", to: { host: "codex", session: `ses_more_${round}` }, idempotency_key: `more-start-${round}` });
   expect(store.wakingSessionsOfHost("codex").has(`ses_more_${round}`)).toBe(true);
   store.readdressMessage(started.message.id, { host: "pi", session: "ses_world_c" }, { askerEnded: true });
