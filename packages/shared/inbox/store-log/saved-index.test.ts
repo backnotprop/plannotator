@@ -7,6 +7,7 @@ import { afterAll, expect, test } from "bun:test";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readInboxPins, writeInboxPins } from "../pins";
 import { InboxStore } from "../store";
 import { inboxDir } from "../schema";
 import { everyRead } from "./reads";
@@ -198,4 +199,45 @@ test("an index whose state throws as it is replayed, or a throw in its replay or
     }
     expect(thrown).toBe(true);
   }
+}, 120_000);
+
+test("a start from the index writes its file repairs only once it holds: a throw after a pin was pruned keeps the pin the files keep", () => {
+  const { dataDir, store, now } = world(37);
+  const dir = inboxDir(dataDir);
+  const kept = store.threadIds()[0]!;
+  store.setPinned(kept, true);
+  writeInboxPins(dir, [...readInboxPins(dir), { thread_id: "msg_gone", pinned_at: now().toISOString() }]);
+  saves(dataDir, now);
+
+  const proto = InboxStore.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const [isThreadRoot, loadArtifactPins] = [proto.isThreadRoot!, proto.loadArtifactPins!];
+  let fromIndex = true;
+  // The index's state says the pinned thread is gone; the files say it is there.
+  proto.isThreadRoot = function (this: unknown, threadId: unknown) {
+    return fromIndex && threadId === kept ? false : isThreadRoot.call(this, threadId);
+  };
+  proto.loadArtifactPins = function (this: unknown) {
+    if (fromIndex) {
+      fromIndex = false;
+      throw new Error("thrown after the prunes");
+    }
+    return loadArtifactPins.call(this);
+  };
+  let opened: InboxStore;
+  try {
+    opened = InboxStore.open(dataDir, { now, savedIndex: true });
+  } finally {
+    proto.isThreadRoot = isThreadRoot;
+    proto.loadArtifactPins = loadArtifactPins;
+  }
+  expect(opened.indexStatus()).toMatchObject({ restored: false, failed: "thrown after the prunes" });
+  expect(opened.pins().map((pin) => pin.thread_id)).toEqual([kept]);
+  expect(readInboxPins(dir).map((pin) => pin.thread_id)).toEqual([kept]);
+
+  // A start from the index that holds writes the same repair.
+  writeInboxPins(dir, [...readInboxPins(dir), { thread_id: "msg_gone", pinned_at: now().toISOString() }]);
+  saves(dataDir, now);
+  const restored = InboxStore.open(dataDir, { now, savedIndex: true });
+  expect(restored.indexStatus().restored).toBe(true);
+  expect(readInboxPins(dir).map((pin) => pin.thread_id)).toEqual([kept]);
 }, 120_000);

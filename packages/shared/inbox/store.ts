@@ -1306,6 +1306,7 @@ function readExactly(fd: number, offset: number, length: number, into?: Buffer):
  */
 const INDEX_SKIP = new Set([
   "dir",
+  "loadWrites",
   "now",
   "log",
   "cache",
@@ -1743,6 +1744,25 @@ export class InboxStore {
   private static indexClasses: object[] | null = null;
   /** When the saved index was last written or read, and whether this start read it. */
   private indexSaved: { seq: number; restored: boolean; failed: string | null } = { seq: 0, restored: false, failed: null };
+  /** During a start from the saved index: the load's file repairs, written only once that start holds (`commitLoadWrites`). */
+  private loadWrites: (() => void)[] | null = null;
+
+  private writeAfterLoad(write: () => void): void {
+    if (this.loadWrites) this.loadWrites.push(write);
+    else write();
+  }
+
+  private commitLoadWrites(): void {
+    const writes = this.loadWrites ?? [];
+    this.loadWrites = null;
+    for (const write of writes) {
+      try {
+        write();
+      } catch {
+        // Best effort: the next load prunes it again.
+      }
+    }
+  }
 
   private indexFields(): Record<string, unknown> {
     const self = this as unknown as Record<string, unknown>;
@@ -1769,7 +1789,10 @@ export class InboxStore {
     if (options.savedIndex) {
       try {
         const fromIndex = make();
-        if (fromIndex.loadFromIndex(full)) return fromIndex;
+        if (fromIndex.loadFromIndex(full)) {
+          fromIndex.commitLoadWrites();
+          return fromIndex;
+        }
       } catch (error) {
         failed = error instanceof Error ? error.message : String(error);
         try {
@@ -1840,6 +1863,7 @@ export class InboxStore {
    */
   private loadFromIndex(full: boolean): boolean {
     if (!this.log.files) return false;
+    this.loadWrites = [];
     this.beginLoad(full);
     const saved = readInboxIndex(this.dir);
     if (!saved) return false;
@@ -2639,11 +2663,13 @@ export class InboxStore {
     const kept = read.filter((pin) => this.isThreadRoot(pin.thread_id));
     this.pinList = kept;
     if (kept.length !== read.length) {
-      try {
-        writeInboxPins(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxPins(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     // A reload that dropped a pin the window still draws: tell it.
     if (before.some((pin) => !kept.some((k) => k.thread_id === pin.thread_id))) this.pinsChanged();
@@ -2830,11 +2856,13 @@ export class InboxStore {
     const kept = this.keyedArtifactPins(read, null);
     this.artifactPinList = kept;
     if (kept.length !== read.length || kept.some((pin, index) => pin !== read[index])) {
-      try {
-        writeInboxArtifactPins(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxArtifactPins(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     if (before.some((pin) => !kept.some((k) => k.key === pin.key))) this.artifactPinsChanged();
   }
@@ -2952,11 +2980,13 @@ export class InboxStore {
     const kept = read.filter((snooze) => this.isThreadRoot(snooze.thread_id));
     this.snoozeList = kept;
     if (kept.length !== read.length) {
-      try {
-        writeInboxSnoozes(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxSnoozes(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     if (before.some((snooze) => !kept.some((k) => k.thread_id === snooze.thread_id))) this.snoozesChanged();
   }
@@ -3066,11 +3096,13 @@ export class InboxStore {
     const kept: InboxPriorityState = { threads: read.threads.filter((e) => this.isThreadRoot(e.thread_id)), off: read.off.filter((e) => this.isThreadRoot(e.thread_id)) };
     this.priorityState = kept;
     if (kept.threads.length !== read.threads.length || kept.off.length !== read.off.length) {
-      try {
-        writeInboxPriority(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxPriority(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     const gone = (list: readonly { thread_id: string }[], now: readonly { thread_id: string }[]) => list.some((e) => !now.some((k) => k.thread_id === e.thread_id));
     if (gone(before.threads, kept.threads) || gone(before.off, kept.off)) this.priorityChanged();
@@ -13127,11 +13159,13 @@ export class InboxStore {
     this.threadTagMarks = new Map();
     for (const mark of kept) this.placeThreadTagMark(mark);
     if (kept.length !== read.length) {
-      try {
-        writeInboxThreadTags(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxThreadTags(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     this.tagColourState = readInboxTagColours(this.dir);
     const gave = this.giveTagColours(false);
@@ -13154,10 +13188,13 @@ export class InboxStore {
       next.set(tag.id, { colour: inboxNextTagColour(used), by: "auto", at: tag.created_at });
     }
     const state = { ...this.tagColourState, looks: next };
-    try {
-      writeInboxTagColours(this.dir, state);
-    } catch {
-      return false;
+    if (this.loadWrites) this.loadWrites.push(() => writeInboxTagColours(this.dir, state));
+    else {
+      try {
+        writeInboxTagColours(this.dir, state);
+      } catch {
+        return false;
+      }
     }
     this.tagColourState = state;
     if (tell) this.threadTagsChanged();
