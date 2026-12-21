@@ -71,6 +71,9 @@ describe('the picker', () => {
     ]);
     expect(options[0]!.detail).toBe('billing-api · working · since 09:14');
     expect(options[6]!.detail).toBe('docs-site · seen 19:00');
+    // A reader on a computer that is away says so, as a live session there does.
+    const away = tagOptions({ ...model, sessions: model.sessions.map((s) => ({ ...s, away: true })) }, 'cc-owner', billing.id, time);
+    expect([away[1]!.detail, away[6]!.detail]).toEqual(['billing-api · offline · since 09:14', 'docs-site · seen 19:00 · offline']);
     // As ui's mention people: agents, grouped, the older one blocked.
     expect(tagPeople(options).find((p) => p.id === 'pi-old')).toMatchObject({ kind: 'agent', canOpen: false, group: 'Pi' });
   });

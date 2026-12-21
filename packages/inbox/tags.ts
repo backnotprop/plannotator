@@ -77,6 +77,7 @@ function stateWords(session: TaggableSession, time: (iso: string) => string, com
   else if (computer) parts.push(computer);
   if (session.kind === 'mcp') {
     parts.push(session.wrote_thread ? `wrote here at ${time(session.last_at)}` : `seen ${time(session.last_at)}`);
+    if (session.away) parts.push('offline');
     return parts.join(' · ');
   }
   if (session.busy === true) parts.push('working');
