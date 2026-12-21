@@ -3856,7 +3856,7 @@ export class InboxStore {
       this.keptFacts.set(threadId, facts);
       // The list's last send and Nudge too, while the thread's messages are in memory.
       this.personLastSent(threadId);
-      if (!gridNudgeNeverStale(facts.row)) this.threadNudge(threadId);
+      if (!gridNudgeNeverStale({ waiting_since: facts.row.waiting_since, questions: facts.row.questions, section: "quiet" })) this.threadNudge(threadId);
     }
     return facts;
   }
