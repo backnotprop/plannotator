@@ -122,12 +122,6 @@ export function inboxRowInDone(row: InDoneRow): boolean {
   return row.section === "quiet" || row.section === "sent";
 }
 
-/**
- * The agent message that brought a done thread back (`InboxRowDone.back_at`), or null: the first agent message after
- * the end's wrap-up time, when the person wrote nothing after the end and the last word before it was not the
- * person's (a request nobody answered kept the thread out of Done, so it did not come back from there). `log`: the
- * thread's messages in order.
- */
 /** The thread's messages as the return reads them: agents' and the person's own, in order; the Inbox's notes left out. */
 export function inboxDoneLogOf(messages: readonly InboxMessage[]): InboxDoneLogEntry[] {
   const out: InboxDoneLogEntry[] = [];
@@ -138,6 +132,12 @@ export function inboxDoneLogOf(messages: readonly InboxMessage[]): InboxDoneLogE
   return out;
 }
 
+/**
+ * The agent message that brought a done thread back (`InboxRowDone.back_at`), or null: the first agent message after
+ * the end's wrap-up time, when the person wrote nothing after the end and the last word before it was not the
+ * person's (a request nobody answered kept the thread out of Done, so it did not come back from there). `log`: the
+ * thread's messages in order.
+ */
 export function inboxDoneBackAt(endAt: string, log: readonly InboxDoneLogEntry[]): string | null {
   const after = Date.parse(endAt) + INBOX_DONE_WRAP_UP_MS;
   let lastBy: InboxDoneLogEntry["by"] | null = null;
