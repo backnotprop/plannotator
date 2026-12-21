@@ -1120,9 +1120,9 @@ function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): bool
   return true;
 }
 
-type InboxCachedRecordOf = { message: InboxMessage; question: InboxQuestionRecord; annotation: InboxAnnotationRecord };
+type InboxCachedRecordOf = { message: InboxMessage; question: InboxQuestionRecord };
 
-/** Where `apply` puts a message, question or annotation in the thread cache: its thread, and its line's length (null: not readable back alone). */
+/** Where `apply` puts a message or question in the thread cache: its thread, and its line's length (null: not readable back alone). */
 type InboxKept = { thread: string | null; bytes: number | null };
 
 /** Every thread's records stay in memory (the cache never evicts). */
@@ -1165,7 +1165,7 @@ export class InboxStore {
   /** Each project's display name (`inboxProjectLabels`), worked out again when the projects change. */
   private projectLabels: Map<string, string> | null = null;
   private projectGroups: { heads: Map<string, string>; members: Map<string, string[]> } | null = null;
-  /** Messages, questions and annotations, held by thread while in use and read from their lines otherwise (store-log/thread-cache.ts). */
+  /** Messages and questions, held by thread while in use and read from their lines otherwise (store-log/thread-cache.ts). */
   private readonly cache: InboxThreadCache;
   private readonly messages: InboxRecordView<InboxMessage>;
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
@@ -1259,7 +1259,7 @@ export class InboxStore {
    */
   private readonly personNamed = new Map<string, string[]>();
   /** The person's annotations on attachments, by id. */
-  private readonly annotations: InboxRecordView<InboxAnnotationRecord>;
+  private readonly annotations = new Map<string, InboxAnnotationRecord>();
   /** Per thread, its annotations waiting for a Send (not sent, not removed): a row's `unsent.comments`. */
   private readonly unsentAnnotations = new Map<string, number>();
   /**
@@ -1451,7 +1451,6 @@ export class InboxStore {
     );
     this.messages = this.cache.messages;
     this.questions = this.cache.questions;
-    this.annotations = this.cache.annotations;
   }
 
   /**
@@ -1518,7 +1517,7 @@ export class InboxStore {
       else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
     // Annotations a Send marked before its reply line landed wait again.
-    for (const record of this.storedRecords("annotation")) {
+    for (const record of this.annotations.values()) {
       if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id)) continue;
       this.restoreAnnotation({ ...record, sent_reply_id: null });
     }
@@ -1558,16 +1557,16 @@ export class InboxStore {
   }
 
   /**
-   * Every message, question and annotation of a thread, read from its latest line by its place in the record
+   * Every message and question of a thread, read from its latest line by its place in the record
    * directory, as `apply` put it in memory. A line that does not read back as its entry says (another record, another
    * seq) means the directory no longer matches the files: it throws rather than give a wrong record.
    */
-  private readThread(threadId: string, put: (kind: InboxCachedKind, id: string, record: InboxMessage | InboxQuestionRecord | InboxAnnotationRecord, bytes: number) => void): void {
+  private readThread(threadId: string, put: (kind: InboxCachedKind, id: string, record: InboxMessage | InboxQuestionRecord, bytes: number) => void): void {
     const fds = new Map<string, number>();
     try {
       for (const entry of this.records.threadEntries(threadId)) {
         const kind = this.records.kindOf(entry);
-        if (kind !== "message" && kind !== "question" && kind !== "annotation") continue;
+        if (kind !== "message" && kind !== "question") continue;
         const place = this.records.placeOf(entry);
         if (!place || this.records.partial(entry)) throw new Error(`Inbox ${kind} in thread ${threadId} has no line to read it back from.`);
         let fd = fds.get(place.file);
@@ -1583,7 +1582,7 @@ export class InboxStore {
           throw new Error(`Inbox ${kind} line at ${place.file}:${place.offset} is not the one the record directory names.`);
         }
         if (line.kind === "message") normalizeStoredMessage(line.record);
-        put(kind, line.id, line.record as InboxMessage | InboxQuestionRecord | InboxAnnotationRecord, place.length);
+        put(kind, line.id, line.record as InboxMessage | InboxQuestionRecord, place.length);
       }
     } finally {
       for (const fd of fds.values()) closeSync(fd);
@@ -1633,7 +1632,7 @@ export class InboxStore {
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
     if (previous && previous.seq > line.seq) return;
-    const cached = line.kind === "message" || line.kind === "question" || line.kind === "annotation";
+    const cached = line.kind === "message" || line.kind === "question";
     // Its thread in memory before anything reads the record as it was (an evicted thread is read back first).
     const thread = cached ? this.cachedThread(line.kind, line.id, () => this.threadOfLine(line)) : this.threadOfLine(line);
     if (!cached) return this.applyRecord(line, place, id, previous, thread);
@@ -1811,7 +1810,7 @@ export class InboxStore {
         break;
       }
       case "annotation":
-        this.setAnnotation(line.record, kept);
+        this.setAnnotation(line.record);
         break;
       case "steps":
         // Steps are their own records: nothing here touches routing, the list, unread or notifications.
@@ -3280,8 +3279,8 @@ export class InboxStore {
       directory: this.records,
       indexes: this.messageIndexes,
       cache: this.cache,
-      /** A message, question or annotation as the store reads it (from memory, or its thread read back). */
-      record: (kind: InboxCachedKind, id: string) => (kind === "message" ? this.messages : kind === "question" ? this.questions : this.annotations).get(id),
+      /** A message or question as the store reads it (from memory, or its thread read back). */
+      record: (kind: InboxCachedKind, id: string) => (kind === "message" ? this.messages : this.questions).get(id),
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
       row: (threadId: string, facts: InboxThreadFacts) => this.decoratedRow(threadId, facts),
       freshRow: (threadId: string): InboxListRow | null => {
@@ -3290,7 +3289,7 @@ export class InboxStore {
       },
       /** Every record's latest line in seq order and every annotation: what the scans the indexes replaced read. */
       latestLines: () => [...this.latest.values()].sort((a, b) => a.seq - b.seq),
-      annotations: () => [...this.storedRecords("annotation")],
+      annotations: () => [...this.annotations.values()],
     };
   }
 
@@ -8865,13 +8864,11 @@ export class InboxStore {
   }
 
   /** Every write to `annotations` goes here, so the per-thread unsent count follows it. */
-  /** `kept`: where its line put it; null for a record put back in memory with no line. */
-  private setAnnotation(record: InboxAnnotationRecord, kept: InboxKept | null): void {
+  private setAnnotation(record: InboxAnnotationRecord): void {
     this.changes += 1;
     const unsent = (r: InboxAnnotationRecord | undefined) => (r && r.sent_reply_id === null && r.removed_at === null ? 1 : 0);
     const before = this.annotations.get(record.id);
-    if (kept) this.cache.set("annotation", kept.thread, record.id, record, kept.bytes);
-    else this.cache.restore("annotation", this.cachedThread("annotation", record.id, () => record.thread_id), record.id, record);
+    this.annotations.set(record.id, record);
     if (before?.thread_id !== record.thread_id) {
       if (before) this.annotationsByThread.get(before.thread_id)?.delete(record.id);
       const ids = this.annotationsByThread.get(record.thread_id);
@@ -8893,7 +8890,7 @@ export class InboxStore {
   }
 
   private restoreAnnotation(record: InboxAnnotationRecord): void {
-    this.setAnnotation(record, null);
+    this.setAnnotation(record);
     const key = `annotation:${record.id}`;
     const line = this.latest.get(key);
     if (line && line.kind === "annotation") this.latest.set(key, { ...line, record });
@@ -9101,7 +9098,7 @@ export class InboxStore {
 
   commentPictureUploadIds(): Set<string> {
     const out = new Set<string>();
-    for (const record of this.storedRecords("annotation")) {
+    for (const record of this.annotations.values()) {
       if (record.sent_reply_id !== null || record.removed_at !== null) continue;
       for (const id of inboxCommentPictureUploads(record.annotation)) out.add(id);
     }
@@ -9330,7 +9327,7 @@ export class InboxStore {
   /** The marked-up images the annotations matching `which` name. */
   private markupsOf(which: (record: InboxAnnotationRecord) => boolean): Set<string> {
     const names = new Set<string>();
-    for (const record of this.storedRecords("annotation")) if (which(record)) for (const name of inboxMarkupNamesOf(this.dir, record.annotation)) names.add(name);
+    for (const record of this.annotations.values()) if (which(record)) for (const name of inboxMarkupNamesOf(this.dir, record.annotation)) names.add(name);
     return names;
   }
 
@@ -9354,6 +9351,7 @@ export class InboxStore {
     this.projectLabels = null;
     this.projectGroups = null;
     this.cache.clear();
+    this.annotations.clear();
     this.deliveryCandidates.clear();
     this.launchedRootIds.clear();
     this.launchesSeq++;
@@ -10158,7 +10156,7 @@ export class InboxStore {
 
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */
   private carriesComments(messageId: string): boolean {
-    for (const record of this.storedRecords("annotation")) if (record.sent_reply_id === messageId) return true;
+    for (const record of this.annotations.values()) if (record.sent_reply_id === messageId) return true;
     return false;
   }
 
@@ -11080,7 +11078,7 @@ export class InboxStore {
   /** Each reply's sent comments' words (not removed, oldest first), by reply id, from one pass over the records. */
   private sentCommentWordsByReply(only: (record: InboxAnnotationRecord) => boolean = () => true): Map<string, string[]> {
     const byReply = new Map<string, InboxAnnotationRecord[]>();
-    for (const record of this.storedRecords("annotation")) {
+    for (const record of this.annotations.values()) {
       if (record.sent_reply_id === null || record.removed_at !== null || !only(record)) continue;
       const list = byReply.get(record.sent_reply_id);
       if (list) list.push(record);

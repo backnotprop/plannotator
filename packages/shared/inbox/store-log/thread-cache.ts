@@ -1,5 +1,5 @@
 /**
- * The records of the threads in use (messages, questions, annotations), held in memory by thread; any other thread's
+ * The records of the threads in use (messages and questions), held in memory by thread; any other thread's
  * records are read again from their latest lines (the record directory's places) the first time something asks for
  * one. The JSONL files stay the only source: evicting a thread costs a read, never a record.
  *
@@ -17,9 +17,9 @@
  * (the start's replay, a deletion's re-read). Synchronous like the store: nothing is evicted in the middle of a store
  * call except by a read over the limits.
  */
-import type { InboxAnnotationRecord, InboxMessage, InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import type { InboxMessage, InboxQuestionRecord } from "@plannotator/core/inbox-types";
 
-export type InboxCachedKind = "message" | "question" | "annotation";
+export type InboxCachedKind = "message" | "question";
 export type InboxThreadState = "absent" | "loading" | "resident";
 
 export interface InboxThreadCacheLimits {
@@ -52,7 +52,7 @@ export interface InboxThreadSource {
   pinned(threadId: string): boolean;
 }
 
-type InboxCachedRecord = InboxMessage | InboxQuestionRecord | InboxAnnotationRecord;
+type InboxCachedRecord = InboxMessage | InboxQuestionRecord;
 
 interface Slot {
   state: "loading" | "resident";
@@ -112,7 +112,6 @@ export class InboxRecordView<T extends InboxCachedRecord> {
 export class InboxThreadCache {
   readonly messages = new InboxRecordView<InboxMessage>(this, "message");
   readonly questions = new InboxRecordView<InboxQuestionRecord>(this, "question");
-  readonly annotations = new InboxRecordView<InboxAnnotationRecord>(this, "annotation");
   /** Resident and loading threads, least recently used first. */
   private readonly slots = new Map<string, Slot>();
   private bytes = 0;
@@ -226,7 +225,6 @@ export class InboxThreadCache {
     this.bytes = 0;
     this.messages.clear();
     this.questions.clear();
-    this.annotations.clear();
   }
 
   stats(): { threads: number; bytes: number; reads: number; evictions: number } {
@@ -234,7 +232,7 @@ export class InboxThreadCache {
   }
 
   private viewOf(kind: InboxCachedKind): InboxRecordView<InboxCachedRecord> {
-    return (kind === "message" ? this.messages : kind === "question" ? this.questions : this.annotations) as InboxRecordView<InboxCachedRecord>;
+    return (kind === "message" ? this.messages : this.questions) as InboxRecordView<InboxCachedRecord>;
   }
 
   private place(slot: Slot, kind: InboxCachedKind, id: string, record: InboxCachedRecord, bytes: number): void {
