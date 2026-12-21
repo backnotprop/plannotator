@@ -8,13 +8,16 @@
  * store that deleted something has counted a re-read a fresh one has not), and the bytes of Settings →
  * Storage when `bytes: false` (another log stores the same records in another number of bytes).
  *
- * Test-only.
+ * The tests compare `everyRead` whole; compaction (`compact.ts`) compares `everyReadDigest`, one part at a time.
  */
+import { createHash } from "node:crypto";
 import type { InboxStore } from "../store";
 
 export interface EveryReadOptions {
-  /** The agent sessions to read as (pending replies, a thread as that agent reads it). */
+  /** The agent sessions to read as (pending replies, and a thread as that agent reads it unless `threadSessions`). */
   sessions: readonly string[];
+  /** The sessions each thread is read as by an agent; default `sessions`. */
+  threadSessions?: (threadId: string) => readonly string[];
   /** Compare Settings → Storage's byte counts too (same log on both sides). */
   bytes: boolean;
 }
@@ -43,16 +46,41 @@ function withoutBytes(usage: ReturnType<InboxStore["diskUsage"]>) {
   };
 }
 
-export function everyRead(store: InboxStore, options: EveryReadOptions): Record<string, unknown> {
+/** Every agent session the store knows (each one's latest message, each one's first thread), sorted. */
+export function storeSessions(store: InboxStore): string[] {
+  return [...new Set([...store.latestAgentMessages().keys(), ...store.firstThreadsBySession().keys()])].sort();
+}
+
+/** The agent sessions in a thread: its agents' and the ones its person's messages go to. */
+export function threadSessions(store: InboxStore, threadId: string): string[] {
+  const out = new Set<string>();
+  for (const id of store.threadMessageIds(threadId)) {
+    const message = store.message(id);
+    if (message?.author.kind === "agent" && message.author.session) out.add(message.author.session);
+    if (message?.to?.session) out.add(message.to.session);
+  }
+  return [...out].sort();
+}
+
+/** A thread's Decision export input without `byId`, the whole message map every thread shares (each message is read on its own). */
+function decisionExport(store: InboxStore, threadId: string) {
+  const input = store.decisionExportInput(threadId);
+  if (!input) return null;
+  const { byId: _all, ...rest } = input;
+  return rest;
+}
+
+/** Each read as `[name, value]`, one thread and one message at a time, so a reader can take one part at a time. */
+function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
   const threads = store.threadIds();
-  const messageIds = threads.flatMap((id) => store.threadMessageIds(id));
   const projects = store.allProjects();
   const cards = store.listCards();
-  const out: Record<string, unknown> = {
-    cursor: store.cursor(),
-    changes: store.changesSince(0),
-    projects: { all: projects, listed: store.listProjects(), groups: projects.map((p) => [p.id, store.canonicalProjectId(p.id), store.projectGroup(p.id)]) },
-    list: {
+  yield ["cursor", store.cursor()];
+  yield ["changes", store.changesSince(0)];
+  yield ["projects", { all: projects, listed: store.listProjects(), groups: projects.map((p) => [p.id, store.canonicalProjectId(p.id), store.projectGroup(p.id)]) }];
+  yield [
+    "list",
+    {
       rows: store.listRows(),
       perProject: projects.map((p) => store.listRows({ projectId: p.id })),
       sections: store.listSections(),
@@ -60,65 +88,104 @@ export function everyRead(store: InboxStore, options: EveryReadOptions): Record<
       unsent: byThread(store.unsentRows()),
       decisions: store.openDecisions(),
     },
-    threads,
-    thread: Object.fromEntries(
-      threads.map((id) => [
-        id,
-        {
-          window: store.windowThread(id),
-          full: store.thread(id),
-          agent: options.sessions.map((s) => store.agentThread(id, s)),
-          summary: store.threadSummary(id),
-          row: store.listRow(id),
-          subject: store.threadSubject(id),
-          shortName: store.threadShortName(id),
-          namers: store.threadNamers(id),
-          archiveSeq: store.archiveSeq(id),
-          agentAfterArchive: store.agentAfterArchive(id),
-          steps: store.threadSteps(id),
-          pulls: store.threadPulls(id),
-          pullEvents: store.threadPullEvents(id),
-          attachments: store.threadAttachments(id),
-          pendingAnnotations: store.pendingAnnotations(id),
-          earlierAnnotations: store.earlierAnnotations(id),
-          sentMessageAnnotations: store.sentMessageAnnotations(id),
-          replyDraft: store.replyDraft(id),
-          decisionExport: store.decisionExportInput(id),
-        },
-      ]),
-    ),
-    message: Object.fromEntries(
-      messageIds.map((id) => [
-        id,
+  ];
+  yield ["threads", threads];
+  for (const id of threads) {
+    yield [
+      `thread ${id}`,
+      {
+        window: store.windowThread(id),
+        full: store.thread(id),
+        agent: (options.threadSessions?.(id) ?? options.sessions).map((s) => store.agentThread(id, s)),
+        summary: store.threadSummary(id),
+        row: store.listRow(id),
+        subject: store.threadSubject(id),
+        shortName: store.threadShortName(id),
+        namers: store.threadNamers(id),
+        archiveSeq: store.archiveSeq(id),
+        agentAfterArchive: store.agentAfterArchive(id),
+        steps: store.threadSteps(id),
+        pulls: store.threadPulls(id),
+        pullEvents: store.threadPullEvents(id),
+        attachments: store.threadAttachments(id),
+        pendingAnnotations: store.pendingAnnotations(id),
+        earlierAnnotations: store.earlierAnnotations(id),
+        sentMessageAnnotations: store.sentMessageAnnotations(id),
+        replyDraft: store.replyDraft(id),
+        decisionExport: decisionExport(store, id),
+      },
+    ];
+  }
+  for (const thread of threads) {
+    for (const id of store.threadMessageIds(thread)) {
+      yield [
+        `message ${id}`,
         {
           wire: store.messageWire(id),
           cursor: store.messageCursor(id),
           questions: store.questionsOf(id).map((q) => ({ q, record: store.questionRecord(`${id}/${q.key}`), lineSeq: store.questionLineSeq(`${id}/${q.key}`) })),
         },
-      ]),
-    ),
-    questionRecords: [...store.allQuestionRecords()].sort((a, b) => a.id.localeCompare(b.id)),
-    agents: {
+      ];
+    }
+  }
+  yield ["questionRecords", [...store.allQuestionRecords()].sort((a, b) => a.id.localeCompare(b.id))];
+  yield [
+    "agents",
+    {
       latest: store.latestAgentMessages(),
       launched: store.launchedRoots(),
       tidy: store.tidyNotes(),
       pending: options.sessions.map((s) => store.pendingReplies(s)),
       pendingTags: options.sessions.map((s) => store.pendingReplies(s, { tags: true })),
     },
-    board: {
+  ];
+  yield [
+    "board",
+    {
       cards: cards.map((c) => ({ wire: store.cardWire(c), history: store.cardHistory(c.id) })),
       initiatives: store.initiatives(),
       initiativeThreads: store.initiativeThreads(),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
     },
-    pins: store.pins(),
-    threadTags: { tags: store.allThreadTags(), marks: store.threadTagMarkList() },
-    snoozes: store.snoozes(),
-    artifactPins: store.artifactPins(),
-    blobs: store.usedBlobs(),
-    decisionData: store.decisionDataInput(),
-    storage: options.bytes ? store.diskUsage() : withoutBytes(store.diskUsage()),
-  };
-  return plain(out) as Record<string, unknown>;
+  ];
+  yield ["pins", store.pins()];
+  yield ["threadTags", { tags: store.allThreadTags(), marks: store.threadTagMarkList() }];
+  yield ["snoozes", store.snoozes()];
+  yield ["artifactPins", store.artifactPins()];
+  yield ["blobs", store.usedBlobs()];
+  yield ["decisionData", store.decisionDataInput()];
+  yield ["storage", options.bytes ? store.diskUsage() : withoutBytes(store.diskUsage())];
+}
+
+export function everyRead(store: InboxStore, options: EveryReadOptions): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of everyReadParts(store, options)) out[name] = plain(value);
+  return out;
+}
+
+/**
+ * One hash of every read, taken a part at a time (an array part an item at a time), so it never holds every read at
+ * once. Objects are hashed with their keys sorted and undefined values left out: equal digests where `everyRead`'s
+ * values are `toEqual`.
+ */
+export function everyReadDigest(store: InboxStore, options: EveryReadOptions): string {
+  const hash = createHash("sha256");
+  for (const [name, value] of everyReadParts(store, options)) {
+    const read = plain(value);
+    if (!Array.isArray(read)) {
+      hash.update(`${name}\n${canonical(read)}\n`);
+      continue;
+    }
+    hash.update(`${name}[${read.length}]\n`);
+    for (const item of read) hash.update(`${canonical(item)}\n`);
+  }
+  return hash.digest("hex");
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? "null" : canonical(item))).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
 }

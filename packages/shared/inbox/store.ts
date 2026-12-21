@@ -295,7 +295,7 @@ import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } fr
 import { personWords } from "./person-words";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
 import { InboxError, inboxDir } from "./schema";
-import type { InboxLinePlace, InboxLog, InboxLogFactory } from "./store-log/log";
+import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
 import { InboxMessageIndexes } from "./store-indexes";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
@@ -5772,6 +5772,23 @@ export class InboxStore {
    * are the lines of its messages and their questions; a project's are its
    * whole folder, so they include the project line and any torn fragment.
    */
+  /** The record log's compaction (`store-log/compact.ts`); null for a log without one. A swap moves the directory's places. */
+  logCompaction(): InboxLogCompaction | null {
+    const compaction = this.log.compaction;
+    if (!compaction) return null;
+    return {
+      ...compaction,
+      swap: (snapshot, compacted, step) =>
+        compaction.swap(snapshot, compacted, step, (copy, bytes) => {
+          const moved = new Map<number, number>();
+          for (let i = 0; i < copy.moves.length; i += 2) moved.set(copy.moves[i]!, copy.moves[i + 1]!);
+          // A line kept by the copy moves to its place there; one appended after the snapshot moves by what was dropped.
+          // Every record's latest line is one or the other.
+          this.records.relocateFile(copy.path, (offset) => moved.get(offset) ?? (offset >= bytes ? offset - bytes + copy.keptBytes : offset));
+        }),
+    };
+  }
+
   diskUsage(): InboxDiskUsage {
     const projects: InboxProjectUsage[] = [];
     const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));

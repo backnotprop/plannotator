@@ -238,19 +238,22 @@ export function stageDue(dataDir: string, version: string, now: number = Date.no
 }
 
 /**
- * Start the stager: this binary again, detached from requests, at background
- * priority (macOS: `taskpolicy -b`, background QoS for CPU, disk and network;
- * Linux: `nice -n 19` and the idle I/O class).
+ * A command run at background priority (macOS: `taskpolicy -b`, background QoS for CPU, disk and network; Linux:
+ * `nice -n 19` and the idle I/O class); elsewhere as it is.
  */
+export function atBackgroundPriority(own: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "darwin" && existsSync("/usr/sbin/taskpolicy")
+    ? ["/usr/sbin/taskpolicy", "-b", ...own]
+    : platform === "linux"
+      ? ["/bin/sh", "-c", 'command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1; exec nice -n 19 "$@"', "plannotator-background", ...own]
+      : [...own];
+}
+
+/** Start the stager: this binary again, detached from requests, at background priority. */
 export function spawnStager(version: string, invocation: { binary: string; entry: string }, platform: NodeJS.Platform = process.platform): void {
   const own = [invocation.binary, ...(invocation.entry ? [invocation.entry] : []), UPDATE_STAGE_COMMAND, version];
-  const [file, ...args] =
-    platform === "darwin" && existsSync("/usr/sbin/taskpolicy")
-      ? ["/usr/sbin/taskpolicy", "-b", ...own]
-      : platform === "linux"
-        ? ["/bin/sh", "-c", 'command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1; exec nice -n 19 "$@"', "plannotator-stage", ...own]
-        : own;
-  const child = spawn(file!, args, { detached: true, stdio: "ignore" });
+  const [file, ...args] = atBackgroundPriority(own, platform);
+  const child = spawn(file!, args, { detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", () => {});
   child.unref();
 }
@@ -295,7 +298,7 @@ async function download(url: string, file: string, f: typeof fetch, stallMs: num
 function run(file: string, args: string[], stdout?: string): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
     let out = "";
-    const child = spawn(file, args, { stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(file, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     const sink = stdout ? createWriteStream(stdout, { mode: 0o600 }) : null;
     if (sink) child.stdout!.pipe(sink);
     else child.stdout!.on("data", (c) => (out += c));
@@ -349,7 +352,7 @@ export async function stageUpdate(deps: StageDeps): Promise<StageResult> {
       [".gz", async (a) => pipeline(createReadStream(a), createGunzip(), createWriteStream(binary, { mode: 0o600 })).then(() => true, () => false)],
       ["", async () => true],
     ];
-    const xz = process.platform === "darwin" || Bun.which("xz") !== null;
+    const xz = process.platform === "darwin" || Bun.which("xz", { PATH: process.env.PATH }) !== null;
     for (const [suffix, unpack] of tries) {
       if (signal.aborted) break;
       if (suffix === ".tar.xz" && !xz) continue;

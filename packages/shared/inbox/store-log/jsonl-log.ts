@@ -8,7 +8,8 @@
  * highest seq in `seq.json`, so an agent's cursor already past it never sees that number again. Files are read a
  * chunk at a time, never whole.
  */
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
@@ -28,7 +29,7 @@ import {
   STEPS_FILE,
   SWARM_FILE,
 } from "../schema";
-import type { InboxLinePlace, InboxLog, InboxLogLine } from "./log";
+import type { InboxCompactedCopy, InboxCompactionSnapshot, InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogLine } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -59,13 +60,25 @@ const REPLAY_READ_BUDGET = 32 * 1024 * 1024;
 const MIN_READ = 64 * 1024;
 const MAX_READ = 4 * 1024 * 1024;
 
+/** Files compaction may rewrite (`compact.ts`); every other file keeps every line. */
+export const COMPACTED_FILES = [MESSAGES_FILE, QUESTIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE] as const;
+/** Beside a compacted file until the next start: the file as it was. */
+export const PRE_COMPACT_SUFFIX = ".pre-compact";
+/** A compacted copy being made, beside its file: `<file>.compact-<pid>.tmp`. */
+export const compactTempPath = (path: string, pid: number = process.pid): string => `${path}.compact-${pid}.tmp`;
+const COMPACT_LEFTOVER = /\.(pre-compact|compact-\d+\.tmp)$/;
+/** The last bytes before a snapshot's length that its swap reads again. */
+const END_BYTES = 4096;
+
 export interface JsonlInboxLogOptions {
   /** Bytes read from a file at a time (tests read a few bytes at a time to cross every line boundary). */
   readBytes?: number;
+  /** A read-only view (compaction's check): replay exactly these files, each only to its length. */
+  files?: readonly { path: string; bytes: number }[];
 }
 
 export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): InboxLog {
-  return new JsonlInboxLog(dir, options.readBytes);
+  return new JsonlInboxLog(dir, options.readBytes, options.files);
 }
 
 /** One file in a replay's merge: its next readable line. */
@@ -80,10 +93,13 @@ interface Head {
 class JsonlInboxLog implements InboxLog {
   /** Files whose last line is torn: the next append starts on a fresh line. */
   private readonly tornFiles = new Set<string>();
+  /** Deletions and swaps so far: a compaction snapshot taken before one is not swapped in. */
+  private rewrites = 0;
 
   constructor(
     private readonly dir: string,
     private readonly readBytes?: number,
+    private readonly view?: readonly { path: string; bytes: number }[],
   ) {}
 
   seqFloor(): number {
@@ -104,7 +120,7 @@ class JsonlInboxLog implements InboxLog {
     if (options.sort) {
       const lines: { line: InboxLine; place: InboxLinePlace }[] = [];
       for (const path of files) {
-        const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
+        const reader = FileLines.open(path, this.readBytes ?? MAX_READ, this.cap(path));
         if (!reader) continue;
         for (let raw = reader.next(); raw; raw = reader.next()) {
           const line = parseInboxLine(raw.toString("utf8"));
@@ -119,7 +135,7 @@ class JsonlInboxLog implements InboxLog {
     const readBytes = this.readBytes ?? Math.min(MAX_READ, Math.max(MIN_READ, Math.floor(REPLAY_READ_BUDGET / Math.max(1, files.length))));
     const heap: Head[] = [];
     files.forEach((path, order) => {
-      const lines = FileLines.open(path, readBytes);
+      const lines = FileLines.open(path, readBytes, this.cap(path));
       if (!lines) return;
       const head = { path, order, lines, line: null as unknown as InboxLine, place: null as unknown as InboxLinePlace };
       if (this.advance(head)) heap.push(head);
@@ -165,9 +181,14 @@ class JsonlInboxLog implements InboxLog {
 
   /** Every store file in the order the store always read them: initiatives, routines, then each project's. */
   private storeFiles(): string[] {
+    if (this.view) return this.view.map((file) => file.path);
     const files = [join(this.dir, INITIATIVES_FILE), join(this.dir, SCHEDULED_FILE)];
     for (const folder of this.projectFolders()) for (const name of PROJECT_FILES) files.push(join(folder, name));
     return files;
+  }
+
+  private cap(path: string): number | undefined {
+    return this.view?.find((file) => file.path === path)?.bytes;
   }
 
   private projectFolders(): string[] {
@@ -218,6 +239,7 @@ class JsonlInboxLog implements InboxLog {
   /** Every thread of the batch in one pass per file, read and written a chunk at a time: the same lines go as deleting them one at a time. */
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void {
     this.keepSeqFloor(seq);
+    this.rewrites++;
     const folder = this.folder(project);
     const kept = (line: InboxLine): boolean => {
       if (line.kind === "message") return !threadIds.has(line.record.thread_id);
@@ -246,6 +268,14 @@ class JsonlInboxLog implements InboxLog {
         throw error;
       }
       renameSync(temp, path);
+      // The deleted threads' lines must not outlive the deletion in a compaction's kept original or its copy in the making.
+      for (const leftover of [`${path}${PRE_COMPACT_SUFFIX}`, compactTempPath(path)]) {
+        try {
+          rmSync(leftover, { force: true });
+        } catch {
+          // Held open (Windows): the next start's clean-up removes it.
+        }
+      }
     }
   }
 
@@ -260,6 +290,7 @@ class JsonlInboxLog implements InboxLog {
 
   deleteProject(project: InboxProject, seq: number): void {
     this.keepSeqFloor(seq);
+    this.rewrites++;
     rmSync(this.folder(project), { recursive: true, force: true });
   }
 
@@ -303,6 +334,88 @@ class JsonlInboxLog implements InboxLog {
     return bytes;
   }
 
+  readonly compaction: InboxLogCompaction = {
+    snapshot: (project) => this.compactionSnapshot(project),
+    swap: (snapshot, compacted, step, swapped) => this.swapCompacted(snapshot, compacted, step, swapped),
+    dropKept: () => this.dropCompactLeftovers(),
+  };
+
+  /** Synchronous, so it sees no append half done: every file's length at one point of the seq order. */
+  private compactionSnapshot(project: InboxProject): InboxCompactionSnapshot | null {
+    const folder = this.folder(project);
+    if (this.view || !existsSync(join(folder, PROJECT_FILE))) return null;
+    const files: { path: string; bytes: number }[] = [];
+    const add = (path: string) => {
+      try {
+        const stat = statSync(path);
+        if (stat.isFile()) files.push({ path, bytes: stat.size });
+      } catch {
+        // Not there: nothing to read.
+      }
+    };
+    add(join(this.dir, INITIATIVES_FILE));
+    add(join(this.dir, SCHEDULED_FILE));
+    // Every project's own record, so a combined project reads as it does in the whole store.
+    for (const other of this.projectFolders()) if (other !== folder) add(join(other, PROJECT_FILE));
+    for (const name of PROJECT_FILES) add(join(folder, name));
+    const compact = files.filter((file) => COMPACTED_FILES.some((name) => file.path === join(folder, name)) && file.bytes > 0);
+    const ends: Record<string, string> = {};
+    for (const file of compact) ends[file.path] = endHash(file.path, file.bytes);
+    return { project: project.key, files, compact: compact.map((file) => file.path), rewrites: this.rewrites, ends };
+  }
+
+  /**
+   * Each copy holds the kept lines of its file's first `bytes`; the lines after them are appended to it, then it is
+   * renamed over the file. Each file on its own: a stop between two leaves each file whole, either one.
+   */
+  private swapCompacted(snapshot: InboxCompactionSnapshot, compacted: readonly InboxCompactedCopy[], step?: () => void, swapped?: (copy: InboxCompactedCopy, bytes: number) => void): boolean {
+    const bytesOf = new Map(snapshot.files.map((file) => [file.path, file.bytes]));
+    const current = compacted.every(({ path }) => {
+      const bytes = bytesOf.get(path);
+      if (bytes === undefined || !snapshot.compact.includes(path)) return false;
+      try {
+        return statSync(path).size >= bytes && endHash(path, bytes) === snapshot.ends[path];
+      } catch {
+        return false;
+      }
+    });
+    if (snapshot.rewrites !== this.rewrites || !current) {
+      for (const { temp } of compacted) rmSync(temp, { force: true });
+      return false;
+    }
+    this.rewrites++;
+    for (const copy of compacted) {
+      const { path, temp } = copy;
+      step?.();
+      appendRange(path, bytesOf.get(path)!, temp);
+      step?.();
+      const kept = `${path}${PRE_COMPACT_SUFFIX}`;
+      rmSync(kept, { force: true });
+      try {
+        linkSync(path, kept);
+      } catch {
+        copyFileSync(path, kept);
+      }
+      step?.();
+      renameSync(temp, path);
+      swapped?.(copy, bytesOf.get(path)!);
+    }
+    step?.();
+    return true;
+  }
+
+  private dropCompactLeftovers(): void {
+    for (const folder of this.projectFolders()) {
+      let names: string[];
+      try {
+        names = readdirSync(folder);
+      } catch {
+        continue;
+      }
+      for (const name of names) if (COMPACT_LEFTOVER.test(name)) rmSync(join(folder, name), { force: true });
+    }
+  }
+
   private folder(project: InboxProject): string {
     return join(this.dir, INBOX_PROJECTS_DIR, project.key);
   }
@@ -322,6 +435,42 @@ class JsonlInboxLog implements InboxLog {
     } catch {
       return 0;
     }
+  }
+}
+
+/** The hash of a file's last bytes (at most `END_BYTES`) before `bytes`. */
+function endHash(path: string, bytes: number): string {
+  const length = Math.min(END_BYTES, bytes);
+  const buf = Buffer.alloc(length);
+  const fd = openSync(path, "r");
+  try {
+    for (let at = 0; at < length; ) {
+      const read = readSync(fd, buf, at, length - at, bytes - length + at);
+      if (read <= 0) break;
+      at += read;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+/** Append `from`'s bytes after `start` to `to`, then flush `to` to disk. */
+function appendRange(from: string, start: number, to: string): void {
+  const input = openSync(from, "r");
+  const output = openSync(to, "a");
+  try {
+    const buf = Buffer.allocUnsafe(MAX_READ);
+    for (let at = start; ; ) {
+      const read = readSync(input, buf, 0, buf.length, at);
+      if (read <= 0) break;
+      for (let written = 0; written < read; ) written += writeSync(output, buf, written, read - written);
+      at += read;
+    }
+    fsyncSync(output);
+  } finally {
+    closeSync(input);
+    closeSync(output);
   }
 }
 
@@ -370,7 +519,7 @@ function headOf(raw: Buffer): { kind: InboxLine["kind"]; id: string } | null {
  * A file's lines, read `readBytes` at a time into one buffer that grows only for a line longer than it: never the
  * whole file at once. Opened for each read, so a replay over every project's files holds no descriptors.
  */
-class FileLines {
+export class FileLines {
   /** The file did not end with a newline: its last line is torn. */
   torn = false;
   /** Where in the file the line `next` gave last starts. */
@@ -390,11 +539,11 @@ class FileLines {
     this.buf = Buffer.allocUnsafe(Math.max(1, Math.min(readBytes, size)));
   }
 
-  /** Null when the file is not there or cannot be read. */
-  static open(path: string, readBytes: number): FileLines | null {
+  /** Null when the file is not there or cannot be read. `limit`: read only the file's first bytes. */
+  static open(path: string, readBytes: number, limit?: number): FileLines | null {
     try {
       const stat = statSync(path);
-      return stat.isFile() ? new FileLines(path, stat.size, readBytes) : null;
+      return stat.isFile() ? new FileLines(path, Math.min(stat.size, limit ?? stat.size), readBytes) : null;
     } catch {
       return null;
     }
@@ -451,7 +600,7 @@ class FileLines {
 }
 
 /** Lines written to a new file (owner-only) through one buffer. */
-class FileWriter {
+export class FileWriter {
   private readonly fd: number;
   private readonly buf = Buffer.allocUnsafe(MAX_READ);
   private used = 0;
