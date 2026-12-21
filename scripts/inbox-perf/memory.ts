@@ -261,6 +261,8 @@ async function catchup(dataDir: string): Promise<void> {
   }
   // What a newly paired phone's catch-up costs on this side: each line sealed for the relay (relay-sealed frames).
   const { encryptWithKey } = await import("../../packages/core/crypto");
+  const relay = (await import("../../packages/server/inbox-relay").catch(() => null)) as { sealForRelay?: (plain: string | Uint8Array, key: string) => string } | null;
+  const sealOne = relay?.sealForRelay ? async (plain: string | Uint8Array, key: string) => relay.sealForRelay!(plain, key) : encryptWithKey;
   const key = Buffer.alloc(32, 7).toString("base64url");
   t = performance.now();
   let sealed = 0;
@@ -269,10 +271,10 @@ async function catchup(dataDir: string): Promise<void> {
       const [first, ...rest] = payloads.inboxEventPayloadParts(store, line);
       const head = `{"v":1,"type":"record","after":0,${first.slice(1)}`;
       const plain = rest.length ? Buffer.concat([Buffer.from(head), ...rest.map((piece) => (typeof piece === "string" ? Buffer.from(piece) : piece))]) : head;
-      sealed += (await encryptWithKey(plain, key)).length;
+      sealed += (await sealOne(plain, key)).length;
     }
   } else {
-    for (const line of store.eachChangeSince(0)) sealed += (await encryptWithKey(JSON.stringify({ v: 1, type: "record", after: 0, ...line }), key)).length;
+    for (const line of store.eachChangeSince(0)) sealed += (await sealOne(JSON.stringify({ v: 1, type: "record", after: 0, ...line }), key)).length;
   }
   out.sealAllMs = Math.round(performance.now() - t);
   out.sealedChars = sealed;
