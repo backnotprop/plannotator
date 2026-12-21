@@ -158,7 +158,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { INBOX_COMMENT_PICTURES_MAX, inboxCommentPicture, inboxCommentPictureUploads, inboxRuntimeNamed, inboxTakeBackReason, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxRunNote } from "@plannotator/core/inbox-run-note";
-import { inboxListSections, inboxRowShownOnly, inboxRowUnread, inboxSectionOf } from "./list";
+import { inboxListSections, inboxRowArchived, inboxRowShownOnly, inboxRowUnread, inboxSectionOf } from "./list";
 import { inboxProjectLabels } from "./project-name";
 import { sameInboxSend } from "./send-same";
 import { inboxActivity, type InboxActivitySource } from "./activity";
@@ -5159,18 +5159,29 @@ export class InboxStore {
    * it holds an answer or an action result not sent yet, which every picked
    * question and every action item in the draft does.
    */
-  unsentRows(): InboxListRow[] {
-    const threads = new Set<string>([...this.replyDrafts.keys(), ...this.unsentAnnotations.keys()]);
-    for (const id of this.inQuestionOrder(this.unsentAnswers)) {
-      const threadId = this.messageThread(this.questionMessage(id));
-      if (threadId) threads.add(threadId);
-    }
-    const out: InboxListRow[] = [];
-    for (const threadId of threads) {
-      const row = this.listRow(threadId);
-      if (row) out.push(row);
-    }
-    return out;
+  unsentRows(options: { openOnly?: boolean } = {}): InboxListRow[] {
+    const build = (): InboxListRow[] => {
+      const threads = new Set<string>([...this.replyDrafts.keys(), ...this.unsentAnnotations.keys()]);
+      for (const id of this.unsentAnswers) {
+        const threadId = this.messageThread(this.questionMessage(id));
+        if (threadId) threads.add(threadId);
+      }
+      const out: InboxListRow[] = [];
+      for (const threadId of threads) {
+        if (options.openOnly) {
+          const facts = this.summaryOf(threadId);
+          if (!facts || inboxRowArchived(facts.row)) continue;
+          const row = this.decoratedRow(threadId, facts);
+          if (row) out.push(row);
+        } else {
+          const row = this.listRow(threadId);
+          if (row) out.push(row);
+        }
+      }
+      return out;
+    };
+    const presence = this.deliveryPresence;
+    return presence?.onePass ? presence.onePass(build) : build();
   }
 
   /**

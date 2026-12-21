@@ -4,8 +4,8 @@
  */
 
 import { join } from "node:path";
-import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, readText, skillsAt, stringList, userHome } from "./plugin-skill-reads";
-import { type DiscoveredSkill, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
+import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, readJsonAsync, readText, readTextAsync, skillsAt, skillsAtAsync, stringList, userHome } from "./plugin-skill-reads";
+import { type DiscoveredSkill, isDir, isDirAsync, listSubdirs, listSubdirsAsync, sandboxAllows, sandboxAllowsAsync } from "./skill-dirs";
 
 const FOLDER_NAME = /^[A-Za-z0-9.+_-]+$/;
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -114,6 +114,49 @@ export function codexPluginSkills(home: string = userHome()): DiscoveredSkill[] 
         join(pluginDir, ".codex-plugin", "migrated-command-skills"),
       ];
       out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, "plugin"));
+    }
+  }
+  return out;
+}
+
+async function readManifestAsync(pluginDir: string): Promise<Record<string, unknown> | undefined> {
+  const root = await readJsonAsync(join(pluginDir, "plugin.json"), "plugin");
+  if (isRecord(root) && typeof root.$schema === "string" && root.$schema.includes("agent-plugins.org/schemas/1.")) {
+    return root;
+  }
+  for (const folder of [".codex-plugin", ".claude-plugin", ".cursor-plugin"]) {
+    const manifest = await readJsonAsync(join(pluginDir, folder, "plugin.json"), "plugin");
+    if (isRecord(manifest)) return manifest;
+  }
+  return undefined;
+}
+
+async function subdirsAsync(dir: string): Promise<string[]> {
+  return (await sandboxAllowsAsync(dir)) && (await isDirAsync(dir)) ? listSubdirsAsync(dir) : [];
+}
+
+/** Async counterpart of `codexPluginSkills`. */
+export async function codexPluginSkillsAsync(home: string = userHome()): Promise<DiscoveredSkill[]> {
+  const codexHome = process.env.CODEX_HOME?.trim() || join(home, ".codex");
+  const cache = join(codexHome, "plugins", "cache");
+  const config = (await readTextAsync(join(codexHome, "config.toml"), "user")) ?? "";
+
+  const out: DiscoveredSkill[] = [];
+  for (const marketplace of (await subdirsAsync(cache)).filter((n) => FOLDER_NAME.test(n))) {
+    for (const plugin of (await subdirsAsync(join(cache, marketplace))).filter((n) => FOLDER_NAME.test(n))) {
+      if (!codexPluginEnabled(config, `${plugin}@${marketplace}`)) continue;
+      const pluginRoot = join(cache, marketplace, plugin);
+      const version = activeVersion(await subdirsAsync(pluginRoot));
+      if (!version) continue;
+      const pluginDir = join(pluginRoot, version);
+      const manifest = await readManifestAsync(pluginDir);
+      const pluginName = manifestName(manifest, plugin);
+      const declared = manifest ? stringList(manifest.skills) : [];
+      const paths = [
+        ...(declared.length > 0 ? manifestSkillPaths(pluginDir, declared) : [join(pluginDir, "skills")]),
+        join(pluginDir, ".codex-plugin", "migrated-command-skills"),
+      ];
+      out.push(...(await skillsAtAsync(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, "plugin")));
     }
   }
   return out;
