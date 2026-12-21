@@ -584,6 +584,13 @@ export const INBOX_STEPS_ACTION_LINE = "person's checklist for multi-step work y
 /** The `steps` field (the action's, and send_message's while steps are on): the approved text, then where a list goes before there is a thread. */
 export const INBOX_STEPS_FIELD_DESCRIPTION = `steps: ${INBOX_STEPS_LEAD} No thread yet: send it with the send_message that starts one.`
 
+export interface InboxStepsWake {
+  done: number
+  total: number
+  doing: string | null
+  stale?: { days: number; open: { step: string; status: string }[] }
+}
+
 /**
  * The wake's one line on a reply in a thread where the session keeps steps
  * (approval "inbox-thread-steps", amended 2026-11-07, approved text): "Your
@@ -591,7 +598,11 @@ export const INBOX_STEPS_FIELD_DESCRIPTION = `steps: ${INBOX_STEPS_LEAD} No thre
  * keep it current." Without a step in progress,
  * the `doing` part is left out.
  */
-export function inboxStepsWakeLine(steps: { done: number; total: number; doing: string | null }): string {
+export function inboxStepsWakeLine(steps: InboxStepsWake): string {
+  if (steps.stale) {
+    const { days, open } = steps.stale
+    return `Your checklist here is out of date: nobody changed it for ${days} ${days === 1 ? 'day' : 'days'}, and it still shows ${open.length === 1 ? 'this step' : 'these steps'} as open: ${open.map((s) => `"${s.step}" (${s.status})`).join(', ')}. Fix it now with the steps action: send the whole list (read_thread shows it) with each of these set to done, waiting (on the person) or dropped, or to doing if you are on it now. If the work is over, clear the list with [].`
+  }
   return `Your checklist here: ${steps.done} of ${steps.total} done${steps.doing ? `; doing: ${steps.doing}` : ''}. If you're still working on this, keep it current.`
 }
 
@@ -672,14 +683,19 @@ export const INBOX_ANSWERS_WAKE_LINE =
   'An answer that asks something back or thinks out loud is not a pick: read it back and wait for a yes. A yes covers that question only.'
 
 /** A command's `steps` as the wake may print it, or null (absent, or not the Inbox's shape). */
-function wakeSteps(value: unknown): { done: number; total: number; doing: string | null } | null {
+function wakeSteps(value: unknown): InboxStepsWake | null {
   if (!value || typeof value !== 'object') return null
-  const { done, total, doing } = value as Record<string, unknown>
+  const { done, total, doing, stale } = value as Record<string, unknown>
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 12
   if (!count(done) || !count(total) || total === 0 || done > total) return null
   // One line, no control or separator characters: it goes into the session's prompt.
-  const step = typeof doing === 'string' ? doing.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-  return { done, total, doing: step || null }
+  const line = (text: unknown) => (typeof text === 'string' ? text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '')
+  const { days, open } = (stale && typeof stale === 'object' ? stale : {}) as Record<string, unknown>
+  const left = (Array.isArray(open) ? open.slice(0, 12) : [])
+    .map((one) => ({ step: line(one?.step), status: line(one?.status) }))
+    .filter((one) => one.step !== '' && ['todo', 'doing', 'waiting'].includes(one.status))
+  const old = typeof days === 'number' && Number.isInteger(days) && days >= 1 && left.length > 0
+  return { done, total, doing: line(doing) || null, ...(old ? { stale: { days, open: left } } : {}) }
 }
 
 /**
@@ -2019,7 +2035,7 @@ export interface InboxReplyCommand {
    * person's Checklist switch says): the wake adds `inboxStepsWakeLine`. Absent otherwise;
    * an older connection ignores it.
    */
-  steps?: { done: number; total: number; doing: string | null }
+  steps?: InboxStepsWake
   /**
    * What the person changed in the thread's PRs since the receiving session
    * last saw them (approval "inbox-pr-binding"), each PR as an agent writes

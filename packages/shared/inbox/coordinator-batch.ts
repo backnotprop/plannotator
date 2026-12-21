@@ -109,12 +109,12 @@ export interface CoordinatorBatch {
  * `rows`: the threads with something new since the last batch. `events`: how many new events those are. `older`: threads
  * not handled and not in it. `goals`: the goals to check, when there are some. `asks`: the asks line, when there is one. `silenced`: the events it chose not to hear of.
  */
-export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; goals?: string | null; /** Where it slipped since the last note (`coordinatorSlipLine`). */ slip?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
+export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; goals?: string | null; /** Where it slipped since the last note (`coordinatorSlipLine`). */ slip?: string | null; checklist?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
   const { rows, now } = input;
   const older = input.older ? `${n(input.older)} older ${input.older === 1 ? "thread" : "threads"} not handled.` : "";
   const nothing = `Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`;
   // The goals that look settled go right under the head line, before the threads (coordinator-goal-flags.ts).
-  if (rows.length === 0) return { body: [...(input.goals ? [nothing, input.goals, ...(input.asks ? [input.asks] : [])] : [input.asks || nothing]), ...(input.slip ? [input.slip] : []), "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
+  if (rows.length === 0) return { body: [...(input.goals ? [nothing, input.goals, ...(input.asks ? [input.asks] : [])] : [input.asks || nothing]), ...(input.slip ? [input.slip] : []), ...(input.checklist ? [input.checklist] : []), "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
   const byLead = new Map(rows.map((row) => [row.lead.n, row]));
   const groups = grouped(inItemOrder(rows.map((row) => row.lead)).map((lead) => byLead.get(lead.n)!));
   const lines: Line[] = groups.map((group) => {
@@ -149,6 +149,7 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
       head,
       ...(input.goals ? [input.goals] : []),
       ...(input.slip ? [input.slip] : []),
+      ...(input.checklist ? [input.checklist] : []),
       ...(input.asks ? [input.asks] : []),
       "",
       ...shown.map((line) => line.text),

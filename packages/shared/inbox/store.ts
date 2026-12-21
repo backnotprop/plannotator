@@ -264,7 +264,7 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { inboxStepsAddress, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, inboxStepsLeftOpen, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -12839,7 +12839,8 @@ export class InboxStore {
    * empty one clears it). Refused with a validation_error, nothing written,
    * when the list does not read (inboxSteps limits) or the caller has no
    * session; thread_not_found for an unknown thread. A list that reads the
-   * same as the last one writes nothing (`changed` false). `record` is the
+   * same as the last one writes nothing (`changed` false), unless the last one
+   * was stale: then only `checked_at`, that it still stands. `record` is the
    * session's record after the call: null only when it never sent a list and
    * this one is empty (there is no record to name). Only the returned copy
    * carries `kept`, the corrections that prevailed over this call.
@@ -12862,6 +12863,7 @@ export class InboxStore {
     const kept = previous && !input.correction ? keepCorrections(previous, checked.steps, history) : [];
     const receipt = (list: InboxSteps | null) => list && kept.length ? { ...list, kept } : list;
     if (previous ? sameInboxSteps(previous.steps, checked.steps) : checked.steps.length === 0) {
+      if (previous && !input.correction && inboxStepsLeftOpen(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
       return { record: receipt(previous), changed: false };
     }
     const record: InboxSteps = {
