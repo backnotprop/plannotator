@@ -123,6 +123,7 @@ export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => vo
     }
     // The person's own mark on an action item (Done, Can't do it, Skip) answers it.
     addHour(q.markAt);
+    if (q.unreadable) throw new Error("keeping up: a question that can't be read");
     if (q.fate === null) continue;
     if (q.fate === "replaced") {
       if (q.replacedAt !== null && q.replacedAt >= start && q.replacedAt < end) out.withdrawn++;

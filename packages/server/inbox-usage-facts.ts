@@ -152,6 +152,7 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   const onDay = (at: number) => at >= dayStart && at < dayStart + DAY_MS;
   for (const q of input.questions) {
     tick();
+    if (q.unreadable) throw new Error("usage facts: a question that can't be read");
     if (q.fate === null) continue;
     // A time that is not a date skips this question only, never the day's whole report.
     if (!dateTime(q.rowAsked)) continue;

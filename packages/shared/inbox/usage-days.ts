@@ -53,6 +53,8 @@ export interface UsageQuestion {
   replacedAt: number | null;
   /** Answered in the person's own words (an Other, a note or a written answer). */
   ownWords: boolean;
+  /** Its row could not be worked out (a record without its parsed choices or holds-up): the day's facts fail on it, as they always did. */
+  unreadable: boolean;
 }
 
 /** What the day facts read: the per-day counts, and the questions. */
@@ -93,7 +95,13 @@ function settledAt(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageM
 
 export function usageQuestionOf(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, UsageMessage>, "get">): UsageQuestion {
   const asked = byId.get(q.message_id);
-  const row = decisionRowOf(q, byId, sameProject, noArchive);
+  let row: ReturnType<typeof decisionRowOf> = null;
+  let unreadable = false;
+  try {
+    row = decisionRowOf(q, byId, sameProject, noArchive);
+  } catch {
+    unreadable = true;
+  }
   const mark = q.action_result;
   const answer = q.answer;
   return {
@@ -110,6 +118,7 @@ export function usageQuestionOf(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<s
     took: row ? row.took : null,
     replacedAt: row?.fate === "replaced" && q.superseded_by ? msOf(byId.get(q.superseded_by.message_id)?.created_at) : null,
     ownWords: hasWords(answer?.other) || hasWords(answer?.note) || hasWords(answer?.text),
+    unreadable,
   };
 }
 
