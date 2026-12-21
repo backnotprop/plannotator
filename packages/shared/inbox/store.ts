@@ -1311,6 +1311,7 @@ function readExactly(fd: number, offset: number, length: number, into?: Buffer):
  */
 const INDEX_SKIP = new Set([
   "dir",
+  "loadWrites",
   "now",
   "log",
   "cache",
@@ -1750,7 +1751,26 @@ export class InboxStore {
   /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
   private static indexClasses: object[] | null = null;
   /** When the saved index was last written or read, and whether this start read it. */
-  private indexSaved = { seq: 0, restored: false };
+  private indexSaved: { seq: number; restored: boolean; failed: string | null } = { seq: 0, restored: false, failed: null };
+  /** During a start from the saved index: the load's file repairs, written only once that start holds (`commitLoadWrites`). */
+  private loadWrites: (() => void)[] | null = null;
+
+  private writeAfterLoad(write: () => void): void {
+    if (this.loadWrites) this.loadWrites.push(write);
+    else write();
+  }
+
+  private commitLoadWrites(): void {
+    const writes = this.loadWrites ?? [];
+    this.loadWrites = null;
+    for (const write of writes) {
+      try {
+        write();
+      } catch {
+        // Best effort: the next load prunes it again.
+      }
+    }
+  }
 
   private indexFields(): Record<string, unknown> {
     const self = this as unknown as Record<string, unknown>;
@@ -1773,12 +1793,26 @@ export class InboxStore {
   /** `full`: also what a start does after the lines (repairs, pins, snoozes, Priority, tags); a store read only to save the index does none of it. */
   private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean }, full: boolean): InboxStore {
     const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    let failed: string | null = null;
     if (options.savedIndex) {
-      const fromIndex = make();
-      if (fromIndex.loadFromIndex(full)) return fromIndex;
+      try {
+        const fromIndex = make();
+        if (fromIndex.loadFromIndex(full)) {
+          fromIndex.commitLoadWrites();
+          return fromIndex;
+        }
+      } catch (error) {
+        failed = error instanceof Error ? error.message : String(error);
+        try {
+          removeInboxIndex(inboxDir(dataDir));
+        } catch {
+          // The next save writes over it.
+        }
+      }
     }
     const store = make();
     store.load(full);
+    store.indexSaved.failed = failed;
     return store;
   }
 
@@ -1832,11 +1866,12 @@ export class InboxStore {
   }
 
   /**
-   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, with this store half
-   * read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
+   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, or a throw, with this
+   * store half read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
    */
   private loadFromIndex(full: boolean): boolean {
     if (!this.log.files) return false;
+    this.loadWrites = [];
     this.beginLoad(full);
     const saved = readInboxIndex(this.dir);
     if (!saved) return false;
@@ -1867,7 +1902,7 @@ export class InboxStore {
     } finally {
       this.cache.replaying(false);
     }
-    this.indexSaved = { seq: saved.meta.seq, restored: true };
+    this.indexSaved = { seq: saved.meta.seq, restored: true, failed: null };
     return true;
   }
 
@@ -1905,12 +1940,15 @@ export class InboxStore {
 
   /** The Inbox's child wrote the saved index (`saveIndexFromFiles`), covering the lines to `seq`. */
   noteIndexWritten(seq: number): void {
-    this.indexSaved = { seq: Math.max(this.indexSaved.seq, seq), restored: this.indexSaved.restored };
+    this.indexSaved = { ...this.indexSaved, seq: Math.max(this.indexSaved.seq, seq) };
   }
 
-  /** Whether this start read the saved index, and how many seqs came after the index it read or its child last wrote. */
-  indexStatus(): { restored: boolean; seqsSince: number } {
-    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
+  /**
+   * Whether this start read the saved index, how many seqs came after the index it read or its child last wrote, and
+   * `failed`: the error that made this start drop the index it was reading and read the files instead.
+   */
+  indexStatus(): { restored: boolean; seqsSince: number; failed: string | null } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq, failed: this.indexSaved.failed };
   }
 
   private beginLoad(full: boolean): void {
@@ -2633,11 +2671,13 @@ export class InboxStore {
     const kept = read.filter((pin) => this.isThreadRoot(pin.thread_id));
     this.pinList = kept;
     if (kept.length !== read.length) {
-      try {
-        writeInboxPins(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxPins(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     // A reload that dropped a pin the window still draws: tell it.
     if (before.some((pin) => !kept.some((k) => k.thread_id === pin.thread_id))) this.pinsChanged();
@@ -2824,11 +2864,13 @@ export class InboxStore {
     const kept = this.keyedArtifactPins(read, null);
     this.artifactPinList = kept;
     if (kept.length !== read.length || kept.some((pin, index) => pin !== read[index])) {
-      try {
-        writeInboxArtifactPins(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxArtifactPins(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     if (before.some((pin) => !kept.some((k) => k.key === pin.key))) this.artifactPinsChanged();
   }
@@ -2946,11 +2988,13 @@ export class InboxStore {
     const kept = read.filter((snooze) => this.isThreadRoot(snooze.thread_id));
     this.snoozeList = kept;
     if (kept.length !== read.length) {
-      try {
-        writeInboxSnoozes(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxSnoozes(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     if (before.some((snooze) => !kept.some((k) => k.thread_id === snooze.thread_id))) this.snoozesChanged();
   }
@@ -3060,11 +3104,13 @@ export class InboxStore {
     const kept: InboxPriorityState = { threads: read.threads.filter((e) => this.isThreadRoot(e.thread_id)), off: read.off.filter((e) => this.isThreadRoot(e.thread_id)) };
     this.priorityState = kept;
     if (kept.threads.length !== read.threads.length || kept.off.length !== read.off.length) {
-      try {
-        writeInboxPriority(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxPriority(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     const gone = (list: readonly { thread_id: string }[], now: readonly { thread_id: string }[]) => list.some((e) => !now.some((k) => k.thread_id === e.thread_id));
     if (gone(before.threads, kept.threads) || gone(before.off, kept.off)) this.priorityChanged();
@@ -13138,11 +13184,13 @@ export class InboxStore {
     this.threadTagMarks = new Map();
     for (const mark of kept) this.placeThreadTagMark(mark);
     if (kept.length !== read.length) {
-      try {
-        writeInboxThreadTags(this.dir, kept);
-      } catch {
-        // Best effort: the next load prunes it again.
-      }
+      this.writeAfterLoad(() => {
+        try {
+          writeInboxThreadTags(this.dir, kept);
+        } catch {
+          // Best effort: the next load prunes it again.
+        }
+      });
     }
     this.tagColourState = readInboxTagColours(this.dir);
     const gave = this.giveTagColours(false);
@@ -13165,10 +13213,13 @@ export class InboxStore {
       next.set(tag.id, { colour: inboxNextTagColour(used), by: "auto", at: tag.created_at });
     }
     const state = { ...this.tagColourState, looks: next };
-    try {
-      writeInboxTagColours(this.dir, state);
-    } catch {
-      return false;
+    if (this.loadWrites) this.loadWrites.push(() => writeInboxTagColours(this.dir, state));
+    else {
+      try {
+        writeInboxTagColours(this.dir, state);
+      } catch {
+        return false;
+      }
     }
     this.tagColourState = state;
     if (tell) this.threadTagsChanged();
