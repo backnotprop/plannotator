@@ -47,7 +47,7 @@ import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coo
 import { goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
-import { isCoordinatorFacePick, type CoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
+import { isCoordinatorFacePick, PICTURE_FACE_PICK, type CoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
@@ -95,6 +95,7 @@ export interface InboxCoordinatorStore {
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>, change?: { instructions?: string | null; welcome?: "done" }): InboxCoordinator;
   /** The Tot the person picked for its face, or its agent's own icon; null goes back to the automatic one. Checked by the caller (`isCoordinatorFacePick`). */
   setTot(id: string, tot: CoordinatorFacePick | null): InboxCoordinator;
+  setPicture(id: string, picture: { type: string; at: string } | null): InboxCoordinator;
   /** The person's Context files: `add` appended, `remove` (ids) taken out. Answers the files taken out, for their folders to go. */
   setFiles(id: string, change: { add?: readonly InboxCoordinatorFile[]; remove?: readonly string[] }): { coordinator: InboxCoordinator; removed: InboxCoordinatorFile[] };
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
@@ -344,7 +345,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, hidden: rawHidden, files: rawFiles, ...rest } = c;
+  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, picture: rawPicture, hidden: rawHidden, files: rawFiles, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(isText(rawWatched.slips_to) ? { slips_to: rawWatched.slips_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -370,6 +371,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     name: c.name ?? null,
     // A crew member this build does not know (a newer one's) reads as no pick: the automatic Tot.
     ...(isCoordinatorFacePick(rawTot) ? { tot: rawTot } : {}),
+    ...(rawPicture && typeof rawPicture === "object" && isText(rawPicture.type) && isText(rawPicture.at) ? { picture: { type: rawPicture.type, at: rawPicture.at } } : {}),
     managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
@@ -674,8 +676,21 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     setTot(id, tot) {
       const c = live(id);
+      if (tot === PICTURE_FACE_PICK && !c.picture) throw new InboxError("validation_error", "tot: it has no picture of its own; upload one.", { field: "tot" });
       if (tot) c.tot = tot;
       else delete c.tot;
+      save();
+      return copy(c);
+    },
+    setPicture(id, picture) {
+      const c = live(id);
+      if (picture) {
+        c.picture = { type: picture.type, at: picture.at };
+        c.tot = PICTURE_FACE_PICK;
+      } else {
+        delete c.picture;
+        if (c.tot === PICTURE_FACE_PICK) delete c.tot;
+      }
       save();
       return copy(c);
     },

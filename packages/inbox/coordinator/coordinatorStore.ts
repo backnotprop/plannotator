@@ -252,6 +252,7 @@ export const coordinatorWrites = {
   hide: (id: string, what: InboxCoordinatorHidden, hidden: boolean) => hide(id, what, hidden),
   /** The Tot its face shows, or `agent` for its agent's own icon (null: the automatic one): drawn at once, put back when refused. */
   tot: (id: string, tot: CoordinatorFacePick | null) => pickTot(id, tot),
+  picture: (id: string, picture: string | null) => write(`/coordinators/${id}/picture`, { picture }),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
   /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */

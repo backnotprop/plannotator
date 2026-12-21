@@ -48,8 +48,9 @@ export const isCoordinatorTot = (value: unknown): value is CoordinatorTot => typ
 
 /** Picked in the face picker: show its agent's own icon (the agents' faces: its mark, a colour, a set's icon, its own picture). */
 export const AGENT_FACE_PICK = "agent";
-export type CoordinatorFacePick = CoordinatorTot | typeof AGENT_FACE_PICK;
-export const isCoordinatorFacePick = (value: unknown): value is CoordinatorFacePick => value === AGENT_FACE_PICK || isCoordinatorTot(value);
+export const PICTURE_FACE_PICK = "picture";
+export type CoordinatorFacePick = CoordinatorTot | typeof AGENT_FACE_PICK | typeof PICTURE_FACE_PICK;
+export const isCoordinatorFacePick = (value: unknown): value is CoordinatorFacePick => value === AGENT_FACE_PICK || value === PICTURE_FACE_PICK || isCoordinatorTot(value);
 
 // Most Inbox hosts already use the Tot's key. Include the shorter host names and the corresponding cloud agents.
 const byHost = new Map<string, (typeof AGENT_TOTS)[number]>([

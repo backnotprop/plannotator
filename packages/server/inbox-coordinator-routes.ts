@@ -45,6 +45,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { mergeCoordinators } from "./inbox-coordinators-far";
+import { coordinatorPictureOf } from "./inbox-coordinator-picture";
 
 export const INBOX_COORDINATORS_ROUTE = "/api/inbox/coordinators";
 /** `GET …?machine=<id>`: the computers and projects "Looks after" lists; `machine`, for a coordinator that lives there. */
@@ -106,6 +107,7 @@ export interface InboxCoordinatorRoutesOptions {
   onInstructions?: (coordinator: InboxCoordinator) => void;
   /** Context files: uploads made into kept files on this computer, and the folders of removed ones taken away. Absent: refused. */
   files?: { keep: (coordinator: string, uploads: readonly string[]) => Promise<InboxCoordinatorFile[]>; drop: (coordinator: string, files: readonly InboxCoordinatorFile[]) => void };
+  picture?: { keep: (coordinator: string, bytes: Uint8Array) => void; drop: (coordinator: string) => void; path: (coordinator: string) => string };
   /** One note for the answers saved together, including any change of scope. */
   onSetup?: (coordinator: InboxCoordinator) => void;
   /** Context files added or removed: its agent is told which. */
@@ -136,11 +138,12 @@ const STATUS: Record<string, number> = {
   upload_no_space: 507,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "files", "tot", "clear", "hide", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "files", "tot", "picture", "clear", "hide", "restart", "switch"] as const;
 export type CoordinatorAction = (typeof ACTIONS)[number];
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|clear|hide|restart|switch)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|picture|clear|hide|restart|switch)$/;
 const FILE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/(att_[0-9A-HJKMNP-TV-Z]{26})$/;
+const PICTURE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/picture$/;
 const ASKS_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/;
 
 /** As much of each ask's details as a window draws. */
@@ -378,6 +381,19 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       if (body.tot !== null && !isCoordinatorFacePick(body.tot)) throw new InboxError("validation_error", "tot: one of the crew's names, agent for its agent's own icon, or null for the automatic one.", { field: "tot" });
       return options.coordinators.setTot(id, body.tot);
     }
+    if (action === "picture") {
+      if (!options.picture) throw new InboxError("validation_error", "This Inbox keeps no coordinator pictures.");
+      const c = options.coordinators.get(id);
+      if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
+      if (body.picture === null) {
+        options.picture.drop(id);
+        return options.coordinators.setPicture(id, null);
+      }
+      const picture = coordinatorPictureOf(body.picture);
+      options.picture.keep(id, picture.bytes);
+      return options.coordinators.setPicture(id, { type: picture.type, at: new Date().toISOString() });
+    }
     if (action === "clear") return options.coordinators.clearLines(id, clearLinesOf(body.lines));
     if (action === "hide") {
       if (typeof body.hidden !== "boolean") throw new InboxError("validation_error", "hidden: true or false.", { field: "hidden" });
@@ -407,10 +423,27 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const one = ONE_RE.exec(path);
     const asks = ASKS_RE.exec(path);
     const file = FILE_RE.exec(path);
-    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks && !file) return null;
+    const picture = req.method === "GET" ? PICTURE_RE.exec(path) : null;
+    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks && !file && !picture) return null;
     if (!options.on()) return notFound();
     const machine = options.fromDeviceDoor(req) ? (options.machineDoor?.(req) ?? null) : undefined;
     if (machine === null || (machine && !one && req.method !== "GET")) return notFound();
+    if (picture) {
+      const site = req.headers.get("sec-fetch-site");
+      if (!machine && site !== "same-origin" && site !== "none") return windowOnly();
+      const kept = options.coordinators.get(picture[1]!)?.picture;
+      const bytes = kept && options.picture && Bun.file(options.picture.path(picture[1]!));
+      if (!kept || !bytes || !(await bytes.exists())) throw new InboxError("coordinator_not_found", "No such picture.");
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": kept.type,
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+          "X-Content-Type-Options": "nosniff",
+          "Cross-Origin-Resource-Policy": "same-origin",
+          "Cache-Control": "private, max-age=31536000, immutable",
+        },
+      });
+    }
     if (file) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       const site = req.headers.get("sec-fetch-site");

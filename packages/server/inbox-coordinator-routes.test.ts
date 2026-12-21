@@ -18,6 +18,7 @@ import { tellCoordinatorMade, type CoordinatorMadeStore } from "./inbox-coordina
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { coordinatorPicturePath, dropCoordinatorPicture, keepCoordinatorPicture } from "./inbox-coordinator-picture";
 
 const SESSION = "srv_test";
 const HOST = "127.0.0.1:4100";
@@ -111,6 +112,7 @@ function setup(start: { on?: boolean } = {}) {
       if (folder !== "~/code/notes") throw new InboxError("folder_missing", `${folder} isn't there. Pick another folder.`);
       return { id: "prj_b", folder: "/code/notes" };
     },
+    picture: { keep: (id, bytes) => keepCoordinatorPicture(join(dir, "inbox"), id, bytes), drop: (id) => dropCoordinatorPicture(join(dir, "inbox"), id), path: (id) => coordinatorPicturePath(join(dir, "inbox"), id) },
     notRunning: () => state.notRunning,
     restart: async (c) => {
       if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
@@ -424,6 +426,39 @@ describe("the person's parts", () => {
     expect(createInboxCoordinators(dir).get(id)?.tot).toBeUndefined();
     coordinators.end(id);
     expect(await call(at(id, "tot"), { body: { tot: "artist" } })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
+  });
+
+  test("picture: a PNG, JPEG or WebP the window cropped is kept outside uploads, shown, and served as a picture only; SVG, GIF, too big and junk refused", async () => {
+    const { call, coordinators, dir, route } = setup();
+    const id = made(coordinators);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+    const dataUrl = (type: string, bytes: Buffer) => `data:${type};base64,${bytes.toString("base64")}`;
+    const read = async (path: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => (await route(new Request(`http://${HOST}${path}`, { headers: { host: HOST, ...headers } }), path.split("?")[0]!))!;
+    expect(await call(at(id, "tot"), { body: { tot: "picture" } })).toMatchObject({ status: 422, json: { field: "tot" } });
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const gif = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
+    for (const picture of [dataUrl("image/svg+xml", svg), dataUrl("image/png", svg), dataUrl("image/gif", gif), dataUrl("image/png", Buffer.concat([png, Buffer.alloc(200 * 1024)])), "data:text/html;base64,PGI+", "not a picture", 7]) {
+      expect(await call(at(id, "picture"), { body: { picture } })).toMatchObject({ status: 422, json: { field: "picture" } });
+    }
+    expect(coordinators.get(id)?.picture).toBeUndefined();
+    expect((await read(at(id, "picture"))).status).toBe(404);
+    const kept = (await call(at(id, "picture"), { body: { picture: dataUrl("image/png", png) } }))!.json.coordinator;
+    expect([kept.tot, kept.picture.type]).toEqual(["picture", "image/png"]);
+    expect(existsSync(join(dir, "inbox", "coordinator-pictures", id))).toBe(true);
+    expect(existsSync(join(dir, "inbox", "uploads"))).toBe(false);
+    expect(createInboxCoordinators(dir).get(id)).toMatchObject({ tot: "picture", picture: { type: "image/png" } });
+    const served = await read(`${at(id, "picture")}?v=${kept.picture.at}`);
+    expect([served.status, served.headers.get("content-type"), served.headers.get("x-content-type-options")]).toEqual([200, "image/png", "nosniff"]);
+    expect(served.headers.get("content-security-policy")).toContain("sandbox");
+    expect(Buffer.from(await served.arrayBuffer()).equals(png)).toBe(true);
+    expect((await read(at(id, "picture"), { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await call(at(id, "tot"), { body: { tot: "artist" } }))?.json.coordinator).toMatchObject({ tot: "artist", picture: { type: "image/png" } });
+    expect((await call(at(id, "tot"), { body: { tot: "picture" } }))?.json.coordinator.tot).toBe("picture");
+    const gone = (await call(at(id, "picture"), { body: { picture: null } }))!.json.coordinator;
+    expect([gone.tot, gone.picture]).toEqual([undefined, undefined]);
+    expect(existsSync(join(dir, "inbox", "coordinator-pictures", id))).toBe(false);
+    coordinators.end(id);
+    expect(await call(at(id, "picture"), { body: { picture: dataUrl("image/png", png) } })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
   });
 
   test("clear: the person's summary lines, from the window only; checked; kept, so the same words stay cleared; none for an ended one", async () => {

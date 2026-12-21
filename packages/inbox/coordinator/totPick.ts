@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { isTouchScreen } from '../phone';
 
-export const CHANGE_TOT = 'Change Tot';
+export const CHANGE_TOT = 'Change icon';
 
 export type TotPlace = 'nav' | 'head';
 export interface TotRequest {

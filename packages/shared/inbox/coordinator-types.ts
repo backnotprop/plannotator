@@ -344,6 +344,7 @@ export interface InboxCoordinator {
   name: string | null;
   /** The Tot the person picked for its face, or `agent`: its agent's own icon (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
   tot?: CoordinatorFacePick;
+  picture?: { type: string; at: string };
   managed: InboxCoordinatorThread[];
   /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */
   says_now?: true;

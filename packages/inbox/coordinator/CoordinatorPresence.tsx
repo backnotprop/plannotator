@@ -23,7 +23,7 @@ import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
-import { chatAgentHost, chatFaceOf, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
+import { chatAgentHost, chatFaceOf, CoordinatorPicture, showsPicture, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
 import { useMinuteClock } from './useCoordinatorLines';
 
 export { useChatAgent };
@@ -44,6 +44,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
   const faceOf = chatFaceOf(agent, coordinator);
   const tot = useCoordinatorTot(chat, coordinator, faceOf, host);
+  const picture = showsPicture(coordinator);
   // "Your own…" and "Sets" open the agents' icon dialog; an icon kept there is the one the coordinator shows.
   const [icons, setIcons] = useState<AgentIconPlace | null>(null);
   const shownFace = useShownAgentFace(faceOf?.id ?? null);
@@ -61,8 +62,8 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const badge = agentPlaceOf(agent);
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
-    <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={faceOf} host={host} />}
+    <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={picture ? undefined : (tot ?? undefined)} data-co-picture={picture ? '' : undefined} data-checking={checking ? '' : undefined}>
+      {picture ? <CoordinatorPicture src={picture} /> : tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, asking)} /> : <StillFace agent={faceOf} host={host} />}
       {(checking || working) && (
         <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
