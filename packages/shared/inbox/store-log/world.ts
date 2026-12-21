@@ -71,6 +71,9 @@ export interface InboxWorldOptions {
 
 export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const random = seeded(options.seed);
+  // The steps for the reads that cover every thread draw from their own generator, so the walk above them stays as it was.
+  const more = seeded(options.seed ^ 0x5bd1e995);
+  const morePick = <T>(xs: readonly T[]): T => xs[Math.floor(more() * xs.length)]!;
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
   const chance = (p: number) => random() < p;
   let clock = Date.parse("2026-10-01T09:00:00.000Z");
@@ -89,13 +92,13 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const actionBlock = () => [":::action", `Approve the ${pick(WORDS)} job`, "Stopped: the release", ":::"].join("\n");
   const attachment = (): InboxAttachment => {
     const id = `att_${String(++n).padStart(26, "0")}`;
-    const name = chance(0.5) ? `${id}.png` : `${id}.md`;
+    const name = more() < 0.5 ? `${id}.png` : `${id}.md`;
     return { id, path: `/work/notes/${name}`, named_path: null, name, kind: name.endsWith(".png") ? "image" : "markdown", sent_sha256: "0".repeat(64), size: 10, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
   };
   /** A question whose choices show a picture, and that picture inline. */
   const pictureQuestion = () => {
     const ref = `shot-${++n}.png`;
-    const block = [":::question", `Which ${pick(WORDS)} screen (${n})?`, "", `- [ ] A · This one — ![Shot](${ref})`, "- [ ] B · Neither", ":::"].join("\n");
+    const block = [":::question", `Which ${morePick(WORDS)} screen (${n})?`, "", `- [ ] A - This one ![Shot](${ref})`, "- [ ] B - Neither", ":::"].join("\n");
     const image = { id: `att_${String(++n).padStart(26, "0")}`, path: `/work/notes/${ref}`, named_path: null, name: ref, kind: "image" as const, sent_sha256: "1".repeat(64), size: 1, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z", ref };
     return { block, image };
   };
@@ -110,7 +113,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     if (chance(0.5)) parts.push("", questionBlock(n++));
     if (chance(0.2)) parts.push("", questionBlock(n++));
     if (chance(0.15)) parts.push("", actionBlock());
-    const picture = chance(0.15) ? pictureQuestion() : null;
+    const picture = more() < 0.15 ? pictureQuestion() : null;
     if (picture) parts.push("", picture.block);
     const sent = store.sendMessage({
       project_id: project.id,
@@ -252,16 +255,18 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [1, () => store.setSnooze(pick(roots), new Date(clock + 3 * 3600_000).toISOString())],
     [2, () => store.saveReplyDraft(pick(roots), { body: words(5), base: null })],
     [1, () => store.renameProject(pick(projects).id, chance(0.7) ? `${pick(WORDS)} app` : null)],
-    [2, () => store.markUnread(pick(roots), chance(0.8))],
-    [2, () => store.tellSetAside(pick(roots), 0)],
-    [2, () => store.markLook(pick(agentMessages), chance(0.7))],
-    [1, () => store.linkApproval(pick(agentMessages), "", { told: chance(0.8) ? { at: now().toISOString(), quote: words(3) } : null })],
-    [1, () => {
-      const to = pick(AGENTS);
-      const { notes } = store.sendTidy({ run: `tdy-${n}`, to: addressOf(to), threadIds: [pick(roots), pick(roots)], body: words(5), idempotency_key: `t-${n++}` });
+  ];
+  const moreOps: (() => void)[] = [
+    () => store.markUnread(morePick(roots), more() < 0.8),
+    () => store.tellSetAside(morePick(roots), 0),
+    () => store.markLook(morePick(agentMessages), more() < 0.7),
+    () => store.linkApproval(morePick(agentMessages), "", { told: more() < 0.8 ? { at: now().toISOString(), quote: morePick(WORDS) } : null }),
+    () => {
+      const to = morePick(AGENTS);
+      const { notes } = store.sendTidy({ run: `tdy-${n}`, to: addressOf(to), threadIds: [morePick(roots), morePick(roots)], body: morePick(WORDS), idempotency_key: `t-${n++}` });
       const wake = notes[0];
-      if (wake && chance(0.7)) store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
-    }],
+      if (wake && more() < 0.7) store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
+    },
   ];
   if (!options.growOnly) {
     ops.push([1, () => store.combineProject(projects[2]!.id, chance(0.6) ? projects[1]!.id : null)]);
@@ -289,6 +294,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     }
     try {
       op();
+      if (more() < 0.12) morePick(moreOps)();
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;
     }
