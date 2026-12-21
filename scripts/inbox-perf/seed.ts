@@ -5,7 +5,7 @@
  * (scripts/inbox-perf/README.md): the store benchmark and the live baseline
  * read it.
  *
- *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1]
+ *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1] [--pulls 0.4]
  *
  * `--out` must be a NEW folder inside the OS temp dir or /tmp. It gets:
  *   data/          the data dir (PLANNOTATOR_DATA_DIR): data/inbox/...
@@ -17,7 +17,10 @@
  * replies delivered and pending, tags, hand-offs, attachments, images named by
  * path (some missing), launched-agent threads, Board cards, initiatives (tags),
  * routines (all off), snoozes, pins, archived threads, several projects (some
- * with folders that do not exist on this machine), and one 400-message thread.
+ * with folders that do not exist on this machine), one 400-message thread, and
+ * PRs coupled to threads and agents' checklists (`--pulls`: the share of
+ * threads with PRs, default 0.4 as a real Inbox of 1,722 threads with 1,908 PR
+ * links on 696 of them; 2.7 PRs a thread, one in ten on a second thread too).
  * Made-up plain content only. Deterministic shape for a seed (ids are random).
  * The Inbox must not be running on it.
  */
@@ -25,7 +28,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { inboxId, type InboxAttachment, type InboxAuthor, type InboxLaunchRecord, type InboxMessage } from "../../packages/core/inbox-types";
+import { inboxId, parseInboxThreadPullRefs, type InboxAttachment, type InboxAuthor, type InboxLaunchRecord, type InboxMessage, type InboxThreadPullState } from "../../packages/core/inbox-types";
 import { recordInboxAttachments } from "../../packages/shared/inbox/attachments";
 import { captureInboxInlineImages } from "../../packages/shared/inbox/inline-images";
 import { InboxStore } from "../../packages/shared/inbox/store";
@@ -70,7 +73,7 @@ export interface PerfManifest {
   shape: PerfPreset;
   dataDir: string;
   src: string;
-  counts: { threads: number; messages: number; personMessages: number; agentMessages: number; questions: number; answered: number; answerRefused: number; pending: number; tags: number; handoffs: number; attachments: number; images: number; missingImages: number; launched: number; cards: number; routines: number; initiatives: number; archived: number };
+  counts: { threads: number; messages: number; personMessages: number; agentMessages: number; questions: number; answered: number; answerRefused: number; pending: number; tags: number; handoffs: number; attachments: number; images: number; missingImages: number; launched: number; cards: number; routines: number; initiatives: number; archived: number; pullThreads: number; pulls: number; pullsInPlay: number; stepLists: number };
   longThread: string;
   /** A few ordinary threads (the live baseline reads one cold, one warm). */
   sampleThreads: string[];
@@ -110,7 +113,10 @@ function dirBytes(dir: string): number {
   return total;
 }
 
-export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; log?: (line: string) => void }): Promise<PerfManifest> {
+/** The share of threads with PRs coupled (the real Inbox's 696 of 1,722). */
+export const PULL_THREAD_SHARE = 0.4;
+
+export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; pulls?: number; log?: (line: string) => void }): Promise<PerfManifest> {
   const started = performance.now();
   const shape: PerfPreset = PERF_PRESETS[options.preset];
   if (!shape) throw new Error(`unknown preset ${options.preset}: one of ${Object.keys(PERF_PRESETS).join(", ")}`);
@@ -211,7 +217,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     store.createInitiative({ name: `${pick(["Q4", "Launch", "Cleanup", "Perf", "Billing", "Mobile"])} ${pick(TECH)} ${i + 1}`, by: { kind: "person" } }),
   );
 
-  const counts: PerfManifest["counts"] = { threads: 0, messages: 0, personMessages: 0, agentMessages: 0, questions: 0, answered: 0, answerRefused: 0, pending: 0, tags: 0, handoffs: 0, attachments: 0, images: 0, missingImages: 0, launched: 0, cards: 0, routines: 0, initiatives: initiatives.length, archived: 0 };
+  const counts: PerfManifest["counts"] = { threads: 0, messages: 0, personMessages: 0, agentMessages: 0, questions: 0, answered: 0, answerRefused: 0, pending: 0, tags: 0, handoffs: 0, attachments: 0, images: 0, missingImages: 0, launched: 0, cards: 0, routines: 0, initiatives: initiatives.length, archived: 0, pullThreads: 0, pulls: 0, pullsInPlay: 0, stepLists: 0 };
   let fileSerial = 0;
   let keySerial = 0;
   const key = (what: string) => `${what}-${++keySerial}`;
@@ -390,6 +396,46 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     }
   }
 
+  // PRs on threads, as agents couple them: a few repositories per project, most PRs merged or closed long ago (final,
+  // never read), the rest open, a draft or never read; about one thread in four also holds a PR of another thread.
+  const pullShare = options.pulls ?? PULL_THREAD_SHARE;
+  const coupled = new Map<string, string[]>();
+  let pullSerial = 0;
+  for (let t = 0; t < threadIds.length; t++) {
+    if (!chance(pullShare)) continue;
+    const threadId = threadIds[t]!;
+    const root = store.message(threadId)!;
+    const project = projects.find((p) => p.id === root.project_id)!;
+    const refs = Array.from({ length: 1 + Math.floor(random() * 3.4) }, () => `acme/${project.name}-${Math.floor(random() * 3)}#${++pullSerial}`);
+    const earlier = coupled.get(project.id) ?? [];
+    if (earlier.length > 0 && chance(0.25)) refs.push(earlier[earlier.length - 1 - Math.floor(random() * Math.min(4, earlier.length))]!);
+    const parsed = parseInboxThreadPullRefs([...new Set(refs)], "add");
+    if ("error" in parsed) throw new Error(parsed.error);
+    const owner = sessions[t % sessions.length]!;
+    tick();
+    store.changeThreadPulls({ thread_id: threadId, add: parsed.refs, by: { kind: "agent", host: owner.host, session: owner.session, name: null } });
+    for (const ref of parsed.refs) {
+      const r = random();
+      const state: InboxThreadPullState | null = r < 0.62 ? "merged" : r < 0.75 ? "closed" : r < 0.9 ? "open" : r < 0.94 ? "draft" : null;
+      if (state) store.setThreadPullState(threadId, ref.key, { state, title: sentence(5).slice(0, -1), base: "main", head: `${pick(TECH)}-${pullSerial}` });
+      counts.pulls += 1;
+      if (state !== "merged" && state !== "closed") counts.pullsInPlay += 1;
+    }
+    coupled.set(project.id, [...earlier, ...refs]);
+    counts.pullThreads += 1;
+  }
+
+  // Agents' checklists (thread steps): about one thread in six, the thread's agent's list.
+  for (let t = 0; t < threadIds.length; t++) {
+    if (!chance(0.16)) continue;
+    const owner = sessions[t % sessions.length]!;
+    const n = 3 + Math.floor(random() * 6);
+    const steps = Array.from({ length: n }, (_, i) => ({ step: `${sentence(4).slice(0, -1)} ${i + 1}`, status: i < n / 2 ? "done" : pick(["todo", "doing", "waiting", "done"]) }));
+    tick();
+    store.setThreadSteps({ thread_id: threadIds[t]!, agent: agentOf(owner), steps });
+    counts.stepLists += 1;
+  }
+
   // Routines: all off (the clock never starts a run), never approved.
   const routineCount = Math.max(2, Math.round(shape.projects / 2));
   for (let r = 0; r < routineCount; r++) {
@@ -441,7 +487,8 @@ async function main(): Promise<void> {
   };
   const preset = (flag("--preset") ?? "small") as PerfPresetName;
   const out = flag("--out") ?? join(tmpdir(), `inbox-perf-${preset}-${Date.now()}`);
-  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), log: (line) => process.stderr.write(`${line}\n`) });
+  const pulls = flag("--pulls");
+  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), ...(pulls !== undefined ? { pulls: Number(pulls) } : {}), log: (line) => process.stderr.write(`${line}\n`) });
   process.stdout.write(`${JSON.stringify({ out, seedMs: manifest.seedMs, dataBytes: manifest.dataBytes, counts: manifest.counts, longThread: manifest.longThread }, null, 2)}\n`);
 }
 

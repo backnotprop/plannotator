@@ -904,6 +904,8 @@ export interface InboxServerOptions {
   superCurateTimeoutMs?: number;
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
+  /** Tests: the thread cache's limits (default `INBOX_THREAD_CACHE_LIMITS`). */
+  threadCache?: import("@plannotator/shared/inbox/store-log/thread-cache").InboxThreadCacheLimits;
   /** A clock for the live sessions (their grace), for tests. */
   sessionsNow?: () => number;
   /** Tests: the file system the Claude Code restart verdicts read with (inbox-restart-verdicts.ts), so a test can make it slow. */
@@ -1584,7 +1586,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadStarted = performance.now();
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
-  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), savedIndex: true });
+  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), ...(options.threadCache ? { threadCache: options.threadCache } : {}), savedIndex: true });
   const indexFailed = store.indexStatus().failed;
   if (indexFailed) process.stderr.write(`Inbox: the saved index could not be read (${indexFailed.slice(0, 200)}); started from the files.\n`);
   const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });

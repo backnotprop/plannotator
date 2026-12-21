@@ -1706,6 +1706,8 @@ export class InboxStore {
   private readonly pullsById = new Map<string, InboxThreadPull>();
   /** Each thread's PR record ids. */
   private readonly pullIdsByThread = new Map<string, Set<string>>();
+  /** Each PR's record ids, one per thread that ever held it. */
+  private readonly pullIdsByKey = new Map<string, Set<string>>();
   /** Each thread's PR event log, oldest first: one entry per add or remove line (a state line is no event). */
   private readonly pullEvents = new Map<string, InboxThreadPullEvent[]>();
   /** The Board's initiatives, by id, deleted ones too (approval "board-initiatives"). Read by the Board only. */
@@ -10717,6 +10719,7 @@ export class InboxStore {
     this.stepsIdsByThread.clear();
     this.pullsById.clear();
     this.pullIdsByThread.clear();
+    this.pullIdsByKey.clear();
     this.swarmsByThread.clear();
     this.markLines.clear();
     this.markCuts = null;
@@ -10749,7 +10752,7 @@ export class InboxStore {
     removeUnusedInboxBlobs(this.dir, used);
     // A deleted thread's reply draft goes with it.
     for (const threadId of [...this.replyDrafts.keys()]) {
-      if (this.messages.get(threadId)?.thread_id === threadId) continue;
+      if (this.isThreadRoot(threadId)) continue;
       removeInboxReplyDraft(this.dir, threadId);
       this.replyDrafts.delete(threadId);
       this.replyDraftRemovals.delete(threadId);
@@ -10758,7 +10761,7 @@ export class InboxStore {
       this.changes += 1;
     }
     // So does its Ask AI conversation.
-    pruneInboxAsks(this.dir, (threadId) => this.messages.get(threadId)?.thread_id === threadId);
+    pruneInboxAsks(this.dir, (threadId) => this.isThreadRoot(threadId));
     // A person's sent uploads are files under inbox/uploads/<att_id>/: they go with their message.
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
     const stillNamed = this.markupsOf(() => true);
@@ -12591,7 +12594,7 @@ export class InboxStore {
 
   /** The session's steps in `threadId` (a thread or message id), or null when it sent none. */
   stepsOf(threadId: string, session: string): InboxSteps | null {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const id = this.stepsIdOf.get(`${root}\0${session}`);
     return id ? (this.stepsById.get(id) ?? null) : null;
   }
@@ -12607,7 +12610,7 @@ export class InboxStore {
   }
 
   private stepsIn(threadId: string): InboxSteps[] {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const out: InboxSteps[] = [];
     for (const id of this.stepsIdsByThread.get(root) ?? []) {
       const record = this.stepsById.get(id);
@@ -12622,7 +12625,7 @@ export class InboxStore {
    * counts though its note is never listed in the thread. The checklist's waiting rule (the row's `steps_waiting`).
    */
   personAnsweredSince(threadId: string, since: string): boolean {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     return inboxPersonAnsweredSince(this.threadMessages(root), since);
   }
 
@@ -12676,7 +12679,7 @@ export class InboxStore {
   allSteps(): InboxSteps[] {
     const out: InboxSteps[] = [];
     for (const record of this.stepsById.values()) {
-      if (record.steps.length > 0 && !record.agent.subagent && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
+      if (record.steps.length > 0 && !record.agent.subagent && this.isThreadRoot(record.thread_id)) out.push(record);
     }
     return out;
   }
@@ -13023,6 +13026,9 @@ export class InboxStore {
     let ids = this.pullIdsByThread.get(record.thread_id);
     if (!ids) this.pullIdsByThread.set(record.thread_id, (ids = new Set()));
     ids.add(record.id);
+    let byKey = this.pullIdsByKey.get(record.pull);
+    if (!byKey) this.pullIdsByKey.set(record.pull, (byKey = new Set()));
+    byKey.add(record.id);
   }
 
   /** The thread a thread or message id names, or thread_not_found. */
@@ -13060,14 +13066,24 @@ export class InboxStore {
   allThreadPulls(): InboxThreadPull[] {
     const out: InboxThreadPull[] = [];
     for (const record of this.pullsById.values()) {
-      if (record.removed_at === undefined && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
+      if (record.removed_at === undefined && this.isThreadRoot(record.thread_id)) out.push(record);
+    }
+    return out;
+  }
+
+  /** `allThreadPulls` of one PR, in the same order. */
+  threadPullsOfKey(key: string): InboxThreadPull[] {
+    const out: InboxThreadPull[] = [];
+    for (const id of this.pullIdsByKey.get(key) ?? []) {
+      const record = this.pullsById.get(id);
+      if (record && record.removed_at === undefined && this.isThreadRoot(record.thread_id)) out.push(record);
     }
     return out;
   }
 
   /** The thread's PR event log, oldest first. */
   threadPullEvents(threadId: string): readonly InboxThreadPullEvent[] {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     return this.pullEvents.get(root) ?? [];
   }
 
@@ -13078,7 +13094,7 @@ export class InboxStore {
    * remove that cancel out, or a change an agent undid since, say nothing.
    */
   personPullChangesSince(threadId: string, since: string): { added: InboxThreadPull[]; removed: InboxThreadPull[] } {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const events = this.threadPullEvents(root);
     const touched = new Set(events.filter((e) => e.by.kind === "person" && e.at > since).map((e) => e.pull));
     const added: InboxThreadPull[] = [];
@@ -13186,7 +13202,7 @@ export class InboxStore {
     /** `read_at`: when another thread's coupling read it (a state copied from there keeps its time). */
     read: { state: InboxThreadPullState; title: string | null; base: string | null; head: string | null; read_at?: string | null },
   ): InboxThreadPull | null {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const prev = this.pullsById.get(`${root}:${key}`);
     if (!prev || prev.removed_at !== undefined) return null;
     if (read.state === "unknown") return null;
@@ -13211,7 +13227,7 @@ export class InboxStore {
    */
   isThreadMember(threadId: string, session: string | null): boolean {
     if (!session) return false;
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     if (!this.messages.get(root)) return false;
     for (const message of this.threadMessages(root)) {
       if (message.author.kind === "agent") {
@@ -13242,7 +13258,7 @@ export class InboxStore {
 
   /** A card as readers get it: only the linked threads that still exist, and the seq of its last write. */
   cardWire(card: InboxCard): InboxCardWire {
-    const threads = card.threads.filter((id) => this.messages.get(id)?.thread_id === id);
+    const threads = card.threads.filter((id) => this.isThreadRoot(id));
     // A combined project's cards read the project it went into, as its rows do. The record keeps its own.
     // A card whose initiative was deleted reads as in none (the record keeps the id, for its history).
     // A raw line an older Inbox wrote has no field: it reads the initiative the store kept (apply carries it).
