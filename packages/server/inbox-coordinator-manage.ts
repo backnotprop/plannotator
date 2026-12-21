@@ -13,9 +13,9 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, CoordinatorComputersWire, InboxCoordinatorSettings } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, coordinatorInstructionsOf, coordinatorStartAgents, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
-import { COORDINATOR_TOTS, isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
+import { AGENT_FACE_PICK, COORDINATOR_TOTS, isCoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import type { InboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { COORDINATOR_RUN_LIMITS, folderUntrusted } from "./inbox-coordinator-run";
 import { coordinatorSettings } from "./inbox-coordinators";
@@ -83,7 +83,7 @@ type Computer = CoordinatorComputersWire["computers"][number];
 function placed(computers: readonly Computer[], said: string): { name: string; computer: Computer } {
   const at = said.toLowerCase().lastIndexOf(" on ");
   const there = at > 0 ? computers.filter((c) => c.machine === said.slice(at + 4).trim() || c.name.toLowerCase() === said.slice(at + 4).trim().toLowerCase()) : [];
-  if (there.length > 1) throw new InboxError("computer_not_found", `More than one computer is named ${ghostQuoted(said.slice(at + 4).trim())}. Give its id: ${there.map((c) => c.machine).join(", ")}.`);
+  if (there.length > 1) throw new InboxError("computer_not_found", `More than one computer is named ${shellQuoted(said.slice(at + 4).trim())}. Give its id: ${there.map((c) => c.machine).join(", ")}.`);
   return there[0] ? { name: said.slice(0, at).trim(), computer: there[0] } : { name: said.trim(), computer: computers[0]! };
 }
 
@@ -92,11 +92,11 @@ function projectOf(computers: readonly Computer[], said: string): { id: string; 
   // A project here may have " on " in its own name.
   const whole = name === said.trim() ? [] : computers[0]!.projects.filter((p) => p.name.toLowerCase() === said.trim().toLowerCase());
   const found = computer.projects.filter((p) => p.id === name || p.name.toLowerCase() === name.toLowerCase());
-  if (whole.length && found.length) throw new InboxError("project_not_found", `${ghostQuoted(said.trim())} is a project on ${computers[0]!.name}, and ${ghostQuoted(name)} is one on ${computer.name}. Give the id: ${[...whole, ...found].map((p) => `${p.id} (${p.root})`).join(", ")}.`);
+  if (whole.length && found.length) throw new InboxError("project_not_found", `${shellQuoted(said.trim())} is a project on ${computers[0]!.name}, and ${shellQuoted(name)} is one on ${computer.name}. Give the id: ${[...whole, ...found].map((p) => `${p.id} (${p.root})`).join(", ")}.`);
   if (whole.length === 1) return { id: whole[0]!.id, name: whole[0]!.name, computer: computers[0]! };
   if (found.length === 1) return { id: found[0]!.id, name: found[0]!.name, computer };
   if (computer.away) throw new InboxError("machine_offline", `${computer.name} cannot be reached, so its projects are not known now.`);
-  throw new InboxError("project_not_found", found.length ? `More than one project on ${computer.name} is named ${ghostQuoted(name)}. Give its id: ${found.map((p) => `${p.id} (${p.root})`).join(", ")}.` : `No project on ${computer.name} is named ${ghostQuoted(name)}. There: ${computer.projects.map((p) => p.name).join(", ") || "none"}.`);
+  throw new InboxError("project_not_found", found.length ? `More than one project on ${computer.name} is named ${shellQuoted(name)}. Give its id: ${found.map((p) => `${p.id} (${p.root})`).join(", ")}.` : `No project on ${computer.name} is named ${shellQuoted(name)}. There: ${computer.projects.map((p) => p.name).join(", ") || "none"}.`);
 }
 
 export function createCoordinatorManage(deps: CoordinatorManageDeps) {
@@ -189,7 +189,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
   const set = async (ask: CoordinatorManageAsk, c: InboxCoordinator): Promise<{ c: InboxCoordinator; did: string }> => {
     // Everything that can be refused is, before anything is saved.
     const tot = ask.tot?.trim().toLowerCase();
-    if (tot !== undefined && tot !== "auto" && !isCoordinatorTot(tot)) throw bad("tot", `auto, or one of ${COORDINATOR_TOTS.join(", ")}.`);
+    if (tot !== undefined && tot !== "auto" && !isCoordinatorFacePick(tot)) throw bad("tot", `auto, ${AGENT_FACE_PICK} (its agent's own icon), or one of ${COORDINATOR_TOTS.join(", ")}.`);
     if (ask.name !== undefined && !ask.name.trim()) throw bad("name", "its new name.");
     const settings = await settingsOf(ask, c);
     const instructions = ask.instructions === undefined ? undefined : ask.instructions.trim() || null;
@@ -239,7 +239,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
     if (ask.verb === "clear") {
       const has = summaryLinesShown(c.summary, c.cleared).map((line) => line.trim());
       const missing = (ask.lines ?? []).find((line) => !has.includes(line.trim()));
-      if (missing !== undefined || !ask.lines?.length) throw bad("lines", `lines of its summary, as they are: ${has.map((line) => ghostQuoted(line)).join(", ") || "it has none"}.`);
+      if (missing !== undefined || !ask.lines?.length) throw bad("lines", `lines of its summary, as they are: ${has.map((line) => shellQuoted(line)).join(", ") || "it has none"}.`);
       await deps.routes.press(c.id, "clear", { lines: ask.lines.slice(0, COORDINATOR_CAPS.summary_lines) });
       return { text: `Cleared ${ask.lines.length === 1 ? "that line" : `${ask.lines.length} lines`} of its summary.`, did: `Cleared from its summary: ${ask.lines.join("; ")}` };
     }

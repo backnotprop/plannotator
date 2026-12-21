@@ -4,6 +4,7 @@ description: "The Plannotator Inbox: one local window where agents leave message
 sidebar:
   order: 35
 section: "Reference"
+ogImage: "https://plannotator.ai/assets/inbox/inbox-og.jpg"
 ---
 
 The Plannotator Inbox is one local window per machine. Agents leave messages for you there: questions you answer with a click, files to read and annotate, and guided reviews of their changes. You answer when you can, and nothing holds an agent session open while you do. When you press **Send**, the reply goes back to the session that asked. With Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw and Hermes Agent (through Plannotator's plugins), Codex 0.149 or later, Qwen Code 0.24 or later on macOS and Linux, Claude threads in T3 Code, and Antigravity, it arrives as a new turn once the session is idle. Any other agent reads it later with `read_thread`.
@@ -384,7 +385,7 @@ No tool answers, approves or sends anything for you.
 
 ## Cloud agents
 
-An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, Devin, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
+An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, Devin, Capy, Manus, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
 
 To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets three short pieces for its settings instead.
 
@@ -392,7 +393,7 @@ To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**
 - **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
 - **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
 
-Grok Bot, Muse by Meta and Devin have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/), [Muse by Meta](/inbox/agents/muse/) and [Devin](/inbox/agents/devin/). For any other agent, [Any cloud agent](/inbox/agents/any-cloud-agent/) shows the wake request your webhook gets.
+Grok Bot, Muse by Meta, Devin, Capy and Manus have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/), [Muse by Meta](/inbox/agents/muse/), [Devin](/inbox/agents/devin/), [Capy](/inbox/agents/capy/) and [Manus](/inbox/agents/manus/). For any other agent, [Any cloud agent](/inbox/agents/any-cloud-agent/) shows the wake request your webhook gets.
 
 ## Over your tailnet
 

@@ -12,6 +12,7 @@
  * never touched.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { existsSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve as resolvePath } from "node:path";
 import { inboxRowMark, inboxTrashDue, type InboxArtifactMark, type InboxArtifactMarkRecord, type InboxArtifactRowMark, type InboxMarkBy } from "@plannotator/core/inbox-artifact-marks";
@@ -59,7 +60,8 @@ export interface InboxMarksStore {
   thread(threadId: string): unknown;
   threadArtifactRefs(threadId: string): InboxArtifactRef<InboxMessage>[];
   threadMessageIds(threadId: string): readonly string[];
-  everyMessage(): Iterable<InboxMessage>;
+  messagesCarrying(attachmentIds: Iterable<string>): InboxMessage[];
+  blobUses(sha256: string): number;
   message(id: string): InboxMessage | null;
   onDeletion(listener: () => void): () => void;
   artifactMarkLines(): Iterable<{ record: InboxArtifactMarkRecord }>;
@@ -221,7 +223,7 @@ export class InboxArtifactMarkBook {
     if (!ref) throw new InboxError("artifact_not_found", `No artifact ${key} in thread ${threadId}.`);
     if (caller.kind === "agent") {
       if (change.trashed !== undefined) throw new InboxError("not_allowed", "Only the person moves an artifact to the trash or back.");
-      if (ref.message.author.kind !== "agent" || ref.message.author.session !== caller.session) throw new InboxError("artifact_not_yours", `${key} was not sent by your session.`);
+      if (!isAgentAuthor(ref.message.author) || ref.message.author.session !== caller.session) throw new InboxError("artifact_not_yours", `${key} was not sent by your session.`);
     }
     if (this.map().get(ref.key)?.removed) throw new InboxError("artifact_removed", `${key} was removed for good.`);
     if (change.trashed !== undefined && !ref.attachment) throw new InboxError("validation_error", "Only files go to the trash.");
@@ -371,17 +373,19 @@ export class InboxArtifactMarkBook {
     const holds = inboxBlobsBeingSent();
     const used = new Set(pendingInboxUploadBlobs(this.store.dir));
     const named = new Map<string, string[]>();
-    for (const message of this.store.everyMessage()) {
+    // A blob is still used while the store counts more uses of it than the removed files make.
+    const removedUses = new Map<string, number>();
+    for (const message of this.store.messagesCarrying(removedIds)) {
       for (const file of [...(message.attachments ?? []), ...(message.inline_images ?? [])]) {
-        if (removedIds.has(file.id)) named.set(file.sent_sha256, [...(named.get(file.sent_sha256) ?? []), file.id]);
-        else used.add(file.sent_sha256);
+        if (!removedIds.has(file.id)) continue;
+        named.set(file.sent_sha256, [...(named.get(file.sent_sha256) ?? []), file.id]);
+        removedUses.set(file.sent_sha256, (removedUses.get(file.sent_sha256) ?? 0) + 1);
       }
-      if (message.guide) used.add(message.guide.sha256);
     }
     const gone: InboxRemovedBlob[] = [];
     let held = 0;
     for (const [sha256, ids] of named) {
-      if (used.has(sha256) || !existsSync(inboxBlobPath(this.store.dir, sha256))) continue;
+      if (used.has(sha256) || this.store.blobUses(sha256) > removedUses.get(sha256)! || !existsSync(inboxBlobPath(this.store.dir, sha256))) continue;
       if (holds.has(sha256)) held += 1;
       else gone.push({ sha256, attachment_ids: ids });
     }

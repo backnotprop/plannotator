@@ -32,16 +32,27 @@
 import { INBOX_BUILTIN_SKILL_ROOT, INBOX_REVIEW_SKILLS } from "@plannotator/core/inbox-review";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import { BRO_SKILL, CANVAS_SKILL, composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent, SHOW_ME_SKILL } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry, SkillExportContent } from "@plannotator/core/skill-references-render";
-import { listReferenceSkills, listRepoReferenceSkills, readReferenceSkillContent, type ReferenceSkillContent } from "./review-skill-loader";
+import {
+  listReferenceSkills,
+  listReferenceSkillsAsync,
+  listRepoReferenceSkills,
+  listRepoReferenceSkillsAsync,
+  readReferenceSkillContent,
+  readReferenceSkillContentAsync,
+  type ReferenceSkill,
+  type ReferenceSkillContent,
+} from "./review-skill-loader";
 import { handleReferenceSkillContent } from "./shared-handlers";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
-import { inboxSkillFile } from "./inbox-skill-file";
+import { perfPhase } from "./inbox-perf";
+import { inboxSkillFile, inboxSkillFileAsync } from "./inbox-skill-file";
 
 export const INBOX_SKILLS_PATH = "/api/inbox/skills";
 export const INBOX_SKILL_CONTENT_PATH = "/api/inbox/skills/content";
@@ -79,15 +90,7 @@ export function inboxSkillCatalog(options: InboxCatalogOptions | boolean, discov
   return Response.json({ skills: inboxSkillEntries(switches, discovered) });
 }
 
-export function inboxSkillEntries({ codeReview, routines, swarm }: InboxCatalogOptions, discovered: DiscoverSkills): SkillCatalogEntry[] {
-  let skills: ReturnType<typeof listReferenceSkills>;
-  try {
-    // Use the bundled instructions for Plannotator's installed copy so linked devices
-    // can compose the same reply. A person's own /diagram still takes precedence.
-    skills = discovered().filter((skill) => skill.name !== DIAGRAM_SKILL.name || !existsSync(join(skill.dir, ".plannotator-installed")));
-  } catch {
-    skills = [];
-  }
+function mergeBuiltinSkills({ codeReview, routines, swarm }: InboxCatalogOptions, skills: readonly ReferenceSkill[]): SkillCatalogEntry[] {
   const own = new Set(skills.map((skill) => skill.name));
   // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on. `/canvas` always: the window
   // offers it only on a thread whose canvas is available (packages/inbox/skills.ts `inboxSkillFilter`).
@@ -100,6 +103,34 @@ export function inboxSkillEntries({ codeReview, routines, swarm }: InboxCatalogO
     humanOnly: true,
   }));
   return [...builtins, ...skills];
+}
+
+export function inboxSkillEntries(options: InboxCatalogOptions, discovered: DiscoverSkills): SkillCatalogEntry[] {
+  let skills: ReturnType<typeof listReferenceSkills>;
+  try {
+    // Use the bundled instructions for Plannotator's installed copy so linked devices
+    // can compose the same reply. A person's own /diagram still takes precedence.
+    skills = discovered().filter((skill) => skill.name !== DIAGRAM_SKILL.name || !existsSync(join(skill.dir, ".plannotator-installed")));
+  } catch {
+    skills = [];
+  }
+  return mergeBuiltinSkills(options, skills);
+}
+
+async function filterInstalledDiagramAsync(skills: ReferenceSkill[]): Promise<ReferenceSkill[]> {
+  const out: ReferenceSkill[] = [];
+  for (const skill of skills) {
+    if (skill.name === DIAGRAM_SKILL.name) {
+      try {
+        await access(join(skill.dir, ".plannotator-installed"));
+        continue;
+      } catch {
+        // Not Plannotator's installed copy: the person's own /diagram takes precedence.
+      }
+    }
+    out.push(skill);
+  }
+  return out;
 }
 
 export interface InboxSkillSwitches {
@@ -158,4 +189,236 @@ export function inboxSkillsRoute(
     project = root ? listRepoReferenceSkills(root) : [];
   } catch {}
   return noStore(Response.json({ skills: inboxSkillEntries(switches, listReferenceSkills), project_skills: project }));
+}
+
+// ---------------------------------------------------------------------------
+// Non-blocking TTL + stale-while-revalidate skill cache for the Inbox server
+// ---------------------------------------------------------------------------
+
+/** How long a discovered skill list stays fresh before a background refresh runs. */
+export const INBOX_SKILLS_CACHE_TTL_MS = 60_000;
+/** Max per-project skill entries held in memory (LRU). */
+const INBOX_SKILLS_REPO_CACHE_LIMIT = 64;
+/** Delay before warming the global skill catalog quietly after server startup. */
+const INBOX_SKILLS_WARM_DELAY_MS = 2_000;
+
+function skillEnvKey(): string {
+  return [
+    process.env.HOME ?? "",
+    process.env.CLAUDE_CONFIG_DIR ?? "",
+    process.env.CODEX_HOME ?? "",
+    process.env.XDG_CONFIG_HOME ?? "",
+    process.env.OPENCODE_CONFIG_DIR ?? "",
+    process.env.QWEN_HOME ?? "",
+    process.env.PLANNOTATOR_TEST_SANDBOX ?? "",
+  ].join("\0");
+}
+
+interface CacheEntry {
+  at: number;
+  skills: ReferenceSkill[];
+}
+
+export interface InboxSkillsCache {
+  /** Global personal + plugin skills (Plannotator's installed `/diagram` already filtered). */
+  getGlobal(): Promise<ReferenceSkill[]>;
+  /** Project skills in `repo` (`.claude/skills` and `.agents/skills` only). */
+  getRepo(repo: string): Promise<ReferenceSkill[]>;
+  /** Start a quiet background warm of the global catalog now (never throws). */
+  warm(): void;
+  /** Schedule a quiet background warm after startup settles; cancelled by `stop()`. */
+  scheduleWarm(delayMs?: number): void;
+  /** Drop cached entries and cancel any scheduled warm timer. */
+  stop(): void;
+}
+
+export function createInboxSkillsCache(options: {
+  ttlMs?: number;
+  repoLimit?: number;
+  warmDelayMs?: number;
+  now?: () => number;
+  discoverGlobal?: () => Promise<ReferenceSkill[]>;
+  discoverRepo?: (repo: string) => Promise<ReferenceSkill[]>;
+} = {}): InboxSkillsCache {
+  const ttlMs = options.ttlMs ?? INBOX_SKILLS_CACHE_TTL_MS;
+  const repoLimit = options.repoLimit ?? INBOX_SKILLS_REPO_CACHE_LIMIT;
+  const warmDelayMs = options.warmDelayMs ?? INBOX_SKILLS_WARM_DELAY_MS;
+  const now = options.now ?? Date.now;
+  const discoverGlobal = options.discoverGlobal ?? listReferenceSkillsAsync;
+  const discoverRepo = options.discoverRepo ?? listRepoReferenceSkillsAsync;
+
+  let globalEntry: { envKey: string; entry: CacheEntry } | null = null;
+  let globalInflight: { envKey: string; promise: Promise<ReferenceSkill[]> } | null = null;
+
+  const repoEntries = new Map<string, CacheEntry>();
+  const repoInflight = new Map<string, Promise<ReferenceSkill[]>>();
+
+  let warmTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+
+  function refreshGlobal(envKey: string): Promise<ReferenceSkill[]> {
+    if (globalInflight && globalInflight.envKey === envKey) return globalInflight.promise;
+    const promise = (async () => {
+      try {
+        const discovered = await filterInstalledDiagramAsync(await discoverGlobal());
+        if (!stopped && skillEnvKey() === envKey) {
+          globalEntry = { envKey, entry: { at: now(), skills: discovered } };
+        }
+        return discovered;
+      } catch {
+        return globalEntry?.envKey === envKey ? globalEntry.entry.skills : [];
+      }
+    })();
+    const entry = { envKey, promise };
+    globalInflight = entry;
+    void promise.finally(() => {
+      if (globalInflight === entry) globalInflight = null;
+    });
+    return promise;
+  }
+
+  function refreshRepo(key: string, repo: string): Promise<ReferenceSkill[]> {
+    const existing = repoInflight.get(key);
+    if (existing) return existing;
+    const promise = (async () => {
+      try {
+        const discovered = await discoverRepo(repo);
+        if (!stopped) {
+          repoEntries.delete(key);
+          repoEntries.set(key, { at: now(), skills: discovered });
+          while (repoEntries.size > repoLimit) {
+            const oldest = repoEntries.keys().next().value;
+            if (oldest === undefined) break;
+            repoEntries.delete(oldest);
+          }
+        }
+        return discovered;
+      } catch {
+        return repoEntries.get(key)?.skills ?? [];
+      }
+    })();
+    repoInflight.set(key, promise);
+    void promise.finally(() => {
+      if (repoInflight.get(key) === promise) repoInflight.delete(key);
+    });
+    return promise;
+  }
+
+  return {
+    getGlobal(): Promise<ReferenceSkill[]> {
+      const envKey = skillEnvKey();
+      if (globalEntry && globalEntry.envKey === envKey) {
+        if (now() - globalEntry.entry.at >= ttlMs && !stopped) {
+          void refreshGlobal(envKey);
+        }
+        return Promise.resolve(globalEntry.entry.skills);
+      }
+      return refreshGlobal(envKey);
+    },
+    getRepo(repo: string): Promise<ReferenceSkill[]> {
+      const key = `${skillEnvKey()}\0${repo}`;
+      const hit = repoEntries.get(key);
+      if (hit) {
+        // Touch LRU order.
+        repoEntries.delete(key);
+        repoEntries.set(key, hit);
+        if (now() - hit.at >= ttlMs && !stopped) {
+          void refreshRepo(key, repo);
+        }
+        return Promise.resolve(hit.skills);
+      }
+      return refreshRepo(key, repo);
+    },
+    warm(): void {
+      if (stopped) return;
+      void refreshGlobal(skillEnvKey());
+    },
+    scheduleWarm(delayMs = warmDelayMs): void {
+      if (stopped || warmTimer !== null) return;
+      warmTimer = setTimeout(() => {
+        warmTimer = null;
+        if (!stopped) void refreshGlobal(skillEnvKey());
+      }, delayMs);
+      (warmTimer as { unref?: () => void }).unref?.();
+    },
+    stop(): void {
+      stopped = true;
+      if (warmTimer !== null) {
+        clearTimeout(warmTimer);
+        warmTimer = null;
+      }
+      globalEntry = null;
+      globalInflight = null;
+      repoEntries.clear();
+      repoInflight.clear();
+    },
+  };
+}
+
+/**
+ * Non-blocking async handler for `/api/inbox/skills*`, backed by `cache`
+ * (TTL + stale-while-revalidate + async fs discovery) and attributed under
+ * `perfPhase("skills")` so event-loop stall telemetry never misattributes it.
+ */
+export async function inboxSkillsRouteAsync(
+  req: Request,
+  url: URL,
+  options: {
+    codeReview?: boolean;
+    routines?: boolean;
+    swarm?: boolean;
+    diagrams?: boolean;
+    cache?: InboxSkillsCache;
+    /** The project folder of a thread this Inbox holds, else null. */
+    threadRoot?: (threadId: string) => string | null;
+  } = {},
+): Promise<Response | null> {
+  if (url.pathname !== INBOX_SKILLS_PATH && url.pathname !== INBOX_SKILL_CONTENT_PATH && url.pathname !== INBOX_SKILL_FILE_PATH) return null;
+  if (req.method !== "GET") return noStore(Response.json({ error: "Use GET." }, { status: 405 }));
+  if (isCrossSiteRequest(req)) return noStore(Response.json(INBOX_CROSS_SITE_BODY, { status: 403 }));
+
+  const readGlobal = () => (options.cache ? options.cache.getGlobal() : listReferenceSkillsAsync().then(filterInstalledDiagramAsync));
+  const readRepo = (root: string) => (options.cache ? options.cache.getRepo(root) : listRepoReferenceSkillsAsync(root));
+
+  if (url.pathname === INBOX_SKILL_FILE_PATH) {
+    const own = await readGlobal();
+    const catalog = perfPhase("skills", () => mergeBuiltinSkills({ codeReview: true, routines: true, swarm: options.swarm === true }, own));
+    const file = await inboxSkillFileAsync(url.searchParams.get("name") ?? "", catalog, options.diagrams !== false);
+    return perfPhase("skills", () => noStore(Response.json(file)));
+  }
+
+  if (url.pathname === INBOX_SKILL_CONTENT_PATH) {
+    try {
+      const name = url.searchParams.get("name") ?? "";
+      const skill = await readReferenceSkillContentAsync(name);
+      return perfPhase("skills", () =>
+        noStore(skill ? Response.json({ skill }) : Response.json({ error: "Skill not found" }, { status: 404 })),
+      );
+    } catch (err) {
+      console.error(`[plannotator] Skill content failed: ${err instanceof Error ? err.message : String(err)}`);
+      return noStore(Response.json({ error: "Skill content failed" }, { status: 500 }));
+    }
+  }
+
+  const switches = { codeReview: options.codeReview === true, routines: options.routines === true, swarm: options.swarm === true };
+  const thread = url.searchParams.get("thread");
+  if (thread === null) {
+    const own = await readGlobal();
+    return perfPhase("skills", () => noStore(Response.json({ skills: mergeBuiltinSkills(switches, own) })));
+  }
+
+  const root = perfPhase("skills", () => options.threadRoot?.(thread) ?? null);
+  if (url.searchParams.get("project_only") === "1") {
+    let project: ReferenceSkill[] = [];
+    try {
+      project = root ? await readRepo(root) : [];
+    } catch {}
+    return perfPhase("skills", () => noStore(Response.json({ project_skills: project })));
+  }
+
+  const [own, project] = await Promise.all([
+    readGlobal(),
+    root ? readRepo(root).catch(() => [] as ReferenceSkill[]) : Promise.resolve([] as ReferenceSkill[]),
+  ]);
+  return perfPhase("skills", () => noStore(Response.json({ skills: mergeBuiltinSkills(switches, own), project_skills: project })));
 }

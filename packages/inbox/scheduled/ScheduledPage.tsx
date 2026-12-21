@@ -12,7 +12,7 @@ import type { InboxToastModel } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
 import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { InboxApiError } from '../apiError';
 import { onRoutineHeld, runShown, scheduledApi } from './client';
 import { useEditorKey } from './editorKey';
@@ -174,7 +174,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
     <>
       <section className={`ib-listcol st-list${openId ? ' st-list-split' : ''}`} aria-label="Routines" data-scheduled-page="">
         <div className="ib-lhead">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Routines</h1>
           {on && (
             <button type="button" className="ib-btn st-new" aria-label="New routine" onClick={() => props.onOpen('new')} data-scheduled-new="">

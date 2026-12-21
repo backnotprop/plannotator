@@ -27,7 +27,7 @@ import {
   type ProductFeedbackPayload,
   type ProductFeedbackResult,
 } from "@plannotator/core/product-feedback";
-import { INBOX_AGENT_IDS, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, type InboxAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_IDS, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, type InboxAuthor, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { AGENT_CONFIG } from "@plannotator/core/agents";
 
 export const INBOX_FEEDBACK_PATH = "/api/inbox/feedback";
@@ -57,7 +57,7 @@ export function feedbackAgentNameOfHost(host: string | null | undefined): string
 export function inboxFeedbackAgents(messages: Iterable<{ author: InboxAuthor; created_at?: string | null }>): string[] {
   const lastUsed = new Map<string, string>();
   for (const message of messages) {
-    if (message.author.kind !== "agent" || typeof message.created_at !== "string") continue;
+    if (!isAgentAuthor(message.author) || typeof message.created_at !== "string") continue;
     const name = feedbackAgentNameOfHost(message.author.host);
     if (!name) continue;
     const at = lastUsed.get(name);
@@ -67,24 +67,14 @@ export function inboxFeedbackAgents(messages: Iterable<{ author: InboxAuthor; cr
   return feedbackAgentNames(newestFirst);
 }
 
-/** What the Feedback send reads from the Inbox's store: its threads' messages (InboxStore has all three). */
+/** What the Feedback send reads from the Inbox's store: each agent host's newest message time (InboxStore's index). */
 export interface InboxFeedbackStore {
-  threadIds(): readonly string[];
-  threadMessageIds(threadId: string): readonly string[];
-  message(id: string): { author: InboxAuthor; created_at?: string | null } | null;
+  agentHostsLastAt(): ReadonlyMap<string, string>;
 }
 
-/** The agent names for a Send, from every message in the store (`inboxFeedbackAgents`). */
+/** The agent names for a Send, from every message in the store (`inboxFeedbackAgents`), each host's newest alone. */
 export function inboxStoreFeedbackAgents(store: InboxFeedbackStore): string[] {
-  function* messages() {
-    for (const threadId of store.threadIds()) {
-      for (const id of store.threadMessageIds(threadId)) {
-        const message = store.message(id);
-        if (message) yield message;
-      }
-    }
-  }
-  return inboxFeedbackAgents(messages());
+  return inboxFeedbackAgents([...store.agentHostsLastAt()].map(([host, created_at]) => ({ author: { kind: "agent" as const, host, session: null, name: null }, created_at })));
 }
 
 export function createInboxFeedback(options: {

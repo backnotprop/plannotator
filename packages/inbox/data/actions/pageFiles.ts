@@ -41,7 +41,7 @@ export function pageFilesOf(attachments: readonly Picture[] | undefined): PageFi
       if (!picture) return null;
       const whole = attachmentImageUrl(picture, 'sent');
       const copy = pageFileCopyWidth(picture, px);
-      const response = await fetch(copy === null ? whole : `${scaledImageUrl(whole, copy)}&h=${picture.sent_sha256}`);
+      const response = await fetch(copy === null ? whole : scaledImageUrl(whole, copy));
       return response.ok ? response.blob() : null;
     },
   };

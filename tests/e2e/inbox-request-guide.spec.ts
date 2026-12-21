@@ -4,7 +4,7 @@
  * through `plannotator inbox mcp` (scripts/inbox-sim.ts) as a waking
  * connection:
  *
- *  - the item sits above Archive; a click puts the person's request in the
+ *  - the item sits above Details and Archive; a click puts the person's request in the
  *    thread with its Queued line, and the agent reads it as a reply to its
  *    latest message;
  *  - a half-written reply stays in the box, and Send still sends it;
@@ -129,7 +129,7 @@ test.afterAll(async () => {
   }
 });
 
-test('the item sits above Archive; a click puts the request in the thread, Queued, as a reply to the latest message', async () => {
+test('the item sits above Details and Archive; a click puts the request in the thread, Queued, as a reply to the latest message', async () => {
   const { page } = world;
   await page.emulateMedia({ colorScheme: 'light' });
   await openThread(page, 'light');
@@ -137,7 +137,7 @@ test('the item sits above Archive; a click puts the request in the thread, Queue
   await expect(threadMenu(page)).toBeVisible();
   // The read action and Snooze lead the menu (the owner, 2026-11-11); the rest follows in this order. The message
   // rail's Hide/Show (only where the rail would draw, which depends on the window's height) is left out here.
-  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Request guided review', 'Archive thread']);
+  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Request guided review', 'Details', 'Archive thread']);
   await requestItem(page).hover();
   await shot(page, 'desktop-light-menu-open.png');
   await requestItem(page).click();

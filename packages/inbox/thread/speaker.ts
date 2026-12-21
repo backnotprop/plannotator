@@ -9,7 +9,7 @@
  * name (`counted`, "Claude Code 2"), with the model it runs on after it where the Inbox knows it (`model`). A
  * coordinator's message is its name, never "You".
  */
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { messageAuthorName } from '../scriptAuthor';
 import { authorWithLabel } from '../sessionLabels';
 
@@ -40,7 +40,7 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
   // The person's assistant passing their words on (`coordinator_note.kind` `assistant`): its name, then "for you".
   // A subagent's message: its own name after its session's, always (inbox-subagents.md).
   const label = message.author.kind === 'agent' && message.author.subagent ? message.author.subagent.name : agent && !named && sessionLabel && sessionLabel !== kind ? sessionLabel : message.coordinator_note?.kind === 'assistant' ? 'for you' : null;
-  const name = named ?? (agent ? more.counted : null) ?? kind ?? message.coordinator_note?.name ?? 'You';
+  const name = named ?? (agent ? more.counted : null) ?? kind ?? message.coordinator_note?.name ?? inboxAuthorShownName(message.author);
   return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name, model: agent ? (more.model ?? null) : null };
 }
 

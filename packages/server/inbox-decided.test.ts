@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { ownDecided } from "./inbox-decided";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };

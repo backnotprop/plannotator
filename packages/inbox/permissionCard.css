@@ -90,6 +90,8 @@
 .pc-rec-verb { flex: 0 1 auto; }
 .pc-rec-line > .pc-sp { display: none; }
 .pc-rec-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11-5, 11.5px); color: var(--pc-past-dim); }
+.pc-rec-what[data-kept] { font-family: inherit; font-size: inherit; }
+.pc-rec-what[data-kept] code { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11-5, 11.5px); }
 .pc-rec-reason { margin: 0; padding: 0 6px 6px 30px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .pc-rec > .pc-body { padding: 4px 6px 10px 30px; }
 .pc-rec > .pc-body .pc-title { font-size: var(--ib-fs-13, 13px); font-weight: 400; color: var(--muted-foreground); }

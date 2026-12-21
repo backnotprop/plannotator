@@ -264,6 +264,7 @@ It reads the Inbox's own record. Exit 3 names the yes and the lines gone. If the
    - Runs tests
    - Cross-compiles binaries for 6 platforms (macOS ARM64/x64, Linux x64/ARM64, Windows x64/ARM64)
    - Compiles paste service binaries (same 6 platforms)
+   - `sign-macos`: signs the four macOS binaries (CLI and paste, arm64 and x64) with Developer ID, hardened runtime and a secure timestamp, notarizes them, and replaces the `binaries` artifact and their `.sha256` before any smoke, scan, attestation or packing reads them. Does nothing while `MACOS_SIGNING` is not `true`: the binaries then ship as built (see macOS signing below)
    - Packs the npm packages (`@plannotator/opencode`, `@plannotator/pi-extension`, `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw`) in a credential-free job, into the one artifact the security gate scans (`NPM_SUBJECTS` in `scripts/release-security/release-evidence.mjs`; `tests/release-gate-subjects.test.ts` fails when release.yml packs or publishes a tarball outside it)
    - Downloads pinned, checksum-verified Syft and Grype binaries; generates and schema-validates the release-wide CycloneDX SBOM after all shipped subjects exist
    - Forces the repository-owned, suppression-free Grype configuration, retries the official database update up to three times, requires a valid/active schema-v6 database no more than 120 hours old with no pending update, and preserves the machine-readable scan/database/policy evidence as a workflow artifact
@@ -326,6 +327,29 @@ It reads the Inbox's own record. Exit 3 names the yes and the lines gone. If the
    gh release edit vX.Y.Z --notes-file RELEASE_NOTES_v<VERSION>.md
    ```
 
+### macOS signing
+
+`sign-macos` in release.yml signs only when the repository variable `MACOS_SIGNING` is `true`, and only on main or a `v*` tag. Off, it does nothing on Linux and the binaries ship as built. On, it runs on a Mac in the `apple-signing` environment (main and `v*` only): `codesign --options runtime --timestamp` with `scripts/macos-signing/entitlements.plist` (Bun's JIT entitlements; without them hardened runtime turns the JIT off and JavaScript runs about 6 times slower), identifiers `ai.plannotator.cli` and `ai.plannotator.paste`, then one `xcrun notarytool submit --wait`. A bare binary cannot be stapled; macOS checks the ticket online. Turn it on with `gh variable set MACOS_SIGNING --body true --repo backnotprop/plannotator`, off with `gh variable delete MACOS_SIGNING --repo backnotprop/plannotator`.
+
+The secrets, in the `apple-signing` environment and shared with `snapshots-sign-check.yml`:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_DEVELOPER_ID_P12` | The Developer ID Application certificate and its private key as a .p12, base64 |
+| `APPLE_DEVELOPER_ID_P12_PASSWORD` | That .p12's password |
+| `APPLE_DEVELOPER_ID_IDENTITY` | The certificate's name, `Developer ID Application: <Name> (<Team ID>)` |
+| `APPLE_NOTARY_KEY_P8` | The App Store Connect API key file `AuthKey_<KEY_ID>.p8`, base64 |
+| `APPLE_NOTARY_KEY_ID` | That key's Key ID |
+| `APPLE_NOTARY_ISSUER_ID` | The Issuer ID on the same App Store Connect page |
+
+Setting them up for a new Apple account. Steps 2 and 4 need the owner's Apple account; an agent can do 1 and 3, and the owner sets the secrets:
+
+1. `bash scripts/macos-signing/developer-id.sh csr` writes a private key and `developer-id.csr` to `~/plannotator-developer-id`.
+2. The Account Holder, at developer.apple.com > Certificates > +, picks Developer ID Application (G2 Sub-CA), uploads `developer-id.csr` and downloads the `.cer`.
+3. `bash scripts/macos-signing/developer-id.sh p12 <downloaded .cer>` checks the certificate matches the key, writes `developer-id.p12` and its password, and prints the `gh secret set` commands.
+4. At App Store Connect > Users and Access > Integrations > App Store Connect API, create a Team key with Developer access. Note the Issuer ID and Key ID, and download `AuthKey_<KEY_ID>.p8` (it downloads once).
+5. Run the six `gh secret set` commands from step 3, set `MACOS_SIGNING`, then `gh workflow run release.yml --ref main` (a dry run) signs and notarizes without releasing: check that `sign-macos` passed.
+
 ### Publishing by hand
 
 The tag pipeline publishes only `@plannotator/opencode` and `@plannotator/pi-extension` (and `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw` once their npm trusted publisher is set up; until then their publish step fails with E404). `@plannotator/core`, `@plannotator/diagrams`, `@plannotator/ui` and `@plannotator/references` are never published by CI.
@@ -366,7 +390,7 @@ Before tagging, verify:
 - [ ] The PR-safe `release-security` job generated a schema-valid, sentinel-complete SBOM and accepted the Grype policy with a fresh database
 - [ ] No scanner binary, database, generated SBOM/report, credential, or `DO_NOT_COMMIT` content is staged
 - [ ] For the first SBOM-enabled release, the canonical Mintlify install/verification page contains the README's SBOM scope, policy, checksum, SLSA, and CycloneDX commands (do not edit the deprecated Astro docs instead)
-- [ ] If `scripts/install.sh` (or `install.ps1` / `install.cmd`) changed since the last release, the owner syncs it to S3 by hand so `https://plannotator.ai/install.sh` serves the new copy. Safe updates (from 0.28.33) depend on it: an update checks the binary against the checksums Plannotator fetched only when plannotator.ai serves an `install.sh` that reads `PLANNOTATOR_EXPECTED_SHA256`. Until it does, updates still work exactly as before (an older script ignores the variable), but without that check. Confirm with `curl -fsSL https://plannotator.ai/install.sh | grep -c PLANNOTATOR_EXPECTED_SHA256` (non-zero).
+- [ ] If `scripts/install.sh` (or `install.ps1` / `install.cmd`) changed since the last release, ops copies the tag's three scripts to the install scripts bucket so `https://plannotator.ai/install.sh` serves the new copy (the owner's standing yes, 2026-12-19; the deploy role cannot write that bucket, so it takes the owner's AWS profile on this computer). The bucket keeps no old versions: download the three live files first. Then, from the tag (`git show vX.Y.Z:scripts/install.sh > …`), `aws s3 cp install.sh s3://plannotator-install-scripts/install.sh --content-type 'text/x-shellscript; charset=utf-8'`, the same for `install.ps1` and `install.cmd` with `--content-type 'text/plain; charset=utf-8'`, then `aws cloudfront create-invalidation --distribution-id E284ON0A27O2H6 --paths /install.sh /install.ps1 /install.cmd`, and check that each served file's md5 equals the tag's. Safe updates (from 0.28.33) depend on it: an update checks the binary against the checksums Plannotator fetched only when plannotator.ai serves an `install.sh` that reads `PLANNOTATOR_EXPECTED_SHA256`. Until it does, updates still work exactly as before (an older script ignores the variable), but without that check. Confirm with `curl -fsSL https://plannotator.ai/install.sh | grep -c PLANNOTATOR_EXPECTED_SHA256` (non-zero).
 - [ ] If `USAGE_SCHEMA_VERSIONS` in `packages/core/usage-metrics.ts` changed since the last release, the telemetry Worker is deployed from main before the tag is pushed (owner only: `apps/telemetry/README.md`, "Report versions" and "To deploy"). A Worker that does not know the new version answers `400`, and the Inbox's usage reports wait (at most 7 days) until it is deployed.
 - [ ] The release publishes `plannotator-darwin-arm64.sha256`, `plannotator-darwin-x64.sha256`, `plannotator-linux-arm64.sha256` and `plannotator-linux-x64.sha256` under exactly these names, with the binaries. Never rename, merge (for example into one `checksums.txt`), drop or delay them: every binary from 0.28.33 on downloads these names before it updates, and fails to update without its own (`packages/server/update-prepare.ts` `candidateAssets`; guarded by `update-prepare.test.ts`).
 

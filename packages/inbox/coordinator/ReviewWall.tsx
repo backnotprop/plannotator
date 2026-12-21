@@ -3,6 +3,7 @@ import { ArtifactSizes, useArtifactSize, type ArtifactSize } from '../components
 import { attachmentImageUrl } from '../attachments';
 import { artifactImageUrl } from '../images';
 import { Icon } from '../icons';
+import { fileAwayOf, fileMarkLine, useMarksVersion } from '../data/artifactMarks';
 import { VisibleRows } from './VisibleRows';
 
 interface Tile {
@@ -14,8 +15,12 @@ interface Tile {
 
 export function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
   const [failed, setFailed] = useState(false);
-  const images = item.views.filter(view => view.kind === 'image');
+  useMarksVersion();
+  const all = item.views.filter(view => view.kind === 'image');
+  const images = all.filter(view => !fileAwayOf(view.attachment_id));
   const cover = images.find(view => view.side === 'after') ?? images[0];
+  const away = all[0] && !cover ? fileAwayOf(all[0].attachment_id) : null;
+  if (away) return <span className="ib-att-mark" data-cover-away="">{fileMarkLine(away.mark, all[0]!.attachment_id)}</span>;
   if (!cover || failed) return <Icon name="doc" size={32} />;
   const before = images.find(view => view.side === 'before');
   const tall = (image: typeof cover) => !!image.width && !!image.height && image.height > image.width;

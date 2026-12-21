@@ -40,6 +40,8 @@ import {
 } from "../../tests/helpers/inbox-world.ts";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost.ts";
 import { messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model.ts";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 /**
  * The last message of a request that is not the Inbox reminder: Pi appends the

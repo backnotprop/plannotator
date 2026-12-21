@@ -12,9 +12,13 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
+import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
+import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -35,6 +39,11 @@ const AGENTS = {
   antigravity: { name: "Antigravity", claimDir: "antigravity-deliver", install: installFakeAgyLaunch },
   "mistral-vibe": { name: "Vibe", claimDir: "vibe-deliver", install: installFakeVibeLaunch },
   muse: { name: "Muse Code", claimDir: "muse-deliver", install: installFakeMuseLaunch },
+  grok: { name: "Grok Build", claimDir: "grok-deliver", install: installFakeGrokLaunch },
+  kiro: { name: "Kiro", claimDir: "kiro-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.kiro, state) },
+  copilot: { name: "Copilot CLI", claimDir: "copilot-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.copilot, state) },
+  devin: { name: "Devin", claimDir: "devin-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.devin, state) },
+  droid: { name: "Droid", claimDir: "droid-deliver", install: (root: string, state: object) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS.droid, state) },
 } as const;
 type Agent = keyof typeof AGENTS;
 
@@ -164,8 +173,9 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       expect(await t.press(root.launchId, "open")).toBe(200);
       await until("the Inbox's agent ended", () => !t.fake.alive(root.pid));
       const next = t.reply(root.id, "Go on here.");
-      // Only the engine looks, and the clock is the real one from here.
-      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 8_000);
+      // Only the engine looks, and the clock is the real one from here: 20 s is still well short of the 30 s wait before
+      // a retry this guards against, and leaves a busy lane room to start the agent again.
+      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 20_000);
       expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
     }, 40_000);
 

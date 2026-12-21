@@ -19,7 +19,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
 import type { Decide } from './WaitingCard';
 import { PassedUpView, byItemMessage } from './PassedUp';
@@ -83,9 +83,11 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   speakers?: ReadonlyMap<string, string> | null;
   review?: Review;
   showList?: () => void;
+  /** The panel is closed beside the chat: the header keeps room at its end for the panel's toggle. */
+  panel?: boolean;
 }
 
-export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review, panel }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
@@ -95,17 +97,18 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
   const pending = coordinator.says_now ? waiting : (shownLines(lines.groups.find((g) => g.group === 'needs_you')?.lines ?? [], coordinator.hidden).length);
   return (
     <>
-      {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
+      {sidebar && <PhoneSidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
       {review?.enabled && <ReviewSwitch review={review} />}
       {compact && (
-        <Tip content="Threads">
+        <Tip content={pending > 0 ? `Threads · ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'}>
           <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
             <Icon name="contents" size={17} />
             {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}
+      {panel && <span className="ib-co-panelroom" aria-hidden="true" />}
     </>
   );
 }

@@ -51,6 +51,8 @@ import {
   worldEnv,
   type InboxWorld,
 } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -2874,13 +2876,14 @@ describe("linked machines through the forward, over the tailnet", () => {
       const again = await fetch(`${base}${route}`, { method: "POST", body: JSON.stringify({ serverSession: await w.sessionOf(w.a.port) }) });
       expect(await again.json()).toEqual({ ok: true, outcome: "joined" });
       expect(launches).toHaveLength(1);
-      // The binary is swapped and the install script runs on (skills, plugins): that machine reads ready, this window still says Updating, and nothing restarts.
+      // The binary is swapped and the install script runs on (skills, plugins): both machines still say Updating past the
+      // far machine's 2 s look at the binary, and nothing restarts.
       onDisk = "0.28.42";
       writeFileSync(binary, "new");
-      await waitFor("the far machine ready", async () => ((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state === "ready", 6_000);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 25; i++) {
+        expect(((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state).toBe("updating");
         expect((await row()).update).toMatchObject({ phase: "updating", target: "0.28.42", from: "0.28.40" });
-        await Bun.sleep(50);
+        await Bun.sleep(100);
       }
       expect(restarts).toBe(0);
       // The install ends: the far Inbox restarts itself, once, with no window of its own open, and this window says so.

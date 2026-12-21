@@ -3,7 +3,8 @@
  * the person sees the thing before they are asked (owner's pick "One large", 2026-12-18). One picture large in a 16:10
  * frame, every caption beside it; a caption brings its picture up. Files, logs and links stay under "Based on".
  */
-import React, { useContext, useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { QuestionShows } from '@plannotator/core/question-block';
 import { lookIsPicture, lookKindOf, lookName, plainReason, QuestionLooksHost } from './QuestionLooks';
 
@@ -28,12 +29,21 @@ const LAYER = 'absolute inset-0 block border-0 bg-transparent p-0 transition-opa
 
 type Settled = ReadonlyMap<string, 'ok' | 'failed'>;
 
+/**
+ * A host's own place for the pictures (the Inbox's enlarged question): the frame is drawn in `el`, as large as the
+ * host makes it, and the captions in `list` (the card keeps them without one). `at`: the picture up first, by its
+ * place among the pictures.
+ * No provider (the default): the card draws exactly as before.
+ */
+export const QuestionSeenStage = createContext<{ el: HTMLElement; list?: HTMLElement; at?: number } | null>(null);
+
 export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed }: Props) {
   const host = useContext(QuestionLooksHost);
+  const stage = useContext(QuestionSeenStage);
   // By place in `looks`, so a picture that fails and leaves `items` moves no other caption. `want`: the caption pressed.
   // `last`: the picture on screen when it was pressed, kept until `want` has decoded.
-  const [want, setWant] = useState(items[0]!.index);
-  const [last, setLast] = useState(items[0]!.index);
+  const [want, setWant] = useState((items[stage?.at ?? 0] ?? items[0]!).index);
+  const [last, setLast] = useState((items[stage?.at ?? 0] ?? items[0]!).index);
   const [settled, setSettled] = useState<Settled>(() => new Map());
   const at = (index: number) => items.find((item) => item.index === index) ?? items[0]!;
   const wanted = at(want).index;
@@ -80,23 +90,28 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
     </div>
   );
   const one = items.length === 1;
+  const list = one ? null : (
+    <div className="relative min-h-0 min-w-0">
+      <ul aria-labelledby={labelledBy} className="m-0 flex max-h-[13.75rem] min-w-0 list-none flex-col gap-0.5 overflow-y-auto p-0 @min-[520px]/qcard:overscroll-contain @min-[520px]/qcard:absolute @min-[520px]/qcard:inset-0 @min-[520px]/qcard:max-h-none" data-question-seen-list="">
+        {items.map((item) => (
+          <li key={item.index} className="min-w-0">
+            <button type="button" onClick={() => press(item.index)} aria-current={item.index === wanted ? 'true' : undefined} data-question-seen-pick=""
+              className={`flex w-full min-w-0 cursor-pointer items-start rounded-md border-0 px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 ${item.index === wanted ? 'bg-[var(--ib-sel,var(--muted))]' : 'bg-transparent hover:bg-muted'}`}>
+              {caption(item)}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  if (stage) {
+    const words = one ? caption(items[0]!) : list;
+    return <div className={stage.list ? 'hidden' : 'annotation-exclude mb-4 mt-3'} data-pinpoint-ignore="" data-question-seen="" data-question-seen-staged="">{createPortal(frame, stage.el)}{stage.list ? createPortal(words, stage.list) : words}</div>;
+  }
   return (
     <div className={`annotation-exclude mb-4 mt-3 grid gap-x-3 gap-y-2 ${one ? '' : '@min-[520px]/qcard:grid-cols-[var(--q-seen-w)_minmax(0,1fr)]'}`} style={{ '--q-seen-w': STAGE } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="">
       <div className={`min-w-0 ${one ? '@min-[520px]/qcard:w-[var(--q-seen-w)]' : ''}`}>{frame}</div>
-      {one ? <div className="@min-[520px]/qcard:w-[var(--q-seen-w)]">{caption(items[0]!)}</div> : (
-        <div className="relative min-h-0 min-w-0">
-          <ul aria-labelledby={labelledBy} className="m-0 flex max-h-[13.75rem] min-w-0 list-none flex-col gap-0.5 overflow-y-auto p-0 @min-[520px]/qcard:overscroll-contain @min-[520px]/qcard:absolute @min-[520px]/qcard:inset-0 @min-[520px]/qcard:max-h-none" data-question-seen-list="">
-            {items.map((item) => (
-              <li key={item.index} className="min-w-0">
-                <button type="button" onClick={() => press(item.index)} aria-current={item.index === wanted ? 'true' : undefined} data-question-seen-pick=""
-                  className={`flex w-full min-w-0 cursor-pointer items-start rounded-md border-0 px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 ${item.index === wanted ? 'bg-[var(--ib-sel,var(--muted))]' : 'bg-transparent hover:bg-muted'}`}>
-                  {caption(item)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {one ? <div className="@min-[520px]/qcard:w-[var(--q-seen-w)]">{caption(items[0]!)}</div> : list}
     </div>
   );
 }

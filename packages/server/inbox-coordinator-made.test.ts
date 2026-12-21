@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COORDINATOR_SETUP_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { COORDINATOR_FILES_CHANGED, COORDINATOR_SETUP_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { INBOX_MOVED_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
@@ -347,4 +347,56 @@ test("one held made note uses the latest answers, and a first recap cancels it",
   expect(tells[0]?.body).toContain("Only for tests. Reply in German.");
   expect(notes.check()).toBe(0);
   expect(tells).toHaveLength(1);
+});
+
+describe("Context files added or removed", () => {
+  const file = (id: string, name: string) => ({ id: `att_${id}`, name, path: `/data/coordinator-files/${id}/${name}` });
+
+  test("a live agent is told at once which file is new and where to read it, with the Inbox's plain notice", () => {
+    const { notes, state, tells, coordinators } = setup();
+    state.live = true;
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    notes.filesChanged(c, { added: [file("A", "brief.md")], removed: [] });
+    expect(tells).toHaveLength(1);
+    const body = tells[0]!.body;
+    expect(body.startsWith(COORDINATOR_FILES_CHANGED)).toBe(true);
+    expect(body).toContain("- brief.md: /data/coordinator-files/A/brief.md");
+    expect(body).not.toContain("Removed");
+    expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, body, "Claude Code")!.notice).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
+    notes.filesChanged(c, { added: [], removed: [file("A", "brief.md")] });
+    expect(tells[1]!.body).toContain("[Removed from your Context tab. They no longer hold.]\n- brief.md");
+  });
+
+  test("held while its agent is away, several changes become one note; a file added and removed meanwhile is never named", () => {
+    const { notes, state, tells, coordinators } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    notes.filesChanged(c, { added: [file("A", "draft.md"), file("B", "brief.md")], removed: [] });
+    notes.filesChanged(c, { added: [], removed: [file("A", "draft.md"), file("C", "old.md")] });
+    state.live = true;
+    expect(notes.check()).toBe(1);
+    const body = tells[0]!.body;
+    expect(body).toContain("- brief.md: ");
+    expect(body).toContain("- old.md");
+    expect(body).not.toContain("draft.md");
+
+    const d = coordinators.make({ thread_id: "msg_other", name: null });
+    state.live = false;
+    notes.filesChanged(d, { added: [file("D", "x.md")], removed: [] });
+    notes.filesChanged(d, { added: [], removed: [file("D", "x.md")] });
+    state.live = true;
+    expect(notes.check()).toBe(0);
+    expect(tells).toHaveLength(1);
+  });
+
+  test("with a held setup change, one setup note goes and still names the new file", () => {
+    const { notes, state, tells, coordinators } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    notes.filesChanged(c, { added: [file("A", "brief.md")], removed: [] });
+    notes.setupChanged(c);
+    state.live = true;
+    expect(notes.check()).toBe(1);
+    expect(tells[0]!.body.startsWith(COORDINATOR_SETUP_CHANGED)).toBe(true);
+    expect(tells[0]!.body).toContain("[Added to your Context tab.");
+    expect(tells[0]!.body).toContain("- brief.md: /data/coordinator-files/A/brief.md");
+  });
 });

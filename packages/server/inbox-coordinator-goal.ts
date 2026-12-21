@@ -5,7 +5,7 @@
  */
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
-import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState } from "@plannotator/core/inbox-types";
+import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, GOAL_SOURCES_MAX, GOAL_WHO_MAX, goalLinkKey, goalLinkRef, goalNoteSources, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
@@ -140,7 +140,7 @@ export function createGoalWriter(reads: GoalReads) {
         if (id) {
           if (state !== "complete") throw refused("answer", "only a complete goal or a question you answered has one. Add --state complete.");
           const at = find(c, id);
-          if (!at || at.message.author.kind !== "agent" || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
+          if (!at || !isAgentAuthor(at.message.author) || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
           set.answer = { thread_id: at.thread.thread_id, message_id: at.message.id };
         } else set.answer = undefined;
       } else if (state !== "complete" && existing?.answer) set.answer = undefined;
@@ -219,7 +219,7 @@ export function createGoalWriter(reads: GoalReads) {
       const pages = new Map<string, { ref: string; id: string }>();
       for (const id of threads) {
         for (const message of reads.thread(id)?.messages ?? []) {
-          if (message.author.kind !== "agent") continue;
+          if (!isAgentAuthor(message.author)) continue;
           messageFiles(message).forEach((file, i) => {
             if (file.kind !== "html") return;
             pages.delete(file.name);

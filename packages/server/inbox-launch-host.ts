@@ -134,6 +134,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
+  line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
   promptOutsideTail?: boolean;
   /**
@@ -349,9 +351,18 @@ export interface LaunchPermissionContext {
   displayFolder: (path: string) => string;
   /** The host's last word on a session (`sessions`, cached) and when it was read. */
   host: { stateOf: (ref: string | null) => InboxRunHostState | null; readAt: () => number };
+  /**
+   * Whether the launch's session is live and idle now, as the mod's bridge poll says: true when live and idle, false
+   * when live and busy, null when it cannot tell (not live, no bridge). An idle session is blocked on nothing, so a
+   * permission question whose hook still holds the lease (Claude Code resolved the prompt by a timeout, its own dialog
+   * or the turn moving on, and left the hook polling) is stale. Absent: the host has no such poll.
+   */
+  sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
   now?: () => number;
   log?: (line: string) => void;
+  /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
+  remembered?: { lines: () => readonly string[]; remember: (line: string) => void };
 }
 
 /** How a host's permission prompts reach the thread's card (questions written with inbox-launch-permission.ts). */
@@ -577,8 +588,11 @@ export interface LaunchHost {
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    * `how.now` (Send now, only where `steerable`): into the turn that runs; `hold` when it can't go in now.
+   * `how.queued`: called with the turn the agent holds the text for in memory (`delivered` once it is in the thread).
+   * `how.again`: the turn the last Inbox's agent held the item for when it ended; `delivered` with no new turn if it
+   * is in that turn or a later one.
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchHostDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }): Promise<LaunchHostDelivery>;
   /** Whether `deliver` with `how.now` can put an item into the session's running turn now. Absent: never. */
   steerable?(session: string): boolean;
   /**

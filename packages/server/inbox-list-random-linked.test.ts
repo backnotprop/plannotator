@@ -28,6 +28,8 @@ import { changeRunner, HOSTS, random, SESSIONS, storeChanges } from "../../tests
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer, type InboxServerOptions } from "./inbox";
 import { PeerLink, type PeerLinkOptions } from "./inbox-peer-link";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 /** Another checkout's Inbox for the second machine (a release, main): `LINKED_RANDOM_OTHER=/path/to/checkout`. */

@@ -534,7 +534,9 @@ const FILE_READ_ROUTE = /^open-in\//;
  * The reads of a far file only this Inbox's window makes: a file a message names, a Markdown file's pictures, a
  * document next to a file, a guided review's pictures, whole files and package changes.
  */
-const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
+/** A coordinator's Context file there (inbox-coordinator-files.ts), for this window's Context tab. */
+const COORDINATOR_FILE_ROUTE = /^coordinators\/coo_[0-9A-HJKMNP-TV-Z]{26}\/files\/att_[0-9A-HJKMNP-TV-Z]{26}$/;
+const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, COORDINATOR_FILE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
 /** How long telling a machine which of its launches the windows show may take; a failed tell is made again on reconnect. */
 const RUN_STEPS_TELL_MS = 10_000;
 /** The reads a linked machine's window makes of this mark (`linked-reads`): steps, a review's files, a hover, a file check. */
@@ -563,7 +565,7 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
 /** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
-const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
+const LAUNCH_ROUTE = /^(launch\/settings|launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
@@ -1267,7 +1269,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
     // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
-    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators" && !COORDINATOR_FILE_ROUTE.test(route)) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // Which launches its stream sends here is this Inbox's to say (`runStepWatch`, from every window's report): through
     // the forward an agent here, or a page's plain GET, would replace that set and stop the person's live steps.
     if (safeDecode(route) === "launch/steps-watch") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
@@ -2266,7 +2268,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesChanged,
     rows,
     /** The Drafts page's rows of linked machines' threads holding unsent work (mark `reply-drafts`), each with its first words. */
-    replyDraftRows: () => drafts.rowsFor([...peers.values()], rows()),
+    replyDraftRows: () => drafts.rowsForPeers([...peers.values()]),
     projects,
     agents,
     sessionNames,

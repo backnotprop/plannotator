@@ -305,7 +305,8 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect($('[data-title-filter-close]')!.getAttribute('aria-label')).toBeTruthy();
     // Under the header, above the list's body.
     const box = $('[data-title-filter]')!;
-    expect(box.previousElementSibling?.classList.contains('ib-lhead')).toBe(true);
+    expect(box.previousElementSibling?.hasAttribute('data-view-bar')).toBe(true);
+    expect(box.previousElementSibling?.previousElementSibling?.classList.contains('ib-lhead')).toBe(true);
     expect(el.querySelector('.ib-lhead [data-title-filter]')).toBeNull();
     expect(rowIds(el)).toEqual(ALL);
   });

@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, DEVIN_D_PATH, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CopilotIcon, CursorIcon, DeepSeekIcon, DevinIcon, GrokBotIcon, GrokBuildIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -267,10 +267,6 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
   // Qwen Code: its hexagon around a turned triangle, three bands as one pinwheel.
   qwen: 'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   zed: 'M4 4h16v16H4Z M8 8.5h8l-8 7h8',
-  // Grok Build: the plain letter G its host mark draws (ownMark `grok`).
-  grok: 'M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6',
-  // DeepSeek Harness: a plain letter D over a wave, drawn here (no brand asset in the repo).
-  dsh: 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
   // Cline: its bot head (the rounded head with a bump on top, pointed sides, two upright eyes), traced from Cline's
   // own icon (cline/cline assets/branding/logos/cline-icon-white.svg) as an outline.
   cline:
@@ -282,6 +278,9 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
 
 export function TabGlyph({ harness }: { harness: string }) {
   if (harness === 'codex') return <CodexIcon className="ib-tglyph ib-img" />;
+  if (harness === 'windsurf') return <DevinIcon className="ib-tglyph ib-img" />;
+  if (harness === 'dsh') return <DeepSeekIcon className="ib-tglyph ib-img" />;
+  if (harness === 'grok') return <GrokBuildIcon className="ib-tglyph ib-img" />;
   if (harness === 'muse') return <MuseIcon className="ib-tglyph ib-img" />;
   if (harness === 'hermes') return <HermesAgentIcon className="ib-tglyph" />;
   const d = TAB_GLYPHS[harness];
@@ -311,7 +310,6 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'qwen':
     case 'zed':
     case 'vscode':
-    case 'dsh':
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d={TAB_GLYPHS[host]} />
@@ -328,6 +326,8 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <OpenCodeIcon />;
     case 'codex':
       return <CodexIcon />;
+    case 'dsh':
+      return <DeepSeekIcon />;
     case 'cursor':
       return <CursorIcon />;
     case 't3':
@@ -366,19 +366,12 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'mistral-vibe':
       return <VibeIcon />;
     case 'grok':
-      // Grok Build: a plain letter G, drawn here (no brand asset in the repo).
-      return (
-        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6" />
-        </svg>
-      );
+      return <GrokBuildIcon />;
     case 'cloud-devin':
-      // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
-      return (
-        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
-          <path d={DEVIN_D_PATH} />
-        </svg>
-      );
+    case 'devin':
+      return <DevinIcon />;
+    case 'copilot':
+      return <CopilotIcon />;
     default:
       return null;
   }

@@ -5,6 +5,7 @@
  *
  * The hold is in the log, so an Inbox that stopped lets go of what it held when it starts again: never lost.
  */
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_ALERT_HOLD_MS } from "@plannotator/shared/inbox/do-it";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -55,7 +56,7 @@ export function createInboxAlertHold(store: InboxStore, now: () => number = Date
   return {
     start() {
       unsubscribe = store.subscribe((line) => {
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || store.messageCursor(line.id) !== line.seq) return;
+        if (line.kind !== "message" || !isAgentAuthor(line.record.author) || store.messageCursor(line.id) !== line.seq) return;
         // What the session asked before this message goes, once the questions it takes back with it are closed (written after its line).
         const { session } = line.record.author;
         if (session && timers.size > 0) queueMicrotask(() => letGoOf(session, line.id));

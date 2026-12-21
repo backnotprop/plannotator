@@ -27,6 +27,7 @@ import { checkOutboxFiles, holdOutboxFiles, outboxFileTooLarge, type OutboxFile 
 import type { PeerLink } from "./inbox-peer-link";
 import { FAR_AGENT_REPLY_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
 import { farReplyRefusal } from "./inbox-mcp-far-read";
+import { PRIORITY_ITEMS_MARK } from "./inbox-machine-agent-find";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { inboxMessageShownFileRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
@@ -51,6 +52,8 @@ export interface FarReplyDeps {
   /** Whether that computer's list says it takes an agent's answer (mark `tag-across`); null while this Inbox holds no list of it. */
   takes: (machine: string) => boolean | null;
   answersInReply?: (machine: string) => boolean;
+  /** While the Priority ranking is on here (`on`): whether that computer keeps items (mark `priority-items`). */
+  ranks?: { on: () => boolean; takes: (machine: string) => boolean };
   holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own?: { notify?: boolean; files?: readonly OutboxFile[] }) => Promise<OutboxEntry | null> | null;
   /** A held write of this Inbox's own, by its key (null: never held). */
   heldWrite: (key: string) => OutboxEntry | null;
@@ -94,7 +97,7 @@ export const readFarFiles = (storeDir: string, paths: string[], base: string | u
   recordInboxAttachments(storeDir, paths, { base: base ?? "/", at: new Date().toISOString(), maxBytes: { bytes: INBOX_UPLOAD_MAX_BYTES, refusal: outboxFileTooLarge } });
 
 /** The deps over this Inbox's linked machines: where a far id is (a wake's, a listed thread's, else asked), and its files kept here. */
-export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: string) => { machine: string; thread_id: string } | null }, storeDir: string): FarReplyDeps {
+export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: string) => { machine: string; thread_id: string } | null }, storeDir: string, rankingOn: () => boolean = () => false): FarReplyDeps {
   const peer = (machine: string) => machines.peerLinks().find((p) => p.id === machine) ?? null;
   return {
     placeOf: async (id) => {
@@ -113,6 +116,7 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
       return link.list ? link.list.marks.includes(TAG_ACROSS_MARK) : null;
     },
     answersInReply: (machine) => peer(machine)?.list?.marks.includes(ANSWERED_IN_REPLY_MARK) ?? false,
+    ranks: { on: rankingOn, takes: (machine) => peer(machine)?.list?.marks.includes(PRIORITY_ITEMS_MARK) ?? false },
     holdWrite: machines.holdWrite,
     heldWrite: machines.heldWrite,
     dismissHeld: machines.dismissHeld,
@@ -127,6 +131,7 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
  */
 export const FAR_REPLY_WORDS = {
   held: (thread: string, machine: string) => `Waiting for ${machine}: your message goes into thread ${thread} when ${machine} is back.`,
+  notRanked: (machine: string) => `Not in the Priority list: ${machine}, which holds this thread, does not keep one yet.`,
   notMarked: (machine: string) => `No question was marked answered: ${machine}, which holds this thread, runs an older Plannotator, so the card stays open there.`,
 };
 
@@ -203,6 +208,13 @@ export async function farAgentReply(
     const { answered_in_reply: _answered, ...without } = input;
     input = without as typeof input;
   }
+  // An older Plannotator there would take an item as the person's own Priority: it is left out.
+  const ranking = input.priority !== undefined && !!deps.ranks?.on();
+  const unranked = ranking && (was ? was.priority_item !== true : !deps.ranks!.takes(place.machine));
+  if (ranking) {
+    const { priority, ...without } = input;
+    input = (unranked ? without : { ...without, priority, priority_item: true }) as typeof input;
+  }
   if (before && !sameInboxSend(farCall(was ?? {}), farCall({ ...input, body: pictures.body, reply_to: replyTo }))) {
     throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.");
   }
@@ -235,13 +247,14 @@ export async function farAgentReply(
   );
   if (!held) return null;
   const entry = await held;
+  const notes = `${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${unranked ? `${FAR_REPLY_WORDS.notRanked(name)}\n` : ""}`;
   const machine = { id: place.machine, name };
   if (entry?.state === "delivered") {
     // That computer's own send_message answer: its words and its fields, as a local send's.
     const answer = (entry.answer ?? {}) as { text?: unknown; structured?: unknown };
     const structured = answer.structured && typeof answer.structured === "object" ? (answer.structured as Record<string, unknown>) : {};
     const text = typeof answer.text === "string" ? answer.text : `${await nextStep()}`;
-    return { text: unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n${text}` : text, structured: { ...structured, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
+    return { text: `${notes}${text}`, structured: { ...structured, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
   }
   if (entry && (entry.state === "refused" || entry.state === "dropped" || entry.state === "cancelled")) {
     // The agent is told now: the window has nothing to add.
@@ -249,5 +262,5 @@ export async function farAgentReply(
     const answer = (entry.answer ?? {}) as { code?: unknown; error?: unknown };
     throw new InboxError(typeof answer.code === "string" ? answer.code : "machine_refused", typeof answer.error === "string" ? answer.error : `${name} did not take the message.`);
   }
-  return { text: `${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${FAR_REPLY_WORDS.held(place.thread_id, name)} ${await nextStep()}`, structured: { thread_id: place.thread_id, held: true, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
+  return { text: `${notes}${FAR_REPLY_WORDS.held(place.thread_id, name)} ${await nextStep()}`, structured: { thread_id: place.thread_id, held: true, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
 }

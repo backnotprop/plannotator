@@ -10,8 +10,8 @@
  *     stays removed.
  *  4. Laptop away: a trash from Studio waits, and is applied once when Laptop is back.
  *     Studio's thread then shows the trashed picture's box with no picture; Restore brings it back, nothing moves.
- *  4c. Trashed and emptied while Studio shows it open in the viewer: without a reload the viewer and the frame draw no
- *     picture, both say Removed, and its bytes are refused.
+ *  4c. Trashed and emptied while Studio shows it open in the viewer: without a reload the viewer draws no picture and
+ *     says Removed, the frame gives way to its struck line, and its bytes are refused.
  *  5. An older linked computer (PLANNOTATOR_E2E_OLDER_BINARY): its files show once, never as key, archived or in
  *     trash, offer no Move to trash, and nothing errors.
  *
@@ -208,6 +208,11 @@ test("2. Trashed from Studio: kept on Laptop; restored from Laptop's own Trash",
   const where = page.locator(`[data-artifacts-shelf="trash"] [data-wall-machine]`).first();
   await expect(where).toHaveText('Laptop');
   expect(await where.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Hovered, its Restore sits on the name line, clear of size, days and the computer's name.
+  const farTile = page.locator(`[data-artifacts-shelf="trash"] .ib-wall-cell`).filter({ has: page.locator(`[data-artifact-restore="${notes}"]`) });
+  await farTile.hover();
+  const restoreBox = (await farTile.locator('[data-artifact-restore]').boundingBox())!;
+  for (const words of await farTile.locator('.ib-wall-cap-sub').all()) expect((await words.boundingBox())!.y).toBeGreaterThanOrEqual(restoreBox.y + restoreBox.height - 0.5);
   await page.screenshot({ path: join(shots, 'studio-trash-laptop-file.png') });
   // Restore on Laptop's own window.
   const laptopPage = await context.newPage();
@@ -311,7 +316,7 @@ test("4b. Studio's thread: the trashed picture keeps its box with no picture, an
   expect(errors).toEqual([]);
 });
 
-test("4c. Trashed and emptied while Studio shows the picture: without a reload it says Removed, and its bytes are refused", async () => {
+test("4c. Trashed and emptied while Studio shows the picture: without a reload it is one struck line, and its bytes are refused", async () => {
   const board = far.byName['board.png']!;
   const preview = page.locator(`[data-gallery-image="${board}"]`);
   const src = (await preview.locator('img').getAttribute('src'))!;
@@ -331,13 +336,16 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   // Not reloaded: the viewer and the frame draw no picture and say Removed; every address of its bytes is refused.
   await expect(page.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
   await expect(page.locator('.ib-docarea img')).toHaveCount(0);
-  await expect(preview).toContainText('Removed', { timeout: 20_000 });
-  await expect(preview.locator('img')).toHaveCount(0);
-  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u).then((r) => r.status), url)).not.toBe(200);
+  const line = page.locator(`[data-removed-line][data-attachment-id="${board}"]`);
+  await expect(line).toContainText('Removed', { timeout: 20_000 });
+  await expect(preview).toHaveCount(0);
+  // Asked of the Inbox (this browser may still hold bytes it kept by their hash; the window never names them again).
+  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u, { cache: 'no-store' }).then((r) => r.status), url)).not.toBe(200);
   await page.reload();
   await page.getByText('Plan, board and the probe log.').click();
-  await expect(preview).toContainText('Removed', { timeout: 20_000 });
-  await expect(preview.locator('img')).toHaveCount(0);
+  await expect(line).toContainText('Removed', { timeout: 20_000 });
+  await expect(line.locator('.ib-nm')).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(preview).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

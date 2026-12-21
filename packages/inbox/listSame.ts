@@ -25,7 +25,7 @@ function sameRows(a: readonly InboxListRow[] | undefined, b: readonly InboxListR
   return true;
 }
 
-function sameSections(a: readonly InboxListSection[] | undefined, b: readonly InboxListSection[] | undefined): boolean {
+export function sameSections(a: readonly InboxListSection[] | undefined, b: readonly InboxListSection[] | undefined): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {

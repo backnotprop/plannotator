@@ -121,13 +121,13 @@ export function useFileQuestionViewerProps(questions: FileQuestions | null | und
       questionStatusLabel: (indexed: IndexedQuestion, status: QuestionStatus) => {
         const record = cardRecord(byFileKey, indexed);
         // Closed by the archive of a moved thread: "Closed", as the body's cards (useQuestionCards), never "Open".
-        if (moved && closedByArchive(record)) return ARCHIVE_CLOSED_STATUS;
+        if (moved && closedByArchive(record)) return { ...ARCHIVE_CLOSED_STATUS, ended: footerFor(record!.key) ?? undefined };
         if (status !== 'answered' && status !== 'skipped') return undefined;
         return record && (record.state === 'open' || record.state === 'picked') ? DRAFT_STATUS : undefined;
       },
       renderQuestionFooter: (indexed: IndexedQuestion) => {
         const record = cardRecord(byFileKey, indexed);
-        const text = record ? footerFor(record.key) : null;
+        const text = record && !(moved && closedByArchive(record)) ? footerFor(record.key) : null;
         return text ? <span className="ib-qfoot-st">{text}</span> : null;
       },
       questionContractLines: true,

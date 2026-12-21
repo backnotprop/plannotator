@@ -173,6 +173,7 @@ import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal
 import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
+import { answerRememberedPrompt } from './remembered-permission'
 import { answerRemovalPrompt, askInboxForLaunch, isEnvOn, launchOfFlagSettings, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
@@ -1878,25 +1879,30 @@ export function register(on: On) {
       if (typeof text !== 'string') throw new Error(`unreadable: ${path}`)
       return text
     }
-    const answer = await answerRemovalPrompt(e, removalAsks, {
+    const configDir = async () => {
+      const home = await homeOf($)
+      return (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home.replace(/[\\/]+$/, '')}/.claude` : null)
+    }
+    const removal = await answerRemovalPrompt(e, removalAsks, {
       // The Inbox's own record decides in its launches: never the session's env, which a repo or an .envrc can set.
       launch: () => askInboxForLaunch({ flag, readText, fetch: (url, init) => $.http.fetch(url, init) }),
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),
-      configDir: async () => {
-        const home = await homeOf($)
-        return (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home.replace(/[\\/]+$/, '')}/.claude` : null)
-      },
+      configDir,
       readText,
       // Claude Code's own verdict for one part of a several-parts command; nothing runs.
       check: (command) => $.tool.check({ tool: SHELL_TOOL, input: { command } }),
     }, (reason) => {
       why = reason
     })
+    // A command the person chose "Always allow" for in this repo, on an Inbox card (remembered-permission.ts).
+    const remembered = removal ? null : await answerRememberedPrompt(e, { dataDir: allowed.dataDir, folder: () => inboxProjectFolderOf($).catch(() => null), settings: () => $.settings.read(), configDir, readText, fetch: (url, init) => $.http.fetch(url, init) })
+    const answer = removal ?? remembered
     const debugPath = allowed.debugPath
-    if (debugPath && (answer || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')) || launchOfFlagSettings(await flag().catch(() => null)))) {
-      hostOf($, debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${answer ? 'allowed, as the switch asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
+    if (debugPath && remembered) hostOf($, debugPath).debug(`Bash prompt (${e.agent_id ? 'subagent' : 'main'}): allowed, the person's Always allow for this repo`)
+    if (debugPath && (removal || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')) || launchOfFlagSettings(await flag().catch(() => null)))) {
+      hostOf($, debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${removal ? 'allowed, as the switch asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
     }
     return answer ? { decision: answer } : next(e)
   })

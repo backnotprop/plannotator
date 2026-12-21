@@ -18,6 +18,8 @@ import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createInboxOrcaWake, ORCA_RING_GAP_MS, type InboxOrcaWake } from "./inbox-orca-chat-wake";
 import { createInboxLiveSessions } from "./inbox-sessions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CLAUDE = "5b0c7d1e-2f3a-4b5c-8d9e-0f1a2b3c4d5e";
 

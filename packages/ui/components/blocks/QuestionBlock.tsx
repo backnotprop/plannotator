@@ -152,6 +152,12 @@ const DiamondGlyph = () => (
   </svg>
 );
 
+const ViewGlyph = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <path d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 const ZoomGlyph = () => (
   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
     <circle cx="11" cy="11" r="7" />
@@ -309,6 +315,8 @@ export interface QuestionBlockProps {
    *  given for every picture of a question that shows a before and after in
    *  two pictures (index -1 for the question's own places). */
   onZoomChoice?: (key: string, index: number, url: string, alt: string, card?: QuestionPictureSet) => void;
+  /** A host's second way to open a picture tile (the Plannotator Inbox's file viewer), on hover beside the zoom. Absent: none. */
+  onViewChoice?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -396,6 +404,8 @@ const PICTURE_BADGE_STYLE: React.CSSProperties = {
 export interface QuestionStatusLabel {
   label: string;
   tone?: 'ok' | 'open' | 'skip';
+  /** The card ended without an answer and takes none: why, in the host's words, under the prompt; the rest draws quiet. */
+  ended?: string;
 }
 
 /** The choices as they are, or (a host's `renderAfterChoices` drew something) in a tray box with that content right after it. */
@@ -454,6 +464,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   pictureChoices = true,
   pictureBadge,
   onZoomChoice,
+  onViewChoice,
   pictureSize,
   acceptBehavior,
   layout,
@@ -573,6 +584,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const contextId = `q-context-${uid}`;
   const stakesId = `q-stakes-${uid}`;
   const whyId = `q-why-${uid}`;
+  const endedId = `q-ended-${uid}`;
   const whereId = `q-where-${uid}`;
   const suggestId = `q-suggest-${uid}`;
   const noteLabelId = `q-note-${uid}`;
@@ -618,7 +630,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // A note alone does not change a settled choice: the [x] stays drawn (and
   // the status stays Settled) until the reviewer picks, fills Other or skips.
   const status = questionStatus(question, answer);
-  const hostStatus = statusTag === 'none' ? undefined : statusLabel?.(indexed, status);
+  const hostLabel = statusLabel?.(indexed, status);
+  const hostStatus = statusTag === 'none' ? undefined : hostLabel;
+  const ended = readOnly ? hostLabel?.ended : undefined;
   const answered = status === 'answered';
   const skipped = status === 'skipped';
   const settled = status === 'settled';
@@ -1036,7 +1050,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       Recommended
     </span>
   );
-  const choiceTag = ledgerRecommendation
+  const choiceTag = ended ? null : ledgerRecommendation
     ? !question.why && <span className="mt-0.5 block">{ledgerRecommendation}</span>
     : <> <Tag tone="rec">Recommended</Tag></>;
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
@@ -1073,7 +1087,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   );
   // With a Stakes line, "Can't be undone" ends it; otherwise it stays in the eyebrow.
   const irreversibleInStakes = ridesOn && !!question.stakes;
-  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null]
+  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null, ended ? endedId : null]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -1158,13 +1172,14 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         // keeps the page's own color-scheme.
         '[:root[class*=theme-]:not(.light)_&]:[color-scheme:dark]',
         'bg-[color-mix(in_oklab,var(--background)_35%,var(--card))]',
-        answered ? 'border-primary/45' : 'border-border/85',
+        answered && !ended ? 'border-primary/45' : 'border-border/85',
       )}
       data-block-id={blockId}
       data-block-type="directive"
       data-directive-kind={question.directiveKind}
       data-question-key={question.key}
       data-question-status={status}
+      data-question-ended={ended ? '' : undefined}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
       // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
@@ -1254,6 +1269,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         <p className="m-0 mt-1 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</p>
       )}
       {renderBelowPrompt?.(indexed)}
+      {ended && <p id={endedId} className="m-0 mt-1.5 select-text text-[13px] leading-[1.45] text-foreground" data-question-ended-reason="">{ended}</p>}
       {(question.decision || (decisionCapable && recordingOn)) && (
         <div
           className="annotation-exclude mt-2 mb-0.5 flex items-center gap-2 rounded-lg bg-primary/8 px-[9px] py-1.5 text-[12.5px] leading-[18px] text-foreground [&>svg]:text-primary"
@@ -1287,12 +1303,16 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         <>
           {suggestedLine}
           <div className="relative mt-2.5">
+          {/* Ended: the words kept are text to select and copy, not a field. */}
+          {ended ? !!answer?.text && (
+            <p className="annotation-exclude m-0 select-text whitespace-pre-wrap break-words text-[13.5px] leading-normal text-foreground" dir="auto" data-question-kept-words="">{answer.text}</p>
+          ) : (
           <textarea
             ref={textRef}
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default', readOnly && (answer?.text ? 'field-sizing-content min-h-0! resize-none! border-transparent! bg-transparent! px-0! py-0!' : 'hidden'),
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1302,6 +1322,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          )}
           {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
           </div>
         </>
@@ -1321,6 +1342,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           >
             {showTiles ? (
               <QuestionPictureTiles
+                // A fresh grid when the card ends: Chromium left the locked tiles without a layout box (0 px) when they ended live.
+                key={ended ? 'ended' : 'live'}
                 choices={question.choices}
                 urls={question.choices.map((_c, index) => {
                   const url = pictures[index];
@@ -1336,6 +1359,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     ? (url, alt, index) => (paired ? openStep(index, -1) : onZoomChoice(question.key, index, url, alt))
                     : onImageClick
                 }
+                onView={onViewChoice ? (url, alt, index) => onViewChoice(question.key, index, url, alt) : undefined}
                 onPictureError={markPictureFailed}
                 heldTitle={pictureHeldTitle}
                 renderText={inline}
@@ -1609,7 +1633,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {(!readOnly || hasHostFooter || footStart !== null) && (
         <div
           className="annotation-exclude select-none mt-2 flex flex-wrap items-center gap-1 pointer-coarse:gap-y-5 border-t border-border/55 pt-1.5"
-          data-pinpoint-ignore=""
+          data-pinpoint-ignore="" data-question-foot=""
         >
           {!readOnly && (
             <button
@@ -1727,6 +1751,8 @@ export interface QuestionPictureTilesProps {
   onPick: (label: string, checked: boolean) => void;
   /** The separate zoom button (absent: no zoom button). Never picks. `index`: the choice's place in `choices`. */
   onZoom?: (url: string, alt: string, index: number) => void;
+  /** A second way to open the picture, shown on the tile's hover beside the zoom (absent: none). Never picks. */
+  onView?: (url: string, alt: string, index: number) => void;
   onPictureError?: (url: string) => void;
   /** The host's reason a picture is held (its image resolver's `unavailable` title). */
   heldTitle?: (src: string) => string | null;
@@ -1764,6 +1790,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
   readOnly = false,
   onPick,
   onZoom,
+  onView,
   onPictureError,
   heldTitle,
   renderText,
@@ -1803,7 +1830,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
           <div
             key={choice.label}
             className={cx(
-              'relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
+              'group/tile relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
               checked ? 'border-primary/70 bg-primary/10' : 'border-border/80 bg-background/40',
               !readOnly && !checked && 'hover:border-foreground/30',
             )}
@@ -1902,6 +1929,21 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
               >
                 <ZoomGlyph />
               </button>
+            )}
+            {shown && onView && (<HostTitle title="Open in viewer">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onView(shown, alt, index);
+                }}
+                aria-label={`Open in viewer: ${alt}`}
+                className="annotation-exclude absolute right-[38px] top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-sm ring-1 ring-border/70 transition-opacity duration-150 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                data-pinpoint-ignore=""
+                data-question-view=""
+              >
+                <ViewGlyph />
+              </button></HostTitle>
             )}
           </div>
         );

@@ -6,6 +6,8 @@
   html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs) {
     height: var(--ib-host-head-h, 46px); min-height: 0; box-sizing: border-box; border-bottom: 1px solid var(--ib-hair);
   }
+  /* The coordinator panel's toggle sits centred on the same line (coordinator.css `.ib-co-paneltoggle`). */
+  html:root .pn-inbox .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
   html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
   html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: var(--ib-hair); }
   html:root .pn-inbox .ib-vhead { box-sizing: border-box; background: var(--card); }

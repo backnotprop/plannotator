@@ -417,3 +417,19 @@ export function createInboxVibeWake(options: {
     },
   };
 }
+
+/** Several agents' wakes as one (the ACP table's, inbox-launch-acp-agents.ts): each keeps its own host, claims and turns. */
+export function combineInboxVibeWakes(wakes: readonly InboxVibeWake[]): InboxVibeWake {
+  return {
+    wakes: (host, session) => wakes.some((wake) => wake.wakes(host, session)),
+    status: (session) => wakes.map((wake) => wake.status(session)).find((status) => status !== null) ?? null,
+    uncertain: (session, itemId) => wakes.some((wake) => wake.uncertain(session, itemId)),
+    uncertainItems: (session) => wakes.flatMap((wake) => wake.uncertainItems(session)),
+    waits: (session) => wakes.map((wake) => wake.waits(session)).find((waits) => waits !== null) ?? null,
+    tick: () => wakes.flatMap((wake) => wake.tick()),
+    sweep: async () => void (await Promise.all(wakes.map((wake) => wake.sweep()))),
+    stop: () => {
+      for (const wake of wakes) wake.stop();
+    },
+  };
+}

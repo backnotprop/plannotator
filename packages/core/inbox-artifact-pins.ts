@@ -15,6 +15,7 @@
  * thread's artifacts (`inboxThreadArtifactRefs`, the same keys as packages/inbox/artifacts.ts `artifactKey`).
  */
 
+import { isPersonAuthor } from "./inbox-author";
 import type { InboxAttachment, InboxAttachmentKind, InboxAttachmentState, InboxInlineImage } from "./inbox-attachments";
 import { readInboxAttachmentKind, readInboxDiagramId } from "./inbox-attachments";
 import type { InboxAuthor, InboxGuideRef } from "./inbox-types";
@@ -81,7 +82,7 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
     const diagram = readInboxDiagramId(attachment.diagram_id);
     if (attachment.kind !== "plannotator-diagram" || !diagram || !attachment.path || !author) continue;
     if (author.kind === "agent" && !author.session) continue;
-    const sender = author.kind === "person" ? ["person"] : ["agent", author.host, author.session];
+    const sender = isPersonAuthor(author) ? ["person"] : ["agent", author.host, author.session];
     const path = JSON.stringify([sender, diagram, attachment.path]);
     const fileOwner = author.kind === "agent" && author.host ? ["agent", author.host] : sender;
     const file = attachment.diagram_file_id && /^[a-f0-9]{64}$/.test(attachment.diagram_file_id)
@@ -235,3 +236,5 @@ export interface InboxArtifactsPage {
 /** The Wall's page size: the default and the most one read takes. */
 export const INBOX_ARTIFACTS_PAGE = 60;
 export const INBOX_ARTIFACTS_PAGE_MAX = 200;
+/** At most this many thread ids in the Wall read's `threads=` (a coordinator's newest; the address stays under the server's 16 KB line). */
+export const INBOX_ARTIFACTS_THREADS_MAX = 300;

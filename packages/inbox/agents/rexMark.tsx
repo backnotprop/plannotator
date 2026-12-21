@@ -144,6 +144,30 @@ function rowRexMarks(): ReadonlyMap<string, string> {
   return keys;
 }
 
+/**
+ * The marks a thread-list row shows: `rowRexMarks` without any `working` one (owner, thread
+ * msg_01MACS2ES8F5P60FXETG61R4WH). The working mark is per-agent, not per-thread, so one working agent would spin on
+ * every row it owns, saying nothing about any one thread; there is no "working in thread X" to draw, so a list row
+ * draws none. Its waiting, done, idle and error marks stay, and an agent's own icon (the sidebar's Agents list, a
+ * thread's header) still shows working. Derived from `rowRexMarks`, so a list redraws only when a shown mark changes,
+ * and the same map object while no `working` is present (nothing to drop).
+ */
+let listMarks: { from: ReadonlyMap<string, string>; keys: ReadonlyMap<string, string> } | null = null;
+function listRexMarks(): ReadonlyMap<string, string> {
+  const marks = rowRexMarks();
+  if (listMarks?.from === marks) return listMarks.keys;
+  let keys = marks;
+  for (const key of marks.values()) {
+    if (!key.startsWith('working|')) continue;
+    const kept = new Map<string, string>();
+    for (const [id, k] of marks) if (!k.startsWith('working|')) kept.set(id, k);
+    keys = kept;
+    break;
+  }
+  listMarks = { from: marks, keys };
+  return keys;
+}
+
 const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
 
 /**
@@ -151,7 +175,7 @@ const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
  * row of its open groups (about 2,200 on a large Inbox); each icon's own subscription was two listeners per row.
  */
 export function ListRexMarksScope({ children }: { children: ReactNode }) {
-  const keys = useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
+  const keys = useSyncExternalStore(subscribeAgentStatus, listRexMarks, listRexMarks);
   return <ListRexMarks.Provider value={keys}>{children}</ListRexMarks.Provider>;
 }
 

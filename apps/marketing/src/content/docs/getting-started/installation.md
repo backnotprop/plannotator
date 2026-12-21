@@ -544,7 +544,7 @@ curl -fsSL https://raw.githubusercontent.com/backnotprop/plannotator/main/apps/a
   -o ~/.config/amp/plugins/plannotator.ts
 ```
 
-Restart Amp or run `plugins: reload` from the command palette.
+Restart Amp or run `thread: reload configuration` from the command palette.
 
 This adds:
 

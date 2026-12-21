@@ -22,6 +22,8 @@ import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-a
 import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
 const OWNER = "ramos@example.com";

@@ -1,76 +1,93 @@
 /**
- * The views' bar (approval "inbox-list-view-switch", 2026-12-04; listViewSwitch.ts): while Recent activity, Not seen or
- * Last sent is on, a slim line directly above the list holds the three as one-click buttons (`aria-pressed`; the one
- * on in the sidebar's current-page look), Not seen with its count, and Done at its end, which goes back to the whole
- * list (a 44 px target on a phone). Picking the one on goes back to the whole list too, and focus then goes to the
- * funnel, as Done's does. Beside a thread and on a phone the buttons take their short names (Recent, Not seen, Sent).
- * One row, never wrapping; each name keeps room for its bold, so a button turning on moves none of the others. Hidden
- * while picking rows, whose bar takes the header's place. Its words reach a screen reader through ListViewSaid.tsx.
+ * The views' row (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): quiet words directly above the
+ * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Recent, Not
+ * seen and Needs you, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
+ * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
+ * one on has full ink and its bold; pressing it again, or New, gives back the plain list. Names keep room for their
+ * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
+ * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
+ * refresh (the title's `onRefresh`), its turn the title's.
  */
+import { Tip } from './Tip';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
-import { LIST_VIEWS, anyViewOn, switchListView, useNotSeenCount, useViewsOn, type ListViewKey } from '../listViewSwitch';
-import { shownCount } from './RowBadge';
+import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
+import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewChipsShown, useViewCounts, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import type { ListFilterSource } from './ListFilter';
 
 /** A name that keeps its bold width (recentView.css `.ib-vsw-t`): drawn twice, the bold copy hidden and flat. */
-const Name = ({ text, className }: { text: string; className: string }) => (
-  <span className={`ib-vsw-t ${className}`} data-t={text} aria-hidden="true">
+const Name = ({ text }: { text: string }) => (
+  <span className="ib-vsw-t" data-t={text} aria-hidden="true">
     {text}
   </span>
 );
 
-export function ViewSwitchBar({ source, picking }: { source: ListFilterSource; picking: boolean }) {
+const NEW_LABEL = 'New';
+/** The tooltip sits in the room between the row and the first thread's words, never over them. */
+const TIP_GAP = 4;
+const TIPS: Record<ListViewKey, string> = {
+  recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
+  notSeen: 'with news you haven’t opened',
+  needsYou: 'waiting on you',
+  sent: 'you sent in, by your last message',
+};
+/** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
+export const viewTip = (key: ListViewKey, count: number | null): string => `${count ? `${formatCount(count)} ${count === 1 ? 'thread' : 'threads'}` : 'Threads'} ${TIPS[key]}`;
+
+type Refresh = { onRefresh?: () => void; refreshSpin?: number | null };
+
+export function ViewSwitchBar({ source, picking, ...refresh }: { source: ListFilterSource; picking: boolean } & Refresh) {
   const on = useViewsOn(source);
-  const shown = anyViewOn(on) && !picking;
-  if (!shown) return null;
-  return <Bar source={source} on={on} />;
+  const shown = useViewChipsShown();
+  if (picking || !shown) return null;
+  return <Bar source={source} on={on} {...refresh} />;
 }
 
-function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> }) {
-  const unseen = useNotSeenCount(source);
-  const current = LIST_VIEWS.find((v) => on[v.key]);
-  const go = (key: ListViewKey | null, button: HTMLElement) => {
-    const column = button.closest('.ib-listcol');
-    if (switchListView(key, source, on) === null) column?.querySelector<HTMLElement>('[data-list-filter]')?.focus();
+function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> } & Refresh) {
+  const counts = useViewCounts(source);
+  const views: { key: ListViewKey; label: string; count: number | null }[] = [
+    { key: 'recent', label: LIST_VIEWS[0]!.short, count: null },
+    { key: 'notSeen', label: LIST_VIEWS[1]!.short, count: counts.notSeen },
+    { key: 'needsYou', label: NEEDS_YOU_LABEL, count: counts.needsYou },
+    ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[2]!.label, count: null }] : []),
+  ];
+  const plain = !anyViewOn(on);
+  const pick = (key: ListViewKey | null, from: HTMLElement) => {
+    const set = from.closest('.ib-vsw-set');
+    const next = switchListView(key, source, on);
+    if (next === null && key === 'sent') set?.querySelector<HTMLElement>('[data-view-switch-new]')?.focus();
   };
   return (
-    <div className="ib-rview ib-vsw" data-view-switch="">
-      <div className="ib-rview-in">
-        <div className="ib-rview-row">
-          <div className="ib-vsw-set">
-            {LIST_VIEWS.map((v) => (
+    <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
+      <div className="ib-vsw-set">
+        <span className="ib-vsw-i">
+          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={(event) => !plain && pick(null, event.currentTarget)} data-view-switch-new="">
+            <Name text={NEW_LABEL} />
+          </button>
+        </span>
+        <span className="ib-vsw-div" aria-hidden="true" />
+        {views.map((v) => (
+          <span key={v.key} className="ib-vsw-i">
+            <Tip content={viewTip(v.key, v.count)} side="bottom" align="start" sideOffset={TIP_GAP}>
               <button
-                key={v.key}
                 type="button"
                 className="ib-vsw-b"
                 aria-pressed={on[v.key]}
-                aria-label={v.key === 'notSeen' && unseen > 0 ? `${v.label}, ${formatCount(unseen)}` : v.label}
-                onClick={(event) => go(v.key, event.currentTarget)}
+                aria-label={v.count ? `${v.label}, ${formatCount(v.count)}` : v.label}
+                onClick={(event) => pick(v.key, event.currentTarget)}
                 data-view-switch-to={v.key}
               >
-                <Icon name={v.icon} />
-                <Name text={v.label} className="ib-vsw-l" />
-                <Name text={v.short} className="ib-vsw-s" />
-                {v.key === 'notSeen' && unseen > 0 && (
-                  <span className="ib-vsw-n" aria-hidden="true">
-                    {shownCount(unseen)}
-                  </span>
-                )}
+                <Name text={v.label} />
               </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="ib-pick-btn ib-pick-end ib-rview-done"
-            aria-label={`Done, leave ${current?.label ?? ''}`}
-            onClick={(event) => go(null, event.currentTarget)}
-            data-view-switch-done=""
-          >
-            Done
-          </button>
-        </div>
+            </Tip>
+          </span>
+        ))}
       </div>
+      {onRefresh && (
+        <button type="button" className="ib-vsw-re" aria-label="Refresh the list" onClick={onRefresh} data-view-refresh="" data-refreshing={refreshSpin != null ? '' : undefined}>
+          <Icon key={refreshSpin ?? 'rest'} name="refresh" className="ib-ic-refresh" />
+        </button>
+      )}
     </div>
   );
 }

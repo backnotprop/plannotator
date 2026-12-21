@@ -15,6 +15,10 @@ import { join } from "node:path";
 import type { InboxLookWord } from "@plannotator/core/inbox-looks";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
+import { ownLooksRead } from "./inbox-looks";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
@@ -435,3 +439,18 @@ test("what is merged and not in a release is named to the coordinator, on either
     laptop.stop();
   }
 }, 60_000);
+
+test("Review's items read only the threads that hold one, and are the ones reading every thread gave", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = ownLooksRead(unindexed(w.store), [], 5_000);
+    expect(before.items.length).toBeGreaterThan(3);
+    expect(ownLooksRead(w.store, [], 5_000)).toEqual(before);
+    const evicted = w.evicted();
+    const { value, reads } = withReads(evicted, () => ownLooksRead(evicted, [], 5_000));
+    expect(value).toEqual(before);
+    expect(reads).toBeLessThanOrEqual(new Set(before.items.map((item) => item.thread.id)).size);
+  } finally {
+    w.remove();
+  }
+});

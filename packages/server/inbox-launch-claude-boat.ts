@@ -330,6 +330,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const how = event.tool_name === "ExitPlanMode" ? "Send them the plan" : "Ask them";
       return respond(p, requestId, { behavior: "deny", message: `The person can't see this dialog. ${how} with the Plannotator Inbox's send_message tool instead; their reply comes as your next turn.` });
     }
+    if (questions.allowedBefore(root, event, options)) return respond(p, requestId, { behavior: "allow", updatedInput: event.tool_input });
     void (async () => {
       const target = await questions!.targetNow(root, event);
       const question = questions!.questionFor(root, event, { ...options, ...target });
@@ -844,7 +845,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     /** Its questions come on the stream: asked as the hook's are, answered on the process that asked. */
     permissions(context: LaunchPermissionContext): LaunchHostPermissions {
       threads = context;
-      questions = createLaunchQuestions({ store: context.store, name: CLAUDE_NAME, displayFolder: context.displayFolder, onChange: context.onChange, log: context.log ?? ctx.log });
+      questions = createLaunchQuestions({ store: context.store, name: CLAUDE_NAME, displayFolder: context.displayFolder, onChange: context.onChange, log: context.log ?? ctx.log, remembered: context.remembered });
       takeUp(context.roots());
       again = () => takeUp(context.roots());
       /** Its turn was taken up: the request behind an open question may still be on its way again. */

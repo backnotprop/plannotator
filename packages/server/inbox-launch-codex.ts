@@ -11,8 +11,9 @@
  * - Start: `initialize`, `account/read` (no login: the start fails with how to sign in), `thread/start { cwd }`,
  *   `thread/name/set`. No first turn: the engine moves the root to the thread, and the Codex wake hands it over.
  * - Turns: the Codex wake asks the engine's `deliver` before `codex queue` (inbox-codex-wake.ts); this host puts the
- *   wake text in as `turn/start`. Codex runs a turn started during another one after it; when it refuses one, the
- *   text goes into the running turn with `turn/steer`.
+ *   wake text in as `turn/start`. During a turn, Codex steers the text into it (answering that turn's id) and keeps
+ *   it in memory until the turn's next model call; an older Codex queues a turn after it, and one that refuses it gets
+ *   `turn/steer`. Either way it dies with the app-server, so the wake's reply is delivered only once Codex shows it.
  * - Stop: `turn/interrupt` only while a turn runs (5 s at most), then stdin closes (SIGTERM after 5 s).
  * - The Inbox tools: the person's own `plannotator-inbox` MCP entry in Codex's config (the way any Codex session
  *   gets them), pointed at this Inbox's data dir when it is not the default. Codex starts MCP servers with a clean
@@ -47,6 +48,9 @@ import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-pe
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import type { BoatSeat } from "./inbox-launch-boat";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
+import { RESTART_WORDS } from "./inbox-coordinator-stop";
+import { postTurnWords } from "./inbox-turn-words";
 import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
@@ -552,6 +556,8 @@ interface CodexProcess {
   ended: Promise<number>;
   /** An `error` notification's text for the running turn, kept for its `turn/completed`. */
   turnError: string | null;
+  /** The running turn's last answer (its latest `agentMessage` that is no commentary). */
+  words?: string;
   /** The last turn's failure (its note is in the thread), by its turn id: null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
   /** The item each turn not yet ended was handed for (`deliver`'s `item`), by turn id: what its failure's Try again sends. */
@@ -569,12 +575,63 @@ interface CodexProcess {
    * version for this older process.
    */
   ran?: CodexRan;
+  /** When it was spawned (ms): the cut turn's record names the process by its pid and this. */
+  startedAt?: number;
+  /** Its next turn is the restart pickup's own ("Go on where you left off."). */
+  pickup?: true;
+  /** Replies `deliver` handed over that Codex holds in memory, until it shows them (`CodexHeld`). */
+  held?: Set<CodexHeld>;
+  /** The last turns that started, by id: a queued `turn/start` whose answer is read after its `turn/started`. */
+  begun?: Set<string>;
+  /** The person's words in each turn of the thread, in order: `thread/resume`'s turns, then this process's own. */
+  history?: CodexTurnWords[];
+}
+
+/** The person's words Codex recorded in one turn of the thread. */
+interface CodexTurnWords {
+  id: string;
+  words: string[];
+}
+
+/**
+ * A reply Codex holds in its app-server's memory, which dies with it: a turn queued behind the running one (in once
+ * it starts), or words steered into the running turn (in once Codex shows them as a `userMessage` item, at that turn's
+ * next model call). `seen`: Codex showed its first line already. `settle`: true once in the thread, false if it never
+ * will be from this process.
+ */
+interface CodexHeld {
+  head: string;
+  turn?: string;
+  steered?: boolean;
+  seen: boolean;
+  settle?: (inThread: boolean) => void;
 }
 
 /** A restart under way (`resume`): what cancelled it, and when it is over. */
 interface CodexSpawning {
   cancel: "stop" | "handoff" | null;
   done: Promise<void>;
+}
+
+/** The text of every `userMessage` item in `thread/resume`'s turns (the turns that started; a queued one is in none). */
+export function codexUserWords(turns: unknown): string[] {
+  const words: string[] = [];
+  const visit = (value: unknown, user: boolean): void => {
+    if (Array.isArray(value)) for (const one of value) visit(one, user);
+    else if (value && typeof value === "object") {
+      const item = value as Rpc;
+      const inside = user || item.type === "userMessage";
+      if (inside && typeof item.text === "string") words.push(item.text);
+      for (const [key, one] of Object.entries(item)) if (key !== "text") visit(one, inside);
+    }
+  };
+  visit(turns, false);
+  return words;
+}
+
+/** `codexUserWords` per turn of `thread/resume`'s turns, in order. */
+export function codexTurnWords(turns: unknown): CodexTurnWords[] {
+  return Array.isArray(turns) ? turns.flatMap((turn: Rpc) => (turn && typeof turn.id === "string" ? [{ id: turn.id, words: codexUserWords(turn) }] : [])) : [];
 }
 
 class RpcError extends Error {
@@ -611,6 +668,8 @@ export function createCodexLaunchHost(
   const procs = new Map<string, CodexProcess>();
   /** Restarts under way, by thread id. */
   const spawning = new Map<string, CodexSpawning>();
+  /** Threads whose turn an earlier Inbox's exit cut short (`turnCut`), as inbox-launch-acp.ts keeps them. */
+  const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
   /** Threads moving to a new app-server because Codex was upgraded (`deliver`): busy meanwhile, never read as stopped. */
   const upgrading = new Set<string>();
   /** Every message a thread's app-servers wrote, counted across its processes (`live.polls` never goes back). */
@@ -630,6 +689,9 @@ export function createCodexLaunchHost(
     const changed = !p.turn !== !turn;
     if (changed) ctx.boat?.turn(p.launchId, turn !== null);
     if (turn && !p.turn) p.turnLine = p.lines;
+    // Not on boat: a turn there outlives this Inbox (`takeUp`).
+    if (turn && !p.turn && !p.proc.detach) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.thread, pid: p.proc.pid, startedAt: p.startedAt, ...(p.pickup ? { goOn: true } : {}) });
+    if (turn && !p.turn) delete p.pickup;
     if (!turn && p.turn) p.turned = true;
     p.turn = turn;
     if (changed) keepTurn(p);
@@ -639,6 +701,39 @@ export function createCodexLaunchHost(
    * steps and notes are the same ones then, by their keys.
    */
   const keepTurn = (p: CodexProcess) => p.proc.keep?.(p.turn ? p.turnLine! : p.lines, p.turn && { turn: p.turn, items: [...(p.items ?? [])] });
+
+  const turnWords = (p: CodexProcess, id: string): CodexTurnWords => {
+    const history = (p.history ??= []);
+    for (let at = history.length - 1; at >= 0; at--) if (history[at]!.id === id) return history[at]!;
+    history.push({ id, words: [] });
+    return history.at(-1)!;
+  };
+
+  const began = (p: CodexProcess, id: string) => {
+    const ids = (p.begun ??= new Set());
+    ids.add(id);
+    if (ids.size > 16) ids.delete(ids.values().next().value!);
+    turnWords(p, id);
+    for (const held of p.held ?? []) if (!held.steered && held.turn === id) held.settle?.(true);
+  };
+
+  /** A turn ended: a reply held for it that Codex never showed is not in the thread (Codex records what it holds first). */
+  const turnOver = (p: CodexProcess, id: string) => {
+    for (const held of p.held ?? []) if (held.turn === id) held.settle?.(held.steered ? held.seen : p.begun?.has(id) === true);
+  };
+
+  /** The person's words Codex recorded in turn `id` (a `userMessage` item): kept with that turn, and a reply held for them is in. */
+  const userWords = (p: CodexProcess, id: unknown, words: string[]) => {
+    if (typeof id === "string") {
+      const turn = turnWords(p, id);
+      for (const one of words) if (!turn.words.includes(one)) turn.words.push(one);
+    }
+    for (const held of p.held ?? []) {
+      if (!words.some((one) => one.includes(held.head))) continue;
+      held.seen = true;
+      held.settle?.(true);
+    }
+  };
 
   const running = (thread: string): CodexProcess | null => {
     const p = procs.get(thread);
@@ -738,6 +833,7 @@ export function createCodexLaunchHost(
     }
     // Its own items only: the person's words echoed as a turn starts are not its output.
     if (message.method.startsWith("item/") && params.item?.type !== "userMessage") p.outputAt = Date.now();
+    else if ((message.method === "item/started" || message.method === "item/completed") && params.item?.type === "userMessage") userWords(p, params.turnId, codexUserWords([params.item]));
     // A command, tool call or sub-agent item runs from its start to its end; its words and reasoning are not calls.
     const itemId = params.item?.id;
     if (typeof itemId === "string" && !CODEX_TALK_ITEMS.has(params.item.type)) {
@@ -755,14 +851,23 @@ export function createCodexLaunchHost(
       case "turn/started": {
         const id = params.turn?.id;
         if (typeof id === "string") turnTo(p, { id, since: p.turn?.id === id ? p.turn.since : Date.now() });
+        if (typeof id === "string") began(p, id);
         p.turnError = null;
         p.failed = null;
+        p.words = "";
         threads?.onChange();
+        return;
+      }
+      case "item/completed": {
+        if (params.item?.type === "agentMessage" && params.item.phase !== "commentary" && typeof params.item.text === "string") p.words = params.item.text;
         return;
       }
       case "turn/completed": {
         const turn = params.turn ?? {};
+        const since = p.turn?.since ?? 0;
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
+        if (p.ending !== "close" || turn.status !== "interrupted") clearAcpTurn(ctx.launchDir(p.launchId));
+        if (typeof turn.id === "string") turnOver(p, turn.id);
         permissions?.turnEnded(p.thread);
         ctx.facts?.turnEnded(p.launchId);
         p.failed = null;
@@ -781,7 +886,10 @@ export function createCodexLaunchHost(
           if (!limit) note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           p.failed = { key, text, at: Date.now(), noted: !limit, item, ...(limit ? { limit } : {}) };
+        } else if (turn.status === "completed" && p.words && threads) {
+          postTurnWords(threads, { item, since, author: { host: INBOX_CODEX_HOST, session: p.thread, name: INBOX_CODEX_NAME }, text: p.words }, ctx.log);
         }
+        p.words = "";
         p.turnError = null;
         threads?.onChange();
         return;
@@ -837,7 +945,9 @@ export function createCodexLaunchHost(
     p.ended = p.proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
+      if (p.ending !== "close" && !p.proc.detach) clearAcpTurn(ctx.launchDir(p.launchId));
       turnTo(p, null);
+      for (const held of p.held ?? []) held.settle?.(false);
       ctx.steps?.turnEnd(p.launchId);
       ctx.steps?.jobsGone(p.launchId);
       p.ready = false;
@@ -927,7 +1037,7 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, startedAt: Date.now(), ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
     if (thread) procs.set(thread, p);
     follow(p);
 
@@ -983,6 +1093,7 @@ export function createCodexLaunchHost(
       let id: string;
       if (thread) {
         id = thread;
+        p.history = codexTurnWords(opened?.thread?.turns);
       } else {
         const made = opened?.thread?.id;
         if (typeof made !== "string" || !made) return await fail("Codex answered thread/start without a thread");
@@ -1096,6 +1207,9 @@ export function createCodexLaunchHost(
     spawning.set(thread, mark);
     try {
       if (old) await end(old, "restart");
+      // A cut turn's app-server (the last Inbox's) is gone before the thread resumes: Codex allows one writer per thread.
+      const cut = replace ? undefined : goOn.get(thread);
+      if (cut) await acpTurnProcessGone(cut, () => mark.cancel !== null, (line) => ctx.startLog(launch.id, line));
       const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
       const calledOff = (text: string): ResumeResult => ({ ...nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${text}`), ...(mark.cancel === "handoff" ? { handoff: true as const } : {}) });
       if (mark.cancel) return calledOff("nothing started");
@@ -1106,8 +1220,26 @@ export function createCodexLaunchHost(
         return calledOff(p ? "ended as it came up" : "nothing started");
       }
       if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
-      return { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
+      const done = { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
+      // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
+      const p = running(thread);
+      if (replace || !p || !goOn.delete(thread)) return done;
+      p.pickup = true;
+      const started: Rpc = await request(p, "turn/start", { threadId: thread, input: [{ type: "text", text: RESTART_WORDS, text_elements: [] }] }).catch((error: unknown) => {
+        delete p.pickup;
+        ctx.startLog(launch.id, `the cut turn's turn/start: ${error instanceof Error ? error.message : String(error)}`);
+        return {};
+      });
+      const id = started.turn?.id;
+      if (typeof id === "string" && !p.turn && id !== p.endedTurn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) turnTo(p, { id, since: Date.now() });
+      return { ...done, text: `${done.text}, its cut turn goes on` };
+    } catch (error) {
+      // Never a go-on that fails every later start: the reply and Try again then start the thread as usual.
+      if (!replace) goOn.delete(thread);
+      throw error;
     } finally {
+      // Stopped or opened in Terminal meanwhile: the cut turn is the person's now.
+      if (mark.cancel && !replace) goOn.delete(thread);
       spawning.delete(thread);
       finish();
     }
@@ -1202,12 +1334,13 @@ export function createCodexLaunchHost(
     resume: (launch: InboxLaunchRecord): Promise<ResumeResult> => resumeOn(launch, false),
 
     /**
-     * The wake's text as a turn: `turn/start` (Codex runs it after a turn that is running), or, when Codex refuses a
-     * second turn, `turn/steer` into the running one. A restart under way is waited for. No answer in time: it may
-     * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
+     * The wake's text as a turn: `turn/start` (steered into a turn that runs, or queued after it), or, when Codex
+     * refuses a second turn, `turn/steer`. A restart under way is waited for. No answer in time: it may have gone, and
+     * is never sent again (`uncertain`). One Codex holds is delivered once it is in the thread, and not if the process
+     * ends first (`how.queued` names the turn; `how.again`, the turn an earlier one held it for). After a failed turn, an upgraded `codex` takes it: the thread
      * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, _how?: { now?: boolean }, wakes = 2): Promise<LaunchHostDelivery> {
+    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }, wakes = 2): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
@@ -1246,6 +1379,37 @@ export function createCodexLaunchHost(
       const note = launch.boat && ctx.boat ? await ctx.boat.beforeTurn(launch) : null;
       if (p.asleep) return again(note ? `${note}\n\n${turn.text}` : turn.text);
       const text = note ? `${note}\n\n${turn.text}` : turn.text;
+      // Its first line names the item: in the turn an earlier app-server held it for, or a later one, it went in.
+      const head = turn.text.split("\n")[0]!;
+      const from = how?.again ? (p.history?.findIndex((one) => one.id === how.again) ?? -1) : -1;
+      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => words.includes(head)))) {
+        ctx.startLog(launch.id, `deliver: already in the thread, not sent again: ${head.slice(0, 200)}`);
+        return "delivered";
+      }
+      // Codex may hold it in memory first (`CodexHeld`), watched from before the send: it can show the words before its answer.
+      const hold: CodexHeld | null = how?.queued && head ? { head, seen: false } : null;
+      if (hold) (p.held ??= new Set()).add(hold);
+      /**
+       * Until Codex shows it is in the thread, on record (`how.queued`): an Inbox that ends first gives it back. Not on
+       * boat: its app-server, and what it holds, outlive this Inbox, so giving it back would send it twice.
+       */
+      const inThread = (id: string, steered: boolean): Promise<boolean> => {
+        if (!p.proc.detach) how!.queued!(id);
+        return new Promise<boolean>((settle) => {
+          const done = (value: boolean) => {
+            hold!.settle = undefined;
+            signal.removeEventListener("abort", off);
+            settle(value);
+          };
+          const off = () => done(false);
+          Object.assign(hold!, { turn: id, steered, settle: done });
+          signal.addEventListener("abort", off, { once: true });
+          if (hold!.seen) done(true);
+          else if (p.exited || signal.aborted) done(false);
+          else if (id === p.endedTurn) done(steered ? false : p.begun?.has(id) === true);
+        });
+      };
+      const notIn = (steered: boolean): LaunchHostDelivery => (p.ending === "handoff" ? "handoff" : { failed: steered ? "Codex ended before its turn took the words" : "Codex ended before it started the turn" });
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
       // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the
@@ -1261,9 +1425,15 @@ export function createCodexLaunchHost(
       try {
         const started = await request(p, "turn/start", { threadId: thread, input });
         const id = started.turn?.id;
+        const steered = typeof id === "string" && (p.begun?.has(id) === true || p.turn?.id === id);
         forTurn(id);
         if (typeof id === "string" && id !== p.endedTurn && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) turnTo(p, { id, since: Date.now() });
         threads?.onChange();
+        // Steered into the running turn (its id: Codex's answer while a turn runs), or a turn that started before its
+        // answer was read: in once Codex shows the words. Queued behind it (a new id, not started): in once it starts.
+        if (hold && !hold.seen && typeof id === "string") {
+          if ((steered || started.turn?.startedAt === null) && !(await inThread(id, steered))) return notIn(steered);
+        }
         return "delivered";
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1275,6 +1445,7 @@ export function createCodexLaunchHost(
             const steered = p.turn.id;
             await request(p, "turn/steer", { threadId: thread, expectedTurnId: steered, input });
             if (p.turn?.id === steered) forTurn(steered);
+            if (hold && !hold.seen && !(await inThread(steered, true))) return notIn(true);
             return "delivered";
           } catch (steer) {
             if (steer instanceof RpcError && steer.timedOut) return { uncertain: steer.message };
@@ -1282,11 +1453,16 @@ export function createCodexLaunchHost(
           }
         }
         return { failed: message };
+      } finally {
+        if (hold) p.held?.delete(hold);
       }
     },
 
     /** The turn is interrupted (while one runs) and the process ends; a restart under way is cancelled and waited for. */
     async stop(ref: string): Promise<LaunchHostResult> {
+      const cut = goOn.get(ref);
+      if (cut) clearAcpTurn(cut.dir);
+      goOn.delete(ref);
       const mark = spawning.get(ref);
       if (mark) mark.cancel = "stop";
       const p = running(ref);
@@ -1316,6 +1492,9 @@ export function createCodexLaunchHost(
     takeUpAgain: () => again(),
     terminal(launch: InboxLaunchRecord): string {
       const thread = launch.session_ref;
+      // The thread is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
+      clearAcpTurn(ctx.launchDir(launch.id));
+      if (thread) goOn.delete(thread);
       if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
       const mark = spawning.get(thread);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
@@ -1323,6 +1502,16 @@ export function createCodexLaunchHost(
       if (!p) return codexAttachCommand(launch.folder, thread);
       void end(p, "handoff");
       return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
+    },
+
+    /** An earlier Inbox closed (or died) during a turn of the thread: its next `resume` tells it to go on (as `turnCut` in inbox-launch-acp.ts). */
+    turnCut(launch: InboxLaunchRecord): boolean {
+      const ref = launch.session_ref;
+      const dir = ctx.launchDir(launch.id);
+      const record = ref ? takeAcpTurn(dir, ref) : null;
+      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      goOn.set(ref, { ...record, dir });
+      return true;
     },
 
     /** No app-server of this Inbox runs the thread (it ended, or never ran here), and no restart is under way. */

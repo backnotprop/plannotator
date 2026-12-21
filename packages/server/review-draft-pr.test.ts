@@ -15,6 +15,8 @@ import type { PRMetadata } from '@plannotator/shared/pr-types';
 import { startReviewServer } from './review';
 import { setPRCommandRuntimeForTests } from './pr';
 import { createFakePRRuntime, type FakePRRuntime } from '../../tests/helpers/fake-pr-runtime';
+import { realProcessTimeout } from '../../tests/helpers/real-process-timeout';
+realProcessTimeout();
 
 const ENV_KEYS = ['PLANNOTATOR_AI', 'PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_PORT', 'PLANNOTATOR_REMOTE', 'PLANNOTATOR_BROWSER'] as const;
 const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};

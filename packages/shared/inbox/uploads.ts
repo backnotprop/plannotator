@@ -438,7 +438,7 @@ export async function inboxUploadFromAttachment(
  * written. `removeInboxAttachmentFiles` takes them back when the message is
  * not written after all.
  */
-export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string): Promise<InboxAttachment[]> {
+export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into = uploadsDir(inboxDirPath)): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -453,7 +453,7 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
   try {
     for (const upload of uploads) {
       const id = inboxAttachmentId();
-      const dir = join(uploadsDir(inboxDirPath), id);
+      const dir = join(into, id);
       const target = join(dir, upload.name);
       const blob = inboxBlobPath(inboxDirPath, upload.sha256);
       // A clone where the disk has them, else a full copy. Never a hard link: the read-only mode stops no agent that
