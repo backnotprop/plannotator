@@ -258,6 +258,12 @@ export class InboxUsageDays {
     this.count(next, 1);
   }
 
+  /** A message moved between threads of which only one is counted yet: that side alone. */
+  moved(prev: InboxMessage | undefined, next: InboxMessage | undefined): void {
+    if (prev) this.count(prev, -1);
+    if (next) this.count(next, 1);
+  }
+
   private count(m: InboxMessage, by: 1 | -1): void {
     const root = m.reply_to === null;
     if (m.launch) {

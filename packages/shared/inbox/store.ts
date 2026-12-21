@@ -1522,7 +1522,11 @@ export class InboxStore {
    * that starts empty counts every day, and its clock is read only when there is a message to count.
    */
   private usageSince: string | null = null;
-  private usageReplay = false;
+  /**
+   * While the start reads every line: the threads whose messages the usage counts hold. A thread is counted once, as it
+   * leaves memory or when the lines end, and only its later lines count one by one. Null otherwise: every line counts.
+   */
+  private usageCounted: Set<string> | null = null;
   /** Whether `usageQuestions` is built: once, from the questions and the messages they name, never during the start. */
   private usageQuestionsBuilt = false;
   /** The questions a sent reply or a replacing message is named by (the asking message's are `messageQuestions`). */
@@ -1734,6 +1738,7 @@ export class InboxStore {
         read: (threadId, put) => this.readThread(threadId, put),
         pinned: (threadId) => this.replyDrafts.has(threadId) || (this.unsentAnnotations.get(threadId) ?? 0) > 0,
         leaving: (threadId) => {
+          this.countUsageThread(threadId);
           try {
             this.summaryOf(threadId);
           } catch {
@@ -1828,7 +1833,7 @@ export class InboxStore {
   private load(full = true): void {
     this.beginLoad(full);
     this.usageSince = null;
-    this.usageReplay = true;
+    this.usageCounted = new Set();
     // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
     // the rest are worked out once it ends, so the first list reads none from disk.
     this.cache.replaying(true);
@@ -1837,12 +1842,15 @@ export class InboxStore {
       if (!this.log.replay(apply)) {
         this.clearRecords();
         if (this.usageSince !== null) this.messageIndexes.usageDays.countFrom(this.usageSince);
+        this.usageCounted = new Set();
         this.log.replay(apply, { sort: true });
       }
+      for (const threadId of this.records.threadsWithMessages()) this.countUsageThread(threadId);
+      this.usageCounted = null;
       this.endLoad(full);
     } finally {
       this.cache.replaying(false);
-      this.usageReplay = false;
+      this.usageCounted = null;
     }
   }
 
@@ -2180,8 +2188,8 @@ export class InboxStore {
         }
         const first = this.records.firstSeqOf(entry) === line.seq;
         this.placeMessage(record, line.seq, first, kept!);
-        if (this.usageReplay && this.usageSince === null) this.messageIndexes.usageDays.countFrom((this.usageSince = usageCountsFrom(this.now())));
         this.messageIndexes.message(prev, record, entry, this.isGhostSay(record), !!prev && this.isGhostSay(prev));
+        this.usageLine(prev, record);
         if (this.questionRefs.has(record.id)) this.usageRefChanged(record);
         this.factsChanged(record.thread_id);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -10254,6 +10262,31 @@ export class InboxStore {
   }
 
   private readonly usageRefs = { get: (id: string) => this.questionRefs.get(id) ?? undefined };
+
+  /** A message line, into the usage counts: during the start's read only in a thread counted already (`usageCounted`). */
+  private usageLine(prev: InboxMessage | undefined, record: InboxMessage): void {
+    const days = this.messageIndexes.usageDays;
+    const counted = this.usageCounted;
+    if (!counted) return days.message(prev, record);
+    if (this.usageSince === null) days.countFrom((this.usageSince = usageCountsFrom(this.now())));
+    const nextIn = counted.has(record.thread_id);
+    const prevIn = prev ? counted.has(prev.thread_id) : false;
+    if (nextIn && (!prev || prevIn)) days.message(prev, record);
+    else if (prevIn || nextIn) days.moved(prevIn ? prev : undefined, nextIn ? record : undefined);
+  }
+
+  /** During the start's read, a thread's messages into the usage counts at once, as it leaves memory or the lines end. */
+  private countUsageThread(threadId: string): void {
+    const counted = this.usageCounted;
+    if (!counted || counted.has(threadId)) return;
+    if (this.usageSince === null) this.messageIndexes.usageDays.countFrom((this.usageSince = usageCountsFrom(this.now())));
+    counted.add(threadId);
+    const days = this.messageIndexes.usageDays;
+    for (const id of this.threadMessageIds(threadId)) {
+      const message = this.messages.get(id);
+      if (message) days.message(undefined, message);
+    }
+  }
 
   /** A message a question names changed: it, and the questions that read it, as the usage facts read them. */
   private usageRefChanged(record: InboxMessage): void {
