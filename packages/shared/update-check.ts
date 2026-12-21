@@ -29,6 +29,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { managedServer } from "./config";
 import { getPlannotatorDataDir } from "./data-dir";
 import { fetchTrustingThisComputer } from "./system-trusted-ca";
 
@@ -1528,12 +1529,16 @@ export function installerFlagArgs(flags: readonly InstallFlagId[], platform: Nod
  */
 export function installCommandFor(platform: NodeJS.Platform, flags: readonly InstallFlagId[] = []): string {
   const args = installerFlagArgs(flags, platform);
+  const server = managedServer();
+  const script = (name: string) => (server && isAllowedOverrideUrl(server) ? `${server}/${name}` : null);
   if (platform === "win32") {
+    const url = script("install.ps1") ?? INSTALL_PS1_URL;
     return args.length > 0
-      ? `& ([scriptblock]::Create((irm ${INSTALL_PS1_URL}))) ${args.join(" ")}`
-      : `irm ${INSTALL_PS1_URL} | iex`;
+      ? `& ([scriptblock]::Create((irm ${url}))) ${args.join(" ")}`
+      : `irm ${url} | iex`;
   }
-  return args.length > 0 ? `curl -fsSL ${INSTALL_SH_URL} | bash -s -- ${args.join(" ")}` : `curl -fsSL ${INSTALL_SH_URL} | bash`;
+  const url = script("install.sh") ?? INSTALL_SH_URL;
+  return args.length > 0 ? `curl -fsSL ${url} | bash -s -- ${args.join(" ")}` : `curl -fsSL ${url} | bash`;
 }
 
 // ---------------------------------------------------------------------------

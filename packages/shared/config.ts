@@ -2101,6 +2101,8 @@ export function getServerConfig(
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
+  /** Present (true) only under managed `server` / `offline`: the page loads nothing from the web. */
+  managedOffline?: true;
   permissionMode?: PermissionMode;
   agentSwitch?: AgentSwitchConfigValue;
   annotateView?: AnnotateView;
@@ -2143,6 +2145,7 @@ export function getServerConfig(
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
+    ...(managedOffline() && { managedOffline: true as const }),
     ...(permissionMode && { permissionMode }),
     ...agentSwitchAdvert(cfg.agentSwitch),
     // Only a known view is advertised; a typo leaves the page on today's default.
@@ -3317,6 +3320,10 @@ export interface ManagedSettings {
   /** Only `false` can be managed: an organization can turn the anonymous ping and usage totals off, never on. */
   telemetry?: false;
   jina?: boolean;
+  /** The company's own server: share, paste, guides, relay, sign-in, feedback and updates go to it, and every other connection of ours is off. */
+  server?: string;
+  /** Only `true` can be managed: nothing of ours and no third party is contacted; sharing stays off unless a share and paste address is given. */
+  offline?: true;
 }
 
 /**
@@ -3362,6 +3369,16 @@ export function parseManagedSettings(text: string): { settings: ManagedSettings;
         if (typeof value === "boolean") settings.jina = value;
         else problems.push('"jina" must be true or false');
         break;
+      case "server": {
+        const url = typeof value === "string" ? normalizeGuideShareUrl(value) : null;
+        if (url) settings.server = url;
+        else problems.push('"server" must be an http(s) URL');
+        break;
+      }
+      case "offline":
+        if (value === true) settings.offline = true;
+        else problems.push('"offline" can only be true');
+        break;
       default:
         problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -3401,7 +3418,8 @@ function onlyTurningOff(settings: ManagedSettings, problems: string[]): ManagedS
   if (settings.telemetry === false) kept.telemetry = false;
   if (settings.jina === false) kept.jina = false;
   else if (settings.jina !== undefined) problems.push('"jina": true is not honoured on Windows');
-  for (const key of ["shareUrl", "pasteUrl", "guideShareUrl"] as const) {
+  if (settings.offline) kept.offline = true;
+  for (const key of ["shareUrl", "pasteUrl", "guideShareUrl", "server"] as const) {
     if (settings[key] !== undefined) problems.push(`"${key}" is not honoured on Windows`);
   }
   return kept;
@@ -3452,14 +3470,83 @@ export function readManagedSettings(
       if (code === "ENOENT" || code === "ENOTDIR") continue;
       const reason = code ?? String(err);
       if (platform === "win32") {
-        Object.assign(combined, { share: "disabled", telemetry: false, jina: false } satisfies ManagedSettings);
+        Object.assign(combined, { share: "disabled", telemetry: false, jina: false, offline: true } satisfies ManagedSettings);
         process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); sharing, telemetry and Jina Reader are turned off\n`);
       } else {
         process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); nothing in it is locked\n`);
       }
     }
   }
-  return combined;
+  return withManagedImplications(combined);
+}
+
+/**
+ * What `server` and `offline` imply for the keys that already exist, so every
+ * resolver below and in the OpenCode plugin and Pi extension reads one answer.
+ * An explicit key still wins over what `server` gives. Offline with no paste
+ * home keeps sharing off: a short link would otherwise go to the default paste
+ * service.
+ */
+export function withManagedImplications(settings: ManagedSettings): ManagedSettings {
+  const out: ManagedSettings = { ...settings };
+  const { server } = out;
+  if (!server && !out.offline) return out;
+  out.telemetry = false;
+  out.jina ??= false;
+  if (server) {
+    out.shareUrl ??= server;
+    out.pasteUrl ??= server;
+    out.guideShareUrl ??= server;
+  } else if (out.share === undefined && !(out.shareUrl && out.pasteUrl)) {
+    out.share = "disabled";
+  }
+  return out;
+}
+
+/** Whether the managed settings say this computer contacts nothing of ours: `server` or `offline` is set. */
+export function managedOffline(settings: ManagedSettings = loadManagedSettings()): boolean {
+  return settings.offline === true || settings.server !== undefined;
+}
+
+/** The company server's address from the managed settings, or null. */
+export function managedServer(settings: ManagedSettings = loadManagedSettings()): string | null {
+  return settings.server ?? null;
+}
+
+/**
+ * The environment the managed settings imply for the switches that are read
+ * from it (update check, install script, release downloads, launch switch,
+ * icon sets, relay, sign-in, feedback). Applied over the real environment at
+ * startup (`applyManagedEnv`), so a person's own value cannot undo it and every
+ * child process inherits it. Empty when nothing is managed.
+ */
+export function managedEnvAssignments(settings: ManagedSettings, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (!managedOffline(settings)) return {};
+  const env: Record<string, string> = {
+    PLANNOTATOR_LAUNCH_URL: "off",
+    PLANNOTATOR_ICON_SETS_URL: "off",
+    PLANNOTATOR_UPDATE_CHECK: "0",
+    PLANNOTATOR_AUTO_UPDATE: "0",
+  };
+  const server = settings.server;
+  if (!server) return { ...env, PLANNOTATOR_RELAY_URL: "off", PLANNOTATOR_ACCOUNT_URL: "off", PLANNOTATOR_FEEDBACK_URL: "off" };
+  const secure = server.startsWith("https:") || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(server);
+  if (secure) {
+    env.PLANNOTATOR_UPDATE_CHECK = "1";
+    env.PLANNOTATOR_UPDATE_API_URL = `${server}/releases/latest`;
+    env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = `${server}/releases/download`;
+    env.PLANNOTATOR_INSTALL_SCRIPT_URL = platform === "win32" ? `${server}/install.ps1` : `${server}/install.sh`;
+    delete env.PLANNOTATOR_AUTO_UPDATE;
+  }
+  env.PLANNOTATOR_RELAY_URL = server;
+  env.PLANNOTATOR_ACCOUNT_URL = server;
+  env.PLANNOTATOR_FEEDBACK_URL = `${server}/feedback`;
+  return env;
+}
+
+/** Put the managed settings' environment over `env` (default: this process's). A no-op without a managed file. */
+export function applyManagedEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const [key, value] of Object.entries(managedEnvAssignments(loadManagedSettings()))) env[key] = value;
 }
 
 /**
