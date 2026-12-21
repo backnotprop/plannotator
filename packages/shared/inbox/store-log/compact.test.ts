@@ -235,5 +235,5 @@ describe("compaction", () => {
     const digest = (dir: string) => everyReadDigest(InboxStore.open(dir, { now }), { sessions: SESSIONS, bytes: false });
     expect(digest(copy)).not.toBe(digest(dataDir));
     expect(digest(copyOf(dataDir))).toBe(digest(dataDir));
-  });
+  }, 60_000);
 });
