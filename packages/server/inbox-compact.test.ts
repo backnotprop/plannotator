@@ -70,3 +70,31 @@ test("the child compacts, the Inbox swaps, and the originals stay until the next
   expect(runs).toBe(0);
   expect(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: false })).toEqual(expected);
 }, 90_000);
+
+test("a child of another version (the binary updated under a running Inbox) does no work, and the Inbox stops compacting until it restarts", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-compact-skew-"));
+  roots.push(dataDir);
+  const { now } = writeInboxWorld({ dataDir, seed: 19, steps: 300 });
+  const entry = join(dataDir, "compact-entry.ts");
+  writeFileSync(entry, `import { runInboxCompactCommand } from ${JSON.stringify(resolve(import.meta.dir, "inbox-compact.ts"))};\nprocess.exit(await runInboxCompactCommand("0.28.99"));\n`);
+  const store = InboxStore.open(dataDir, { now });
+  const expected = everyRead(store, { sessions: SESSIONS, bytes: false });
+  const events: { event: string; data: Record<string, unknown> }[] = [];
+  const stop = startInboxCompaction(store, {
+    firstAfterMs: 0,
+    everyMs: 10,
+    quietMs: 20,
+    minBytes: 0,
+    worth: { share: 0, bytes: 0 },
+    version: "0.28.98",
+    invocation: { binary: process.execPath, entry },
+    log: (event, data) => events.push({ event, data }),
+  });
+  const deadline = Date.now() + 30_000;
+  while (events.length === 0 && Date.now() < deadline) await Bun.sleep(50);
+  await Bun.sleep(500);
+  stop();
+  expect(events).toEqual([{ event: "compact_skew", data: { version: "0.28.98", child: "0.28.99" } }]);
+  expect(kept(dataDir)).toEqual([]);
+  expect(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: false })).toEqual(expected);
+}, 60_000);

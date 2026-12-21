@@ -5,8 +5,10 @@
  * since it was last tried. The copy and its check (a replay of the project before and after, both read whole) run in
  * a child of this binary at background priority, so the Inbox's memory and loop never carry them; only the swap runs
  * here, on the store's one write path, and appends whatever was written meanwhile. A file swapped is not compacted
- * again until the next start, whose first pass removes the kept originals.
+ * again until the next start, whose first pass removes the kept originals. The child is whatever binary is installed
+ * now: after an update it is a newer one, whose copies this Inbox does not take until it restarts.
  */
+import { rmSync } from "node:fs";
 import { setPriority, constants as osConstants } from "node:os";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { compactProject, type InboxCompactJob, type InboxCompactResult } from "@plannotator/shared/inbox/store-log/compact";
@@ -28,6 +30,8 @@ export interface InboxCompactionOptions {
   /** One project's copy and check. Default: a child of `invocation` (this binary) at background priority. */
   run?: InboxCompactRun;
   invocation?: { binary: string; entry: string };
+  /** This Inbox's version: a child of another version does no work for it. Default `dev`. */
+  version?: string;
   worth?: InboxCompactJob["worth"];
   firstAfterMs?: number;
   everyMs?: number;
@@ -41,6 +45,7 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
   const compaction = store.logCompaction();
   if (!compaction) return () => {};
   const run = options.run ?? ((job, signal) => runInChild(job, signal, options.invocation ?? updatePrepareInvocation()));
+  const version = options.version ?? "dev";
   const quietMs = options.quietMs ?? QUIET_MS;
   const minBytes = options.minBytes ?? MIN_BYTES;
   /** Per project, its compacted files' bytes when it was last tried. */
@@ -50,7 +55,9 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let first = true;
-  const stopped = () => abort.signal.aborted;
+  /** The installed binary is another version than this Inbox: no more passes until a restart. */
+  let skewed = false;
+  const stopped = () => abort.signal.aborted || skewed;
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
       const done = () => {
@@ -91,12 +98,18 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
       tried.set(project.key, bytes);
       let result: InboxCompactResult;
       try {
-        result = await run({ snapshot, now: new Date().toISOString(), pid: process.pid, ...(options.worth ? { worth: options.worth } : {}) }, abort.signal);
+        result = await run({ snapshot, now: new Date().toISOString(), pid: process.pid, version, ...(options.worth ? { worth: options.worth } : {}) }, abort.signal);
       } catch (error) {
         if (!stopped()) options.log?.("compact_failed", { project: project.key, error: String(error).slice(0, 200) });
         continue;
       }
       if (stopped()) return;
+      if (result.version !== version) {
+        for (const file of result.compacted) rmSync(file.temp, { force: true });
+        skewed = true;
+        options.log?.("compact_skew", { version, child: result.version ?? null });
+        return;
+      }
       if (result.same === false) options.log?.("compact_differed", { project: project.key });
       if (result.compacted.length === 0) continue;
       try {
@@ -123,7 +136,8 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
     if (first) {
       first = false;
       try {
-        compaction.dropKept();
+        const { restored, held } = compaction.dropKept();
+        if (restored.length > 0 || held.length > 0) options.log?.("compact_restored", { restored, held });
       } catch {
         // Tried again at the next start.
       }
@@ -165,9 +179,10 @@ async function runInChild(job: InboxCompactJob, signal: AbortSignal, invocation:
   }
 }
 
-/** `plannotator inbox-compact`: one project's copy and check, for the Inbox that started it. */
-export async function runInboxCompactCommand(): Promise<number> {
+/** `plannotator inbox-compact`: one project's copy and check, only for an Inbox of this binary's version. */
+export async function runInboxCompactCommand(version = "dev"): Promise<number> {
   const job = JSON.parse(await new Response(Bun.stdin.stream()).text()) as InboxCompactJob;
-  process.stdout.write(JSON.stringify(compactProject(job)));
+  const result: InboxCompactResult = job.version === version ? compactProject(job) : { compacted: [], skipped: [], same: null, ms: 0 };
+  process.stdout.write(JSON.stringify({ ...result, version }));
   return 0;
 }

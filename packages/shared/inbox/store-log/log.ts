@@ -94,8 +94,11 @@ export interface InboxLogCompaction {
    * places in its record directory there.
    */
   swap(snapshot: InboxCompactionSnapshot, compacted: readonly InboxCompactedCopy[], step?: () => void, swapped?: (copy: InboxCompactedCopy, bytes: number) => void): boolean;
-  /** Remove what earlier runs left: originals kept until this start, and copies never put in place. */
-  dropKept(): void;
+  /**
+   * Remove what earlier runs left: originals kept until this start, and copies never put in place. `restored`: files put
+   * back from their original at this start, their copy lost (a power cut); `held`: originals kept, their file not following them.
+   */
+  dropKept(): { restored: string[]; held: string[] };
 }
 
 /** Builds a store's log for its inbox folder (`<dataDir>/inbox`). */

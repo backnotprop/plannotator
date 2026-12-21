@@ -198,6 +198,46 @@ describe("compaction", () => {
     expect(reads(InboxStore.open(dataDir, { now }))).toEqual(reads(store));
   }, 60_000);
 
+  test("a copy lost to a power cut after the swap: its original is never removed, and the next start puts it back with the lines written since", () => {
+    const { dataDir, now } = world(41);
+    const store = InboxStore.open(dataDir, { now });
+    const compaction = store.logCompaction()!;
+    const project = store.allProjects().find((p) => store.listRows({ projectId: p.id }).length > 2)!;
+    const snapshot = compaction.snapshot(project)!;
+    const result = compactProject({ snapshot, now: now().toISOString(), pid: process.pid, worth: ALL });
+    expect(compaction.swap(snapshot, result.compacted)).toBe(true);
+    const swappedAt = new Map(result.compacted.map((file) => [file.path, statSync(file.path).size]));
+    const thread = store.listRows({ projectId: project.id })[0]!.thread_id;
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: "ses_world_b", name: null }, body: "after the swap\n\n:::question\nNow?\n\n- [ ] Yes\n- [ ] No\n:::", subject: null, reply_to: thread });
+    store.markSeen(thread);
+    const expected = reads(store);
+
+    // The cut: the copies' own bytes never reached the disk. A file written since reads as NULs before its new lines;
+    // one not written since reads as nothing.
+    let nulled = 0;
+    for (const [path, bytes] of swappedAt) {
+      const buf = readFileSync(path);
+      if (buf.length === bytes) {
+        writeFileSync(path, "");
+        continue;
+      }
+      buf.fill(0, 0, bytes - 1);
+      writeFileSync(path, buf);
+      nulled++;
+    }
+    expect(nulled).toBeGreaterThan(0);
+    const swapped = [...swappedAt.keys()].sort();
+    expect(compaction.dropKept().held.map((kept) => kept.slice(0, -PRE_COMPACT_SUFFIX.length)).sort()).toEqual(swapped);
+    for (const path of swapped) expect(existsSync(`${path}${PRE_COMPACT_SUFFIX}`)).toBe(true);
+
+    const restarted = InboxStore.open(dataDir, { now });
+    expect(reads(restarted)).toEqual(expected);
+    expect(restarted.logCompaction()!.dropKept().restored.sort()).toEqual(swapped);
+    expect(leftovers(dataDir)).toEqual([]);
+    for (const path of swapped) expect(readFileSync(path).includes(0)).toBe(false);
+    expect(reads(InboxStore.open(dataDir, { now }))).toEqual(expected);
+  }, 60_000);
+
   test("a file changed under the copy, or one with a torn last line, is not swapped", () => {
     const { dataDir, now } = world(37);
     const store = InboxStore.open(dataDir, { now });
