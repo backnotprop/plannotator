@@ -6958,8 +6958,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const autoSendSweep = () =>
     syncSection("timer:auto-send", () => {
       live.trackWaits();
-      for (const { session, tags } of live.steerableSessions()) autoSendFor(session, tags);
-      for (const session of antigravityStartedWake.tick()) autoSendFor(session, true);
+      for (const { session, tags } of live.steerableSessions()) if (live.hasAutoWait(session)) autoSendFor(session, tags);
+      for (const session of antigravityStartedWake.tick()) if (live.hasAutoWait(session)) autoSendFor(session, true);
     });
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
