@@ -17,7 +17,7 @@ import { InboxStore } from "../store";
 import { inboxTidyPlan } from "../tidy";
 import { jsonlInboxLog } from "./jsonl-log";
 import { LOGS_UNDER_TEST } from "./logs-under-test";
-import { everyRead } from "./reads";
+import { everyRead, everyThreadReads } from "./reads";
 import { writeInboxWorld } from "./world";
 
 const roots: string[] = [];
@@ -56,6 +56,16 @@ describe.each(LOGS)("every read through the $name log", ({ name, log }) => {
     120_000,
   );
 });
+
+test("Decide's queue, the set-aside check, approvals and Tidy answer as a scan of every thread, on 40 generated Inboxes", () => {
+  // Each kind of thread they pass over turns up in a few of these seeds only.
+  for (let seed = 1; seed <= 40; seed++) {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-thread-scan-"));
+    roots.push(dataDir);
+    const world = writeInboxWorld({ dataDir, seed, steps: 220 });
+    expect({ seed, reads: everyThreadReads(world.store) }).toEqual({ seed, reads: everyThreadReads(scanningEveryThread(InboxStore.open(dataDir, { now: world.now }))) });
+  }
+}, 120_000);
 
 /** One thread in memory at a time, and none after each line: every read after a line reads its thread back from disk. */
 const READ_BACK = { maxThreads: 1, maxBytes: 0, idleMs: 0 };

@@ -77,7 +77,9 @@ function decisionExport(store: InboxStore, threadId: string) {
 const tidyReach = (session: string): InboxTidyReach | null => (session.endsWith("a") ? "wakes" : session.endsWith("b") ? "next_call" : null);
 
 /** What reads every thread for a few (`openDecisions`, `setAsideDue`, approvals, Tidy), with its filters. */
-function everyThreadReads(store: InboxStore, threads: readonly string[], projects: readonly { id: string }[]) {
+export function everyThreadReads(store: InboxStore) {
+  const threads = store.threadIds();
+  const projects = store.allProjects();
   const only = new Set(threads.filter((_, i) => i % 3 === 0));
   const counts = new Map<string, number>();
   const window = store.openDecisions({ only, counts, bare: true });
@@ -122,7 +124,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     },
   ];
   yield ["threads", threads];
-  yield ["everyThread", everyThreadReads(store, threads, projects)];
+  yield ["everyThread", everyThreadReads(store)];
   for (const id of threads) {
     yield [
       `thread ${id}`,
