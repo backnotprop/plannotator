@@ -30,7 +30,7 @@ import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread 
 import { addRefusal, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
@@ -424,7 +424,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const found = all.filter((m) => m.id === named.trim() || m.name.toLowerCase() === wanted);
     if (found.length === 1) return found[0]!;
     const names = all.map((m) => (all.filter((o) => o.name === m.name).length > 1 ? `${m.name} (${m.id})` : m.name)).join(", ");
-    throw new InboxError("computer_not_found", found.length ? `More than one linked computer is named ${ghostQuoted(named)}. Give its id: ${found.map((m) => m.id).join(", ")}.` : `No linked computer is named ${ghostQuoted(named)}. ${names ? `Linked: ${names}.` : "No computer is linked to this one."}`);
+    throw new InboxError("computer_not_found", found.length ? `More than one linked computer is named ${shellQuoted(named)}. Give its id: ${found.map((m) => m.id).join(", ")}.` : `No linked computer is named ${shellQuoted(named)}. ${names ? `Linked: ${names}.` : "No computer is linked to this one."}`);
   };
 
   /** A start on a linked computer: its own Inbox checks and starts it there; this one holds the thread. */
@@ -483,7 +483,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
           const list = said.projects;
           const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
           const agents = kindsReadyThere(said).filter((k) => workerAllowed(c, m.id, k));
-          const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
+          const head = agents.length ? `On ${m.name} (start there with --computer ${shellQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {
           const why = error instanceof InboxError && error.code === "machine_needs_update" ? error.message : `${m.name} is away now, so its projects are not listed.`;
@@ -578,11 +578,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** Whom a tell is for: the agent the thread belongs to, or the one `to` names there. Never the coordinator itself. */
   const toldAgent = (threadId: string, to: string | undefined, me: string): ThreadAgent => {
     const others = deps.agents.others(threadId, me);
-    const names = others.length ? ` Agents there: ${others.map((one) => ghostQuoted(one.name)).join(", ")}.` : "";
+    const names = others.length ? ` Agents there: ${others.map((one) => shellQuoted(one.name)).join(", ")}.` : "";
     if (to !== undefined) {
       const named = to.trim();
       const one = others.find((agent) => agent.session === named) ?? others.find((agent) => agent.name.toLowerCase() === named.toLowerCase());
-      if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${ghostQuoted(named)}. Nothing was sent.${names}`);
+      if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${shellQuoted(named)}. Nothing was sent.${names}`);
       return one;
     }
     const agent = deps.agents.now(threadId);
@@ -631,11 +631,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       if (code !== "thread_held") throw new InboxError(code, message, details);
       const holder = deps.coordinators.get(details.coordinator_id!);
       const name = holder && (holder.name ?? deps.root(holder.thread_id)?.thread_name);
-      throw heldError(name ? `The coordinator ${ghostQuoted(name)}` : "Another coordinator", details);
+      throw heldError(name ? `The coordinator ${shellQuoted(name)}` : "Another coordinator", details);
     }
     const far = await deps.linkedHolder?.(root);
     if (far?.away) throw new InboxError("thread_held", `A coordinator on ${far.computer} started that thread, and ${far.computer} is away now, so whether it still looks after it is not known. Try again once that computer is back.`);
-    if (far) throw heldError(`${far.name ? `The coordinator ${ghostQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
+    if (far) throw heldError(`${far.name ? `The coordinator ${shellQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
     const at = new Date(deps.now());
     deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);

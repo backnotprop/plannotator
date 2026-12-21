@@ -7,7 +7,7 @@
  * went to them (2026-12-15).
  */
 import { INBOX_HOST_NAMES, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
-import { threadAgents } from "@plannotator/shared/inbox/ghost-thread";
+import { threadAgents } from "@plannotator/shared/inbox/thread-agents";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 export interface ThreadAgent {

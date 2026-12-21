@@ -281,9 +281,7 @@ import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
-import { ghostWakeOf } from "./inbox-swarm-wake";
-import { ghostRoute } from "./inbox-ghost-route";
-import { ghostWire, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
+import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
@@ -6020,9 +6018,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
-    // A thread with two or more agents: the person's first message to each one there names its ghost thread (inbox-swarm-wake.ts `ghostWakeOf`).
     const receiver = session ?? store.recipientOf(reply)?.session ?? null;
-    const wake = ghostWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn(), receiver);
+    const wake = swarmWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn());
     const one = receiver && subagentsOn() ? store.subagentOf(reply, receiver) : null;
     // A coordinator's tell, answer or plan is itself a notice (moved). It too starts the worker's next turn.
     const body = receiver && !one && !wake.tidy && !wake.ack_of && !wake.handed_away && (!wake.moved || reply.coordinator_note) && agentStepsOn()
@@ -6604,10 +6601,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ]),
     onLabel: (session, label, title) => sessionLabelStore.note(session, label, title),
   });
-  // The ghost thread (ghost-thread.ts): a connection that said it takes no tags is never handed ghost words, and a
-  // session known to have ended (`endedOf`: it polled in this run and no longer does) never reads them, so neither is a
-  // member. One not heard from since this Inbox started counts until its first poll.
-  setGhostReach(store, (session) => live.takesTags(session) !== false && !live.endedOf(session));
 
   // The Codex wake: the person's items for a Codex thread go in as a new turn through `codex queue`,
   // once each (inbox-codex-wake.ts). Worded like any bridge command.
@@ -9456,8 +9449,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(launch.opensOf(thread.thread_id, (session) => rexHints([session]).has(session) && rex.offersShow("anywhere")) ? { agent_opens: true as const } : {}),
       // Swarm (additive, only while its switch is on): the summary row, the Ghost button and the status view read it.
       ...(swarmOn() && store.swarmOf(thread.thread_id) ? { swarm: swarmWire(store, thread.thread_id, swarmCtx.live, swarmCtx.far?.nameOf) } : {}),
-      // Any other thread with two or more agents (ghost-thread.ts, behind no switch): its agents' ghost thread, for the Ghost button.
-      ...((ghost) => (ghost ? { ghost } : {}))(ghostWire(store, thread.thread_id)),
     };
     // `run` (additive, launch only): the launched thread's run line; null while the agent rests.
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
@@ -10988,11 +10979,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if ((path.endsWith("/swarm") || path.endsWith("/swarm/add") || path.endsWith("/swarm/start")) && path.startsWith("/api/inbox/threads/")) {
         const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
-        if (answer) return answer;
-      }
-      // The ghost thread of any thread with two or more agents (inbox-ghost-route.ts), behind no switch: an agent's `plannotator inbox ghost`, and the ghost pane's.
-      if (path === "/api/inbox/ghost" || (path.endsWith("/ghost") && path.startsWith("/api/inbox/threads/"))) {
-        const answer = await ghostRoute(req, url, { store, serverSession }, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
       // Ship it on a thread (inbox-ship-it.ts), behind no switch: a window's, a phone's and a linked computer's (the door).
