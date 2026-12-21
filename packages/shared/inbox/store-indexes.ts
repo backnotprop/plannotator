@@ -118,12 +118,10 @@ export class InboxKeyIndex {
 export class Counted {
   private readonly counts = new Map<string, number>();
 
-  change(keys: readonly string[], by: 1 | -1): void {
-    for (const key of keys) {
-      const n = (this.counts.get(key) ?? 0) + by;
-      if (n > 0) this.counts.set(key, n);
-      else this.counts.delete(key);
-    }
+  change(key: string, by: 1 | -1): void {
+    const n = (this.counts.get(key) ?? 0) + by;
+    if (n > 0) this.counts.set(key, n);
+    else this.counts.delete(key);
   }
 
   has(key: string): boolean {
@@ -240,17 +238,15 @@ export class InboxMessageIndexes {
     if (!message) return;
     const author = message.author;
     if (author.kind === "agent" && author.session) {
-      this.agentSessions.change([hostSession(author.host, author.session)], by);
-      if (message.wakes === true) this.wokeSessions.change([hostSession(author.host, author.session)], by);
+      const key = hostSession(author.host, author.session);
+      this.agentSessions.change(key, by);
+      if (message.wakes === true) this.wokeSessions.change(key, by);
+      if (message.wakes === true && !ghostSay) this.wakingSessions.change(key, by);
     }
-    const waking: string[] = [];
-    if (author.kind === "agent" && !ghostSay) {
-      if (message.wakes === true && author.session) waking.push(hostSession(author.host, author.session));
-    } else {
-      if (message.to?.host) waking.push(hostSession(message.to.host, message.to.session));
-      for (const tag of message.tags ?? []) if (tag.wakes && tag.host) waking.push(hostSession(tag.host, tag.session));
+    if (author.kind !== "agent" || ghostSay) {
+      if (message.to?.host) this.wakingSessions.change(hostSession(message.to.host, message.to.session), by);
+      if (message.tags) for (const tag of message.tags) if (tag.wakes && tag.host) this.wakingSessions.change(hostSession(tag.host, tag.session), by);
     }
-    this.wakingSessions.change(waking, by);
-    this.blobs.change(blobsOf(message), by);
+    if (message.guide || hasFiles(message)) for (const sha of blobsOf(message)) this.blobs.change(sha, by);
   }
 }
