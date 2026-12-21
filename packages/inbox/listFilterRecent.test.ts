@@ -82,13 +82,13 @@ describe('which rows Recent activity keeps', () => {
     expect(ids(viewed(sections))).toEqual(['waiting:harbor']);
   });
 
-  test("within the filter's real picks; the Snoozed band keeps the filter's rows, so its count is never the view's", () => {
+  test("within the filter's real picks; the Snoozed band holds only the threads acted in lately too", () => {
     const sections = [
       section('waiting', [row('charlie', { acted: ago(2) }), { ...row('ada', { acted: ago(3) }), unread: true } as InboxListRow, row('bob')]),
       section(INBOX_SNOOZED_BAND.id, [row('snoozed-acted', { acted: ago(1) }), row('snoozed-never')]),
     ];
-    // No pick: the view alone. The band keeps both its rows.
-    expect(ids(viewed(sections))).toEqual(['waiting:charlie,ada', `${INBOX_SNOOZED_BAND.id}:snoozed-acted,snoozed-never`]);
+    // No pick: the view alone. The band keeps only the row acted in.
+    expect(ids(viewed(sections))).toEqual(['waiting:charlie,ada', `${INBOX_SNOOZED_BAND.id}:snoozed-acted`]);
     // Not seen picked as well: the recent threads it keeps (Ada's), the band as Not seen leaves it.
     const notSeen = filterListSections(sections, { ...NO_LIST_FILTER, notSeen: true }, NOW);
     expect(ids(viewed(sections, notSeen))).toEqual(['waiting:ada', `${INBOX_SNOOZED_BAND.id}:`]);
