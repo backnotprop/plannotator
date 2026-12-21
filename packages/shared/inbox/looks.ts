@@ -38,7 +38,8 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
   return out;
 }
 
-const shown = (file: InboxAttachment) => file.kind === "image" || file.kind === "video" || file.kind === "html";
+type Shown = InboxAttachment & { kind: "image" | "video" | "html"; ref?: string };
+const shown = (file: InboxAttachment): file is Shown => file.kind === "image" || file.kind === "video" || file.kind === "html";
 
 function altsOf(body: string): Map<string, string> {
   const alt = new Map<string, string>();
@@ -46,7 +47,7 @@ function altsOf(body: string): Map<string, string> {
   return alt;
 }
 
-function viewOf(file: InboxAttachment & { ref?: string }, alt: ReadonlyMap<string, string>): InboxLookView {
+function viewOf(file: Shown, alt: ReadonlyMap<string, string>): InboxLookView {
   const ref = file.ref ?? null;
   const label = (ref !== null && alt.get(ref)) || file.name;
   return { attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null };
