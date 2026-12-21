@@ -1104,7 +1104,9 @@ function askHead(message: InboxMessage): InboxAskHead {
 
 function askExcerpt(head: InboxAskHead): string | null {
   if (head.excerpt === undefined) {
-    head.excerpt = inboxDecisionExcerpt(head.body ?? "");
+    const excerpt = inboxDecisionExcerpt(head.body ?? "");
+    // Copied: a cut string keeps the whole text it was cut from alive (about 2 KB a card where 0.3 KB is kept).
+    head.excerpt = excerpt === null ? null : (JSON.parse(JSON.stringify(excerpt)) as string);
     head.body = undefined;
   }
   return head.excerpt;
@@ -1132,7 +1134,7 @@ export interface InboxThreadFacts {
 }
 
 /**
- * The agent messages of a thread holding a question that may wait (`questionsWaiting`), and its Re-ask notes that
+ * The agent messages of a thread holding a question that may wait (`questionsWaiting`, not closed by an archive), and its Re-ask notes that
  * still wait, so Decide's queue reads no message. A message's body stays until its excerpt is worked out; a
  * permission's has no excerpt and keeps it for its command line.
  */
@@ -3718,13 +3720,12 @@ export class InboxStore {
   private decideFactsIn(messages: readonly InboxMessage[]): InboxDecideFacts | null {
     const asks: InboxAskHead[] = [];
     for (const message of messages) {
-      if (!isAgentAuthor(message.author) || message.alert_held_until) continue;
+      if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
       let waits = false;
       for (const id of this.messageQuestions.get(message.id) ?? []) if (this.questionsWaiting.has(id)) waits = true;
       if (waits) asks.push(askHead(message));
     }
-    const reask = this.reaskNotesIn(messages);
-    return asks.length > 0 ? { asks, reask } : null;
+    return asks.length > 0 ? { asks, reask: this.reaskNotesIn(messages) } : null;
   }
 
   /** A thread's row from its facts and what is read at read time: the live sessions, the clock, the reply draft, the project, unsent comments, routines. */
@@ -4294,11 +4295,9 @@ export class InboxStore {
   /** A thread's questions that wait on the person, from its summary alone. */
   private decideWaiting(facts: InboxThreadFacts): { message: InboxAskHead; question: InboxQuestion }[] {
     const waiting: { message: InboxAskHead; question: InboxQuestion }[] = [];
-    const archiveSeq = this.archiveSeqOf(facts.root as InboxMessage);
     // What a waiting Re-ask note lists is about to be asked again: left out, per note (so per session).
     const reasked = this.reaskListedOf(facts.decide!.reask, true);
     for (const message of facts.decide!.asks) {
-      if (archiveSeq !== null && (this.messageSeq.get(message.id) ?? 0) < archiveSeq) continue;
       for (const record of this.questionRecords(message.id)) {
         const question = toInboxQuestion(record, false);
         // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
