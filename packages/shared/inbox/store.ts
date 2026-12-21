@@ -1988,6 +1988,7 @@ export class InboxStore {
       else this.rootsByProject.set(record.project_id, new Set([record.id]));
     }
     if (!first) return;
+    this.records.noteThreadTime(kept.thread, Date.parse(record.created_at));
     this.notePersonAct(record.thread_id, personActOfMessage(record));
     if (isInboxGhostRoot(record) && record.thread_id === record.id) this.ghostParents.set(record.id, record.ghost_of!);
     // A ghost thread's messages are never a session's latest or first thread (the sidebar, routing): only its parent is.
@@ -3815,14 +3816,11 @@ export class InboxStore {
     const store = this;
     function* sources(): Iterable<InboxActivitySource> {
       for (const threadId of store.records.threadsWithMessages()) {
-        const members = store.memberIds(threadId);
-        const root = store.messages.get(threadId);
+        // A thread quiet since before the span is passed over without reading it (the directory's newest time).
+        if (!(store.records.threadTime(threadId) >= span.fromMs)) continue;
+        const root = store.rootHead(threadId);
         if (!root || root.thread_id !== threadId || root.taken_back_at) continue;
-        // Messages are in seq order, so the last one written is the newest: a thread quiet since before the span
-        // is passed over without reading the rest.
-        const lastId = members[members.length - 1];
-        const lastAt = lastId ? Date.parse(store.messages.get(lastId)?.created_at ?? "") : NaN;
-        if (!(lastAt >= span.fromMs)) continue;
+        const members = store.memberIds(threadId);
         const times: number[] = [];
         for (const id of members) {
           const message = store.messages.get(id);

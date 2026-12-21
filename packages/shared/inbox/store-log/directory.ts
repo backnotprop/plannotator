@@ -68,6 +68,8 @@ export class InboxRecordDirectory {
   /** Each thread's messages, counted: a thread with none is not one the store lists. */
   private threadMessages = new Int32Array(256);
   private messageThreads = 0;
+  /** Each thread's newest message time (ms), as the store notes it (`noteThreadTime`). */
+  private threadLastAt = new Float64Array(256);
   /** Every put, in the order applied (seq order): an entry, and the seq it was put at. Only `orderAt`'s position is current. */
   private order = new Int32Array(1024);
   private orderSeq = new Float64Array(1024);
@@ -194,6 +196,17 @@ export class InboxRecordDirectory {
     return this.messageThreads;
   }
 
+  noteThreadTime(threadId: string, ms: number): void {
+    const ordinal = this.threadOrdinals.get(threadId);
+    if (ordinal !== undefined && ms > this.threadLastAt[ordinal]!) this.threadLastAt[ordinal] = ms;
+  }
+
+  /** The newest message time noted for the thread (ms), 0 when none. */
+  threadTime(threadId: string): number {
+    const ordinal = this.threadOrdinals.get(threadId);
+    return ordinal === undefined ? 0 : this.threadLastAt[ordinal]!;
+  }
+
   hasMessages(threadId: string): boolean {
     const ordinal = this.threadOrdinals.get(threadId);
     return ordinal !== undefined && this.threadMessages[ordinal]! > 0;
@@ -265,7 +278,7 @@ export class InboxRecordDirectory {
 
   /** What its typed arrays take, allocated. */
   bytes(): number {
-    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.head, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.threadMessages, this.order, this.orderSeq, this.orderAt];
+    const arrays = [this.hashHigh, this.hashLow, this.kind, this.flags, this.head, this.thread, this.next, this.file, this.offset, this.length, this.firstSeq, this.latestSeq, this.slots, this.threadHead, this.threadTail, this.threadMessages, this.threadLastAt, this.order, this.orderSeq, this.orderAt];
     return arrays.reduce((sum, array) => sum + array.byteLength, 0);
   }
 
@@ -330,6 +343,7 @@ export class InboxRecordDirectory {
         this.threadHead = grown(this.threadHead, ordinal * 2);
         this.threadTail = grown(this.threadTail, ordinal * 2);
         this.threadMessages = grown(this.threadMessages, ordinal * 2);
+        this.threadLastAt = grown(this.threadLastAt, ordinal * 2);
       }
       this.threadHead[ordinal] = entry;
     } else this.next[this.threadTail[ordinal]!] = entry;
