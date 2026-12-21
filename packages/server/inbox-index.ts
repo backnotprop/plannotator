@@ -10,6 +10,7 @@
 import { setPriority, constants as osConstants } from "node:os";
 import { childEnv } from "@plannotator/shared/child-env";
 import { InboxStore, type InboxIndexSave } from "@plannotator/shared/inbox/store";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { updatePrepareInvocation } from "./auto-update";
 import { atBackgroundPriority } from "./update-stage";
 
@@ -128,6 +129,6 @@ async function runInChild(dataDir: string, signal: AbortSignal, invocation: { bi
 /** `plannotator inbox-index`: write the saved index of the Inbox named on stdin. */
 export async function runInboxIndexCommand(): Promise<number> {
   const { dataDir } = JSON.parse(await new Response(Bun.stdin.stream()).text()) as { dataDir: string };
-  process.stdout.write(JSON.stringify(InboxStore.saveIndexFromFiles(dataDir)));
+  process.stdout.write(JSON.stringify(InboxStore.saveIndexFromFiles(dataDir, inboxSavedIndex)));
   return 0;
 }

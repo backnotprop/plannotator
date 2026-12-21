@@ -5,6 +5,7 @@
  */
 import { afterAll, expect, test } from "bun:test";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { USAGE_MAX_DAYS_BACK } from "@plannotator/core/usage-metrics";
 import { keptAgainstToday } from "../shared/inbox/store-log/kept-check";
 import { everyThreadWorld, withReads } from "../../tests/helpers/every-thread-world";
@@ -41,7 +42,7 @@ test("every day's facts are the walk's, held and read back, and the read-back st
 
 test("opened later, from the files or from an index saved before, every day a report asks is the walk's", () => {
   const times = [...w.store.streamMessages()].map((m) => m.created_at).sort();
-  expect(InboxStore.saveIndexFromFiles(w.dataDir, { now: w.now }).error).toBeNull();
+  expect(InboxStore.saveIndexFromFiles(w.dataDir, inboxSavedIndex, { now: w.now }).error).toBeNull();
   const held = { maxThreads: Infinity, maxBytes: Infinity, idleMs: Infinity };
   const lastDay = Date.parse(`${times.at(-1)!.slice(0, 10)}T00:00:00Z`);
   for (const after of [4, 7, 10]) {
@@ -49,7 +50,7 @@ test("opened later, from the files or from an index saved before, every day a re
     const later = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held });
     // Some of the world's messages are before the counts' first day.
     expect(later.kept().indexes.usageDays.countsFrom > times[0]!.slice(0, 10)).toBe(true);
-    const fromIndex = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held, savedIndex: true });
+    const fromIndex = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held, savedIndex: inboxSavedIndex });
     expect(fromIndex.indexStatus().restored).toBe(true);
     // One thread in memory at a time: each is counted as it leaves, and a later line of it reads it back.
     const leaving = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { everyRead, usageComparedFrom } from "../shared/inbox/store-log/reads";
 import { writeInboxWorld } from "../shared/inbox/store-log/world";
 import { startInboxIndexSaves } from "./inbox-index";
@@ -25,7 +26,7 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   const { now } = writeInboxWorld({ dataDir, seed: 21, steps: 300 });
   const entry = join(dataDir, "index-entry.ts");
   writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(resolve(import.meta.dir, "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
-  const store = InboxStore.open(dataDir, { now, savedIndex: true });
+  const store = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(store.indexStatus().restored).toBe(false);
   const project = store.ensureProject({ name: "web", root: "/work/web" });
   const events: { event: string; data: Record<string, unknown> }[] = [];
@@ -39,7 +40,7 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   expect(events.map((e) => [e.event, e.data.written, e.data.error])).toEqual([["index_saved", true, null]]);
   expect(store.indexStatus().seqsSince).toBeLessThan(sent + 1);
   store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the save", body: "Replayed from the tail." });
-  const restarted = InboxStore.open(dataDir, { now, savedIndex: true });
+  const restarted = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(restarted.indexStatus().restored).toBe(true);
   const rebuilt = InboxStore.open(dataDir, { now });
   // The child reads its own clock: its usage counts start two weeks before it ran (usageCountsFrom).

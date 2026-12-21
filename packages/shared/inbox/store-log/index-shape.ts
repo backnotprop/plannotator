@@ -1,8 +1,8 @@
 /**
- * The saved index's shape (`saved-index.ts`): a hash of every source file the store imports, from `store.ts` down
- * (its `INDEX_SKIP` list among them), so the code that works out the state is the code that reads it. Imported as a
- * Bun macro: it runs when the Inbox is built (and when Bun loads it from source), and the binary carries the hash. A
- * release that changes none of these files keeps the index; one that changes any of them rebuilds it.
+ * The saved index's shape (`saved-index.ts`): a hash of every source file the store and `saved-index-bun.ts` import
+ * (the store's `INDEX_SKIP` list among them), so the code that works out the state is the code that reads it. Run from the
+ * source at a start from a checkout, and as a macro when the Inbox is built (`index-shape-built.ts`), so the binary
+ * carries the hash. A release that changes none of these files keeps the index; one that changes any rebuilds it.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -14,7 +14,7 @@ const SCAN = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler
 export function inboxIndexShapeOf(): string {
   const root = realpathSync(join(import.meta.dir, "..", "..", "..", ".."));
   const seen = new Set<string>();
-  const stack = [realpathSync(join(import.meta.dir, "..", "store.ts"))];
+  const stack = [realpathSync(join(import.meta.dir, "..", "store.ts")), realpathSync(join(import.meta.dir, "saved-index-bun.ts"))];
   while (stack.length > 0) {
     const file = stack.pop()!;
     if (seen.has(file)) continue;

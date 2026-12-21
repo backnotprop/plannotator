@@ -210,6 +210,7 @@ import { InboxCatchUpError, InboxStore, type InboxStoredMessageLine } from "@pla
 import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
@@ -1586,7 +1587,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadStarted = performance.now();
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
-  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), ...(options.threadCache ? { threadCache: options.threadCache } : {}), savedIndex: true });
+  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), ...(options.threadCache ? { threadCache: options.threadCache } : {}), savedIndex: inboxSavedIndex });
   const indexFailed = store.indexStatus().failed;
   if (indexFailed) process.stderr.write(`Inbox: the saved index could not be read (${indexFailed.slice(0, 200)}); started from the files.\n`);
   const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });

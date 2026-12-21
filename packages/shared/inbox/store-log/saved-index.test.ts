@@ -14,6 +14,7 @@ import { everyRead, usageComparedFrom } from "./reads";
 import { jsonlInboxLog } from "./jsonl-log";
 import { deserialize, serialize } from "bun:jsc";
 import { inboxIndexPath, readInboxIndex, writeInboxIndex } from "./saved-index";
+import { inboxSavedIndex } from "./saved-index-bun";
 import { writeInboxWorld } from "./world";
 
 const roots: string[] = [];
@@ -32,7 +33,7 @@ function world(seed: number) {
 }
 
 function saves(dataDir: string, now: () => Date, restored?: boolean) {
-  const saved = InboxStore.saveIndexFromFiles(dataDir, { now });
+  const saved = InboxStore.saveIndexFromFiles(dataDir, inboxSavedIndex, { now });
   expect({ written: saved.written, error: saved.error }).toEqual({ written: true, error: null });
   if (restored !== undefined) expect(saved.restored).toBe(restored);
 }
@@ -40,7 +41,7 @@ function saves(dataDir: string, now: () => Date, restored?: boolean) {
 const reads = (store: InboxStore, usageFrom?: string) => everyRead(store, { sessions: SESSIONS, bytes: true, usageFrom });
 
 function sameAsRebuilt(dataDir: string, now: () => Date, restored: boolean) {
-  const fromIndex = InboxStore.open(dataDir, { now, savedIndex: true });
+  const fromIndex = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(fromIndex.indexStatus().restored).toBe(restored);
   const rebuilt = InboxStore.open(dataDir, { now });
   const from = usageComparedFrom(fromIndex, rebuilt);
@@ -137,7 +138,7 @@ test("a torn or damaged index, a changed covered line and a rewritten file each 
 /** The index rewritten whole, its state changed by `change`, with a valid checksum: what a bug in the code that wrote or reads it looks like. */
 function rewriteState(dataDir: string, change: (saved: { state: Record<string, unknown>; instances: object[]; kinds: number[] }) => void) {
   const dir = inboxDir(dataDir);
-  const read = readInboxIndex(dir)!;
+  const read = readInboxIndex(dir, inboxSavedIndex.shape()!)!;
   const saved = deserialize(read.payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
   change(saved);
   const { bytes: _b, hash: _h, zstd: _z, ...meta } = read.meta;
@@ -145,7 +146,7 @@ function rewriteState(dataDir: string, change: (saved: { state: Record<string, u
 }
 
 function startsFromFiles(dataDir: string, now: () => Date, thrown: RegExp) {
-  const store = InboxStore.open(dataDir, { now, savedIndex: true });
+  const store = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(store.indexStatus()).toMatchObject({ restored: false, failed: expect.stringMatching(thrown) });
   expect(existsSync(inboxIndexPath(inboxDir(dataDir)))).toBe(false);
   expect(reads(store)).toEqual(reads(InboxStore.open(dataDir, { now })));
@@ -227,7 +228,7 @@ test("a start from the index writes its file repairs only once it holds: a throw
   };
   let opened: InboxStore;
   try {
-    opened = InboxStore.open(dataDir, { now, savedIndex: true });
+    opened = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   } finally {
     proto.isThreadRoot = isThreadRoot;
     proto.loadArtifactPins = loadArtifactPins;
@@ -239,7 +240,18 @@ test("a start from the index writes its file repairs only once it holds: a throw
   // A start from the index that holds writes the same repair.
   writeInboxPins(dir, [...readInboxPins(dir), { thread_id: "msg_gone", pinned_at: now().toISOString() }]);
   saves(dataDir, now);
-  const restored = InboxStore.open(dataDir, { now, savedIndex: true });
+  const restored = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(restored.indexStatus().restored).toBe(true);
   expect(readInboxPins(dir).map((pin) => pin.thread_id)).toEqual([kept]);
+}, 120_000);
+
+test("a build that knows no shape reads and writes no index, and starts from the files", () => {
+  const { dataDir, now } = world(21);
+  saves(dataDir, now);
+  const unknown = { ...inboxSavedIndex, shape: () => null };
+  const store = InboxStore.open(dataDir, { now, savedIndex: unknown });
+  expect(store.indexStatus()).toMatchObject({ restored: false, failed: null });
+  expect(reads(store)).toEqual(reads(InboxStore.open(dataDir, { now })));
+  expect(InboxStore.saveIndexFromFiles(dataDir, unknown, { now }).written).toBe(false);
+  sameAsRebuilt(dataDir, now, true);
 }, 120_000);
