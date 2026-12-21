@@ -293,6 +293,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
       store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
       // The session tidies: it writes in a thread it was asked about.
       const listed = store.message(morePick(notes).thread_id);
+      clock += 1000;
       if (listed && more() < 0.6) agentMessages.push(store.sendMessage({ project_id: listed.project_id, author: to, body: morePick(WORDS), reply_to: listed.id }).message.id);
     },
   ];
