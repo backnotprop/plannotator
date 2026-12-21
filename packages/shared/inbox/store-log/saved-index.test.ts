@@ -11,7 +11,8 @@ import { InboxStore } from "../store";
 import { inboxDir } from "../schema";
 import { everyRead } from "./reads";
 import { jsonlInboxLog } from "./jsonl-log";
-import { inboxIndexPath } from "./saved-index";
+import { deserialize, serialize } from "bun:jsc";
+import { inboxIndexPath, readInboxIndex, writeInboxIndex } from "./saved-index";
 import { writeInboxWorld } from "./world";
 
 const roots: string[] = [];
@@ -128,4 +129,73 @@ test("a torn or damaged index, a changed covered line and a rewritten file each 
   copyFileSync(file, `${file}.copy`);
   renameSync(`${file}.copy`, file);
   sameAsRebuilt(dataDir, now, false);
+}, 120_000);
+
+/** The index rewritten whole, its state changed by `change`, with a valid checksum: what a bug in the code that wrote or reads it looks like. */
+function rewriteState(dataDir: string, change: (saved: { state: Record<string, unknown>; instances: object[]; kinds: number[] }) => void) {
+  const dir = inboxDir(dataDir);
+  const read = readInboxIndex(dir)!;
+  const saved = deserialize(read.payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
+  change(saved);
+  const { bytes: _b, hash: _h, zstd: _z, ...meta } = read.meta;
+  writeInboxIndex(dir, meta, serialize(saved, { binaryType: "nodebuffer" }) as Buffer);
+}
+
+function startsFromFiles(dataDir: string, now: () => Date, thrown: RegExp) {
+  const store = InboxStore.open(dataDir, { now, savedIndex: true });
+  expect(store.indexStatus()).toMatchObject({ restored: false, failed: expect.stringMatching(thrown) });
+  expect(existsSync(inboxIndexPath(inboxDir(dataDir)))).toBe(false);
+  expect(reads(store)).toEqual(reads(InboxStore.open(dataDir, { now })));
+  const project = store.ensureProject({ name: "web", root: "/work/web" });
+  store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the fall back", body: "Written by the store that dropped the index." });
+  saves(dataDir, now, false);
+  sameAsRebuilt(dataDir, now, true);
+}
+
+test("an index whose state throws as it is replayed, or a throw in its replay or its end, starts from the files and drops the index", () => {
+  const { dataDir, store: first, now } = world(31);
+  const project = first.ensureProject({ name: "api", root: "/work/api" });
+  // Each time from a store opened now: the stores before it wrote seqs it would not know of.
+  const later = (n: number) => {
+    const store = InboxStore.open(dataDir, { now });
+    const sent = store.sendMessage({ project_id: project.id, author: AGENT, thread: `Later ${n}`, body: "After the save.\n\n:::question\nShip?\n\n- [ ] Yes\n- [ ] No\n:::" }).message;
+    store.markSeen(sent.thread_id);
+  };
+
+  saves(dataDir, now);
+  later(1);
+  rewriteState(dataDir, (saved) => {
+    const a = saved.kinds[saved.instances.indexOf(saved.state.messageIndexes as object)]!;
+    const b = saved.kinds.find((kind) => kind !== a)!;
+    saved.kinds = saved.kinds.map((kind) => (kind === a ? b : kind === b ? a : kind));
+  });
+  startsFromFiles(dataDir, now, /messageIndexes/);
+
+  saves(dataDir, now);
+  later(2);
+  rewriteState(dataDir, (saved) => {
+    for (const [key, value] of Object.entries(saved.state)) if (value instanceof Map) saved.state[key] = null;
+  });
+  startsFromFiles(dataDir, now, /null is not an object/);
+
+  const proto = InboxStore.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  for (const step of ["apply", "endLoad"]) {
+    saves(dataDir, now);
+    later(3);
+    const real = proto[step]!;
+    let thrown = false;
+    proto[step] = function (this: unknown, ...args: unknown[]) {
+      if (!thrown) {
+        thrown = true;
+        throw new Error(`thrown in ${step}`);
+      }
+      return real.apply(this, args);
+    };
+    try {
+      startsFromFiles(dataDir, now, new RegExp(`thrown in ${step}`));
+    } finally {
+      proto[step] = real;
+    }
+    expect(thrown).toBe(true);
+  }
 }, 120_000);
