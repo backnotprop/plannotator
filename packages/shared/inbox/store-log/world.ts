@@ -10,6 +10,7 @@
  */
 import type { InboxAttachment, InboxAuthor, InboxProject, InboxQuestion } from "@plannotator/core/inbox-types";
 import { parseInboxThreadPullRefs, isAgentAuthor } from "@plannotator/core/inbox-types";
+import { inboxPermissionQuestion } from "@plannotator/core/inbox-permission";
 import { InboxError } from "../schema";
 import { InboxStore } from "../store";
 import type { InboxLogFactory } from "./log";
@@ -266,7 +267,31 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [2, () => store.saveReplyDraft(pick(roots), { body: words(5), base: null })],
     [1, () => store.renameProject(pick(projects).id, chance(0.7) ? `${pick(WORDS)} app` : null)],
   ];
+  const held: string[] = [];
   const moreOps: (() => void)[] = [
+    () => {
+      // A permission prompt (its command line rides Decide's queue), its alert sometimes held, later let go.
+      const agent = morePick(AGENTS);
+      const asked = inboxPermissionQuestion(
+        { session_id: agent.session!, tool_name: "Bash", tool_input: { command: `git push origin ${morePick(WORDS)}` }, cwd: "/work/web", permission_suggestions: [], permission_mode: null },
+        { agent: "Claude Code", folder: "/work/web" },
+      );
+      const hold = more() < 0.4;
+      const sent = store.sendMessage({
+        project_id: morePick(projects).id,
+        reply_to: morePick(roots),
+        permission: true,
+        author: { kind: "agent", host: agent.host, session: `perm:${agent.session}`, name: "Claude Code" },
+        body: asked.body,
+        ...(hold ? { alert_hold_ms: 60_000 } : {}),
+      });
+      agentMessages.push(sent.message.id);
+      if (hold) held.push(sent.message.id);
+    },
+    () => {
+      const id = held.shift();
+      if (id) store.releaseAlert(id);
+    },
     () => {
       // Mark read, the agent told, Mark unread, the agent told again.
       const root = morePick(roots);

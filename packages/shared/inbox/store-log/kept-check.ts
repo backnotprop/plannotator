@@ -15,7 +15,7 @@ import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { GRILL_ME_TEXT } from "../grill-me-tip";
 import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
-import type { InboxStore } from "../store";
+import type { InboxDecideFacts, InboxStore } from "../store";
 import { picturedOf } from "../store-indexes";
 
 /** The row's keys `decoratedRow` adds at read time. */
@@ -46,7 +46,9 @@ function lineAt(place: { file: string; offset: number; length: number } | null):
 const HOSTS = ["claude-code", "codex", "pi"];
 
 export function keptAgainstToday(store: InboxStore): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const { directory, indexes, questionsWaiting, summary, row, freshRow, latestLines, annotations } = store.kept();
+  const { directory, indexes, questionsWaiting, summary, row, freshRow, freshDecide, latestLines, annotations } = store.kept();
+  const decideShape = (facts: InboxDecideFacts | null) =>
+    facts && { asks: facts.asks.map(({ body: _b, excerpt: _e, ...head }) => head), reask: facts.reask };
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
@@ -106,13 +108,13 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     threads.map((id) => {
       const facts = summary(id);
       const decorated = facts ? row(id, facts) : null;
-      return [id, { row: decorated ? undecorated(facts!.row) : null, decorated }];
+      return [id, { row: decorated ? undecorated(facts!.row) : null, decorated, decide: decideShape(facts?.decide ?? null) }];
     }),
   );
   const todayRows = Object.fromEntries(
     threads.map((id) => {
       const listed: InboxListRow | null = freshRow(id);
-      return [id, { row: undecorated(listed), decorated: listed }];
+      return [id, { row: undecorated(listed), decorated: listed, decide: decideShape(freshDecide(id)) }];
     }),
   );
 

@@ -153,6 +153,7 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
     };
     const late = Date.parse("2026-10-02T09:00:00.000Z");
     measure("decisions", () => store.openDecisions().map((d) => d.id));
+    measure("decisionsBare", () => store.openDecisions({ bare: true, projectId: project.id }).map((d) => d.id));
     measure("setAside", () => store.setAsideDue(0));
     measure("approvals", () => ownApprovals(store).map((a) => a.id));
     measure("tidy", () => inboxTidyPlan(store, { projectId: null, surface: "list", now: late, reachOf, boardOn: false }).agents.map((a) => a.items.map((i) => i.thread_id)));
@@ -165,9 +166,13 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
   const held = reads();
   expect(held.out).toEqual(everyThread.out);
   store = InboxStore.open(dataDir, { now: () => new Date(clock), threadCache: READ_BACK });
+  // The list read every thread's summary once: Decide's queue answers from those and the questions, reading none.
+  store.listRows();
   const readBack = reads();
   expect(readBack.out).toEqual(held.out);
-  expect(held.out).toEqual({ decisions: [`${asking.id}/${writer.questionsOf(asking.id)[0]!.key}`], setAside: [setAside.id], approvals: [told.id, look.id], tidy: [[asking.id]] });
+  const decision = `${asking.id}/${writer.questionsOf(asking.id)[0]!.key}`;
+  expect(held.out).toEqual({ decisions: [decision], decisionsBare: [decision], setAside: [setAside.id], approvals: [told.id, look.id], tidy: [[asking.id]] });
   // On every thread before: 43 reads each.
   expect(Object.entries(readBack.count).filter(([, n]) => n > 4)).toEqual([]);
+  expect([readBack.count.decisions, readBack.count.decisionsBare]).toEqual([0, 0]);
 });
