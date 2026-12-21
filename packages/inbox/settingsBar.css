@@ -8,6 +8,8 @@
 .pn-inbox .ib-setrow > .ib-nav > svg { flex: none; }
 .pn-inbox .ib-setrow-l { flex: none; white-space: nowrap; }
 .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
+/* The "?" trigger stays positioned so its What's new dot anchors to the button, not the row. */
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) .ib-help-tg { position: relative; top: auto; right: auto; }
 @container ib-setbar (max-width: 209.5px) {
   .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { padding-right: 5px; }
   .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { width: 28px; margin-left: 2px; }

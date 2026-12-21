@@ -273,6 +273,11 @@ test.skipIf(!hasDom)('a file with no earlier comments is exactly today\'s: no se
   expect(column().querySelector('[data-strip-chip]')!.textContent).toContain('0 annotations');
 });
 
+test.skipIf(!hasDom)('on a phone, the sheet\'s count under All files is every file\'s comments, as the panel lists them', async () => {
+  await render(<Pane phone records={[draft('d1'), draft('d2', other)]} earlier={[]} />);
+  expect(column().querySelector('.ib-sheet-h')!.textContent).toBe('Comments2');
+});
+
 test.skipIf(!hasDom)('the drawer is not forced: earlier comments leave it as it was remembered, closed', async () => {
   await render(<Pane />);
   expect(column().getAttribute('data-comments-drawer')).toBe('closed');

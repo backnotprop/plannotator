@@ -110,6 +110,14 @@ export function useMentionAutocomplete(options: {
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
+  const restoreKey = source?.restoreIds?.join('\n') ?? '';
+  useEffect(() => {
+    if (!restoreKey) return;
+    const ids = new Set(restoreKey.split('\n'));
+    const back = (source?.people ?? []).filter((person) => ids.has(person.id));
+    if (back.length > 0) setTagged((prev) => [...prev, ...back.filter((person) => !prev.some((p) => p.id === person.id))]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreKey, source?.people]);
   const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
     if (survivors.length !== tagged.length) setTagged(survivors);
@@ -241,7 +249,8 @@ export function useMentionAutocomplete(options: {
       // transiently reopening the menu on the just-replaced query.
       setDismissedStart(trigger.from);
       setTimeout(() => {
-        if (!el || !el.isConnected) return;
+        // Words typed since the pick (a fast typist, a busy page): the caret is already where they go.
+        if (!el || !el.isConnected || el.value !== result.text) return;
         el.focus();
         el.setSelectionRange(result.caret, result.caret);
       }, 0);

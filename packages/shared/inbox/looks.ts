@@ -5,13 +5,30 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
-import { inboxLookSide, inboxLooksOf, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
+import { inboxLookSide, inboxLooksOf, inboxLookUnmarked, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import { inboxThreadPullText, type InboxMessage, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDecisionExcerpt } from "./decisions";
 import type { InboxStore } from "./store";
 
 const IMAGE = /!\[([^\]]*)\]\(\s*<?([^)>\s]+(?: [^)>"']+)*)>?(?:\s+["'][^)]*)?\s*\)/g;
+
+/**
+ * From the message alone, whether it may be a Review item by itself (`inboxLooksOf`): it shows something and is marked,
+ * or its pictures say before and after. A question's pictures are not left out, so it may say yes where `lookViews`
+ * would not, never the other way.
+ */
+export function lookMayStand(message: InboxMessage): boolean {
+  const alt = new Map<string, string>();
+  for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
+  const views: InboxLookView[] = [];
+  for (const file of [...(message.inline_images ?? []), ...(message.attachments ?? [])] as (InboxAttachment & { ref?: string })[]) {
+    if (file.kind !== "image" && file.kind !== "video" && file.kind !== "html") continue;
+    const label = (file.ref !== undefined && alt.get(file.ref)) || file.name;
+    views.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: null, height: null });
+  }
+  return views.length > 0 && (!!message.look || inboxLookUnmarked(views));
+}
 
 /** What an agent's message shows the person: its pictures and films in place, then its attached ones and pages. */
 export function lookViews(store: InboxStore, message: InboxMessage): InboxLookView[] {
@@ -58,11 +75,12 @@ const kept = new WeakMap<InboxStore, Map<string, Read>>();
 
 /** A thread's items, read again only once the thread or its pull requests' end changed: a list of a thousand threads stays cheap. */
 export function threadLooks(store: InboxStore, threadId: string): InboxLookVersions[] {
+  const pulls = store.threadPulls(threadId);
+  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
+  if (!store.threadMayHoldLooks(threadId, merged)) return [];
   let reads = kept.get(store);
   if (!reads) kept.set(store, (reads = new Map()));
   const version = store.threadVersion(threadId);
-  const pulls = store.threadPulls(threadId);
-  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
   const last = reads.get(threadId);
   if (last && last.version === version && last.merged === merged) return last.looks;
   const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);

@@ -18,6 +18,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -635,8 +636,10 @@ describe("install.ps1", () => {
   });
 
   test("installs OpenCode and Gemini commands from the checkout", () => {
-    expect(script).toContain('Copy-Item -Force "apps\\opencode-plugin\\commands\\*.md" $opencodeCommandsDir');
-    expect(script).toContain('Copy-Item -Force "apps\\gemini\\commands\\*.toml" $geminiCommandsDir');
+    expect(script).toContain('$opencodeCmds = Get-ChildItem "apps\\opencode-plugin\\commands\\*.md"');
+    expect(script).toContain("foreach ($cmd in $opencodeCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $opencodeCommandsDir $cmd.Name) }");
+    expect(script).toContain('$geminiCmds = Get-ChildItem "apps\\gemini\\commands\\*.toml"');
+    expect(script).toContain("foreach ($cmd in $geminiCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $geminiCommandsDir $cmd.Name) }");
     // No Gemini command heredocs remain.
     expect(script).not.toContain("GEMINI_CMD_EOF");
   });
@@ -935,14 +938,14 @@ describe("install.cmd", () => {
     expect(script).toContain("%USERPROFILE%\\.agents\\skills");
     // Claude Code reads injection-form skills (apps\skills\claude); the shared
     // agent (Codex) scope reads the prose skills (apps\skills\core).
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\claude\\%%S" "!CLAUDE_SKILLS_DIR!\\%%S\\"');
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\core\\%%S" "!AGENTS_SKILLS_DIR!\\%%S\\"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\claude\\%%S" "!CLAUDE_SKILLS_DIR!\\%%S"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\core\\%%S" "!AGENTS_SKILLS_DIR!\\%%S"');
     expect(script).toContain("for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox) do");
     // Knowledge skill: single-sourced from core into both scopes.
     expect(script).toContain("for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator) do");
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\core\\plannotator" "!CLAUDE_SKILLS_DIR!\\plannotator\\"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\core\\plannotator" "!CLAUDE_SKILLS_DIR!\\plannotator"');
     // No Codex skills install — only the cleanup loop references CODEX skills.
-    expect(script).not.toContain('xcopy /s /i /y /q "apps\\skills\\core\\%%S" "!CODEX_SKILLS_DIR!\\%%S\\"');
+    expect(script).not.toContain('call :CopySkillIfChanged "apps\\skills\\core\\%%S" "!CODEX_SKILLS_DIR!\\%%S"');
     // Missing git is a hard failure with an actionable message (parity with sh/ps1).
     expect(script).toContain("Error: git is required to install Plannotator's skills and slash commands.");
     expect(script).toContain("Install git, then run this installer again.");
@@ -950,8 +953,8 @@ describe("install.cmd", () => {
   });
 
   test("installs OpenCode and Gemini commands from the checkout", () => {
-    expect(script).toContain('xcopy /y /q "apps\\opencode-plugin\\commands\\*.md" "!OPENCODE_COMMANDS_DIR!\\"');
-    expect(script).toContain('xcopy /y /q "apps\\gemini\\commands\\*.toml" "!GEMINI_COMMANDS_DIR!\\"');
+    expect(script).toContain('for %%F in ("apps\\opencode-plugin\\commands\\*.md") do call :CopyFileIfChanged "%%~fF" "!OPENCODE_COMMANDS_DIR!\\%%~nxF"');
+    expect(script).toContain('for %%F in ("apps\\gemini\\commands\\*.toml") do call :CopyFileIfChanged "%%~fF" "!GEMINI_COMMANDS_DIR!\\%%~nxF"');
   });
 
   test("aggressively cleans up deprecated commands and stale skills on upgrade", () => {
@@ -1357,7 +1360,7 @@ describe("install shared behavior", () => {
     const kiroKnowledgeSkillCopy: ReadonlyArray<readonly [string, string]> = [
       ["install.sh", 'copy_skill_if_present apps/skills/core/plannotator "$KIRO_SKILLS_DIR"'],
       ["install.ps1", 'Copy-SkillIfPresent "apps\\skills\\core\\plannotator" $kiroSkillsDir'],
-      ["install.cmd", 'xcopy /s /i /y /q "apps\\skills\\core\\plannotator" "!KIRO_SKILLS_DIR!\\plannotator\\"'],
+      ["install.cmd", 'call :CopySkillIfChanged "apps\\skills\\core\\plannotator" "!KIRO_SKILLS_DIR!\\plannotator"'],
     ];
     for (const [name, expected] of kiroKnowledgeSkillCopy) {
       expect(readScript(name), name).toContain(expected);
@@ -7290,6 +7293,55 @@ function extractRegion(text: string, start: string, end: string, what: string): 
 
 const ps1Text = () => readScript("install.ps1").replace(/\r\n/g, "\n");
 const cmdText = () => readScript("install.cmd").replace(/\r\n/g, "\n");
+const ps1CopyFunctions = () =>
+  extractRegion(ps1Text(), "# An update leaves files that did not change", "\n# --- Qwen Code commands", "install.ps1's skill copy functions");
+
+// An update rewrites an installed skill or file only when its bytes changed:
+// agent apps reload every running session on each rewrite. A file left alone
+// keeps the old time set here; a copy gets the source's.
+function checkCopyIfChanged(
+  s: { root: string },
+  runCopy: (p: { source: string; skills: string; fileSource: string; fileDest: string }) => { code: number | null; out: string },
+) {
+  const checkout = join(s.root, "check out");
+  const source = join(checkout, "plannotator-review");
+  mkdirSync(join(source, "agents"), { recursive: true });
+  writeFileSync(join(source, "SKILL.md"), "v1\n");
+  writeFileSync(join(source, "agents", "openai.yaml"), "a: 1\n");
+  writeFileSync(join(source, ".plannotator-installed"), "");
+  const fileSource = join(checkout, "plannotator.toml");
+  writeFileSync(fileSource, "rule = 1\n");
+  const skills = join(s.root, "skill dir");
+  const destDir = join(s.root, "policy dir");
+  mkdirSync(skills);
+  mkdirSync(destDir);
+  const fileDest = join(destDir, "plannotator.toml");
+  const installed = join(skills, "plannotator-review");
+  const run = () => {
+    const r = runCopy({ source, skills, fileSource, fileDest });
+    expect(r.code, r.out).toBe(0);
+  };
+  const written = [join(installed, "SKILL.md"), join(installed, "agents", "openai.yaml"), join(installed, ".plannotator-installed"), fileDest];
+  const old = 946684800;
+
+  run();
+  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toBe("v1\n");
+  expect(readFileSync(fileDest, "utf8")).toBe("rule = 1\n");
+  for (const file of written) utimesSync(file, old, old);
+  run();
+  expect(written.filter((file) => Math.round(statSync(file).mtimeMs / 1000) !== old)).toEqual([]);
+
+  writeFileSync(join(source, "SKILL.md"), "v2\n");
+  writeFileSync(fileSource, "rule = 2\n");
+  run();
+  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toBe("v2\n");
+  expect(readFileSync(fileDest, "utf8")).toBe("rule = 2\n");
+
+  writeFileSync(join(installed, "stray.md"), "left over\n");
+  run();
+  expect(existsSync(join(installed, "stray.md"))).toBe(false);
+  expect(readFileSync(join(installed, ".plannotator-installed"), "utf8")).toBe("");
+}
 
 function extractPs1QwenRegions(): string {
   const ps = ps1Text();
@@ -7645,12 +7697,52 @@ describe.skipIf(QWEN_PS_RUNNERS.length === 0)("Windows installers' Qwen Code ste
       mkdirSync(skills, { recursive: true });
       symlinkSync(shared, join(skills, "plannotator-review"), process.platform === "win32" ? "junction" : "dir");
       const source = join(scriptsDir, "..", "apps", "qwen-code", "skills", "plannotator-review");
-      const fn = extractRegion(ps1Text(), "function Copy-SkillIfPresent {", "\n# Captured tail of git's stderr", "Copy-SkillIfPresent");
-      const body = `$ErrorActionPreference = "Stop"\n${fn.slice(0, fn.indexOf("\n}\n") + 3)}\nCopy-SkillIfPresent ${psQuote(source)} ${psQuote(skills)}\nexit 0\n`;
+      const body = `$ErrorActionPreference = "Stop"\n${ps1CopyFunctions()}\nCopy-SkillIfPresent ${psQuote(source)} ${psQuote(skills)}\nexit 0\n`;
       const r = spawnPs(shell, s, body, {});
       expect(r.code).toBe(0);
       expect(readFileSync(join(shared, "SKILL.md"), "utf8")).toBe("shared copy\n");
       expect(readFileSync(join(skills, "plannotator-review", "SKILL.md"), "utf8")).toContain("is_background: true");
+    }, QWEN_PS_TIMEOUT_MS);
+
+    test(`install.ps1 (${shell.split(/[\\/]/).pop()}): an update leaves an unchanged skill or file alone`, () => {
+      const s = setupQwenPs(roots);
+      checkCopyIfChanged(s, (p) =>
+        spawnPs(
+          shell,
+          s,
+          `$ErrorActionPreference = "Stop"\n${ps1CopyFunctions()}\nCopy-SkillIfPresent ${psQuote(p.source)} ${psQuote(p.skills)}\nCopy-FileIfChanged ${psQuote(p.fileSource)} ${psQuote(p.fileDest)}\nexit 0\n`,
+          {},
+        ),
+      );
+    }, QWEN_PS_TIMEOUT_MS);
+  }
+
+  if (process.platform === "win32") {
+    test("install.cmd (cmd.exe): an update leaves an unchanged skill or file alone", () => {
+      const s = setupQwenPs(roots);
+      checkCopyIfChanged(s, (p) => {
+        const driver = join(s.root, `driver-${Math.random().toString(36).slice(2)}.cmd`);
+        const lines = [
+          "@echo off",
+          "setlocal EnableDelayedExpansion",
+          'if exist "check out" (',
+          "    for %%S in (plannotator-review) do (",
+          '        call :CopySkillIfChanged "check out\\%%S" "!DRV_SKILLS!\\%%S"',
+          "    )",
+          '    for %%F in ("check out\\*.toml") do call :CopyFileIfChanged "%%~fF" "!DRV_DEST_DIR!\\%%~nxF" >nul 2>&1',
+          ")",
+          "exit /b 0",
+          extractRegion(cmdText(), "REM An update leaves files that did not change", "\n:WriteInstallFlags", "install.cmd's copy-if-changed subroutines"),
+        ];
+        writeFileSync(driver, lines.join("\r\n") + "\r\n");
+        const r = Bun.spawnSync([process.env.ComSpec ?? "cmd.exe", "/d", "/c", driver], {
+          env: qwenPsEnv(s, { DRV_SKILLS: p.skills, DRV_DEST_DIR: join(p.fileDest, "..") }),
+          cwd: s.root,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+      });
     }, QWEN_PS_TIMEOUT_MS);
   }
 });

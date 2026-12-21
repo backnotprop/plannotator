@@ -46,10 +46,10 @@
  *    skill emoji's reply (a reaction, not words) or a Re-ask press.
  * Taken-back messages count nowhere. Action items are not questions.
  */
-import { isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
-import { decisionRowOf, reaskedLookup, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
+import { reaskedLookup } from "@plannotator/shared/inbox/decision-data";
+import type { UsageDayInput } from "@plannotator/shared/inbox/usage-days";
 
 export interface InboxKeepingUp {
   open: number;
@@ -69,43 +69,8 @@ const DAY = 24 * HOUR;
 /** A thread is idle once its newest message is this many UTC days before the report's day. */
 export const KEEPING_UP_IDLE_DAYS = 7;
 
-const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
-const msOf = (iso: unknown): number | null => {
-  if (typeof iso !== "string") return null;
-  const at = Date.parse(iso);
-  return Number.isFinite(at) ? at : null;
-};
-const hasWords = (text: unknown): boolean => typeof text === "string" && text.trim() !== "";
-
-/** Whether a person's message is an answer they wrote (not a note the Inbox wrote, a reaction or a Re-ask press). */
-function personAnswer(m: InboxMessage): boolean {
-  if (!isPersonAuthor(m.author) || isInboxNote(m) || isInboxCoordinatorReply(m)) return false;
-  if ((m.reask?.length ?? 0) > 0) return false;
-  return !m.skill_reaction;
-}
-
-/**
- * When a question or action item stopped waiting on the person (ms), Infinity while it still waits, or null when it
- * never waited on them (not an agent's, taken back, unreadable).
- */
-function settledAt(q: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>): number | null {
-  const asked = byId.get(q.message_id);
-  const askedAt = asked ? msOf(asked.created_at) : null;
-  if (!asked || !isAgentAuthor(asked.author) || asked.taken_back_at || askedAt === null) return null;
-  // Each way it can stop waiting, at its own moment; one whose moment cannot be read counts from when it was asked.
-  const times: (number | null)[] = [];
-  if (q.superseded_by) times.push(msOf(byId.get(q.superseded_by.message_id)?.created_at));
-  if (q.set_aside) times.push(msOf(q.set_aside.at));
-  if (q.answered_in_reply) times.push(msOf(q.answered_in_reply.at));
-  if (q.action_result) times.push(msOf(q.action_result.person?.at) ?? msOf(q.action_result.at));
-  if (q.answer && q.revision > 0 && q.sent_revision === q.revision) times.push(msOf(q.sent_reply_id ? byId.get(q.sent_reply_id)?.created_at : null) ?? msOf(q.picked_at));
-  let at = Number.POSITIVE_INFINITY;
-  for (const t of times) at = Math.min(at, t ?? askedAt);
-  return at;
-}
-
-/** The day's counts. `tick` is called once per message and question (the caller's time budget). */
-export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () => void = () => {}): InboxKeepingUp {
+/** The day's counts. `tick` is called once per question (the caller's time budget). */
+export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => void = () => {}): InboxKeepingUp {
   const start = Date.parse(`${day}T00:00:00Z`);
   if (!Number.isFinite(start)) throw new Error("keeping up: bad day");
   const end = start + DAY;
@@ -121,92 +86,71 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
     answerHours: 0,
   };
 
-  // Messages that hold a question or an action item (by id only).
-  const asking = new Set<string>();
-  for (const q of input.questions) asking.add(q.message_id);
-
+  const days = input.days;
   const hours = new Set<number>();
   const addHour = (at: number | null) => {
     if (at !== null && at >= start && at < end) hours.add(new Date(at).getUTCHours());
   };
-  const newest = new Map<string, string>(); // thread → newest message's UTC day, up to `day`
-  const firstAgent = new Map<string, number>(); // thread → its earliest agent message (ms), up to `day`
-  const replies: { thread: string; at: number }[] = []; // the person's replies written that day
-  const roots: InboxMessage[] = [];
-  for (const m of input.messages) {
-    tick();
-    if (m.taken_back_at) continue;
-    const d = dayOf(m.created_at);
-    if (!d || d > day) continue;
-    const seen = newest.get(m.thread_id);
-    if (seen === undefined || d > seen) newest.set(m.thread_id, d);
-    if (m.reply_to === null) roots.push(m);
-    if (m.author.kind === "agent") {
-      const at = msOf(m.created_at);
-      const first = firstAgent.get(m.thread_id);
-      if (at !== null && (first === undefined || at < first)) firstAgent.set(m.thread_id, at);
-    }
-    if (d !== day) continue;
-    if (m.author.kind === "agent") {
-      out.agentMessages++;
-      if (!asking.has(m.id)) out.askNothing++;
-    } else if (m.reply_to !== null && personAnswer(m)) {
-      const at = msOf(m.created_at);
-      if (at !== null) replies.push({ thread: m.thread_id, at });
-    }
-  }
   // A reply answers only in a thread an agent had already written in; starting a thread is not answering.
-  for (const r of replies) {
-    const first = firstAgent.get(r.thread);
-    if (first !== undefined && first < r.at) addHour(r.at);
+  for (const [thread, ats] of days.repliesOn(day)) {
+    const first = input.firstAgentAt(thread, day);
+    if (first !== undefined) for (const at of ats) if (first < at) addHour(at);
   }
   const isReasked = reaskedLookup(input);
+  const newest = days.newestUpTo(day);
+  const dayStart = new Map<string, number>();
   const openThreads = new Set<string>();
-  for (const root of roots) {
-    const archived = dayOf(root.resolved_at);
-    if (archived && archived <= day) continue;
+  for (const root of days.rootList()) {
+    if (root.day > day || (root.resolved && root.resolved <= day)) continue;
     out.open++;
-    openThreads.add(root.thread_id);
-    const last = newest.get(root.thread_id);
-    if (last && (start - Date.parse(`${last}T00:00:00Z`)) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
+    openThreads.add(root.thread);
+    const last = newest.get(root.thread);
+    // None since the counts' first day: a week or more before any day a report asks.
+    if (!last) {
+      out.idle7d++;
+      continue;
+    }
+    let lastStart = dayStart.get(last);
+    if (lastStart === undefined) dayStart.set(last, (lastStart = Date.parse(`${last}T00:00:00Z`)));
+    if ((start - lastStart) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
   }
 
+  // Agents' messages that day, less those holding a question or an action item.
+  const asking = new Set<string>();
   const waiting = new Set<string>();
   for (const q of input.questions) {
     tick();
-    const asked = input.byId.get(q.message_id);
-    if (asked && openThreads.has(asked.thread_id) && !waiting.has(asked.thread_id) && msOf(asked.created_at)! < end) {
-      const settled = settledAt(q, input.byId);
+    if (q.agentDay === day) asking.add(q.messageId);
+    if (q.thread !== null && openThreads.has(q.thread) && !waiting.has(q.thread) && q.askedAt! < end) {
       // As the Inbox's own waiting count: one a still-waiting Re-ask lists is the agent's to ask again.
-      if (settled !== null && settled >= end && !isReasked(asked.thread_id, q.id)) waiting.add(asked.thread_id);
+      if (q.settled !== null && q.settled >= end && !isReasked(q.thread, q.id)) waiting.add(q.thread);
     }
     // The person's own mark on an action item (Done, Can't do it, Skip) answers it.
-    const mark = q.action_result;
-    if (mark) addHour(mark.by === "person" ? (mark.staged ? null : msOf(mark.at)) : msOf(mark.person?.at));
-    const row = decisionRowOf(q, input.byId, input.headOf, input.closedByArchive);
-    if (!row) continue;
-    if (row.fate === "replaced") {
-      const by = q.superseded_by ? msOf(input.byId.get(q.superseded_by.message_id)?.created_at) : null;
-      if (by !== null && by >= start && by < end) out.withdrawn++;
+    addHour(q.markAt);
+    if (q.unreadable) throw new Error("keeping up: a question that can't be read");
+    if (q.fate === null) continue;
+    if (q.fate === "replaced") {
+      if (q.replacedAt !== null && q.replacedAt >= start && q.replacedAt < end) out.withdrawn++;
       continue;
     }
-    if ((row.fate !== "answered" && row.fate !== "skipped") || row.answered_at === null) continue;
-    if (!(row.answered_at >= start && row.answered_at < end)) continue;
-    addHour(row.answered_at);
-    if (row.fate === "skipped") {
+    if ((q.fate !== "answered" && q.fate !== "skipped") || q.answered === null) continue;
+    if (!(q.answered >= start && q.answered < end)) continue;
+    addHour(q.answered);
+    if (q.fate === "skipped") {
       out.how.skipped++;
       continue;
     }
-    const waited = row.answered_at - row.asked_at;
+    const waited = q.answered - q.rowAsked;
     if (waited < 5 * MINUTE) out.answerTime.under5m++;
     else if (waited < HOUR) out.answerTime.under1h++;
     else if (waited < DAY) out.answerTime.under1d++;
     else out.answerTime.longer++;
-    const answer = q.answer;
-    if (hasWords(answer?.other) || hasWords(answer?.note) || hasWords(answer?.text)) out.how.ownWords++;
-    else if (row.took === true) out.how.recommended++;
+    if (q.ownWords) out.how.ownWords++;
+    else if (q.took === true) out.how.recommended++;
     else out.how.otherChoice++;
   }
+  out.agentMessages = days.agentMessagesOn(day);
+  out.askNothing = out.agentMessages - asking.size;
   out.answerHours = hours.size;
   out.waiting = waiting.size;
   return out;

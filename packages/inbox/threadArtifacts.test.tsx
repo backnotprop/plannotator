@@ -169,14 +169,14 @@ async function openThread() {
   return el;
 }
 
-test.skipIf(!hasDom)('the header: an Artifacts button, its count in its name and no figure, icons at the right; none on a thread with nothing', async () => {
+test.skipIf(!hasDom)('the header: an Artifacts button with its count on the icon and in its name, icons at the right; none on a thread with nothing', async () => {
   const el = await openThread();
   const b = button(el)!;
   // Seven artifacts: the image in the text (also attached: one), the spec, the sketch, the after image, the ZIP, the guide, the SQL.
   expect(b.getAttribute('aria-label')).toBe('Artifacts, 7');
   expect(b.getAttribute('aria-pressed')).toBe('false');
   expect(b.hasAttribute('title')).toBe(false);
-  expect(b.textContent).toBe('');
+  expect(b.querySelector('.ib-artbtn-n')!.textContent).toBe('7');
   const head = el.querySelector('section.ib-pane .ib-phead')!;
   const order = [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map((n) =>
     n.hasAttribute('data-artifacts-button') ? 'artifacts' : n.hasAttribute('data-expand-all') ? 'expand' : n.hasAttribute('data-thread-more') ? 'more' : n.classList.contains('ib-vsep') ? '|' : 'close',

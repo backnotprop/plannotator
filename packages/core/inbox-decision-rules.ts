@@ -76,8 +76,11 @@ export function decisionFateOf(question: DecisionFateFields, setAside: boolean, 
   return question.answer ? "picked_unsent" : "open";
 }
 
+/** The fields of a message a row reads. */
+export type DecisionMessage = Pick<InboxMessage, "id" | "thread_id" | "created_at" | "author" | "attachments" | "inline_images">;
+
 /** The row of one stored question, or null when it is not a question an agent asked. */
-export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
+export function decisionRowOf<M extends DecisionMessage>(question: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, M>, "get">, headOf: (projectId: string) => string, closedByArchive: (message: M) => boolean): DecisionRow | null {
   if (question.kind === "action") return null;
   // The person's coordinator answered it for them: not a decision of the person's (Decision data and the export).
   if (isInboxCoordinatorPick(question.picked_by)) return null;

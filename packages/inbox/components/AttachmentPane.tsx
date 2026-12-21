@@ -2695,7 +2695,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           {(folded || full) && (
             <div className="ib-sheet-h">
               <b>Comments</b>
-              {!onlyEarlier && <span className="ib-mut">{annotations.length}</span>}
+              {!onlyEarlier && <span className="ib-mut">{otherFiles && scope === 'all' ? documents.reduce((n, d) => n + d.annotations.length, 0) : annotations.length}</span>}
               <span className="ib-sp" />
               {isVideo && <span className="ib-mut ib-sheet-note">By time</span>}
               <button type="button" className="ib-iconbtn" onClick={closeSheet} aria-label="Close the comments">

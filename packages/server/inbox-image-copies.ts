@@ -196,8 +196,8 @@ export function recentInboxPictures(store: InboxStore, now = Date.now()): Stored
   const since = now - BACKFILL_DAYS * 86_400_000;
   const threads: { id: string; at: number }[] = [];
   for (const id of store.threadIds()) {
-    const ids = store.threadMessageIds(id);
-    const at = Date.parse(store.message(ids[ids.length - 1] ?? id)?.created_at ?? "");
+    if (!store.threadHasImages(id)) continue;
+    const at = store.threadLastAt(id);
     if (at >= since) threads.push({ id, at });
   }
   threads.sort((a, b) => b.at - a.at);
