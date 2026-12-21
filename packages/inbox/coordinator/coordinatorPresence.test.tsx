@@ -501,7 +501,7 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   expectBoth('idle');
 });
 
-test.skipIf(!hasDom)('an open card in the chat leaves the face at rest while its agent works and asks once it stops; a live prompt still asks', async () => {
+test.skipIf(!hasDom)('an open card in the chat, and the agent\'s mark for it, leave the face at rest while its agent works; it asks once it stops, and a live prompt still asks', async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const { useState } = await import('react');
   const chat = 'msg_cards';
@@ -518,7 +518,7 @@ test.skipIf(!hasDom)('an open card in the chat leaves the face at rest while its
       <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" turn={now.turn} asking />
     </>;
   }
-  update({ state: 'working' });
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'inbox' } });
   const host = await render(<Faces />);
   const moods = () => [...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'));
   expect(host.querySelector('[data-co-working]')).not.toBeNull();
@@ -526,6 +526,6 @@ test.skipIf(!hasDom)('an open card in the chat leaves the face at rest while its
   act(() => set({ turn: 'working', prompt: true }));
   expect(moods()).toEqual(['ask', 'idle']);
   act(() => set({ prompt: false }));
-  update({ state: 'idle' });
+  update({ state: 'idle', status_mark: { state: 'blocked', where: 'inbox' } });
   expect(moods()).toEqual(['ask', 'ask']);
 });
