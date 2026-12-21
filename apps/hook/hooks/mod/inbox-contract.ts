@@ -556,7 +556,7 @@ export interface InboxStepsWake {
 export function inboxStepsWakeLine(steps: InboxStepsWake): string {
   if (steps.stale) {
     const { days, open } = steps.stale
-    return `Your checklist here is out of date: nobody changed it for ${days} ${days === 1 ? 'day' : 'days'}, and it still shows ${open.length === 1 ? 'this step' : 'these steps'} as open: ${open.map((s) => `"${s.step}" (${s.status})`).join(', ')}. Fix it now with the steps action: send the whole list (read_thread shows it) with each of these set to done, waiting (on the person) or dropped, or to doing if you are on it now. If the work is over, clear the list with [].`
+    return `Your checklist here is out of date: nobody changed it for ${days} ${days === 1 ? 'day' : 'days'}, and it still shows ${open.length === 1 ? 'this step' : 'these steps'} as open: ${open.map((s) => `"${s.step}" (${s.status})`).join(', ')}. Fix it now with the steps action: send the whole list (read_thread shows it) with each of these set to done, waiting (on the person) or dropped, or to doing or todo if it is still yours to do. If the work is over, clear the list with [].`
   }
   return `Your checklist here: ${steps.done} of ${steps.total} done${steps.doing ? `; doing: ${steps.doing}` : ''}. If you're still working on this, keep it current.`
 }
