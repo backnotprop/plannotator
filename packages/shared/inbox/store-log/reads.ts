@@ -62,6 +62,14 @@ export function threadSessions(store: InboxStore, threadId: string): string[] {
   return [...out].sort();
 }
 
+/** A thread's Decision export input without `byId`, the whole message map every thread shares (each message is read on its own). */
+function decisionExport(store: InboxStore, threadId: string) {
+  const input = store.decisionExportInput(threadId);
+  if (!input) return null;
+  const { byId: _all, ...rest } = input;
+  return rest;
+}
+
 /** Each read as `[name, value]`, one thread and one message at a time, so a reader can take one part at a time. */
 function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
   const threads = store.threadIds();
@@ -104,7 +112,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
         earlierAnnotations: store.earlierAnnotations(id),
         sentMessageAnnotations: store.sentMessageAnnotations(id),
         replyDraft: store.replyDraft(id),
-        decisionExport: store.decisionExportInput(id),
+        decisionExport: decisionExport(store, id),
       },
     ];
   }

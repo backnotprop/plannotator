@@ -1,7 +1,7 @@
 /**
  * Compaction on a seeded world (scripts/inbox-perf/seed.ts), with the history the owner's Mac shows added through the
  * store's own writes (about 8.8 lines per question: typed notes, picks, Sends; 2.3 per message: looks and reads; 9.3
- * per steps list), then each project compacted by the real child (`inbox-compact`) and swapped in.
+ * per steps list; about 190 per swarm), then each project compacted by the real child (`inbox-compact`) and swapped in.
  *
  *   bun scripts/inbox-perf/compact-bench.ts --root /tmp/inbox-perf/seed-huge --out results-compact.json
  *
@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxError } from "../../packages/shared/inbox/schema";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { joinSwarm, markGhostSeen, setSwarmDoing, startSwarm } from "../../packages/shared/inbox/swarm";
 import { compactTempPath } from "../../packages/shared/inbox/store-log/jsonl-log";
 import { everyReadDigest, storeSessions, threadSessions } from "../../packages/shared/inbox/store-log/reads";
 import type { InboxCompactResult } from "../../packages/shared/inbox/store-log/compact";
@@ -86,7 +87,7 @@ function opens(dataDir: string) {
 }
 
 /** The owner's history, through the store's writes: typed notes on questions, looks on threads, steps updated. */
-function addHistory(dataDir: string, seed = 7) {
+function addHistory(dataDir: string, seed = 7, say: (what: string) => void = () => {}) {
   let s = seed;
   const random = () => ((s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
   const store = InboxStore.open(dataDir, { now: () => NOW });
@@ -112,6 +113,7 @@ function addHistory(dataDir: string, seed = 7) {
     }
     if (random() < 0.8) refused(() => store.sendReply(sent.message.id, { questions: [{ key: q.key, revision }], idempotency_key: `bench-${i}` }));
   }
+  say("questions");
   // Looks and reads on roots until messages average about 2.3 lines.
   const lines = () => statLines(dataDir, "messages.jsonl");
   const target = Math.floor(2.3 * threads.reduce((n, id) => n + store.threadMessageIds(id).length, 0));
@@ -121,10 +123,22 @@ function addHistory(dataDir: string, seed = 7) {
     refused(() => store.markRead(open[Math.floor(random() * open.length)]!, i % 2 === 0));
     if (i % 500 === 499) have = lines();
   }
+  say("reads");
   // Steps: a list per agent thread, updated about nine times.
   for (const thread of threads.slice(0, Math.floor(threads.length / 3))) {
     const agent = agentList[Math.floor(random() * agentList.length)]!;
     for (let n = 0; n < 9; n++) store.setThreadSteps({ thread_id: thread, agent, steps: [{ step: "Read the code", status: n > 2 ? "done" : "doing" }, { step: "Write the change", status: n > 5 ? "done" : "waiting" }, { step: `Check ${n}`, status: "waiting" }] });
+  }
+  say("steps");
+  // Swarms: one per hundred threads, three members, about 190 lines each (doing lines and the person's looks).
+  for (const thread of threads.filter((id) => store.message(id)!.resolved_at === null).slice(0, Math.ceil(threads.length / 100))) {
+    startSwarm(store, thread);
+    const members = agentList.slice(0, 3);
+    for (const agent of members) joinSwarm(store, thread, { session: agent.session, host: agent.host, name: agent.name });
+    for (let n = 0; n < 186; n++) {
+      if (n % 6 === 5) markGhostSeen(store, thread);
+      else setSwarmDoing(store, thread, members[n % members.length]!.session, `Working on part ${n} of the change`);
+    }
   }
 }
 
@@ -158,7 +172,8 @@ const dataDir = join(work, "data");
 cpSync(join(root, "data"), dataDir, { recursive: true });
 refuseRealDataDir(dataDir, "scripts/inbox-perf/compact-bench.ts");
 const historyStarted = performance.now();
-addHistory(dataDir);
+const say = (what: string) => process.stderr.write(`${Math.round(performance.now() - historyStarted)} ms ${what}\n`);
+addHistory(dataDir, 7, say);
 const historyMs = Math.round(performance.now() - historyStarted);
 const before = shape(dataDir);
 const openBefore = opens(dataDir);
