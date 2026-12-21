@@ -109,3 +109,27 @@ for (const seed of [3, 17]) {
     }
   });
 }
+
+test("a catch-up's question payloads read no thread and equal the ones a store holding every message sends (archived, held alerts)", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-event-payload-"));
+  roots.push(dataDir);
+  writeInboxWorld({ dataDir, seed: 11, steps: 400 });
+  const held = InboxStore.open(dataDir);
+  const questions = [...held.eachChangeSince(0)].filter((line) => line.kind === "question");
+  expect(questions.length).toBeGreaterThan(20);
+  const limited = InboxStore.open(dataDir, { threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });
+  limited.kept().cache.evictAll();
+  const reads = limited.kept().cache.stats().reads;
+  const payloads = questions.map((line) => sent(limited, line));
+  expect(limited.kept().cache.stats().reads).toBe(reads);
+  // As the payload was built from the message itself: its held alert, its thread, its archive (`questionsOf`).
+  const expected = questions.map((line) => {
+    const record = line.record as { message_id: string; key: string };
+    const message = held.message(record.message_id)!;
+    if (message.alert_held_until) return JSON.stringify({ seq: line.seq, kind: "swarm", id: line.id, thread_id: message.thread_id });
+    return JSON.stringify({ seq: line.seq, kind: "question", id: line.id, thread_id: message.thread_id, question: held.questionsOf(message.id).find((q) => q.key === record.key) });
+  });
+  expect(payloads).toEqual(expected);
+  expect(payloads.some((text) => text.includes('"kind":"swarm"'))).toBe(true);
+  expect(payloads.some((text) => text.includes('"state":"closed"'))).toBe(true);
+});
