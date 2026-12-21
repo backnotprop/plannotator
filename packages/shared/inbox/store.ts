@@ -9556,15 +9556,15 @@ export class InboxStore {
    * lists them, wherever their project is.
    */
   taggedThreadsOf(session: string): string[] {
-    const out = new Set<string>();
+    const found: string[] = [];
     // A tag not taken yet has no delivery: its message is a delivery candidate.
-    for (const message of this.inLogOrder(this.deliveryCandidates.keys())) {
+    for (const message of this.deliveryCandidates.values()) {
       if (!isPersonAuthor(message.author) || this.isOwner(message, session)) continue;
       const tag = tagOf(message, session);
       // A hand-off's stop notice is not a tag: the former owner was not tagged here.
-      if (tag && !tag.delivery && !tag.read_at && !tag.handed_away) out.add(message.thread_id);
+      if (tag && !tag.delivery && !tag.read_at && !tag.handed_away) found.push(message.id);
     }
-    return [...out];
+    return [...new Set(this.inLogOrder(found).map((message) => message.thread_id))];
   }
 
   /**
@@ -9573,12 +9573,12 @@ export class InboxStore {
    * message), wherever their project is.
    */
   addressedThreadsOf(session: string): string[] {
-    const out = new Set<string>();
+    const found: string[] = [];
     // Pending for its owner means no delivery yet: a delivery candidate.
-    for (const message of this.inLogOrder(this.deliveryCandidates.keys())) {
-      if (isPersonAuthor(message.author) && message.to?.session === session && this.pendingFor(message, session, {})) out.add(message.thread_id);
+    for (const message of this.deliveryCandidates.values()) {
+      if (isPersonAuthor(message.author) && message.to?.session === session && this.pendingFor(message, session, {})) found.push(message.id);
     }
-    return [...out];
+    return [...new Set(this.inLogOrder(found).map((message) => message.thread_id))];
   }
 
   /**

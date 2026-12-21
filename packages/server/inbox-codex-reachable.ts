@@ -27,7 +27,6 @@ interface WroteIn {
 }
 
 interface ThreadRead {
-  version: string;
   /** Its newest message, from anyone (ms). */
   moved: number | null;
   /** Each Codex session's newest message in it: its project, when (ms), its seq; and its first message's seq. */
@@ -46,14 +45,19 @@ export interface CodexReachable {
 }
 
 export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "knownCli" | "status">, now: () => number = Date.now): CodexReachable {
-  let cached: { cursor: number; bySession: Map<string, WroteIn> } | null = null;
-  /** Per thread a Codex session wrote in, as of its version: when it last moved, and each Codex session's newest message there. */
-  let threadsRead = new Map<string, ThreadRead>();
+  let cached: { cursor: number; reloads: number; bySession: Map<string, WroteIn> } | null = null;
+  /** Each thread a Codex session wrote in, as read last: when it last moved, and each Codex session's newest message there. */
+  const threadsRead = new Map<string, ThreadRead>();
+  /** Each Codex session's newest message and its threads' last move, merged from `threadsRead`. */
+  const perSession = new Map<string, { first: number; project: string; at: number; seq: number; moved: number }>();
+  /** Threads with a message line since the last read: only these are read again, and only their sessions merged again. */
+  const dirty = new Set<string>();
+  let reloads = -1;
+  store.subscribe((line) => {
+    if (line.kind === "message") dirty.add(line.record.thread_id);
+  });
   const readThread = (threadId: string): ThreadRead => {
-    const version = store.threadVersion(threadId);
-    const known = threadsRead.get(threadId);
-    if (known?.version === version) return known;
-    const read: ThreadRead = { version, moved: null, sessions: new Map() };
+    const read: ThreadRead = { moved: null, sessions: new Map() };
     for (const id of store.threadMessageIds(threadId)) {
       const message = store.message(id);
       if (!message || message.taken_back_at) continue;
@@ -68,37 +72,53 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
       if (!newest) read.sessions.set(session, { project: project.id, at, seq, first: seq });
       else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
     }
+    if (read.sessions.size > 0) threadsRead.set(threadId, read);
+    else threadsRead.delete(threadId);
     return read;
+  };
+  const merge = (session: string): void => {
+    let known: { first: number; project: string; at: number; seq: number; moved: number } | null = null;
+    for (const threadId of store.threadsWrittenBy(INBOX_CODEX_HOST, session)) {
+      const thread = threadsRead.get(threadId) ?? readThread(threadId);
+      const newest = thread.sessions.get(session);
+      if (!newest) continue;
+      // The newest message wins; of two at one time, the later written, as a walk of every message in log order finds it.
+      if (!known) known = { ...newest, moved: thread.moved! };
+      else {
+        known.first = Math.min(known.first, newest.first);
+        known.moved = Math.max(known.moved, thread.moved!);
+        if (newest.at > known.at || (newest.at === known.at && newest.seq > known.seq)) Object.assign(known, { project: newest.project, at: newest.at, seq: newest.seq });
+      }
+    }
+    if (known) perSession.set(session, known);
+    else perSession.delete(session);
   };
   /** The Codex sessions that wrote in a thread here, read again only when the store moved, each thread only when it moved. */
   const wroteIn = (): Map<string, WroteIn> => {
-    if (cached?.cursor === store.cursor()) return cached.bySession;
-    const read = new Map<string, ThreadRead>();
-    const wrote: { session: string; first: number; project: string; at: number; seq: number; moved: number }[] = [];
-    for (const session of store.agentSessionsOfHost(INBOX_CODEX_HOST)) {
-      let known: (typeof wrote)[number] | null = null;
-      for (const threadId of store.threadsWrittenBy(INBOX_CODEX_HOST, session)) {
-        const thread = read.get(threadId) ?? readThread(threadId);
-        read.set(threadId, thread);
-        const newest = thread.sessions.get(session);
-        if (!newest) continue;
-        // The newest message wins; of two at one time, the later written, as a walk of every message in log order finds it.
-        if (!known) known = { session, ...newest, moved: thread.moved! };
-        else {
-          known.first = Math.min(known.first, newest.first);
-          known.moved = Math.max(known.moved, thread.moved!);
-          if (newest.at > known.at || (newest.at === known.at && newest.seq > known.seq)) Object.assign(known, { project: newest.project, at: newest.at, seq: newest.seq });
-        }
+    if (cached?.cursor === store.cursor() && cached.reloads === store.reloadCount()) return cached.bySession;
+    let sessions: Iterable<string>;
+    if (reloads !== store.reloadCount()) {
+      reloads = store.reloadCount();
+      threadsRead.clear();
+      perSession.clear();
+      dirty.clear();
+      sessions = store.agentSessionsOfHost(INBOX_CODEX_HOST);
+    } else {
+      const touched = new Set<string>();
+      for (const threadId of dirty) {
+        for (const session of threadsRead.get(threadId)?.sessions.keys() ?? []) touched.add(session);
+        for (const session of readThread(threadId).sessions.keys()) touched.add(session);
       }
-      if (known) wrote.push(known);
+      dirty.clear();
+      sessions = touched;
     }
-    threadsRead = read;
+    for (const session of sessions) merge(session);
     const bySession = new Map<string, WroteIn>();
-    for (const { session, project, at, moved } of wrote.sort((a, b) => a.first - b.first)) {
+    for (const [session, { project, at, moved }] of [...perSession].sort((a, b) => a[1].first - b[1].first)) {
       const root = store.project(project)?.root;
       if (root !== undefined) bySession.set(session, { root, at, moved });
     }
-    cached = { cursor: store.cursor(), bySession };
+    cached = { cursor: store.cursor(), reloads, bySession };
     return bySession;
   };
   const known = (session: string) => wake.status(session) === "alive" && wroteIn().has(session);
