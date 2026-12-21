@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { runInboxCommand } from "./run";
-import { untilOf } from "./threads";
+import { rankedPriority, THREAD_COMMANDS, untilOf } from "./threads";
 
 const FAR = "ibx_far1";
 const HERE = "ibx_here";
@@ -217,4 +217,19 @@ describe("threads by command", () => {
     }
     expect(w.sent.some((s) => s.path.endsWith("/snooze"))).toBe(false);
   });
+});
+
+test("with the Priority ranking on, an agent's priority is sent as its item, and never to a computer that would keep it as the person's", async () => {
+  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const sent: unknown[] = [];
+  const run = (word: string, marks: string[]) => {
+    const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks } };
+    const ctx = { self: "plannotator", again: "again", by: { host: "codex" }, post: async (_ref: unknown, body: unknown) => (sent.push(body), {}) };
+    return command.run({ refs: [ref], words: [word], flags: new Map([["--urgency", "high"], ["--blocks", "docs; deploy"]]) } as never, ctx as never);
+  };
+  await run("on", ["priority-items"]);
+  await run("off", ["priority-items"]);
+  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"], blocked_by: [] } }, { item: true, priority: false }]);
+  await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
+  expect(sent).toHaveLength(2);
 });
