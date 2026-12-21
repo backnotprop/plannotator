@@ -2657,9 +2657,10 @@ export class InboxStore {
     return this.rootsByProject.get(projectId) ?? EMPTY_IDS;
   }
 
-  /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`), in log order. */
+  /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`), in log order, read a thread at a time. */
   grillMeMessages(): InboxMessage[] {
-    return this.inLogOrder(this.messageIndexes.grillMe);
+    const thread = (id: string) => this.messageThread(id) ?? "";
+    return this.inLogOrder([...this.messageIndexes.grillMe].sort((a, b) => thread(a).localeCompare(thread(b))));
   }
 
   /** How many sends of the person's own (routines-intro.ts `routinesIntroSend`) each local day holds. */
