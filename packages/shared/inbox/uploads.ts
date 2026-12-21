@@ -39,7 +39,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { copyFile, open, type FileHandle } from "node:fs/promises";
+import { copyFile, open, readdir, readFile, stat, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import {
   inboxAttachmentId,
@@ -57,7 +57,7 @@ import {
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
 import { cutText } from "@plannotator/core/inbox-questions";
-import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
+import { inboxImageBlobStored, removeOrphanInboxBlobCopies, removeOrphanInboxBlobCopiesAsync } from "./blob-copies";
 import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
 import { InboxError } from "./schema";
 
@@ -616,4 +616,99 @@ function removeStaleUploadTemps(inboxDirPath: string, now: number): void {
   } catch {
     // No blobs yet.
   }
+}
+
+async function listInboxUploadsAsync(inboxDirPath: string): Promise<InboxUpload[]> {
+  let names: string[];
+  try {
+    names = await readdir(pendingDir(inboxDirPath));
+  } catch {
+    return [];
+  }
+  const out: InboxUpload[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const id = name.slice(0, -5);
+    if (!isInboxId("upl", id)) continue;
+    try {
+      const upload = parseUpload(await readFile(join(pendingDir(inboxDirPath), name), "utf8"));
+      if (upload) out.push(upload);
+    } catch {
+      // Gone or unreadable.
+    }
+  }
+  return out;
+}
+
+async function forgetOldUploadsAsync(
+  inboxDirPath: string,
+  uploads: readonly InboxUpload[],
+  old: readonly InboxUpload[],
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string> },
+): Promise<Set<string>> {
+  const keep = options.keep();
+  const stale = old.filter((u) => !keep.has(u.upload_id));
+  const staleIds = new Set(stale.map((u) => u.upload_id));
+  if (stale.length === 0) return staleIds;
+  const usedBlobs = options.usedBlobs();
+  await Promise.all(
+    [...staleIds].map((id) =>
+      unlink(join(pendingDir(inboxDirPath), `${id}.json`)).catch(() => {
+        // Already gone.
+      }),
+    ),
+  );
+  const stillHeld = new Set(uploads.filter((u) => !staleIds.has(u.upload_id)).map((u) => u.sha256));
+  for (const upload of stale) {
+    if (usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
+    try {
+      await unlink(inboxBlobPath(inboxDirPath, upload.sha256));
+    } catch {
+      // Already gone.
+    }
+  }
+  return staleIds;
+}
+
+async function removeStaleUploadTempsAsync(inboxDirPath: string, now: number): Promise<Set<string>> {
+  const blobs = inboxBlobsDir(inboxDirPath);
+  const liveBlobs = new Set<string>();
+  let names: string[];
+  try {
+    names = await readdir(blobs);
+  } catch {
+    return liveBlobs;
+  }
+  for (const name of names) {
+    if (!UPLOAD_TEMP_RE.test(name)) {
+      liveBlobs.add(name);
+      continue;
+    }
+    const path = join(blobs, name);
+    try {
+      if (now - (await stat(path)).mtimeMs > 10 * 60_000) await unlink(path);
+    } catch {
+      // Gone already.
+    }
+  }
+  return liveBlobs;
+}
+
+/**
+ * Non-blocking `sweepInboxUploads` for the background sweep timer: runs directory scans, stats, and unlinks via
+ * `node:fs/promises` and reuses the single `blobs/` listing when sweeping orphan blob copies so the event loop never
+ * stalls on large blob directories.
+ */
+export async function sweepInboxUploadsAsync(
+  inboxDirPath: string,
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string>; now?: number },
+): Promise<string[]> {
+  const now = options.now ?? Date.now();
+  const uploads = await listInboxUploadsAsync(inboxDirPath);
+  const old = uploads.filter((u) => now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
+  const staleIds = old.length > 0 ? await forgetOldUploadsAsync(inboxDirPath, uploads, old, options) : new Set<string>();
+  const liveBlobs = await removeStaleUploadTempsAsync(inboxDirPath, now);
+  // Last, once every blob this sweep removes is gone: their copies go with them using the already-read blob set.
+  await removeOrphanInboxBlobCopiesAsync(inboxDirPath, now, liveBlobs);
+  return [...staleIds];
 }

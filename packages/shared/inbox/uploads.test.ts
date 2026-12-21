@@ -13,7 +13,7 @@ import { inboxBlobPath, inboxBlobsDir } from "./attachments";
 import { inboxBlobCopiesDir, inboxBlobCopyPath } from "./blob-copies";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
-import { INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, receiveInboxUpload, sweepInboxUploads } from "./uploads";
+import { INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, receiveInboxUpload, sweepInboxUploads, sweepInboxUploadsAsync } from "./uploads";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -115,5 +115,27 @@ describe("uploads", () => {
     store.deleteThread(message.thread_id);
     expect(existsSync(inboxBlobPath(inbox, pending.sha256))).toBe(true);
     expect(existsSync(attachments[0]!.path)).toBe(false);
+  });
+
+  test("sweepInboxUploadsAsync forgets expired uploads, stale blob temps, and orphan blob copies while keeping drafted/used blobs and live copies", async () => {
+    const { store, inbox } = world();
+    const now = Date.parse("2026-10-14T12:00:00Z");
+    const old = now - INBOX_UPLOAD_KEEP_MS - 60_000;
+    const forgotten = await receiveInboxUpload(inbox, "old.txt", stream("old"), { at: at(old) });
+    const drafted = await receiveInboxUpload(inbox, "keep.txt", stream("keep"), { at: at(old) });
+    const fresh = await receiveInboxUpload(inbox, "fresh.txt", stream("fresh"), { at: at(now) });
+    mkdirSync(inboxBlobCopiesDir(inbox), { recursive: true });
+    const orphanCopy = inboxBlobCopyPath(inbox, forgotten.sha256, 640);
+    const liveCopy = inboxBlobCopyPath(inbox, drafted.sha256, 640);
+    writeFileSync(orphanCopy, "orphan");
+    writeFileSync(liveCopy, "live");
+
+    const swept = await sweepInboxUploadsAsync(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
+    expect(swept).toEqual([forgotten.upload_id]);
+    expect(listInboxUploads(inbox).map((u) => u.upload_id).sort()).toEqual([drafted.upload_id, fresh.upload_id].sort());
+    expect(existsSync(inboxBlobPath(inbox, forgotten.sha256))).toBe(false);
+    expect(existsSync(inboxBlobPath(inbox, drafted.sha256))).toBe(true);
+    expect(existsSync(orphanCopy)).toBe(false);
+    expect(existsSync(liveCopy)).toBe(true);
   });
 });

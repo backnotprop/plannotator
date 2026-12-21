@@ -8881,7 +8881,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
   // The first sweep reads `later`'s keep list, so it runs once the scheduled messages are read.
-  compose.sweep();
+  await compose.sweep();
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
@@ -9011,7 +9011,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const listener of artifactPinListeners) listener();
   });
   // The trash timer runs with the sweep, never at start: by then every record that names a blob has been read.
-  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), artifactMarks.timer())), INBOX_UPLOAD_SWEEP_MS);
+  const uploadSweep = setInterval(() => {
+    void compose.sweep();
+    syncSection("timer:upload-sweep:artifact-marks", () => artifactMarks.timer());
+  }, INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;
