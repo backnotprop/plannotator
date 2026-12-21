@@ -2042,8 +2042,8 @@ export class InboxStore {
         const ids = this.messageQuestions.get(line.record.message_id);
         if (ids) ids.add(line.record.id);
         else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
-        // Named once, read once: the asking message is held (it was just read above), a sent reply or a replacing
-        // message was just written (or the start's replay holds every thread).
+        // Named once, read once: the asking message, a sent reply or a replacing message was just written, so its
+        // thread is in memory unless the limits let it go since.
         for (const ref of [line.record.message_id, line.record.sent_reply_id, line.record.superseded_by?.message_id]) {
           if (typeof ref !== "string") continue;
           if (ref !== line.record.message_id) {
