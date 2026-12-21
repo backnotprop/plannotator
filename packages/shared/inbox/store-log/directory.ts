@@ -38,9 +38,12 @@ function hash64(kind: number, text: string): number {
 
 function grown<T extends Uint8Array | Uint16Array | Uint32Array | Int32Array | Float64Array>(array: T, size: number): T {
   const next = new (array.constructor as new (n: number) => T)(size);
-  next.set(array);
+  next.set(array.length > size ? array.subarray(0, size) : array);
   return next;
 }
+
+/** Room for `used` and an eighth more: what `trim` leaves, and half again is what a full array grows to. */
+const roomFor = (used: number): number => Math.max(1024, used + (used >> 3));
 
 export class InboxRecordDirectory {
   private count = 0;
@@ -294,26 +297,41 @@ export class InboxRecordDirectory {
   private pushOrder(entry: number, seq: number): void {
     if (this.orderCount > 0 && seq < this.orderSeq[this.orderCount - 1]!) this.ordered = false;
     if (this.orderCount === this.order.length) {
-      if (this.orderCount >= 2 * this.count) {
-        let kept = 0;
-        for (let at = 0; at < this.orderCount; at++) {
-          const e = this.order[at]!;
-          if (this.orderAt[e] !== at) continue;
-          this.order[kept] = e;
-          this.orderSeq[kept] = this.orderSeq[at]!;
-          this.orderAt[e] = kept++;
-        }
-        this.orderCount = kept;
-        this.compactions++;
-      }
+      if (this.orderCount >= 2 * this.count) this.compactOrder();
       if (this.orderCount === this.order.length) {
-        this.order = grown(this.order, this.order.length * 2);
-        this.orderSeq = grown(this.orderSeq, this.orderSeq.length * 2);
+        this.order = grown(this.order, this.order.length + (this.order.length >> 1));
+        this.orderSeq = grown(this.orderSeq, this.orderSeq.length + (this.orderSeq.length >> 1));
       }
     }
     this.order[this.orderCount] = entry;
     this.orderSeq[this.orderCount] = seq;
     this.orderAt[entry] = this.orderCount++;
+  }
+
+  private compactOrder(): void {
+    let kept = 0;
+    for (let at = 0; at < this.orderCount; at++) {
+      const e = this.order[at]!;
+      if (this.orderAt[e] !== at) continue;
+      this.order[kept] = e;
+      this.orderSeq[kept] = this.orderSeq[at]!;
+      this.orderAt[e] = kept++;
+    }
+    if (kept === this.orderCount) return;
+    this.orderCount = kept;
+    this.compactions++;
+  }
+
+  /** Give back the arrays' growth slack once a load is done: an eighth is left, and a full array grows by half. */
+  trim(): void {
+    this.compactOrder();
+    const size = roomFor(this.count);
+    if (size < this.kind.length) this.resize(size);
+    const order = roomFor(this.orderCount);
+    if (order < this.order.length) {
+      this.order = grown(this.order, order);
+      this.orderSeq = grown(this.orderSeq, order);
+    }
   }
 
   private lookup(high: number, low: number): number {
@@ -372,7 +390,11 @@ export class InboxRecordDirectory {
   }
 
   private grow(): void {
-    const size = this.kind.length * 2;
+    this.resize(this.kind.length + (this.kind.length >> 1));
+  }
+
+  private resize(size: number): void {
+    if (size === this.kind.length) return;
     this.hashHigh = grown(this.hashHigh, size);
     this.hashLow = grown(this.hashLow, size);
     this.kind = grown(this.kind, size);
