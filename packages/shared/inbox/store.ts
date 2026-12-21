@@ -304,7 +304,7 @@ import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from ".
 import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
-import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_VERSION, inboxIndexBuild, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
+import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_SHAPE, INBOX_INDEX_VERSION, inboxIndexBytes, inboxIndexWriter, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1790,7 +1790,7 @@ export class InboxStore {
     try {
       const state = serializeInboxIndex(store.indexFields(), InboxStore.indexClasses!);
       const files = inboxIndexFiles(store.dir, store.log.files(), replayed);
-      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, build: inboxIndexBuild(), seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
+      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, shape: INBOX_INDEX_SHAPE, build: inboxIndexWriter(), seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
       out.written = true;
     } catch (err) {
       out.error = err instanceof Error ? err.message : String(err);
@@ -1830,8 +1830,7 @@ export class InboxStore {
   private loadFromIndex(full: boolean): boolean {
     if (!this.log.files) return false;
     this.beginLoad(full);
-    const build = inboxIndexBuild();
-    const saved = readInboxIndex(this.dir, build);
+    const saved = readInboxIndex(this.dir);
     if (!saved) return false;
     const files = this.log.files();
     const from = inboxIndexCoverage(this.dir, saved.meta.files, files);

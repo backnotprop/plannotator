@@ -75,6 +75,32 @@ test("an index saved while a line was half written covers the file only to the l
   sameAsRebuilt(dataDir, now, true);
 }, 120_000);
 
+/** The index as another release would have written it: its header changed, its state the same. */
+function rewriteMeta(index: string, change: (meta: Record<string, unknown>) => void) {
+  const bytes = readFileSync(index);
+  const headEnd = 12 + bytes.readUInt32LE(8);
+  const meta = JSON.parse(bytes.subarray(12, headEnd).toString("utf8"));
+  change(meta);
+  const head = Buffer.from(JSON.stringify(meta));
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(head.length);
+  writeFileSync(index, Buffer.concat([bytes.subarray(0, 8), size, head, bytes.subarray(headEnd)]));
+}
+
+test("an index from another release of the same shape is read; one of another shape is not", () => {
+  const { dataDir, now } = world(13);
+  const index = inboxIndexPath(inboxDir(dataDir));
+  saves(dataDir, now);
+  rewriteMeta(index, (meta) => {
+    meta.build = "/Applications/plannotator-0.28.1";
+  });
+  sameAsRebuilt(dataDir, now, true);
+  rewriteMeta(index, (meta) => {
+    meta.shape = `${meta.shape}0`;
+  });
+  sameAsRebuilt(dataDir, now, false);
+}, 120_000);
+
 test("a torn or damaged index, a changed covered line and a rewritten file each start from the files", () => {
   const { dataDir, now } = world(9);
   const index = inboxIndexPath(inboxDir(dataDir));

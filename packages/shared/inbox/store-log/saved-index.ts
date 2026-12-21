@@ -5,7 +5,8 @@
  * It is never a source of truth: the record files are. It is used only when all of these hold, else the store
  * rebuilds from the files as without it:
  * - the file reads whole: its length and checksum match (a torn or damaged write is caught);
- * - it was written by this exact build (`inboxIndexBuild`): the code that worked it out is the code that reads it;
+ * - it has this build's shape (`INBOX_INDEX_SHAPE`: a hash of every source file the store imports), so the code that
+ *   worked it out is the code that reads it, whichever release wrote it;
  * - every file it covered is still the same file (inode) at least as long, with the same bytes as then in blocks
  *   spread over it and at its covered end, and the same modified time when nothing was written to it since (a rewrite,
  *   a compaction swap, a deletion, a truncation or an edit is caught; an edit in place, of the same length, between
@@ -20,6 +21,7 @@
 import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { deserialize, serialize } from "bun:jsc";
+import { inboxIndexShapeOf } from "./index-shape" with { type: "macro" };
 
 export const INBOX_INDEX_VERSION = 1;
 /** The compression level the index is written at. */
@@ -41,6 +43,7 @@ export interface InboxIndexFile {
 
 export interface InboxIndexMeta {
   version: number;
+  shape: string;
   build: string;
   seq: number;
   files: InboxIndexFile[];
@@ -156,47 +159,12 @@ export function inboxIndexCoverage(dir: string, saved: readonly InboxIndexFile[]
   return from;
 }
 
-const SOURCE_ROOTS = ["packages/shared/inbox", "packages/core"];
+/** The shape of the state this build works out (`index-shape.ts`, carried in the build): an index of another shape is not read. */
+export const INBOX_INDEX_SHAPE: string = `v${INBOX_INDEX_VERSION}:${inboxIndexShapeOf()}`;
 
-/**
- * This build, as an index records it: a compiled binary by its file, a bundle by its own file, and a source checkout
- * by every source file of the store and the shared types (path, size, time). An index from any other build is not read.
- */
-export function inboxIndexBuild(): string {
-  const parts: string[] = [`v${INBOX_INDEX_VERSION}`];
-  const here = import.meta.path;
-  const marker = `${join("packages", "shared", "inbox")}`;
-  const at = here.lastIndexOf(marker);
-  if (at >= 0 && existsSync(here)) {
-    const root = here.slice(0, at);
-    const walk = (folder: string) => {
-      let names: string[];
-      try {
-        names = readdirSync(folder).sort();
-      } catch {
-        return;
-      }
-      for (const name of names) {
-        const path = join(folder, name);
-        if (name === "node_modules") continue;
-        const stat = statSync(path);
-        if (stat.isDirectory()) walk(path);
-        else if (name.endsWith(".ts") && !name.endsWith(".test.ts")) parts.push(`${relative(root, path)}:${stat.size}:${stat.mtimeMs}`);
-      }
-    };
-    for (const folder of SOURCE_ROOTS) walk(join(root, folder));
-  } else {
-    for (const path of [here, process.execPath]) {
-      try {
-        const stat = statSync(path);
-        parts.push(`${path}:${stat.size}:${stat.mtimeMs}`);
-        break;
-      } catch {
-        // Not a file on disk (a compiled binary's own modules): the binary below.
-      }
-    }
-  }
-  return hashOf(Buffer.from(parts.join("\n")));
+/** Which binary or checkout wrote an index: recorded for a reader, never checked (the shape is). */
+export function inboxIndexWriter(): string {
+  return process.execPath === import.meta.path ? process.execPath : `${process.execPath} ${import.meta.path}`;
 }
 
 const PLAIN = new Set<object | null>([Object.prototype, Array.prototype, Map.prototype, Set.prototype, null]);
@@ -284,8 +252,8 @@ export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" 
   return MAGIC.length + size.length + head.length + payload.length;
 }
 
-/** The index as written, or null when there is none, it is torn or damaged, or another build or version wrote it. */
-export function readInboxIndex(dir: string, build: string): { meta: InboxIndexMeta; payload: Uint8Array } | null {
+/** The index as written, or null when there is none, it is torn or damaged, or of another shape or version. */
+export function readInboxIndex(dir: string, shape: string = INBOX_INDEX_SHAPE): { meta: InboxIndexMeta; payload: Uint8Array } | null {
   let bytes: Buffer;
   try {
     bytes = readFileSync(inboxIndexPath(dir));
@@ -302,7 +270,7 @@ export function readInboxIndex(dir: string, build: string): { meta: InboxIndexMe
   } catch {
     return null;
   }
-  if (meta.version !== INBOX_INDEX_VERSION || meta.build !== build) return null;
+  if (meta.version !== INBOX_INDEX_VERSION || meta.shape !== shape) return null;
   const payload = bytes.subarray(headEnd);
   if (payload.length !== meta.bytes || hashOf(payload) !== meta.hash) return null;
   try {
