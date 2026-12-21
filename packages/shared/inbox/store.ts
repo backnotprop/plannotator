@@ -1151,6 +1151,11 @@ export interface InboxThreadFacts {
   decide: InboxDecideFacts | null;
   /** `threadOwner` without live sessions. */
   owner: { host: string | null; session: string } | null;
+  /** Read from the thread's messages while they are in memory, on first ask (undefined until then). */
+  lastSent: InboxRowLastSent | null | undefined;
+  nudge: InboxGridNudgeRow | null | undefined;
+  codex: InboxThreadHostWrites | undefined;
+  turnLast: InboxTurnLast | null | undefined;
 }
 
 /**
@@ -1628,12 +1633,8 @@ export class InboxStore {
    * Per thread, the person's latest send (`personLastSent`) with the `threadVersion` it was read at: a list read with
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
-  private readonly lastSends = new Map<string, { reloads: number; lines: number; sent: InboxRowLastSent | null }>();
   /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
   private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
-  private readonly nudges = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
-  private readonly hostWrites = new Map<string, { version: string; value: InboxThreadHostWrites }>();
-  private readonly turnLasts = new Map<string, { version: string; value: InboxTurnLast | null }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
   private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
@@ -4142,6 +4143,10 @@ export class InboxStore {
       guideUnanswered,
       decide: this.decideFactsIn(all),
       owner: this.ownerOf(all),
+      lastSent: undefined,
+      nudge: undefined,
+      codex: undefined,
+      turnLast: undefined,
     };
   }
 
@@ -10096,7 +10101,6 @@ export class InboxStore {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
-    this.lastSends.clear();
     this.threadLines.clear();
     this.latest.clear();
     this.records = new InboxRecordDirectory();
@@ -11759,35 +11763,29 @@ export class InboxStore {
 
   /**
    * The person's latest send in the thread (core inbox-last-sent.ts), or null; a message they took back is none. Kept
-   * per thread until one of its messages changes (`lastSends`, by `threadVersion`), so a list read costs a lookup per
+   * per thread until one of its messages changes (with its summary), so a list read costs a lookup per
    * row; worked out again, it reads from the newest message back. Only the list the window and the phone read carries
    * it (`last_sent`): never anything an agent reads.
    */
   personLastSent(threadId: string): InboxRowLastSent | null {
-    const lines = this.threadLines.get(threadId) ?? 0;
-    const kept = this.lastSends.get(threadId);
-    if (kept?.reloads === this.reloads && kept.lines === lines) return kept.sent;
+    const facts = this.keptFacts.get(threadId);
+    if (facts?.lastSent !== undefined) return facts.lastSent;
     const ids = this.memberIds(threadId);
     let sent: InboxRowLastSent | null = null;
     for (let i = ids.length - 1; i >= 0 && !sent; i--) {
       const message = this.messages.get(ids[i]!);
       if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message], (id) => this.sentCommentWords(threadId, id));
     }
-    this.lastSends.set(threadId, { reloads: this.reloads, lines, sent });
+    if (facts) facts.lastSent = sent;
     return sent;
   }
 
-  /**
-   * When the person last sent in the thread (`personLastSent`'s time alone), or null. Never reads a send's words or
-   * comments; kept per thread until one of its messages changes, worked out again from the newest message back.
-   */
-  /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept per thread until one of its lines changes. */
+  /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept with its summary. */
   threadNudge(threadId: string): InboxGridNudgeRow | undefined {
-    const version = this.threadVersion(threadId);
-    const kept = this.nudges.get(threadId);
-    if (kept?.version === version) return kept.value;
+    const facts = this.keptFacts.get(threadId);
+    if (facts?.nudge !== undefined) return facts.nudge ?? undefined;
     const value = gridNudgeOfThread(this, threadId);
-    this.nudges.set(threadId, { version, value });
+    if (facts) facts.nudge = value ?? null;
     return value;
   }
 
@@ -11805,12 +11803,10 @@ export class InboxStore {
     if (launched) this.threadTurnLast(threadId);
   }
 
-  /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept per thread version. */
+  /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept with its summary. */
   threadHostWrites(threadId: string, host: string): InboxThreadHostWrites {
-    const key = `${host}\0${threadId}`;
-    const version = this.threadVersion(threadId);
-    const kept = this.hostWrites.get(key);
-    if (kept?.version === version) return kept.value;
+    const facts = host === INBOX_CODEX_HOST ? this.keptFacts.get(threadId) : undefined;
+    if (facts?.codex !== undefined) return facts.codex;
     const value: InboxThreadHostWrites = { moved: null, sessions: new Map() };
     for (const id of this.memberIds(threadId)) {
       const message = this.messages.get(id);
@@ -11826,16 +11822,14 @@ export class InboxStore {
       if (!newest) value.sessions.set(session, { project: project.id, at, seq, first: seq });
       else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
     }
-    if (value.sessions.size > 0) this.hostWrites.set(key, { version, value });
-    else this.hostWrites.delete(key);
+    if (facts) facts.codex = value;
     return value;
   }
 
-  /** The thread's newest message that is not a moved-questions note or a stop line (a launch's turn), kept per thread version. */
+  /** The thread's newest message that is not a moved-questions note or a stop line (a launch's turn), kept with its summary. */
   threadTurnLast(threadId: string): InboxTurnLast | null {
-    const version = this.threadVersion(threadId);
-    const kept = this.turnLasts.get(threadId);
-    if (kept?.version === version) return kept.value;
+    const facts = this.keptFacts.get(threadId);
+    if (facts?.turnLast !== undefined) return facts.turnLast;
     const ids = this.memberIds(threadId);
     let value: InboxTurnLast | null = null;
     for (let i = ids.length - 1; i >= 0; i--) {
@@ -11844,10 +11838,14 @@ export class InboxStore {
       value = { person: message.author.kind === "person", to: message.to?.session ?? null, scheduledRun: !!message.scheduled_run };
       break;
     }
-    this.turnLasts.set(threadId, { version, value });
+    if (facts) facts.turnLast = value;
     return value;
   }
 
+  /**
+   * When the person last sent in the thread (`personLastSent`'s time alone), or null. Never reads a send's words or
+   * comments; kept per thread until one of its messages changes, worked out again from the newest message back.
+   */
   personLastSentAt(threadId: string): string | null {
     const version = this.threadVersion(threadId);
     const kept = this.lastSentAts.get(threadId);
