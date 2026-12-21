@@ -1636,7 +1636,19 @@ export class InboxStore {
     const cached = line.kind === "message" || line.kind === "question" || line.kind === "annotation";
     // Its thread in memory before anything reads the record as it was (an evicted thread is read back first).
     const thread = cached ? this.cachedThread(line.kind, line.id, () => this.threadOfLine(line)) : this.threadOfLine(line);
-    if (cached) this.cache.use(thread);
+    if (!cached) return this.applyRecord(line, place, id, previous, thread);
+    this.cache.use(thread);
+    // Nothing the line's apply reads may evict the thread it writes to.
+    this.cache.busy(thread, true);
+    try {
+      this.applyRecord(line, place, id, previous, thread);
+    } finally {
+      this.cache.busy(thread, false);
+    }
+  }
+
+  /** `apply` from where the record's thread is known (and, for a message, question or annotation, in memory). */
+  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null): void {
     this.latest.set(id, line);
     const addsActions = line.kind === "message" && !!(line.record.page_actions as { added?: boolean } | undefined)?.added;
     const entry = this.records.put(line, thread, place, addsActions);
@@ -3268,6 +3280,8 @@ export class InboxStore {
       directory: this.records,
       indexes: this.messageIndexes,
       cache: this.cache,
+      /** A message, question or annotation as the store reads it (from memory, or its thread read back). */
+      record: (kind: InboxCachedKind, id: string) => (kind === "message" ? this.messages : kind === "question" ? this.questions : this.annotations).get(id),
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
       row: (threadId: string, facts: InboxThreadFacts) => this.decoratedRow(threadId, facts),
       freshRow: (threadId: string): InboxListRow | null => {

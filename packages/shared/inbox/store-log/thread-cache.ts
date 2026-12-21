@@ -117,7 +117,8 @@ export class InboxThreadCache {
   private readonly slots = new Map<string, Slot>();
   private bytes = 0;
   private holding = 0;
-  private clock = 0;
+  /** Threads a store call is writing to now (`busy`): never evicted until it is done. */
+  private readonly busyThreads = new Map<string, number>();
   /** Threads read from disk so far (`stats`). */
   private reads = 0;
   private evictions = 0;
@@ -148,6 +149,8 @@ export class InboxThreadCache {
     const slot = this.slots.get(key);
     if (slot?.state === "loading") throw new Error(`Inbox thread ${key} used while it is being read.`);
     if (slot) {
+      // While held (the replay) nothing is evicted, so the order and the time need no upkeep.
+      if (this.holding > 0) return;
       this.slots.delete(key);
       this.slots.set(key, slot);
       slot.usedAt = this.now();
@@ -155,6 +158,14 @@ export class InboxThreadCache {
     }
     this.load(key);
     this.trim(key);
+  }
+
+  /** A store call writes to this thread from now (`on`) until it is done: nothing it reads meanwhile evicts it. */
+  busy(threadId: string | null, on: boolean): void {
+    const key = threadId ?? NO_THREAD;
+    const count = (this.busyThreads.get(key) ?? 0) + (on ? 1 : -1);
+    if (count > 0) this.busyThreads.set(key, count);
+    else this.busyThreads.delete(key);
   }
 
   /**
@@ -177,7 +188,7 @@ export class InboxThreadCache {
   restore(kind: InboxCachedKind, threadId: string | null, id: string, record: InboxCachedRecord): void {
     this.use(threadId);
     const slot = this.slots.get(threadId ?? NO_THREAD)!;
-    this.viewOf(kind).put(id, record);
+    this.place(slot, kind, id, record, slot.records.get(`${kind}\0${id}`) ?? 0);
     slot.unbacked.add(`${kind}\0${id}`);
   }
 
@@ -205,11 +216,13 @@ export class InboxThreadCache {
 
   /** Evict every thread that may go: tests use it after each step, so every read after it is read back from disk. */
   evictAll(): void {
+    if (this.holding > 0) return;
     for (const [key, slot] of [...this.slots]) this.evict(key, slot);
   }
 
   clear(): void {
     this.slots.clear();
+    this.busyThreads.clear();
     this.bytes = 0;
     this.messages.clear();
     this.questions.clear();
@@ -259,7 +272,7 @@ export class InboxThreadCache {
   }
 
   private evict(key: string, slot: Slot, force = false): void {
-    if (!force && (slot.unbacked.size > 0 || key === NO_THREAD || slot.state === "loading" || this.source.pinned(key))) return;
+    if (!force && (slot.unbacked.size > 0 || key === NO_THREAD || slot.state === "loading" || this.busyThreads.has(key) || this.source.pinned(key))) return;
     for (const record of slot.records.keys()) {
       const at = record.indexOf("\0");
       this.viewOf(record.slice(0, at) as InboxCachedKind).drop(record.slice(at + 1));
