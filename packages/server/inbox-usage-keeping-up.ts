@@ -88,7 +88,7 @@ function personAnswer(m: InboxMessage): boolean {
  * When a question or action item stopped waiting on the person (ms), Infinity while it still waits, or null when it
  * never waited on them (not an agent's, taken back, unreadable).
  */
-function settledAt(q: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>): number | null {
+function settledAt(q: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">): number | null {
   const asked = byId.get(q.message_id);
   const askedAt = asked ? msOf(asked.created_at) : null;
   if (!asked || !isAgentAuthor(asked.author) || asked.taken_back_at || askedAt === null) return null;

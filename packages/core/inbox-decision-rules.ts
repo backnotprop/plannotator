@@ -77,7 +77,7 @@ export function decisionFateOf(question: DecisionFateFields, setAside: boolean, 
 }
 
 /** The row of one stored question, or null when it is not a question an agent asked. */
-export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
+export function decisionRowOf(question: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
   if (question.kind === "action") return null;
   // The person's coordinator answered it for them: not a decision of the person's (Decision data and the export).
   if (isInboxCoordinatorPick(question.picked_by)) return null;
