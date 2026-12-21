@@ -1268,7 +1268,7 @@ if (args[0] === "update-prepare") {
 // Internal: the Inbox's compaction of one project's record files, at low
 // priority (inbox-compact.ts). The name is INBOX_COMPACT_COMMAND.
 if (args[0] === "inbox-compact") {
-  process.exit(await runInboxCompactCommand());
+  process.exit(await runInboxCompactCommand(getCliVersion() ?? "dev"));
 }
 
 // Internal: the Inbox's background download of a newer release, at low

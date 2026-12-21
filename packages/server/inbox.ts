@@ -13213,7 +13213,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   }, 0);
 
   // Old record versions dropped in the background, a project at a time, in a child at low priority (inbox-compact.ts).
-  const stopCompaction = startInboxCompaction(store, { log: (event, data) => debugLog?.note(event, data) });
+  const stopCompaction = startInboxCompaction(store, { version, log: (event, data) => debugLog?.note(event, data) });
 
   let stopped = false;
   /** The tailnet port whose take-down failed at the stop, for the data-gone message. */

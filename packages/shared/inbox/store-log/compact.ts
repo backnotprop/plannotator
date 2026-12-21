@@ -146,6 +146,8 @@ export interface InboxCompactJob {
   pid: number;
   /** Override `COMPACT_WORTH` (tests compact small files). */
   worth?: { share: number; bytes: number };
+  /** The Inbox's version: the child compacts only for its own (`runInboxCompactCommand`). */
+  version?: string;
 }
 
 export interface InboxCompactedFile {
@@ -166,6 +168,8 @@ export interface InboxCompactResult {
   /** Null when nothing was worth compacting; false when the replays differed (nothing is left to swap). */
   same: boolean | null;
   ms: number;
+  /** The child's version; an Inbox takes copies only from its own. */
+  version?: string;
 }
 
 /** Plan each file, write the copies worth it, and check a replay of the project reads the same with them. */
