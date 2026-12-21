@@ -2128,10 +2128,47 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The coordinators' watch (inbox-coordinator-watch.ts), made below: told when a run line moved; the recap a coordinator's chat adds. */
   let coordinatorWatch: CoordinatorWatch | null = null;
   /** It is in a turn, or at a prompt in one: a note now would go into it. */
+  let coordinatorPass: {
+    thread: Map<string, ReturnType<typeof store.windowThread>>;
+    steps: Map<string, ReturnType<typeof store.threadSteps>[number] | null>;
+    run: Map<string, ReturnType<typeof launch.threadRun>>;
+    rootRun: Map<string, ReturnType<typeof launch.rootRun>>;
+  } | null = null;
+  const readCoordinatorThread = (threadId: string): ReturnType<typeof store.windowThread> => {
+    if (!coordinatorPass) return store.windowThread(threadId);
+    if (!coordinatorPass.thread.has(threadId)) coordinatorPass.thread.set(threadId, store.windowThread(threadId));
+    return coordinatorPass.thread.get(threadId)!;
+  };
+  const readCoordinatorSteps = (threadId: string): ReturnType<typeof store.threadSteps>[number] | null => {
+    if (!coordinatorPass) return store.threadSteps(threadId)[0] ?? null;
+    if (!coordinatorPass.steps.has(threadId)) coordinatorPass.steps.set(threadId, store.threadSteps(threadId)[0] ?? null);
+    return coordinatorPass.steps.get(threadId)!;
+  };
+  const readCoordinatorRun = (threadId: string): ReturnType<typeof launch.threadRun> => {
+    if (!coordinatorPass) return launch.threadRun(threadId);
+    if (!coordinatorPass.run.has(threadId)) coordinatorPass.run.set(threadId, launch.threadRun(threadId));
+    return coordinatorPass.run.get(threadId)!;
+  };
+  const readCoordinatorRootRun = (threadId: string): ReturnType<typeof launch.rootRun> => {
+    if (!coordinatorPass) return launch.rootRun(threadId);
+    if (!coordinatorPass.rootRun.has(threadId)) coordinatorPass.rootRun.set(threadId, launch.rootRun(threadId));
+    return coordinatorPass.rootRun.get(threadId)!;
+  };
+  const inCoordinatorPass = <T>(fn: () => T): T => {
+    if (coordinatorPass) return fn();
+    return launch.onePass(() => {
+      coordinatorPass = { thread: new Map(), steps: new Map(), run: new Map(), rootRun: new Map() };
+      try {
+        return fn();
+      } finally {
+        coordinatorPass = null;
+      }
+    });
+  };
   const coordinatorChatWorking = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
     const owner = store.threadOwner(c.thread_id);
     const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
-    const run = launch.threadRun(c.thread_id)?.run?.state;
+    const run = readCoordinatorRun(c.thread_id)?.run?.state;
     return agent?.state === "working" || run === "starting" || run === "working" || run === "waiting_answer" || run === "waiting_terminal";
   };
   // What each agent here runs in (inbox-runs-in.ts), bound once the launch engine and the wakes exist.
@@ -7841,19 +7878,129 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfId: () => machines.selfId,
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
+  const EMPTY_THREAD_IDS: ReadonlySet<string> = new Set();
+  /**
+   * The coordinator's view of the list (`rows` with Grid's fields and `agents` uncapped), without sorting sections,
+   * counting project folders, or decorating unrelated threads. When `onlyIds` is provided, only those threads
+   * (archived ones included, so goals still see archived threads) receive full row decoration; `agents` still sees
+   * every archived thread and every open thread's wait state identically to `listModel(..., "every")`.
+   */
+  const coordinatorList = (onlyIds?: ReadonlySet<string>): { rows: InboxListRow[]; agents: InboxAgent[] } => {
+    const now = new Date();
+    const baseRows = store.listRows();
+    const decorate = launch.rowDecorator();
+    const byThread = snoozesById();
+    const agentRows: InboxListRow[] = new Array(baseRows.length);
+    const targetOpen = new Map<string, InboxListRow>();
+    const targetRows: InboxListRow[] = [];
+    const wantRows = !onlyIds || onlyIds.size > 0;
+    for (let i = 0; i < baseRows.length; i++) {
+      const row = baseRows[i]!;
+      const want = wantRows && (!onlyIds || onlyIds.has(row.thread_id));
+      if (inboxRowArchived(row)) {
+        agentRows[i] = row;
+        if (want) targetRows.push(row);
+      } else {
+        const snoozed = withSnooze(shipIt.row(decorate(row)), byThread, now);
+        agentRows[i] = snoozed;
+        if (want) {
+          targetRows.push(row);
+          targetOpen.set(row.thread_id, snoozed);
+        }
+      }
+    }
+    const ownAgents = agentsOf(agentRows, now, undefined, "every", false);
+    if (targetRows.length === 0) return { rows: [], agents: ownAgents.agents };
+
+    const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
+    const addedAt = new Map(store.priorities().threads.map((entry) => [entry.thread_id, entry.at]));
+    const withPriority = (row: InboxListRow): InboxListRow => {
+      const at = addedAt.get(row.thread_id);
+      return { ...row, priority: at !== undefined && !inboxRowArchived(row) ? { person: true, at, ask: null } : null };
+    };
+    const withPlanLimit = planLimitDecorator();
+    const checklists = stepsOn() ? (onlyIds ? targetRows.flatMap((row) => store.threadSteps(row.thread_id)) : store.allSteps()) : null;
+    const stepsWaiting = checklists ? new Set(checklists.filter((list) => inboxStepsWaitOnPerson(list, now.getTime())).map((list) => list.thread_id)) : null;
+    const withStepsWaiting = (row: InboxListRow): InboxListRow => (stepsWaiting?.has(row.thread_id) ? { ...row, steps_waiting: true } : row);
+    const pullsByThread = new Map<string, InboxThreadPull[]>();
+    const threadPulls = onlyIds ? targetRows.flatMap((row) => store.threadPulls(row.thread_id)) : store.allThreadPulls();
+    for (const pull of threadPulls) {
+      const list = pullsByThread.get(pull.thread_id);
+      if (list) list.push(pull);
+      else pullsByThread.set(pull.thread_id, [pull]);
+    }
+    const withPulls = (row: InboxListRow): InboxListRow => {
+      const pulls = pullsByThread.get(row.thread_id);
+      const summary = pulls ? inboxThreadPullsSummary(pulls.sort((a, b) => a.added_at.localeCompare(b.added_at) || a.id.localeCompare(b.id)), threadPullStates.live) : undefined;
+      return summary ? { ...row, pulls: summary } : row;
+    };
+    // Cross-thread PR ownership (`gridPullOwners`) needs every thread sharing a PR key.
+    const stretchPulls = onlyIds ? [...new Set(threadPulls.map((pull) => pull.pull))].flatMap((key) => store.threadPullsOfKey(key)) : threadPulls;
+    const stretchOf = gridStretchReader(stretchPulls, threadPullStates.live, checklists);
+    const nudgeNow = (row: InboxListRow) => {
+      const nudge = gridNudgeOf(row);
+      return nudge && { ...nudge, quiet_from: new Date(stretchOf(row, nudge.last, now.getTime())).toISOString() };
+    };
+    const withGrid = gridRowDecorator(gridSeen, checklists, gridHidden, nudgeNow);
+    const allTags = onlyIds ? null : store.allThreadTags();
+    const withTags = (row: InboxListRow): InboxListRow => {
+      const tags = onlyIds ? store.threadTags(row.thread_id) : allTags!.get(row.thread_id);
+      return tags && tags.length > 0 ? { ...row, tags } : row;
+    };
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id));
+
+    const rows = targetRows.map((row) => {
+      const pre = targetOpen.get(row.thread_id);
+      const base = pre
+        ? pinnedAt.has(row.thread_id)
+          ? { ...pre, pinned_at: pinnedAt.get(row.thread_id)! }
+          : pre
+        : withSnooze(shipIt.row(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now);
+      const waiting = withStepsWaiting(base);
+      const tagged = withTags(withPriority(withPulls(waiting)));
+      return withPlanLimit(withDone(withGrid(withActed(tagged))));
+    });
+    if (pullsByThread.size > 0) {
+      const onView = rows.filter((row) => row.pulls && !inboxRowArchived(row)).flatMap((row) => pullsByThread.get(row.thread_id) ?? []);
+      if (onView.length > 0) void threadPullStates.refresh(onView);
+    }
+    return { rows, agents: ownAgents.agents };
+  };
+  const coordinatorAgents = () => coordinatorList(EMPTY_THREAD_IDS).agents;
+  const coordinatorWatchedThreadIds = (list: readonly InboxCoordinator[]): Set<string> => {
+    const ids = new Set<string>();
+    for (const c of list) {
+      if (c.ended_at) continue;
+      ids.add(c.thread_id);
+      for (const m of c.managed) if (!m.released_at) ids.add(m.thread_id);
+      for (const f of coordinatorItems.prefs(c.id).followed) ids.add(f.thread);
+      for (const ask of c.asks ?? []) {
+        if (ask.state === "complete") continue;
+        for (const id of ask.threads ?? []) ids.add(id);
+      }
+      for (const r of c.reminders ?? []) {
+        if (r.thread_id) ids.add(r.thread_id);
+        for (const id of r.threads ?? []) ids.add(id);
+      }
+    }
+    return ids;
+  };
+  const goalThreadIds = (c: InboxCoordinator): Set<string> => {
+    const ids = new Set<string>();
+    for (const ask of c.asks ?? []) for (const id of ask.threads ?? []) ids.add(id);
+    for (const m of c.managed) if (!m.released_at) ids.add(m.thread_id);
+    return ids;
+  };
   const coordinatorReadsFrom = Date.now();
   const coordinatorReads = {
     threadOwner: (threadId: string) => store.threadOwner(threadId),
-    thread: (threadId: string) => store.windowThread(threadId),
-    list: () => {
-      // Every agent: the window's list leaves out the oldest past its cap, often a coordinator, which would read as not running.
-      const model = listModel(null, "include", false, "include", false, true, false, "every");
-      return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
-    },
-    steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
-    stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
-    failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
-    runLine: (threadId: string) => launch.threadRun(threadId)?.run ?? null,
+    thread: readCoordinatorThread,
+    // Every agent: the window's list leaves out the oldest past its cap, often a coordinator, which would read as not running.
+    list: (onlyIds?: ReadonlySet<string>) => coordinatorList(onlyIds),
+    steps: readCoordinatorSteps,
+    stopped: (threadId: string) => agentStopped(readCoordinatorRun(threadId)),
+    failed: (threadId: string) => agentFailed(readCoordinatorRun(threadId)),
+    runLine: (threadId: string) => readCoordinatorRun(threadId)?.run ?? null,
     reconnecting: () => Date.now() - coordinatorReadsFrom < COORDINATOR_RECONNECT_MS,
     oldPlugin: (_threadId: string, session: string) => live.reloadOfferFor(session) !== null,
   };
@@ -7905,8 +8052,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOwner: (id: string) => linkedThreads.get(id)?.owner ?? reads.threadOwner(id),
     ...("threadAgent" in reads ? { threadAgent: (id: string) => linkedThreads.get(id)?.owner ?? (reads as unknown as { threadAgent: typeof reads.threadOwner }).threadAgent(id) } : {}),
     thread: (id: string) => linkedThreads.get(id)?.thread ?? reads.thread(id),
-    list: () => {
-      const here = reads.list();
+    list: (onlyIds?: ReadonlySet<string>) => {
+      const here = reads.list(onlyIds);
       const far = linkedThreads.readings();
       // Not read since this Inbox started (that computer is away): its row as its list last had it.
       const unread = [...coordinatorThreadsThere()].flatMap(([id, machine]) => (linkedThreads.get(id) ? [] : (machines.rowsOf(machine)?.find((row) => row.thread_id === id) ?? [])));
@@ -7929,7 +8076,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorChatLive = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
     const owner = store.threadOwner(c.thread_id);
     const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
-    const run = launch.threadRun(c.thread_id)?.run?.state;
+    const run = readCoordinatorRun(c.thread_id)?.run?.state;
     return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
   // What each agent here runs in (inbox-runs-in.ts): a reader per read of the list, so the launches are gone over once.
@@ -7954,8 +8101,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const at = Date.now();
     if (!c.managed.some(isLiveEntry)) return {};
     // Several windows read the record again at the same moment: one list for all of them.
-    if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list() };
-    return stuckThreadsOf(coordinatorShown(c, list ?? stuckList!.list), at);
+    return inCoordinatorPass(() => {
+      if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list(coordinatorWatchedThreadIds(coordinators.list())) };
+      return stuckThreadsOf(coordinatorShown(c, list ?? stuckList!.list), at);
+    });
   };
   /** A thread as its coordinator's `close` weighs it, from one read of the list. */
   const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
@@ -7971,9 +8120,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     return null;
   });
-  const goalFacts = (c: InboxCoordinator) => {
+  const goalFacts = (c: InboxCoordinator, existing?: ReturnType<typeof coordinatorReads.list>) => {
     const reads = withLinked(commandReads);
-    const list = reads.list();
+    const list = existing ?? reads.list(goalThreadIds(c));
     const rows = new Map<string, InboxListRow>();
     for (const row of list.rows) if (!rows.has(row.thread_id)) rows.set(row.thread_id, row);
     return (id: string) => {
@@ -7997,7 +8146,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * snoozed or not and in a finished thread too, else work in one not of `finished`. An archived thread is over.
    */
   const owesHere = (sessions: readonly string[], finished: readonly string[], waiting: readonly string[] = []): AgentOwes | null => {
-    const list = coordinatorReads.list();
+    const candidates = new Set<string>();
+    for (const row of store.listRows()) {
+      if (inboxRowArchived(row) || waiting.includes(row.thread_id)) continue;
+      if ([store.threadOwner(row.thread_id), threadAgents.now(row.thread_id)].some((agent) => agent && sessions.includes(agent.session))) candidates.add(row.thread_id);
+    }
+    if (candidates.size === 0) return null;
+    const list = coordinatorReads.list(candidates);
     const held = new Map<string, InboxCoordinatorThread>();
     // One coordinator's "done" never hides another's that looks after the thread now.
     for (const c of coordinators.list()) if (!c.ended_at) for (const m of c.managed) if (!m.released_at && (!m.done_at || !held.has(m.thread_id))) held.set(m.thread_id, m);
@@ -8038,7 +8193,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // End a finished agent here (inbox-agent-close.ts): a coordinator's `close`, this computer's or a linked one's.
   const agentClose = createInboxAgentClose({
-    agents: () => coordinatorReads.list().agents,
+    agents: () => coordinatorAgents(),
     runsIn: (session, host) => runsInNow()(session, host),
     launched: (session) => launch.launchedSessions().get(session) ?? null,
     // Either may speak for a run the other knows nothing of: a turn in one is a turn.
@@ -8071,7 +8226,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What its commands run on here: for this computer's coordinators, and for a linked one's threads here (`coordinatorDoor`).
   /** This agent of the thread is live here: words for it start no process of its own again. */
   const agentRunning = (threadId: string, session: string): boolean => {
-    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
+    const agent = coordinatorAgents().find((a) => a.session === session || a.continues?.includes(session));
     const run = launch.threadRun(threadId, session)?.run?.state;
     return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
@@ -8116,7 +8271,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     runsIn: () => runsInNow(),
     // close (inbox-coordinator-close.ts): a finished thread's agent ends where it runs, here or on a linked computer.
     closing: {
-      work: (entry) => threadWork(entry, coordinatorReads.list()),
+      work: (entry) => threadWork(entry, coordinatorReads.list(new Set([entry.thread_id]))),
       drafted: (threadId) => store.replyDraft(threadId) !== null,
       machineOf: farAgentOf,
       owes: owesHere,
@@ -8189,12 +8344,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return holder && `The coordinator "${holder.name ?? store.message(holder.thread_id)?.thread_name ?? "Coordinator"}"`;
     },
     launchOn: () => launch.enabled(),
-    startedBy: (machine, coordinator) =>
-      coordinatorReads.list().rows.flatMap((row) => {
-        const root = store.message(row.thread_id);
+    startedBy: (machine, coordinator) => {
+      const held = coordinators.list();
+      return store.launchedRoots().flatMap((root) =>
         // One a coordinator here took on meanwhile is its own.
-        return root?.launch && startedByLinked(root, machine, coordinator) && !coordinatorHolding(coordinators.list(), root.id) ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }] : [];
-      }),
+        root.thread_id === root.id && !root.taken_back_at && root.launch && startedByLinked(root, machine, coordinator) && !coordinatorHolding(held, root.id)
+          ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }]
+          : [],
+      );
+    },
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
     command: (ask, by) => coordinatorAgentRoute.fromLinked(ask, by),
@@ -8210,31 +8368,32 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent) },
       }),
     subagentEnds,
-    readings: (threadIds) => {
-      const list = coordinatorReads.list();
-      const at = new Date().toISOString();
-      const read = coordinatorThreadReader(commandReads, list, threadIds);
-      const runs = runsInNow();
-      return new Map(
-        threadIds.map((id) => {
-          const { entry: _entry, agentHere: _here, ...one } = read({ thread_id: id, how: "started", from_message_id: null, added_at: at });
-          const runsIn = one.owner ? runs(one.owner.session, one.owner.host) : null;
-          return [
-            id,
-            {
-              ...one,
-              checklists: coordinatorSteps.read(id),
-              agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}), ...withCloud(one.agent.session) },
-              stopped: one.stopped === true,
-              failed: one.failed === true,
-              run: launch.threadRun(id)?.run ?? null,
-              own_stop: !!store.message(id)?.launch?.stopped_by_coordinator_at,
-              taken_over: launch.rootRun(id)?.taken_over === true,
-            },
-          ] as const;
-        }),
-      );
-    },
+    readings: (threadIds) =>
+      inCoordinatorPass(() => {
+        const list = coordinatorReads.list(new Set(threadIds));
+        const at = new Date().toISOString();
+        const read = coordinatorThreadReader(commandReads, list, threadIds);
+        const runs = runsInNow();
+        return new Map(
+          threadIds.map((id) => {
+            const { entry: _entry, agentHere: _here, ...one } = read({ thread_id: id, how: "started", from_message_id: null, added_at: at });
+            const runsIn = one.owner ? runs(one.owner.session, one.owner.host) : null;
+            return [
+              id,
+              {
+                ...one,
+                checklists: coordinatorSteps.read(id),
+                agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}), ...withCloud(one.agent.session) },
+                stopped: one.stopped === true,
+                failed: one.failed === true,
+                run: readCoordinatorRun(id)?.run ?? null,
+                own_stop: !!store.message(id)?.launch?.stopped_by_coordinator_at,
+                taken_over: readCoordinatorRootRun(id)?.taken_over === true,
+              },
+            ] as const;
+          }),
+        );
+      }),
   });
   /** The linked computer of a thread a coordinator only follows. */
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
@@ -8421,8 +8580,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     items: coordinatorItems,
-    // The list model, built once per look and shared by every coordinator's threads and chat.
-    look: () => withLinked(coordinatorReads).list(),
+    onePass: inCoordinatorPass,
+    // Built once per look for only the threads coordinators watch, follow, finish, or link to open goals.
+    look: () => withLinked(coordinatorReads).list(coordinatorWatchedThreadIds(coordinators.list())),
     threads: (c, list) => {
       // One on a linked computer not read yet (it is away since this Inbox started) is no news: left out until it is.
       const live = c.managed.filter((m) => isLiveEntry(m) && (!m.machine || linkedThreads.get(m.thread_id)));
@@ -8451,12 +8611,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (done.length === 0) return [];
       return done.map(coordinatorThreadReader(withLinked(coordinatorReads), list, c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)));
     },
-    run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
+    run: (threadId) => linkedThreads.get(threadId)?.run ?? readCoordinatorRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
     heardAt: (threadId, at) => linkedThreads.heardAt(threadId, at),
     subagentEnds: (threadId) => linkedThreads.subagentEnds(threadId) ?? subagentEnds.of(threadId),
     ownStop: (threadId) => linkedThreads.get(threadId)?.own_stop ?? !!store.message(threadId)?.launch?.stopped_by_coordinator_at,
-    takenOver: (threadId) => linkedThreads.get(threadId)?.taken_over ?? launch.rootRun(threadId)?.taken_over === true,
+    takenOver: (threadId) => linkedThreads.get(threadId)?.taken_over ?? readCoordinatorRootRun(threadId)?.taken_over === true,
     owner: (threadId) => linkedThreads.get(threadId)?.owner ?? store.threadOwner(threadId),
     // A note to a session that ended would start it again: the watch holds its news until the person writes there.
     chatLive: coordinatorChatLive,
@@ -8469,9 +8629,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chatEnded: (c, list) => {
       const owner = store.threadOwner(c.thread_id);
       const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
-      return launch.threadRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
+      return readCoordinatorRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
     },
-    chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
+    chat: (c) => ({ thread: readCoordinatorThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
     personWroteAt: (c) => Date.parse(store.personLastSentAt(c.thread_id) ?? "") || null,
     personWords: (c, from, to) => store.coordinatorPersonWords(c.thread_id, from, to),
     personWaits: (c, from, to) => store.coordinatorPersonWaits(c.thread_id, from, to),
@@ -8487,9 +8647,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return wake?.stale ? inboxStepsWakeLine(wake) : null;
     },
     messageAt: (c, id) => store.messageWrittenAt(c.thread_id, id),
-    note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
+    note: (c, to, body) => {
+      const sent = !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } });
+      if (sent) coordinatorPass?.thread.delete(c.thread_id);
+      return sent;
+    },
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
-    chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,
+    chatRun: (c) => readCoordinatorRun(c.thread_id)?.run ?? null,
     // A chat whose agent the Inbox did not launch (a running session, an agent's own thread): never started by a note.
     launched: (c) => launch.launchOfThread(c.thread_id) !== null,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
@@ -8513,7 +8677,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (note && input.to?.session) rulesTold.setupCarried(input.to.session, input.body);
       return note;
     },
-    look: () => coordinatorReads.list(),
+    look: () => ({ rows: [], agents: coordinatorAgents() }),
     chatLive: coordinatorChatLive,
     setup: coordinatorSetup,
     // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
@@ -12988,7 +13152,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
         look: (sessions) => {
-          const agent = coordinatorReads.list().agents.find((a) => sessions.includes(a.session) || a.continues?.some((id) => sessions.includes(id))) ?? null;
+          const agent = coordinatorAgents().find((a) => sessions.includes(a.session) || a.continues?.some((id) => sessions.includes(id))) ?? null;
           const runs = agent?.live ? runsInNow()(agent.session, agent.host) : null;
           return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}), ...withCloud(agent.session) }, owes: owesHere(sessions, []) };
         },

@@ -2733,4 +2733,68 @@ describe("goals to check (2026-12-16: coordinators keep the person's goals true 
     }
     expect(w.notes.filter((n) => n.includes("Goals to check"))).toEqual([]);
   });
+
+  test("goalFacts reuses the pass's look and check runs inside onePass", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"));
+    dirs.push(dir);
+    const coordinators = createInboxCoordinators(dir);
+    const items = createCoordinatorItems(dir, () => {}, () => T0);
+    const c = coordinators.make({ thread_id: "msg_chat", name: "Release desk" }, new Date(T0 - 2 * H));
+    coordinators.add(c.id, { thread_id: "msg_quill", how: "started", from_message_id: null }, new Date(T0 - H));
+    coordinators.setAsk(c.id, { key: "tabs", message_id: "msg_ask", name: "Back never reopens a closed tab", state: "in-progress", threads: ["msg_quill"] });
+    let clock = T0;
+    let passes = 0;
+    let inPassDepth = 0;
+    const looks: { seq: number }[] = [];
+    const goalLooks: ({ seq: number } | undefined)[] = [];
+    let end: GoalThreadFact["end"] = null;
+    const watch = createCoordinatorWatch<{ seq: number }>({
+      on: () => true,
+      coordinators,
+      items,
+      onePass: (fn) => {
+        passes += 1;
+        inPassDepth += 1;
+        try {
+          return fn();
+        } finally {
+          inPassDepth -= 1;
+        }
+      },
+      look: () => {
+        expect(inPassDepth).toBe(1);
+        const token = { seq: looks.length + 1 };
+        looks.push(token);
+        return token;
+      },
+      goalFacts: (_c, look) => {
+        expect(inPassDepth).toBe(1);
+        goalLooks.push(look);
+        return (id) => (id === "msg_quill" ? { id, end, prs: end === "merged" ? ["#5531"] : [], moved: end ? null : clock } : null);
+      },
+      threads: () => [],
+      run: () => null,
+      takenOver: () => false,
+      owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
+      chatLive: () => true,
+      chat: () => ({ thread: { thread_id: "msg_chat", messages: [] } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
+      note: () => true,
+      log: () => {},
+      now: () => clock,
+      setTimer: () => ({}),
+      clearTimer: () => {},
+    });
+    expect(watch.check()).toBe(0);
+    expect(passes).toBe(1);
+    expect(looks).toHaveLength(1);
+    expect(goalLooks).toEqual([looks[0]]);
+    // Goal settles past GOAL_LOOK_MS: goalsDue and batch both reuse the single look built for this check().
+    end = "merged";
+    clock += 11 * MIN;
+    expect(watch.check()).toBe(1);
+    expect(passes).toBe(2);
+    expect(looks).toHaveLength(2);
+    expect(goalLooks).toEqual([looks[0], looks[1], looks[1]]);
+    watch.close();
+  });
 });

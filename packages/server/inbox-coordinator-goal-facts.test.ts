@@ -1,7 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { InboxListRow } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { startInboxServer } from "./inbox";
 import { createGoalReleases, GOAL_RELEASE_RECHECK_MS, goalThreadFact, type GoalReleaseRead } from "./inbox-coordinator-goal-facts";
+import { COORDINATOR_WATCH_SETTLE_MS } from "./inbox-coordinator-watch";
 
 const entry = (over: Partial<InboxCoordinatorThread> = {}): InboxCoordinatorThread => ({ thread_id: "msg_A", how: "started", from_message_id: null, added_at: "2026-12-10T00:00:00Z", ...over });
 const row = (over: Partial<InboxListRow> = {}) => ({ thread_id: "msg_A", created_at: "2026-12-10T00:00:00Z", last_agent_at: "2026-12-12T00:00:00Z", resolved_at: null, sent: null, ...over }) as unknown as InboxListRow;
@@ -87,5 +94,110 @@ describe("createGoalReleases", () => {
     // Releases not known for a PR's repository (undefined): its shipping is not known, so the merge stands alone.
     expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => (pr.endsWith("#9") ? "v0.29.9" : undefined)).shipped).toBeUndefined();
     expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, () => undefined).shipped).toBeUndefined();
+  });
+});
+
+describe("archived goal threads with scoped coordinator list", () => {
+  const restore: (() => void)[] = [];
+  afterEach(() => {
+    for (const undo of restore.splice(0).reverse()) undo();
+  });
+  const setEnv = (name: string, value: string) => {
+    const before = process.env[name];
+    process.env[name] = value;
+    restore.push(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  };
+  const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
+
+  test("coordinator asks and watch still see goals whose threads were archived (merged or let go)", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-goal-archived-")));
+    restore.push(() => rmSync(root, { recursive: true, force: true }));
+    const dataDir = join(root, "data");
+    const folder = join(root, "ledger");
+    for (const dir of [dataDir, folder]) mkdirSync(dir);
+    setEnv("PLANNOTATOR_DATA_DIR", dataDir);
+    setEnv("PLANNOTATOR_TEST_SANDBOX", dataDir);
+    setEnv("PLANNOTATOR_EXPERIMENTAL", "coordinator");
+    setEnv("HOME", join(root, "home"));
+    setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
+    const realTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: []) => realTimeout(fn, ms === COORDINATOR_WATCH_SETTLE_MS ? 20 : ms, ...args)) as typeof setTimeout;
+    restore.push(() => void (globalThis.setTimeout = realTimeout));
+
+    const server = await startInboxServer({
+      dataDir,
+      binaryPath: null,
+      phones: false,
+      tailscale,
+      readProjectRepo: async () => null,
+      launchHosts: () => [],
+      refRunner: async () => ({ exitCode: 1, stdout: "", stderr: "disabled" }),
+      threadPullFixture: () => ({
+        "github.com/acme/ledger#701": { state: "merged", title: "Merged PR", checks: "passing", review: "approved" },
+      }),
+    });
+    restore.push(() => server.stop());
+    const { store } = server;
+    const project = store.ensureProject({ name: "ledger", root: folder });
+    const base = `http://127.0.0.1:${server.port}`;
+    const own = { Origin: base, "Sec-Fetch-Site": "same-origin" };
+    const bridge = { Authorization: `Bearer ${server.token}` };
+    const post = async (path: string, headers: Record<string, string>, body: Record<string, unknown>) => {
+      const res = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    };
+    const command = (body: Record<string, unknown>) => post("/api/inbox/coordinator", {}, { by: { host: "claude-code", session: "ses-coord" }, ...body });
+
+    await post(INBOX_BRIDGE_POLL_PATH, bridge, { session: "ses-coord", host: "claude-code", project_path: folder, waitMs: 0 });
+    const chat = store.startPersonThread({ project_id: project.id, body: "Track the goals.", to: { host: "claude-code", session: "ses-coord" }, idempotency_key: "chat" }).message;
+    const mergedThread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses-w1", name: "Claude Code" }, subject: "Fix rounding", body: "Merged." }).message;
+    store.changeThreadPulls({
+      thread_id: mergedThread.id,
+      add: [{ key: "github.com/acme/ledger#701", host: "github.com", owner: "acme", repo: "ledger", number: 701, url: "https://github.com/acme/ledger/pull/701" }],
+      by: { kind: "agent", host: "claude-code", session: "ses-w1" },
+    });
+    store.setThreadPullState(mergedThread.id, "github.com/acme/ledger#701", "merged");
+    const stoppedThread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses-w2", name: "Claude Code" }, subject: "Old idea", body: "Abandoned." }).message;
+    // Unrelated archived threads to ensure scoped list skips them without dropping archived goal threads.
+    for (let i = 0; i < 15; i++) {
+      const extra = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-extra-${i}`, name: "Claude Code" }, subject: `Archive ${i}`, body: "Done." }).message;
+      store.resolveThread(extra.id);
+    }
+
+    await post("/api/inbox/coordinators", own, { serverSession: server.serverSession, thread_id: chat.id, name: "Desk" });
+    await command({ verb: "adopt", thread: mergedThread.id });
+    await command({ verb: "adopt", thread: stoppedThread.id });
+    await command({ verb: "ask", key: "g-merged", name: "Fix rounding bug", state: "in-progress", from: chat.id, threads: [mergedThread.id] });
+    await command({ verb: "ask", key: "g-stopped", name: "Try old idea", state: "in-progress", from: chat.id, threads: [stoppedThread.id] });
+
+    // Archive both goal threads (and release stoppedThread): goals must still see both rows.
+    store.resolveThread(mergedThread.id);
+    await command({ verb: "release", thread: stoppedThread.id });
+    store.resolveThread(stoppedThread.id);
+
+    const check = (await command({ verb: "asks", check: true })) as { text: string; json: { flags?: { key: string; kind: string }[] } };
+    expect(check.text).toContain("g-merged");
+    expect(check.text).toContain("g-stopped");
+    expect(check.text).toContain("#701");
+    expect(check.text).toContain("let go");
+
+    // Watch look also detects the settled goals on the archived threads and writes a batch naming both.
+    let found = false;
+    for (let i = 0; i < 40; i++) {
+      const messages = store.windowThread(chat.id)?.messages ?? [];
+      const note = messages.find((m) => m.coordinator_note?.kind === "watch" && m.body.includes("Goals to check"));
+      if (note) {
+        expect(note.body).toContain("g-merged");
+        expect(note.body).toContain("g-stopped");
+        found = true;
+        break;
+      }
+      await Bun.sleep(25);
+    }
+    expect(found).toBe(true);
   });
 });
