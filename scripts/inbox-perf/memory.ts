@@ -323,6 +323,8 @@ async function catchup(dataDir: string): Promise<void> {
   t = performance.now();
   for (const text of texts) JSON.parse(text);
   out.parseAllMs = Math.round(performance.now() - t);
+  console.log(JSON.stringify(out));
+}
 
 async function serverLoops(dataDir: string): Promise<void> {
   refuseRealDataDir(dataDir, "memory server-loops");
