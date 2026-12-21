@@ -42,7 +42,7 @@ import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONL
 import type { InboxReplyDraftRow, InboxTag } from "@plannotator/core/inbox-types";
 import type { InboxComposeProject, InboxComposeSession, InboxDraft, InboxDraftStatus, InboxLaunchFrom, InboxMessage, InboxProject, InboxSentFrom } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
+import { deleteInboxDraft, inboxDraftUploadIds, listInboxDraftsAsync, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import {
@@ -63,7 +63,7 @@ import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
 import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
-import { syncSection } from "./inbox-perf";
+import { perfPhase, syncSection } from "./inbox-perf";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -507,9 +507,18 @@ export function createInboxCompose(options: {
       // `replies` (additive, approval "inbox-reply-drafts"): every open thread holding unsent work
       // (reply words, picks, comments), for the Drafts page's "Replies not sent" and the sidebar's count.
       // A linked machine's threads too (its rows say `machine`), newest draft first across both.
-      const far = (await options.farReplies?.().catch(() => [])) ?? [];
-      const replies = far.length === 0 ? replyDraftRows() : [...replyDraftRows(), ...far].sort(newestDraftFirst);
-      return json({ serverSession, drafts: listInboxDrafts(store.dir).map(withStatus), replies });
+      const [far, rawDrafts] = await Promise.all([
+        options.farReplies?.().catch(() => []) ?? Promise.resolve([]),
+        listInboxDraftsAsync(store.dir),
+      ]);
+      const { drafts, replies } = perfPhase("drafts", () => {
+        const local = replyDraftRows();
+        return {
+          drafts: rawDrafts.map(withStatus),
+          replies: far.length === 0 ? local : [...local, ...far].sort(newestDraftFirst),
+        };
+      });
+      return json({ serverSession, drafts, replies });
     }
     const draftMatch = /^\/api\/inbox\/drafts\/([A-Za-z0-9_]+)(\/delete)?$/.exec(path);
     if (draftMatch) {
@@ -571,7 +580,7 @@ export function createInboxCompose(options: {
    */
   const replyDraftRows = (): InboxReplyDraftRow[] =>
     store
-      .unsentRows()
+      .unsentRows({ openOnly: true })
       .filter((row) => inboxHasUnsent(row.unsent) && !inboxRowArchived(row))
       // A draft holding only files reads as its first: a long paste's first words, another file's name.
       .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))
