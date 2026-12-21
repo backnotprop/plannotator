@@ -1152,8 +1152,6 @@ class InboxLineReader {
   }
 }
 
-/** Every thread's records stay in memory (the cache never evicts). */
-
 /** Older stores kept the raw root ID in an attachment's `diagram_id`: only that derived field is normalized, in place, as a message is read. */
 function normalizeStoredMessage(record: InboxMessage): void {
   for (const attachment of record.attachments ?? []) {
