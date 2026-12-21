@@ -1091,6 +1091,28 @@ function rowMessage(message: InboxMessage): InboxRowMessage {
   return out as InboxRowMessage;
 }
 
+function askHead(message: InboxMessage): InboxAskHead {
+  return {
+    id: message.id,
+    created_at: message.created_at,
+    author: message.author as InboxAskHead["author"],
+    wakes: message.wakes === true,
+    inline_images: message.inline_images,
+    attachments: message.attachments,
+    body: message.body,
+  };
+}
+
+function askExcerpt(head: InboxAskHead): string | null {
+  if (head.excerpt === undefined) {
+    const excerpt = inboxDecisionExcerpt(head.body ?? "");
+    // Copied: a cut string keeps the whole text it was cut from alive (about 2 KB a card where 0.3 KB is kept).
+    head.excerpt = excerpt === null ? null : (JSON.parse(JSON.stringify(excerpt)) as string);
+    head.body = undefined;
+  }
+  return head.excerpt;
+}
+
 /** A thread's summary: its row facts, and the messages (their row fields) and counts the read-time decoration reads (`decoratedRow`). */
 export interface InboxThreadFacts {
   row: InboxRowFacts;
@@ -1108,6 +1130,33 @@ export interface InboxThreadFacts {
   superEventCount: number;
   draftMarks: { done: number; cant: number; skipped: number };
   guideUnanswered: boolean;
+  /** What Decide's queue reads of the thread (`openDecisions`); null when nothing in it can wait. */
+  decide: InboxDecideFacts | null;
+}
+
+/**
+ * The agent messages of a thread holding a question that may wait (`questionsWaiting`, not closed by an archive), and its Re-ask notes that
+ * still wait, so Decide's queue reads no message. A message's body stays until its excerpt is worked out; a
+ * permission's has no excerpt and keeps it for its command line.
+ */
+export interface InboxDecideFacts {
+  asks: InboxAskHead[];
+  reask: InboxReaskNote[];
+}
+export interface InboxAskHead {
+  id: string;
+  created_at: string;
+  author: Extract<InboxAuthor, { kind: "agent" }>;
+  wakes: boolean;
+  inline_images: InboxMessage["inline_images"];
+  attachments: InboxMessage["attachments"];
+  body?: string;
+  excerpt?: string | null;
+}
+interface InboxReaskNote {
+  by: { host?: string; session?: string | null };
+  wakes: boolean;
+  ids: readonly string[];
 }
 
 /**
@@ -3781,6 +3830,7 @@ export class InboxStore {
 
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
       row: (threadId: string, facts: InboxThreadFacts) => this.decoratedRow(threadId, facts),
+      freshDecide: (threadId: string): InboxDecideFacts | null => this.threadFacts(threadId)?.decide ?? null,
       freshRow: (threadId: string): InboxListRow | null => {
         const facts = this.threadFacts(threadId);
         return facts ? this.decoratedRow(threadId, facts) : null;
@@ -3814,8 +3864,9 @@ export class InboxStore {
     const summary = this.threadSummary(threadId);
     if (!summary) return null;
     const root = this.messages.get(threadId)!;
+    const all = this.threadMessages(threadId);
     // A run's report is no message the person sees (`isInboxRunNote`): never the row's last line, time, tick or look.
-    const messages = this.threadMessages(threadId).filter((m) => !isInboxRunNote(m));
+    const messages = all.filter((m) => !isInboxRunNote(m));
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     let lastPersonSeq = 0;
     let lastAgentAt: string | null = null;
@@ -3997,7 +4048,19 @@ export class InboxStore {
       superEventCount,
       draftMarks: { done: draftDone, cant: draftCant, skipped: draftSkipped },
       guideUnanswered,
+      decide: this.decideFactsIn(all),
     };
+  }
+
+  private decideFactsIn(messages: readonly InboxMessage[]): InboxDecideFacts | null {
+    const asks: InboxAskHead[] = [];
+    for (const message of messages) {
+      if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
+      let waits = false;
+      for (const id of this.messageQuestions.get(message.id) ?? []) if (this.questionsWaiting.has(id)) waits = true;
+      if (waits) asks.push(askHead(message));
+    }
+    return asks.length > 0 ? { asks, reask: this.reaskNotesIn(messages) } : null;
   }
 
   /** A thread's row from its facts and what is read at read time: the live sessions, the clock, the reply draft, the project, unsent comments, routines. */
@@ -4480,29 +4543,21 @@ export class InboxStore {
     const asking = this.everyThreadOrNull() ?? this.threadsOfLiveQuestions(this.questionsWaiting);
     for (const [threadId] of this.threadMembers) {
       if (!asking.has(threadId)) continue;
-      const root = this.messages.get(threadId);
-      if (!root || root.thread_id !== threadId) continue;
-      if (filter.projectId && !this.sameProject(root.project_id, filter.projectId)) continue;
-      const waiting: { message: InboxMessage; question: InboxQuestion }[] = [];
-      // What a waiting Re-ask note lists is about to be asked again: left out, per note (so per session).
-      const reasked = this.reaskListedIds(threadId);
-      for (const message of this.threadMessages(threadId)) {
-        if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
-        for (const question of this.questionsOf(message.id)) {
-          // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
-          const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
-          // A staged Done or Can't do it still needs Send. A mark in the automatic Undo window does not.
-          const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
-          if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message, question });
-        }
+      let facts: InboxThreadFacts | null = null;
+      let waiting: { message: InboxAskHead; question: InboxQuestion }[] | null;
+      if (this.scanEveryThread) {
+        waiting = this.decideByReading(threadId, filter.projectId);
+      } else {
+        facts = this.summaryOf(threadId);
+        waiting = facts?.decide && !(filter.projectId && !this.sameProject(facts.root.project_id, filter.projectId)) ? this.decideWaiting(facts) : null;
       }
-      if (waiting.length === 0) continue;
-      const row = this.listRow(threadId);
+      if (!waiting || waiting.length === 0) continue;
+      const row = facts ? this.decoratedRow(threadId, facts) : this.listRow(threadId);
       if (!row) continue;
       filter.counts?.set(threadId, waiting.length);
       if (filter.only && !filter.only.has(threadId)) continue;
       for (const { message, question } of waiting) {
-        const author = message.author as Extract<InboxAuthor, { kind: "agent" }>;
+        const author = message.author;
         const session = {
           key: author.session ? `s:${author.host ?? ""}\u0000${author.session}` : `m:${message.id}`,
           host: author.host,
@@ -4512,7 +4567,7 @@ export class InboxStore {
         };
         const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
         const permission = isInboxPermissionSession(author.session);
-        const command = permission ? inboxPermissionCommandLine(message.body, question.prompt) : null;
+        const command = permission ? inboxPermissionCommandLine(message.body ?? "", question.prompt) : null;
         if (filter.bare) {
           // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
           candidates.push({
@@ -4528,8 +4583,9 @@ export class InboxStore {
         // Another question's picture choices are that question's options, not this one's context: left out, unless
         // this question shows the same picture too.
         const otherChoices = new Set(
-          this.questionsOf(message.id)
+          this.questionRecords(message.id)
             .filter((other) => other.key !== question.key)
+            .map((other) => toInboxQuestion(other, false))
             .flatMap((other) => other.choices.flatMap((c) => (c.image ? [c.image.src] : []))),
         );
         const images = (message.inline_images ?? [])
@@ -4543,7 +4599,7 @@ export class InboxStore {
             id: `${message.id}/${question.key}`,
             question,
             ...(command ? { command_preview: command } : {}),
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : inboxDecisionExcerpt(message.body) },
+            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : askExcerpt(message) },
             pictures: {
               inline: images.map((image) => ({
                 attachment_id: image.id,
@@ -4569,6 +4625,42 @@ export class InboxStore {
       }
     }
     return orderInboxDecisions(candidates);
+  }
+
+  /** A thread's questions that wait on the person, from its summary alone. */
+  private decideWaiting(facts: InboxThreadFacts): { message: InboxAskHead; question: InboxQuestion }[] {
+    const waiting: { message: InboxAskHead; question: InboxQuestion }[] = [];
+    // What a waiting Re-ask note lists is about to be asked again: left out, per note (so per session).
+    const reasked = this.reaskListedOf(facts.decide!.reask, true);
+    for (const message of facts.decide!.asks) {
+      for (const record of this.questionRecords(message.id)) {
+        const question = toInboxQuestion(record, false);
+        // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
+        const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
+        // A staged Done or Can't do it still needs Send. A mark in the automatic Undo window does not.
+        const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
+        if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message, question });
+      }
+    }
+    return waiting;
+  }
+
+  /** `decideWaiting` worked out from the thread's messages (`kept().scanEveryThread`'s reference). Null: no row. */
+  private decideByReading(threadId: string, projectId: string | null | undefined): { message: InboxAskHead; question: InboxQuestion }[] | null {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) return null;
+    if (projectId && !this.sameProject(root.project_id, projectId)) return null;
+    const waiting: { message: InboxAskHead; question: InboxQuestion }[] = [];
+    const reasked = this.reaskListedIds(threadId);
+    for (const message of this.threadMessages(threadId)) {
+      if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
+      for (const question of this.questionsOf(message.id)) {
+        const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
+        const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
+        if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message: askHead(message), question });
+      }
+    }
+    return waiting;
   }
 
   /** The list, placed in its sections; a project filter keeps the sections and drops other rows. */
@@ -8463,8 +8555,12 @@ export class InboxStore {
    * per session: another session's questions in the same thread are not in it.
    */
   private reaskListedIn(messages: readonly InboxMessage[], options: { live?: boolean } = {}): Set<string> {
-    const listed = new Set<string>();
-    const presence = this.deliveryPresence;
+    return this.reaskListedOf(this.reaskNotesIn(messages), options.live === true);
+  }
+
+  /** The Re-ask notes in these messages that still wait: the session each went to has not written since. */
+  private reaskNotesIn(messages: readonly InboxMessage[]): InboxReaskNote[] {
+    const notes: InboxReaskNote[] = [];
     messages.forEach((note, index) => {
       if (!isPersonAuthor(note.author) || (note.reask?.length ?? 0) === 0) return;
       const asked = note.reply_to ? this.messages.get(note.reply_to) : undefined;
@@ -8474,14 +8570,22 @@ export class InboxStore {
         .slice(index + 1)
         .some((m) => m.author.kind === "agent" && m.author.session === by.session && (m.author.host ?? "") === (by.host ?? ""));
       if (wrote) return;
-      // `live`: only while that session is still there (the sessions route's grace). A note to a session that ended
-      // waits on nobody who will ask again. Only a session that wakes can be told ended (the thread's rule): the note
-      // went `to` a live session, or the asking message came through a connection that wakes its session. An agent
-      // that reads the Inbox through MCP may read the thread at any time, so its note always waits.
-      const wakes = note.to ? true : asked?.wakes === true;
-      if (options.live && presence && by.session && wakes && !presence.askerLive(by.session)) return;
-      for (const id of note.reask!) listed.add(id);
+      // Only a session that wakes can be told ended (the thread's rule): the note went `to` a live session, or the
+      // asking message came through a connection that wakes its session. An agent that reads the Inbox through MCP
+      // may read the thread at any time, so its note always waits.
+      notes.push({ by, wakes: note.to ? true : asked?.wakes === true, ids: note.reask! });
     });
+    return notes;
+  }
+
+  /** `live`: only while the session a note went to is still there (the sessions route's grace): a note to a session that ended waits on nobody who will ask again. */
+  private reaskListedOf(notes: readonly InboxReaskNote[], live: boolean): Set<string> {
+    const listed = new Set<string>();
+    const presence = this.deliveryPresence;
+    for (const { by, wakes, ids } of notes) {
+      if (live && presence && by.session && wakes && !presence.askerLive(by.session)) continue;
+      for (const id of ids) listed.add(id);
+    }
     return listed;
   }
 
