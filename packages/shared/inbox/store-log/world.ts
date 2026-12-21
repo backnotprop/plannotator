@@ -72,6 +72,9 @@ export interface InboxWorldOptions {
 
 export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const random = seeded(options.seed);
+  // The steps for the reads that cover every thread draw from their own generator, so the walk above them stays as it was.
+  const more = seeded(options.seed ^ 0x5bd1e995);
+  const morePick = <T>(xs: readonly T[]): T => xs[Math.floor(more() * xs.length)]!;
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
   const chance = (p: number) => random() < p;
   let clock = Date.parse("2026-10-01T09:00:00.000Z");
@@ -83,6 +86,9 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   /** Threads the person started, with the session each went to. */
   const personRoots: { id: string; to: Agent }[] = [];
   const agentMessages: string[] = [];
+  /** Agents' messages that show a picture, and those whose question has picture choices. */
+  const shown: string[] = [];
+  const pictured: string[] = [];
   let n = 0;
 
   const words = (count: number) => Array.from({ length: count }, () => pick(WORDS)).join(" ");
@@ -90,7 +96,15 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const actionBlock = () => [":::action", `Approve the ${pick(WORDS)} job`, "Stopped: the release", ":::"].join("\n");
   const attachment = (): InboxAttachment => {
     const id = `att_${String(++n).padStart(26, "0")}`;
-    return { id, path: `/work/notes/${id}.md`, named_path: null, name: `${id}.md`, kind: "markdown", sent_sha256: "0".repeat(64), size: 10, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
+    const name = more() < 0.5 ? `${id}.png` : `${id}.md`;
+    return { id, path: `/work/notes/${name}`, named_path: null, name, kind: name.endsWith(".png") ? "image" : "markdown", sent_sha256: "0".repeat(64), size: 10, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
+  };
+  /** A question whose choices show a picture, and that picture inline. */
+  const pictureQuestion = () => {
+    const ref = `shot-${++n}.png`;
+    const block = [":::question", `Which ${morePick(WORDS)} screen (${n})?`, "", `- [ ] A - This one ![Shot](${ref})`, "- [ ] B - Neither", ":::"].join("\n");
+    const image = { id: `att_${String(++n).padStart(26, "0")}`, path: `/work/notes/${ref}`, named_path: null, name: ref, kind: "image" as const, sent_sha256: "1".repeat(64), size: 1, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z", ref };
+    return { block, image };
   };
   const answerFor = (q: InboxQuestion, label: string) => ({ v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [label] });
   const openQuestions = (messageId: string) => store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
@@ -103,6 +117,10 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     if (chance(0.5)) parts.push("", questionBlock(n++));
     if (chance(0.2)) parts.push("", questionBlock(n++));
     if (chance(0.15)) parts.push("", actionBlock());
+    const picture = more() < 0.15 ? pictureQuestion() : null;
+    if (picture) parts.push("", picture.block);
+    let files: InboxAttachment[] | undefined;
+    const lookOf = () => (files?.[0]?.kind === "image" && more() < 0.6 ? { look: { word: morePick(["new", "picked", "redone"] as const), name: more() < 0.5 ? null : morePick(["header", "footer"]) } } : {});
     const sent = store.sendMessage({
       project_id: project.id,
       author,
@@ -111,11 +129,15 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
       reply_to: reply ? pick(roots) : null,
       thread: !reply && chance(0.3) ? `lane-${Math.floor(random() * 6)}` : null,
       idempotency_key: chance(0.1) ? `k-${Math.floor(random() * 40)}` : null,
-      attachments: chance(0.1) ? [attachment()] : undefined,
+      attachments: (files = chance(0.1) ? [attachment()] : undefined),
+      ...lookOf(),
+      ...(picture ? { inline_images: [picture.image] as never } : {}),
       wakes: chance(0.3),
     });
     if (!roots.includes(sent.message.thread_id)) roots.push(sent.message.thread_id);
     agentMessages.push(sent.message.id);
+    if (sent.message.attachments?.some((a) => a.kind === "image")) shown.push(sent.message.id);
+    if (picture) pictured.push(sent.message.id);
   };
 
   const personPicks = () => {
@@ -244,6 +266,46 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [2, () => store.saveReplyDraft(pick(roots), { body: words(5), base: null })],
     [1, () => store.renameProject(pick(projects).id, chance(0.7) ? `${pick(WORDS)} app` : null)],
   ];
+  const moreOps: (() => void)[] = [
+    () => {
+      // Mark read, the agent told, Mark unread, the agent told again.
+      const root = morePick(roots);
+      store.markRead(root, true);
+      if (more() < 0.7) store.tellSetAside(root, 0);
+      if (more() < 0.7) store.markUnread(root, more() < 0.8);
+      if (more() < 0.5) store.tellSetAside(root, 0);
+    },
+    () => store.markLook(morePick(shown.length > 0 ? shown : agentMessages), more() < 0.7),
+    () => store.ackMessage(morePick(shown.length > 0 ? shown : agentMessages), true),
+    () => store.sendReply(morePick(shown.length > 0 ? shown : agentMessages), { words: morePick(WORDS), questions: [], idempotency_key: `rs-${n++}` }),
+    () => {
+      // A picture choice picked and sent.
+      const id = morePick(pictured.length > 0 ? pictured : agentMessages);
+      const q = store.questionsOf(id).find((x) => x.state === "open" && x.choices.some((c) => c.image));
+      if (!q) return;
+      const [saved] = store.savePicks(id, [{ key: q.key, revision: q.revision, answer: answerFor(q, q.choices[0]!.label) }]);
+      if (saved) store.sendReply(id, { questions: [{ key: q.key, revision: saved.revision }], idempotency_key: `rp-${n++}` });
+    },
+    () => {
+      // The forge says where a PR stands: merged ones make the last picture shown an item.
+      const pulls = store.allThreadPulls();
+      if (pulls.length === 0) return;
+      const pull = morePick(pulls);
+      store.setThreadPullState(pull.thread_id, pull.pull, { state: morePick(["merged", "merged", "closed", "open"] as const), title: null, base: null, head: null });
+    },
+    () => store.linkApproval(morePick(agentMessages), "", { told: more() < 0.8 ? { at: now().toISOString(), quote: morePick(WORDS) } : null }),
+    () => {
+      const to = morePick(AGENTS);
+      const { notes } = store.sendTidy({ run: `tdy-${n}`, to: addressOf(to), threadIds: [morePick(roots), morePick(roots)], body: morePick(WORDS), idempotency_key: `t-${n++}` });
+      const wake = notes[0];
+      if (!wake || more() < 0.3) return;
+      store.recordDelivery(store.deliveryIdOf(wake, to.session), addressOf(to));
+      // The session tidies: it writes in a thread it was asked about.
+      const listed = store.message(morePick(notes).thread_id);
+      clock += 1000;
+      if (listed && more() < 0.6) agentMessages.push(store.sendMessage({ project_id: listed.project_id, author: to, body: morePick(WORDS), reply_to: listed.id }).message.id);
+    },
+  ];
   if (!options.growOnly) {
     ops.push([1, () => store.combineProject(projects[2]!.id, chance(0.6) ? projects[1]!.id : null)]);
     ops.push([1, () => {
@@ -270,6 +332,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     }
     try {
       op();
+      if (more() < 0.3) morePick(moreOps)();
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;
     }

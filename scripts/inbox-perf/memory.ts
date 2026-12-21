@@ -5,6 +5,7 @@
  *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts loops <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep] [gc] [skip=<step>,…]
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
@@ -13,18 +14,22 @@
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
  * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads. `walks`
- * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with thread reads, the server's reads that walked every thread
- * (inbox-store-walks.ts; on a tree without its indexes, the walks they replaced) and search's build, with the heap and
- * resident memory at each step (after a full collection with `gc`) and at the end before and after one.
- * Each prints one JSON line.
+ * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with
+ * thread reads, the server's reads that walked every thread (inbox-store-walks.ts; on a tree without its indexes, the
+ * walks they replaced) and search's build, with the heap and resident memory at each step (after a full collection
+ * with `gc`) and at the end before and after one. `loops` opens the store with the thread cache's limits, builds the
+ * list, then times the reads that cover every thread for a few (Decide's queue, the set-aside check, approvals, Tidy)
+ * after emptying the cache, with how many threads each read from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapStats } from "bun:jsc";
+import { ownApprovals } from "../../packages/shared/inbox/approvals";
 import { InboxStore } from "../../packages/shared/inbox/store";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
+import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { InboxSearchIndex } from "../../packages/shared/inbox/search";
 import { revealGrillMeGap } from "../../packages/shared/inbox/grill-me-tip";
 import { revealHeavyUse } from "../../packages/shared/inbox/reveals";
@@ -238,6 +243,43 @@ function store(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
+function loops(dataDir: string): void {
+  refuseRealDataDir(dataDir, "memory loops");
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const { cache } = store.kept();
+  store.listRows();
+  // The sessions alive: the ten that wrote last.
+  const latest = [...store.latestAgentMessages()].sort((a, b) => (store.messageCursor(b[1].id) ?? 0) - (store.messageCursor(a[1].id) ?? 0));
+  const live = new Set(latest.slice(0, 10).map(([session]) => session));
+  const reachOf = (session: string) => (live.has(session) ? ("wakes" as const) : null);
+  const now = Date.now();
+  const yielded = (threads: string[]) => ({ items: threads.length, threads: new Set(threads).size });
+  const reads: Record<string, () => unknown> = {
+    decisions: () => yielded(store.openDecisions().map((d) => d.thread.id)),
+    decisionsBare: () => yielded(store.openDecisions({ bare: true }).map((d) => d.thread.id)),
+    setAsideDue: () => yielded([...store.setAsideDue(0), ...store.setAsideDue(10_000)]),
+    approvals: () => yielded(ownApprovals(store).map((a) => a.thread.id)),
+    tidyPlan: () => yielded(inboxTidyPlan(store, { projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.flatMap((a) => a.items.flatMap((i) => (i.thread_id ? [i.thread_id] : [])))),
+    tidyRun: () => inboxTidyRun(store, { now, idleSince: () => null, reachOf })?.agents.length ?? null,
+  };
+  const out: Record<string, unknown> = { threads: store.threadIds().length, live: live.size };
+  for (const [name, read] of Object.entries(reads)) {
+    const times: number[] = [];
+    let threadReads = 0;
+    let result: unknown = null;
+    for (let i = 0; i < 3; i++) {
+      cache.evictAll();
+      const before = cache.stats().reads;
+      const t = performance.now();
+      result = read();
+      times.push(performance.now() - t);
+      threadReads = cache.stats().reads - before;
+    }
+    out[name] = { ms: ms(median(times)), reads: threadReads, result };
+  }
+  console.log(JSON.stringify(out));
+}
+
 /** The walks inbox-store-walks.ts replaced (packages/server/inbox.ts before it), for a tree without its indexes. */
 const oldWalks = {
   heavy: (store: InboxStore, now: Date) =>
@@ -344,8 +386,9 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
+else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|live|store|walks …");
+  console.error("usage: memory.ts scale|live|store|loops|walks …");
   process.exit(2);
 }
