@@ -85,8 +85,8 @@ async function main() {
   };
   try {
     await measurePairs(count);
-    // Red only when three more pairs still say so.
-    if (slower(pairs).length) await measurePairs(3);
+    // One pair that looks slower is enough to look again: the runner's speed can move inside the other and hide it.
+    if (pairs.some((pair) => slower([pair]).length)) await measurePairs(3);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
