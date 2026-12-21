@@ -43,7 +43,7 @@
  */
 
 import { isAgentAuthor } from "@plannotator/core/inbox-types";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decryptWithKey, deriveRelayKeys, deriveRelaySignalToken, encryptWithKey } from "@plannotator/core/crypto";
@@ -68,6 +68,17 @@ export const INBOX_RELAY_FILE = "relay.json";
 
 /** How long one call to the relay may take: a pairing waits on it before answering. */
 const RELAY_REQUEST_MS = 10_000;
+
+/**
+ * `encryptWithKey`'s envelope, `base64url(IV || ciphertext || tag)` under AES-256-GCM with a fresh 12-byte IV, sealed
+ * at once on this computer: a phone's catch-up seals every line.
+ */
+export function sealForRelay(plaintext: string, key: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64url"), iv);
+  const body = cipher.update(Buffer.from(plaintext));
+  return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString("base64url");
+}
 /** How long a pairing waits on the sign-in service for this computer's relay pass (a signed-in computer only). */
 const PAIRING_PASS_MS = 3_000;
 /** What `hello` from a relay that names no version means: the first relay, 1.0. */
@@ -592,7 +603,7 @@ export function createInboxRelay(context: InboxRelayContext) {
    */
   const recordFrame = async (deviceId: string, line: InboxLine, after: number, key: string): Promise<string> => {
     const seal = async (plaintext: object) =>
-      JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(JSON.stringify(plaintext), key) });
+      JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: sealForRelay(JSON.stringify(plaintext), key) });
     const frame = await seal({ v: 1, type: "record", after, ...(context.payload(line) as object) });
     if (Buffer.byteLength(frame) <= WEBSOCKET_MESSAGE_LIMIT) return frame;
     log(`record ${line.seq} too large for ${deviceId}`);

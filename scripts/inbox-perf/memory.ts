@@ -7,7 +7,7 @@
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts server-loops <data dir (a scratch copy)>
  *   bun scripts/inbox-perf/memory.ts loops <data dir (a scratch copy)>
- *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep] [gc] [skip=<step>,…]
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
@@ -17,11 +17,12 @@
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
  * `server-loops` opens the store with the thread cache's limits, reads the list, empties the cache, then times each server
  * read of every thread twice (cold, then again) with the threads it read back from disk. `walks`
- * opens the store with the cache limits on and times, with thread reads, the server's reads that walked every thread
- * (inbox-store-walks.ts; on a tree without its indexes, the walks they replaced) and search's build. `loops` opens the
- * store with the thread cache's limits, builds the list, then times the reads that cover every thread for a few
- * (Decide's queue, the set-aside check, approvals, Tidy) after emptying the cache, with how many threads each read
- * from disk. Each prints one JSON line.
+ * opens the store with the cache limits on (with `keep`, every thread held, as the app runs today) and times, with
+ * thread reads, the server's reads that walked every thread (inbox-store-walks.ts; on a tree without its indexes, the
+ * walks they replaced) and search's build, with the heap and resident memory at each step (after a full collection
+ * with `gc`) and at the end before and after one. `loops` opens the store with the thread cache's limits, builds the
+ * list, then times the reads that cover every thread for a few (Decide's queue, the set-aside check, approvals, Tidy)
+ * after emptying the cache, with how many threads each read from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -41,7 +42,8 @@ import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 const [mode, ...args] = process.argv.slice(2);
 
-function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number } | null {
+function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number; footprintMb?: number } | null {
+  if (process.platform === "darwin" && pid === "self") return macStatus();
   try {
     const text = readFileSync(`/proc/${pid}/status`, "utf8");
     const kb = (key: string) => Number(new RegExp(`${key}:\\s+(\\d+)`).exec(text)?.[1] ?? 0);
@@ -49,6 +51,14 @@ function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number } | nu
   } catch {
     return null;
   }
+}
+
+/** macOS: resident now, the peak (getrusage), and the footprint Activity Monitor shows as Memory (`footprint`). */
+function macStatus(): { rssMb: number; hwmMb: number; footprintMb?: number } {
+  const text = Bun.spawnSync(["footprint", "-p", String(process.pid)]).stdout.toString();
+  const found = /Footprint:\s+([\d.]+)\s+(KB|MB|GB)/.exec(text);
+  const footprintMb = found ? Math.round(Number(found[1]) * { KB: 1 / 1024, MB: 1, GB: 1024 }[found[2] as "KB" | "MB" | "GB"]) : undefined;
+  return { rssMb: Math.round(process.memoryUsage().rss / 1048576), hwmMb: Math.round(process.resourceUsage().maxRSS / 1024), footprintMb };
 }
 
 const median = (samples: number[]) => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
@@ -379,22 +389,28 @@ const oldWalks = {
   },
 };
 
-async function walks(dataDir: string): Promise<void> {
+async function walks(dataDir: string, keep: boolean, collect: boolean, skip: readonly string[]): Promise<void> {
   refuseRealDataDir(dataDir, "memory walks");
-  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const store = keep ? InboxStore.open(dataDir) : InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
   const cache = store.kept().cache;
   const indexed = typeof (store as { rootSeenSeq?: unknown }).rootSeenSeq === "function";
   const fresh = indexed ? await import("../../packages/server/inbox-store-walks") : null;
-  const out: Record<string, unknown> = { indexed, threads: store.threadIds().length };
+  const memory = (force = collect) => {
+    if (force) Bun.gc(true);
+    return { heapMb: Math.round(heapStats().heapSize / 1048576), ...procStatus("self") };
+  };
+  const out: Record<string, unknown> = { keep, indexed, threads: store.threadIds().length, notResident: store.threadIds().filter((id) => cache.state(id) !== "resident").length, afterOpen: memory() };
   const measure = async <T>(name: string, run: () => T | Promise<T>) => {
-    cache.evictAll();
+    if (skip.includes(name)) return;
+    if (!keep) cache.evictAll();
     const reads = cache.stats().reads;
     const t = performance.now();
     const value = await run();
-    out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value };
+    out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value, after: memory() };
   };
   // The list's summaries once (the first list after a start), as the app has them before any of these runs.
   store.listRows();
+  out.afterList = memory();
   const now = new Date(Math.max(...store.threadIds().slice(-50).map((id) => Date.parse(store.listRow(id)?.last_at ?? "") || 0)));
   await measure("heavyUse", () => (fresh ? fresh.inboxHeavyUse(store, now) : oldWalks.heavy(store, now)));
   await measure("grillMeGap", () => (fresh ? fresh.inboxGrillMeGap(store) : oldWalks.grillMe(store)));
@@ -408,6 +424,7 @@ async function walks(dataDir: string): Promise<void> {
   await measure("searchBuild", () => index.ensureBuilt());
   await measure("searchRecent", () => index.search({ q: "" }).recent?.length ?? 0);
   out.atEnd = procStatus("self");
+  out.atEndCollected = memory(true);
   console.log(JSON.stringify(out));
 }
 
@@ -416,7 +433,7 @@ else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!);
 else if (mode === "loops") loops(args[0]!);
-else if (mode === "walks") await walks(args[0]!);
+else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
   console.error("usage: memory.ts scale|live|store|server-loops|loops|walks …");
   process.exit(2);
