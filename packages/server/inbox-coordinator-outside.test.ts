@@ -11,6 +11,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_MESSAGE_EVENT, INBOX_BRIDGE_POLL_PATH, INBOX_MESSAGES_WANTED_FIELD } from "@plannotator/shared/inbox/connection";
+import { joinSwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 type Json = Record<string, any>;
@@ -23,6 +24,7 @@ const PIDS: Record<string, number> = { [WORKER]: 4101, [STRANGER]: 4102 };
 const framed = (from: string, words: string) => `<cross-session-message from="uds:${socketOf(PIDS[from]!)}" from-name="room-61" from-mode="prompting">\n${words}\n</cross-session-message>`;
 
 const saved = process.env.PLANNOTATOR_TEST_SANDBOX;
+const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
 let root: string;
 let folder: string;
 let server: InboxServer;
@@ -42,10 +44,11 @@ const poll = async (session: string) => {
 const arrives = async (text: string, session = COORD) => (await bridge(INBOX_BRIDGE_EVENT_PATH, session, { type: INBOX_BRIDGE_MESSAGE_EVENT, text })).kept;
 const command = (body: Json) => post("/api/inbox/coordinator", { by: { host: "claude-code", session: COORD }, ...body });
 const messages = async () => (await command({ verb: "inbox", thread, kind: "message" })).json;
-const ghost = (from: string, text: string, to: string) => post("/api/inbox/ghost", { thread, text, to, by: { host: "claude-code", session: from } });
+const ghost = (from: string, text: string, to: string) => post("/api/inbox/swarm", { action: "say", thread, text, to, by: { host: "claude-code", session: from } });
 
 beforeAll(async () => {
   process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-outside-")));
   folder = join(root, "ledger");
   mkdirSync(folder);
@@ -62,14 +65,18 @@ beforeAll(async () => {
   const says = (session: string, name: string, reply_to?: string) => server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name }, body: "The PR is up.", ...(reply_to ? { reply_to } : {}) }).message.id;
   thread = says(WORKER, "Worker");
   expect((await command({ verb: "adopt", thread })).status).toBe(200);
-  // The coordinator wrote in the thread too, so its ghost thread has both.
   says(COORD, "Desk", thread);
+  startSwarm(server.store, thread);
+  joinSwarm(server.store, thread, { session: WORKER, host: "claude-code", name: "Worker" });
+  joinSwarm(server.store, thread, { session: COORD, host: "claude-code", name: "Desk" });
 }, 60_000);
 
 afterAll(() => {
   server?.stop();
   if (saved === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
   else process.env.PLANNOTATOR_TEST_SANDBOX = saved;
+  if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
   rmSync(root, { recursive: true, force: true });
 });
 

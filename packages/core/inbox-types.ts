@@ -22,7 +22,7 @@ import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbox-cloud-accounts";
-import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
+import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
@@ -3351,8 +3351,6 @@ export interface InboxThread {
   agent_opens?: true;
   /** The window's read only, with Swarm on (config `experimental.swarm`): the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
-  /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */
-  ghost?: InboxThreadGhost;
   /**
    * The window's read only (`GET /api/inbox/threads/:id`): the seq of the
    * archive line of a resolved thread, null for an open one. A message whose

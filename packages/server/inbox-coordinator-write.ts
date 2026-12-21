@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { COORDINATOR_ID_RE, isLiveCoordinator } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ITEM_WORDS_MAX, COORDINATOR_LETTERS, itemNumber, type CoordinatorLetter } from "@plannotator/shared/inbox/coordinator-items";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { namedCoordinator, type NamedCoordinator } from "./inbox-coordinator-named";
@@ -106,12 +106,12 @@ export function createCoordinatorWrite(deps: CoordinatorWriteDeps) {
           got = (said.json as { running?: unknown } | undefined) ?? {};
         } catch (error) {
           // The line's own words are about a thread. An answer that arrived twice is one answer.
-          if (error instanceof InboxError && error.code === "machine_offline") throw new InboxError("machine_offline", `${to.machine.name} did not answer, so ${ghostQuoted(to.name ?? "Coordinator")} may not have it. ${kind === "answer" ? "Try again later: it is never given twice." : "It is not sent later by itself: try again once that computer is back."}`);
+          if (error instanceof InboxError && error.code === "machine_offline") throw new InboxError("machine_offline", `${to.machine.name} did not answer, so ${shellQuoted(to.name ?? "Coordinator")} may not have it. ${kind === "answer" ? "Try again later: it is never given twice." : "It is not sent later by itself: try again once that computer is back."}`);
           throw error;
         }
       } else got = put(deps.coordinators.get(to.id)!, letter);
 
-      const whom = `${ghostQuoted(to.name ?? "Coordinator")}${to.machine ? ` on ${to.machine.name}` : ""}`;
+      const whom = `${shellQuoted(to.name ?? "Coordinator")}${to.machine ? ` on ${to.machine.name}` : ""}`;
       if (answers) deps.items.mark(me.id, [answers.n], "handled", deps.now());
       deps.coordinators.log(me.id, { kind: "note", thread_id: null, text: `${SENT[kind]} ${whom} (coordinator): ${text}` }, new Date(deps.now()));
       const next = kind === "question" ? " Its one answer comes to your inbox and wakes you. Go on meanwhile." : kind === "news" ? " It reads this with its next batch. No answer comes." : " That closes it: no answer comes back.";

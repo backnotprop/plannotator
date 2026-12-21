@@ -195,7 +195,7 @@
     "./inbox/do-it": "./inbox/do-it.ts",
     "./inbox/dont-ask": "./inbox/dont-ask.ts",
     "./inbox/habit": "./inbox/habit.ts",
-    "./inbox/ghost-thread": "./inbox/ghost-thread.ts",
+    "./inbox/thread-agents": "./inbox/thread-agents.ts",
     "./inbox/swarm": "./inbox/swarm.ts",
     "./inbox/swarm-convert-members": "./inbox/swarm-convert-members.ts",
     "./inbox/swarm-start": "./inbox/swarm-start.ts",
