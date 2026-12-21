@@ -719,7 +719,7 @@ describe("the index follows the store", () => {
 
 
 describe("an idle index", () => {
-  test("goes after 30 idle minutes, and the next search builds it again with what was written meanwhile", async () => {
+  test("goes once idle past the limit, and the next search builds it again with what was written meanwhile", async () => {
     const store = open();
     const project = store.ensureProject({ name: "relay", root: "/src/relay" });
     const first = store.sendMessage({ project_id: project.id, author: CLAUDE, subject: "Mailbox rate limit", body: "Twenty a minute." }).message;
@@ -727,11 +727,11 @@ describe("an idle index", () => {
     const index = new InboxSearchIndex(store, { now: () => now });
     await index.ensureBuilt();
     expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
-    now += 29 * 60_000;
-    expect(index.dropIfIdle()).toBe(false);
+    now += 59_000;
+    expect(index.dropIfIdle(60_000)).toBe(false);
     expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
-    now += 30 * 60_000;
-    expect(index.dropIfIdle()).toBe(true);
+    now += 61_000;
+    expect(index.dropIfIdle(60_000)).toBe(true);
     expect(index.ready()).toBe(false);
     const second = store.sendMessage({ project_id: project.id, author: PI, subject: "Mailbox quota", body: "Sixty a minute." }).message;
     await index.ensureBuilt();

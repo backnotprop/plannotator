@@ -375,9 +375,6 @@ export interface InboxSearchBuildStats {
   totalMs: number;
 }
 
-/** A search index no search asked for in this long leaves memory (`dropIfIdle`). */
-export const INBOX_SEARCH_IDLE_MS = 30 * 60_000;
-
 export class InboxSearchIndex {
   private readonly store: InboxStore;
   private readonly sliceMs: number;
@@ -438,10 +435,10 @@ export class InboxSearchIndex {
   }
 
   /**
-   * Let a built index go when no search asked for it for `idleMs`: its memory is given back and it stops following the
-   * store; the next search builds it again from the store. True when it went.
+   * Let a built index go when no search asked for it for `idleMs` (the server: only when memory is short): its memory
+   * is given back and it stops following the store; the next search builds it again from the store. True when it went.
    */
-  dropIfIdle(idleMs = INBOX_SEARCH_IDLE_MS): boolean {
+  dropIfIdle(idleMs: number): boolean {
     if (!this.built || this.building || this.now() - this.usedAt < idleMs) return false;
     this.dispose();
     this.built = false;
