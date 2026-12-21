@@ -22,7 +22,7 @@ const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui
 const { setInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
 const { agentStatusWatchersForTests } = (hasDom ? await import('./agents/agentStatus') : {}) as typeof import('./agents/agentStatus');
 const { setSessionLabels } = (hasDom ? await import('./sessionLabels') : {}) as typeof import('./sessionLabels');
-const { hover, openTooltips, settle, unhover } = await import('./testing/tooltip');
+const { hover, openAgentCards, openTooltips, settle, unhover } = await import('./testing/tooltip');
 const { undeliveredLabel } = await import('./deliveryLine');
 const { agentFaceWatchersForTests, hearAgentFacesEvent, resetAgentFaces } = (hasDom ? await import('./agents/agentFaces') : {}) as typeof import('./agents/agentFaces');
 
@@ -229,7 +229,7 @@ test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler;
   const tiles = () => rowEls(el)[1]!.querySelector<HTMLElement>('[data-row-agents]')!;
   hover(tiles());
   await settle();
-  expect(openTooltips()).toEqual(['Docs pass (Claude Code)']);
+  expect(openAgentCards()).toEqual(['Docs pass']);
   unhover(tiles());
   await settle();
   expect(openTooltips()).toEqual([]);
@@ -264,7 +264,8 @@ test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mar
 });
 
 test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one tooltip with both agents' states, kept as the tiles are drawn again; Escape hides it and still reaches the window; a row with a badge card shows the card alone", async () => {
-  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'done' }, ses_2: { state: 'blocked', kind: 'permission' } })));
+  const [group] = agentsWith({ ses_0: { state: 'done' }, ses_2: { state: 'blocked', kind: 'permission' } });
+  act(() => setInboxAgents([{ ...group!, agents: group!.agents.map((a) => (a.id === 'ses_2' ? { ...a, host: 'codex' } : a)) }]));
   const two = listRow(0, { participants: [{ host: 'claude-code', session: 'ses_0', name: null }, { host: 'codex', session: 'ses_2', name: null }] } as Partial<InboxListRow>);
   const holding = listRow(1, { author: { kind: 'agent', host: 'claude-code', session: 'ses_0', name: null }, section: 'holding', thread_name: 'Fix login redirect', questions: { open: 1, picked: 0, stopped: false, holds_up: ['the install page'], prompt: null }, waits: [{ message_id: 'thr_1', key: 'q-1', position: 0, prompt: 'Which page?', stopped: null, holds_up: ['the install page'] }] } as Partial<InboxListRow>);
   const el = mount([two, holding]);
@@ -272,10 +273,10 @@ test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one t
   // happy-dom matches :focus-visible for every focus, so this is a keyboard focus.
   act(() => row().focus());
   await settle(50);
-  expect(openTooltips()).toEqual(['Claude Code, Done and Codex, Asking for permission']);
+  expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code, Done', 'Codex, Asking for permission']]);
   await settle();
   expectFocusOn(row(), 'the row');
-  expect(openTooltips()).toEqual(['Claude Code, Done and Codex, Asking for permission']);
+  expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code, Done', 'Codex, Asking for permission']]);
   let reached = null as boolean | null;
   const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
   window.addEventListener('keydown', onKey);

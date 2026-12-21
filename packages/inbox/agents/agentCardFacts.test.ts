@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import { machinesModel } from '../machines';
-import { agentCardFacts, findListedAgent, type AgentWho } from './agentCardFacts';
+import { agentCardFacts, alsoWords, findListedAgent, type AgentWho } from './agentCardFacts';
 
 const NOW = new Date('2026-12-20T18:40:00');
 const STARTED = new Date('2026-12-20T18:38:00').toISOString();
@@ -67,4 +67,12 @@ test("a row finds its own computer's agent by key or session, never a same-named
 test('models read as people write them; an id the card does not know stays as it came', () => {
   const model = (id: string) => card(agent({ model: id })).rows.Model;
   expect(['claude-sonnet-5-5', 'gemini-3.1-pro', 'gpt-5.5-codex', 'gpt-5', 'kimi-k2'].map(model)).toEqual(['Sonnet 5.5', 'Gemini 3.1 Pro', 'GPT-5.5 Codex', 'GPT-5', 'kimi-k2']);
+});
+
+test("a session's given name leads the card even when its agent is not listed; the agents past the cards are named, not only counted", () => {
+  const named = card(null, who({ label: 'Docs pass', project: 'harbor' }));
+  expect([named.name, named.sub]).toEqual(['Docs pass', 'Claude Code · harbor']);
+  expect(card(agent({ label: 'Atlas' }), who({ label: 'Docs pass' })).name).toBe('Atlas');
+  expect(alsoWords(['Pi', 'Cursor'])).toBe('Also Pi and Cursor');
+  expect(alsoWords(['Codex', 'Codex', 'Docs pass'])).toBe('Also 2 Codex and Docs pass');
 });

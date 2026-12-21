@@ -319,4 +319,4 @@
 .ib-agc-r { display: contents; }
 .ib-agc-r dt { color: var(--muted-foreground); }
 .ib-agc-r dd { margin: 0; overflow-wrap: anywhere; }
-.ib-agcs-more { color: var(--muted-foreground); }
+.ib-agcs-more { color: var(--muted-foreground); overflow-wrap: anywhere; }

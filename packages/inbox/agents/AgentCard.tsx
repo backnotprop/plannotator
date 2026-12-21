@@ -3,7 +3,8 @@ import { useInboxAgents } from '../agentsList';
 import { HostMark } from '../icons';
 import { useAgentStatusOn } from './agentStatus';
 import type { MachinesModel } from '../machines';
-import { agentCardFacts, findListedAgent, type AgentCardFacts, type AgentWho } from './agentCardFacts';
+import { labelOf, useSessionLabels } from '../sessionLabels';
+import { agentCardFacts, alsoWords, findListedAgent, type AgentCardFacts, type AgentWho } from './agentCardFacts';
 
 export const CardMachines = createContext<MachinesModel | null>(null);
 
@@ -47,14 +48,15 @@ export function AgentCards({ who }: { who: readonly AgentWho[] }) {
   const groups = useInboxAgents(true);
   const machines = useContext(CardMachines);
   const statusOn = useAgentStatusOn();
-  const shown = who.slice(0, CARDS_SHOWN);
-  const more = who.length - shown.length;
+  const labels = useSessionLabels();
+  const facts = who.map((one) => agentCardFacts({ ...one, label: one.label ?? labelOf(labels, one.session) }, findListedAgent(one, groups, machines?.self ?? null), machines, statusOn));
+  const more = facts.slice(CARDS_SHOWN);
   return (
     <div className="ib-agcs" data-agent-cards={who.length}>
-      {shown.map((one, i) => (
-        <AgentCardView key={one.key ?? one.session ?? i} facts={agentCardFacts(one, findListedAgent(one, groups, machines?.self ?? null), machines, statusOn)} />
+      {facts.slice(0, CARDS_SHOWN).map((one, i) => (
+        <AgentCardView key={who[i]!.key ?? who[i]!.session ?? i} facts={one} />
       ))}
-      {more > 0 && <div className="ib-agcs-more">{more === 1 ? '1 more agent' : `${more} more agents`}</div>}
+      {more.length > 0 && <div className="ib-agcs-more">{alsoWords(more.map((one) => one.name))}</div>}
     </div>
   );
 }

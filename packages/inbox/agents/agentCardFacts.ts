@@ -4,13 +4,14 @@ import { inboxRunsInWords, type InboxAgent, type InboxAgentsGroup } from '@plann
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { whenTime } from '../format';
 import { awayLine, isAway, type MachinesModel } from '../machines';
-import { agentCloudOf, agentHostName, agentRowName, agentStateWords, sessionModel } from './model';
+import { agentCloudOf, agentHostName, agentOwnName, agentStateWords, sessionModel } from './model';
 import { placeLabel } from './places';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 
 export interface AgentWho {
   host: string | null;
   name: string;
+  label?: string | null;
   session?: string | null;
   key?: string;
   machine: string | null;
@@ -83,7 +84,7 @@ const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export function agentCardFacts(who: AgentWho, agent: InboxAgent | null, machines: MachinesModel | null, statusOn = false, now: Date = new Date()): AgentCardFacts {
   const machine = (who.machine && machines?.linked.find((m) => m.id === who.machine)) || null;
-  const name = agent ? agentRowName(agent, 'thread') : who.name;
+  const name = (agent && agentOwnName(agent)) || who.label?.trim() || (agent ? agentHostName(agent.host, agent.runtime) : who.name);
   const kind = kindOf(agent, who);
   const project = agent?.project?.name ?? who.project ?? null;
   const sub = [kind !== name ? kind : null, project !== name ? project : null].filter(Boolean).join(' · ');
@@ -98,4 +99,11 @@ export function agentCardFacts(who: AgentWho, agent: InboxAgent | null, machines
   if (runs) rows.push(['Runs', runs]);
   if (agent?.started_at) rows.push(['Started', whenTime(agent.started_at, now)]);
   return { mark: agent ? (inboxMarkHost(agent.host, agent.runtime) ?? agent.host) : (who.app ?? who.host), name, sub, state: state?.words ?? null, tone: state?.tone ?? 'quiet', rows };
+}
+
+export function alsoWords(names: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const words = [...counts].map(([name, n]) => (n > 1 ? `${n} ${name}` : name));
+  return `Also ${words.length < 2 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`}`;
 }

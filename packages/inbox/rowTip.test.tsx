@@ -16,7 +16,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { hover, openTooltips, settle, unhover } from './testing/tooltip';
+import { hover, openAgentCards, openTooltips, settle, unhover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -129,7 +129,7 @@ for (const narrow of [false, true]) {
     const drawn = { tag: before.tagName, attributes: attributes(before), html: before.innerHTML };
     hover(before);
     await settle();
-    expect(openTooltips()).toEqual(['Claude Code']);
+    expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code']]);
     const after = tiles();
     unhover(after);
     await settle();
@@ -152,7 +152,7 @@ test.skipIf(!hasDom)('rows drawn again under a pointer at rest: the browser\'s m
     tiles().dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 12, clientY: 10 }));
   });
   await settle();
-  expect(openTooltips()).toEqual(['Claude Code']);
+  expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code']]);
 });
 
 test.skipIf(!hasDom)("a Tab from a row onto its hover action keeps focus on the action, the same element, and the action's tooltip shows", async () => {
