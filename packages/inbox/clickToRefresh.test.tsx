@@ -87,7 +87,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 9;
+const TESTS = 11;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -119,6 +119,8 @@ afterAll(async () => {
 
 /** What the window's media queries answer in this test. */
 let media = { phone: false, reduce: false };
+/** The server takes up no list read until this resolves (a busy server). */
+let slowReads: Promise<void> | null = null;
 /** The next list read waits for this before it reaches the window (its answer already read from the server). */
 let holdListRead: Promise<void> | null = null;
 
@@ -134,6 +136,7 @@ beforeEach(() => {
       posted.push(String(input));
       postedBodies.push({ path: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {} });
     }
+    if (slowReads && (init?.method ?? 'GET') === 'GET' && String(input).startsWith('/api/inbox/threads?')) await slowReads;
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
     // A held list read: answered by the server now, handed to the window only when the test lets it go (a slow network).
     if (holdListRead && (init?.method ?? 'GET') === 'GET' && String(input).startsWith('/api/inbox/threads?')) {
@@ -171,6 +174,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  slowReads = null;
   pokeStream = null;
   pinsChanged = null;
   globalThis.fetch = savedFetch;
@@ -388,6 +392,57 @@ test.skipIf(!hasDom)('the project the list shows offers the refresh as Inbox doe
   await until(() => live().includes('refreshed'), 'the announcement');
   await openRow(el, world.news[0]!);
   expect(projectRow(el).hasAttribute('data-refreshes')).toBe(false);
+}, 30_000);
+
+/** The server answers no list read until the returned call lets it. */
+function slowList(): () => void {
+  let release = () => {};
+  slowReads = new Promise<void>((done) => {
+    release = () => {
+      slowReads = null;
+      done();
+    };
+  });
+  return release;
+}
+
+// The owner, 2026-12-21: refresh lagged for as long as the server took to answer.
+test.skipIf(!hasDom)('a slow server: the press shows what the window holds at once, says "refreshed" only once the read lands, and nothing moves then', async () => {
+  const el = await renderApp(`#project=${world.project}`);
+  const late = await heldArrival(el);
+  const release = slowList();
+  mouseClick(projectRow(el));
+  expect(rowOf(el, late)).not.toBeNull();
+  expect(notice(el)).toBeNull();
+  await wait(SHOW_LIT_AFTER_SLIDE_MS + 60);
+  expect(live()).not.toContain('refreshed');
+  expect(lit(el)).toEqual([late]);
+  // The person marks a row read while the read is out: it stays in place, as after any read.
+  const shown = order(el);
+  const first = world.news[0]!;
+  act(() => rowOf(el, first)!.focus());
+  act(() => void rowOf(el, first)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })));
+  await until(async () => (await serverSection(first)) === 'quiet', 'the mark on the server');
+  release();
+  await until(() => live().includes('refreshed'), 'the announcement');
+  await wait(100);
+  expect(order(el)).toEqual(shown);
+  expect(lit(el)).toEqual([late]);
+}, 30_000);
+
+test.skipIf(!hasDom)('a slow server: Inbox closes the thread opened while a refresh is still reading, and shows what is held', async () => {
+  const el = await renderApp('');
+  const release = slowList();
+  mouseClick(inboxNav(el));
+  await openRow(el, world.news[0]!, null);
+  mouseClick(inboxNav(el));
+  await wait(0);
+  expect(el.querySelector('section.ib-pane')).toBeNull();
+  const late = await agentSends('Written while the refresh was reading.');
+  expect(rowOf(el, late)).toBeNull();
+  release();
+  await until(() => rowOf(el, late) !== null || notice(el) !== null || live() === 'Inbox refreshed', 'the read');
+  expect(live()).toBe('Inbox refreshed');
 }, 30_000);
 
 for (const first of ['record', 'pins']) {
