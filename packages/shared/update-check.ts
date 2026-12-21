@@ -29,7 +29,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { managedServer } from "./config";
+import { MANAGED_SERVER_ROUTES, managedServer } from "./config";
 import { getPlannotatorDataDir } from "./data-dir";
 import { fetchTrustingThisComputer } from "./system-trusted-ca";
 
@@ -178,6 +178,8 @@ export function normalizeStableVersion(value: unknown): string | null {
 }
 
 export function releaseUrlFor(version: string): string {
+  const server = managedServer();
+  if (server) return `${server}${MANAGED_SERVER_ROUTES.releasePage(version.replace(/^v/, ""))}`;
   return `https://github.com/${REPO}/releases/tag/v${version.replace(/^v/, "")}`;
 }
 
@@ -1530,14 +1532,14 @@ export function installerFlagArgs(flags: readonly InstallFlagId[], platform: Nod
 export function installCommandFor(platform: NodeJS.Platform, flags: readonly InstallFlagId[] = []): string {
   const args = installerFlagArgs(flags, platform);
   const server = managedServer();
-  const script = (name: string) => (server && isAllowedOverrideUrl(server) ? `${server}/${name}` : null);
+  const script = (name: string) => (server && isAllowedOverrideUrl(server) ? `${server}${name}` : null);
   if (platform === "win32") {
-    const url = script("install.ps1") ?? INSTALL_PS1_URL;
+    const url = script(MANAGED_SERVER_ROUTES.installPs1) ?? INSTALL_PS1_URL;
     return args.length > 0
       ? `& ([scriptblock]::Create((irm ${url}))) ${args.join(" ")}`
       : `irm ${url} | iex`;
   }
-  const url = script("install.sh") ?? INSTALL_SH_URL;
+  const url = script(MANAGED_SERVER_ROUTES.installSh) ?? INSTALL_SH_URL;
   return args.length > 0 ? `curl -fsSL ${url} | bash -s -- ${args.join(" ")}` : `curl -fsSL ${url} | bash`;
 }
 

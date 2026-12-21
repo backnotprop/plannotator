@@ -5,6 +5,7 @@ import { monthDayClock } from '@plannotator/core/inbox-format';
 import { isWindows } from '../utils/platform';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { requestUpdateNow } from '../utils/updateNotice';
+import { configStore } from '../config/configStore';
 
 /** The command when the server sent none (an advert always carries one). */
 function fallbackCommand(origin?: Origin | null, isWSL = false): string {
@@ -45,7 +46,8 @@ export const MenuVersionSection: React.FC<MenuVersionSectionProps> = ({
   const hasUpdate = !!updateInfo?.updateAvailable;
   // Checking for updates has failed for hours: a quiet line and the command (no dot, no toast).
   const checkFailing = updateInfo?.checkFailing ?? null;
-  const command = updateInfo?.command ?? fallbackCommand(origin, isWSL);
+  // Managed settings: no install command of ours is named; the company's own arrives with the update info.
+  const command = updateInfo?.command ?? (configStore.peek('managedOffline') === true ? '' : fallbackCommand(origin, isWSL));
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(command)) {
@@ -99,7 +101,7 @@ export const MenuVersionSection: React.FC<MenuVersionSectionProps> = ({
             Can&apos;t check for updates since {failingSince(checkFailing.since)} ({checkFailing.error}). To update now:
           </span>
         )}
-        {(hasUpdate || checkFailing) && (
+        {(hasUpdate || checkFailing) && command && (
           <div className="w-full mt-1 flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1" data-menu-update-command="">
             {/* Shown whole when checking fails (it is the only way forward there); one scrolling line beside an update, as before. */}
             <code

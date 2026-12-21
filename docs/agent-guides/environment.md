@@ -47,6 +47,8 @@ An organization can lock the settings that control calls out of the computer, fo
 | Linux | `/etc/plannotator/managed-settings.json` |
 | Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`), and `C:\ProgramData\Plannotator\managed-settings.json` too when `%ProgramData%` points elsewhere |
 
+The routes under `server` are a guess until the rebuilt server's routes are named: they are the one table `MANAGED_SERVER_ROUTES` in `packages/shared/config.ts`, so changing them is a one-place edit. The release-notes link `update --check` and the page print is `<server>/releases/tag/vX`, and the page menu shows no install command of ours under `server` or `offline` (the company's own comes with the update info).
+
 With `server` or `offline`, `applyManagedEnv` (`packages/shared/config.ts`) puts the environment above over the real one at startup, so a person's own variable cannot undo it and every child process inherits it: the CLI's `managed-env-load.ts` (second import, right after the project `.env` loader), the Pi extension's and OpenCode plugin's entry. A mailbox that `relay.json` names at another relay is called at the managed relay instead. `tests/outside-addresses.test.ts` fails when code that connects gains an address of ours with no switch. Without the file nothing is applied.
 
 Each process reads the file once. A missing, unreadable or invalid file, or one over 64 KB (`MANAGED_SETTINGS_MAX_BYTES`), locks nothing and never stops Plannotator from starting, so the file must be readable by every user. The file may be UTF-8, with or without a byte-order mark, or UTF-16 with one (what Windows PowerShell 5.1 writes).

@@ -3514,6 +3514,19 @@ export function managedServer(settings: ManagedSettings = loadManagedSettings())
 }
 
 /**
+ * Where each service lives under the company's `server`. A guess until the rebuilt server's routes are named:
+ * this table is the one place to change (environment.md, "Managed settings").
+ */
+export const MANAGED_SERVER_ROUTES = {
+  feedback: "/feedback",
+  latestRelease: "/releases/latest",
+  releaseDownload: "/releases/download",
+  releasePage: (version: string) => `/releases/tag/v${version}`,
+  installSh: "/install.sh",
+  installPs1: "/install.ps1",
+} as const;
+
+/**
  * The environment the managed settings imply for the switches that are read
  * from it (update check, install script, release downloads, launch switch,
  * icon sets, relay, sign-in, feedback). Applied over the real environment at
@@ -3533,14 +3546,14 @@ export function managedEnvAssignments(settings: ManagedSettings, platform: NodeJ
   const secure = server.startsWith("https:") || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(server);
   if (secure) {
     env.PLANNOTATOR_UPDATE_CHECK = "1";
-    env.PLANNOTATOR_UPDATE_API_URL = `${server}/releases/latest`;
-    env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = `${server}/releases/download`;
-    env.PLANNOTATOR_INSTALL_SCRIPT_URL = platform === "win32" ? `${server}/install.ps1` : `${server}/install.sh`;
+    env.PLANNOTATOR_UPDATE_API_URL = `${server}${MANAGED_SERVER_ROUTES.latestRelease}`;
+    env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = `${server}${MANAGED_SERVER_ROUTES.releaseDownload}`;
+    env.PLANNOTATOR_INSTALL_SCRIPT_URL = `${server}${platform === "win32" ? MANAGED_SERVER_ROUTES.installPs1 : MANAGED_SERVER_ROUTES.installSh}`;
     delete env.PLANNOTATOR_AUTO_UPDATE;
   }
   env.PLANNOTATOR_RELAY_URL = server;
   env.PLANNOTATOR_ACCOUNT_URL = server;
-  env.PLANNOTATOR_FEEDBACK_URL = `${server}/feedback`;
+  env.PLANNOTATOR_FEEDBACK_URL = `${server}${MANAGED_SERVER_ROUTES.feedback}`;
   return env;
 }
 
