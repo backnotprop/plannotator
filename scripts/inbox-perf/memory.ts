@@ -5,7 +5,7 @@
  *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
- *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep] [gc]
+ *   bun scripts/inbox-perf/memory.ts walks <data dir (a scratch copy)> [keep] [gc] [skip=<step>,…]
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
@@ -302,7 +302,7 @@ const oldWalks = {
   },
 };
 
-async function walks(dataDir: string, keep: boolean, collect: boolean): Promise<void> {
+async function walks(dataDir: string, keep: boolean, collect: boolean, skip: readonly string[]): Promise<void> {
   refuseRealDataDir(dataDir, "memory walks");
   const store = keep ? InboxStore.open(dataDir) : InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
   const cache = store.kept().cache;
@@ -314,6 +314,7 @@ async function walks(dataDir: string, keep: boolean, collect: boolean): Promise<
   };
   const out: Record<string, unknown> = { keep, indexed, threads: store.threadIds().length, notResident: store.threadIds().filter((id) => cache.state(id) !== "resident").length, afterOpen: memory() };
   const measure = async <T>(name: string, run: () => T | Promise<T>) => {
+    if (skip.includes(name)) return;
     if (!keep) cache.evictAll();
     const reads = cache.stats().reads;
     const t = performance.now();
@@ -343,7 +344,7 @@ async function walks(dataDir: string, keep: boolean, collect: boolean): Promise<
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
-else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"));
+else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
   console.error("usage: memory.ts scale|live|store|walks …");
   process.exit(2);
