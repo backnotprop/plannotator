@@ -20,8 +20,16 @@
  */
 import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { deserialize, serialize } from "bun:jsc";
-import { inboxIndexShapeOf } from "./index-shape" with { type: "macro" };
+
+/**
+ * `bun:jsc` is loaded the first time the index is serialized or read, never at module load: node and the single-module
+ * transpile a test or a browser spec uses cannot resolve it, and the store's import graph must load under both. It is
+ * only ever reached under Bun, where the index is written and read.
+ */
+let jsc: { serialize: (value: unknown, options?: { binaryType?: string }) => Buffer; deserialize: (bytes: Uint8Array) => unknown } | undefined;
+function bunJsc(): NonNullable<typeof jsc> {
+  return (jsc ??= require("bun:jsc"));
+}
 
 export const INBOX_INDEX_VERSION = 1;
 /** The compression level the index is written at. */
@@ -159,8 +167,21 @@ export function inboxIndexCoverage(dir: string, saved: readonly InboxIndexFile[]
   return from;
 }
 
-/** The shape of the state this build works out (`index-shape.ts`, carried in the build): an index of another shape is not read. */
-export const INBOX_INDEX_SHAPE: string = `v${INBOX_INDEX_VERSION}:${inboxIndexShapeOf()}`;
+/**
+ * The shape of the state this build works out (`index-shape.ts`, carried in the build): an index of another shape is
+ * not read. The hash comes from `index-shape-built.ts` through a `require` that the Bun bundler fills with the
+ * build-time literal and Bun from source computes live; where neither can (node, a single-module transpile), it falls
+ * back to `v<version>:unavailable`, a sentinel no real build ever produces (its hash half is 32 hex digits), so a
+ * start with no real shape replays every line rather than read an index as the wrong state.
+ */
+function builtShapeHash(): string {
+  try {
+    return (require("./index-shape-built") as { INBOX_INDEX_SHAPE_HASH: string }).INBOX_INDEX_SHAPE_HASH;
+  } catch {
+    return "unavailable";
+  }
+}
+export const INBOX_INDEX_SHAPE: string = `v${INBOX_INDEX_VERSION}:${builtShapeHash()}`;
 
 /** Which binary or checkout wrote an index: recorded for a reader, never checked (the shape is). */
 export function inboxIndexWriter(): string {
@@ -216,11 +237,11 @@ export function serializeInboxIndex(state: Record<string, unknown>, classes: rea
   }, (path) => {
     throw new Error(`A function is held in the store's state: ${path}.`);
   });
-  return serialize({ state, instances, kinds }, { binaryType: "nodebuffer" }) as Buffer;
+  return bunJsc().serialize({ state, instances, kinds }, { binaryType: "nodebuffer" }) as Buffer;
 }
 
 export function deserializeInboxIndex(payload: Uint8Array, classes: readonly object[]): Record<string, unknown> {
-  const { state, instances, kinds } = deserialize(payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
+  const { state, instances, kinds } = bunJsc().deserialize(payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
   instances.forEach((instance, i) => Object.setPrototypeOf(instance, classes[kinds[i]!]!));
   return state;
 }
