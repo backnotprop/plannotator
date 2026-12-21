@@ -161,13 +161,13 @@ void every(4_000, 1_000, (n) => {
 });
 
 await Bun.sleep(12_000);
-process.kill(proc.pid, "SIGUSR2");
+proc.kill("SIGUSR2");
 const logAt = existsSync(join(dataDir, "inbox", "debug.log")) ? readFileSync(join(dataDir, "inbox", "debug.log"), "utf8").length : 0;
 const timersBefore = (await (await fetch(`${base}/api/inbox/health?timers=1`)).json()).timers as { name: string; runs: number; ms: number; max_ms: number }[];
 recording = true;
 await Bun.sleep(seconds * 1000);
 recording = false;
-process.kill(proc.pid, "SIGUSR1");
+proc.kill("SIGUSR1");
 for (let i = 0; !existsSync(out) && i < 200; i++) await Bun.sleep(50);
 await Bun.sleep(100);
 const loop = JSON.parse(readFileSync(out, "utf8")) as { wall: number; blocked: number; stalls100: number; longest: number; cpu: number; rss: number };

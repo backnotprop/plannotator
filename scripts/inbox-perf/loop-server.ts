@@ -1,8 +1,11 @@
 // The Inbox under test in loop.ts's sandbox, from the checkout named first, with its event loop sampled every 5 ms.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 const [repo, dataDir, out] = process.argv.slice(2) as [string, string, string];
+refuseRealDataDir(dataDir, "scripts/inbox-perf/loop-server.ts");
+process.env.PLANNOTATOR_DATA_DIR = dataDir;
 const { startInboxServer } = await import(join(repo, "packages/server/inbox.ts"));
 const server = await startInboxServer({ dataDir, htmlContent: "<!doctype html><title>Inbox</title>", phones: false, binaryPath: null, coordinator: true, publishTailnet: false });
 
