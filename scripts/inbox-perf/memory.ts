@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { heapStats } from "bun:jsc";
 import { ownApprovals } from "../../packages/shared/inbox/approvals";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { inboxSavedIndex } from "../../packages/shared/inbox/store-log/saved-index-bun";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
 import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { InboxSearchIndex } from "../../packages/shared/inbox/search";
@@ -201,7 +202,7 @@ async function live(dataDir: string, port: number): Promise<void> {
 async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
-  const store = InboxStore.open(dataDir, { savedIndex });
+  const store = InboxStore.open(dataDir, savedIndex ? { savedIndex: inboxSavedIndex } : {});
   const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus?.().restored, afterOpen: procStatus("self") };
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
@@ -562,7 +563,7 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
 /** Write the saved index as the Inbox's child does, at a zstd level: how long, how large, the child's peak memory. */
 function saveIndex(dataDir: string, zstd: number): void {
   refuseRealDataDir(dataDir, "memory save-index");
-  const saved = InboxStore.saveIndexFromFiles(dataDir, { zstd });
+  const saved = InboxStore.saveIndexFromFiles(dataDir, inboxSavedIndex, { zstd });
   console.log(JSON.stringify({ ...saved, zstd, indexMb: Math.round(saved.bytes / 1048576), peak: procStatus("self") }));
 }
 
@@ -572,7 +573,7 @@ function saveIndex(dataDir: string, zstd: number): void {
  */
 async function saveStall(dataDir: string): Promise<void> {
   refuseRealDataDir(dataDir, "memory save-stall");
-  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: true });
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: inboxSavedIndex });
   const entry = join(mkdtempSync(join(tmpdir(), "inbox-index-entry-")), "entry.ts");
   writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(join(import.meta.dir, "..", "..", "packages", "server", "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
   let maxLagMs = 0;

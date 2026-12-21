@@ -5,8 +5,8 @@
  * It is never a source of truth: the record files are. It is used only when all of these hold, else the store
  * rebuilds from the files as without it:
  * - the file reads whole: its length and checksum match (a torn or damaged write is caught);
- * - it has this build's shape (`INBOX_INDEX_SHAPE`: a hash of every source file the store imports), so the code that
- *   worked it out is the code that reads it, whichever release wrote it;
+ * - it has this build's shape (`InboxSavedIndex.shape`: a hash of every source file the store imports), so the code
+ *   that worked it out is the code that reads it, whichever release wrote it;
  * - every file it covered is still the same file (inode) at least as long, with the same bytes as then in blocks
  *   spread over it and at its covered end, and the same modified time when nothing was written to it since (a rewrite,
  *   a compaction swap, a deletion, a truncation or an edit is caught; an edit in place, of the same length, between
@@ -20,8 +20,6 @@
  */
 import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { deserialize, serialize } from "bun:jsc";
-import { inboxIndexShapeOf } from "./index-shape" with { type: "macro" };
 
 export const INBOX_INDEX_VERSION = 1;
 /** The compression level the index is written at. */
@@ -159,12 +157,17 @@ export function inboxIndexCoverage(dir: string, saved: readonly InboxIndexFile[]
   return from;
 }
 
-/** The shape of the state this build works out (`index-shape.ts`, carried in the build): an index of another shape is not read. */
-export const INBOX_INDEX_SHAPE: string = `v${INBOX_INDEX_VERSION}:${inboxIndexShapeOf()}`;
-
-/** Which binary or checkout wrote an index: recorded for a reader, never checked (the shape is). */
-export function inboxIndexWriter(): string {
-  return process.execPath === import.meta.path ? process.execPath : `${process.execPath} ${import.meta.path}`;
+/**
+ * The Bun-only half (`saved-index-bun.ts`), which the store is given by whoever opens it with an index: this module
+ * stays loadable without Bun, as the store does (a browser spec seeds a world under Node).
+ */
+export interface InboxSavedIndex {
+  /** The shape of the state this build works out; null when it is not known, and no index is read or written. */
+  shape(): string | null;
+  /** Which binary or checkout wrote an index: recorded for a reader, never checked (the shape is). */
+  writer: string;
+  serialize(value: unknown): Buffer;
+  deserialize(bytes: Uint8Array): unknown;
 }
 
 const PLAIN = new Set<object | null>([Object.prototype, Array.prototype, Map.prototype, Set.prototype, null]);
@@ -202,7 +205,7 @@ export function inboxIndexClasses(state: Record<string, unknown>, made: readonly
 }
 
 /** Serialized: `state` with every class instance in it listed by its class's place in `classes`. */
-export function serializeInboxIndex(state: Record<string, unknown>, classes: readonly object[]): Buffer {
+export function serializeInboxIndex(state: Record<string, unknown>, classes: readonly object[], index: InboxSavedIndex): Buffer {
   const instances: object[] = [];
   const kinds: number[] = [];
   eachObject(state, (value) => {
@@ -216,11 +219,11 @@ export function serializeInboxIndex(state: Record<string, unknown>, classes: rea
   }, (path) => {
     throw new Error(`A function is held in the store's state: ${path}.`);
   });
-  return serialize({ state, instances, kinds }, { binaryType: "nodebuffer" }) as Buffer;
+  return index.serialize({ state, instances, kinds });
 }
 
-export function deserializeInboxIndex(payload: Uint8Array, classes: readonly object[]): Record<string, unknown> {
-  const { state, instances, kinds } = deserialize(payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
+export function deserializeInboxIndex(payload: Uint8Array, classes: readonly object[], index: InboxSavedIndex): Record<string, unknown> {
+  const { state, instances, kinds } = index.deserialize(payload) as { state: Record<string, unknown>; instances: object[]; kinds: number[] };
   instances.forEach((instance, i) => Object.setPrototypeOf(instance, classes[kinds[i]!]!));
   return state;
 }
@@ -253,7 +256,7 @@ export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" 
 }
 
 /** The index as written, or null when there is none, it is torn or damaged, or of another shape or version. */
-export function readInboxIndex(dir: string, shape: string = INBOX_INDEX_SHAPE): { meta: InboxIndexMeta; payload: Uint8Array } | null {
+export function readInboxIndex(dir: string, shape: string): { meta: InboxIndexMeta; payload: Uint8Array } | null {
   let bytes: Buffer;
   try {
     bytes = readFileSync(inboxIndexPath(dir));

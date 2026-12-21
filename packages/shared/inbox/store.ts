@@ -309,7 +309,7 @@ import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from ".
 import { usageCountsFrom, usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
-import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_SHAPE, INBOX_INDEX_VERSION, inboxIndexBytes, inboxIndexWriter, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
+import { deserializeInboxIndex, type InboxIndexFile, type InboxSavedIndex, INBOX_INDEX_VERSION, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1893,19 +1893,21 @@ export class InboxStore {
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
    * default. `threadCache`: how many threads' messages stay in memory (`INBOX_THREAD_CACHE_LIMITS` by default).
+   * `savedIndex`: start from the saved index when it holds (`saved-index-bun.ts`).
    */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean } = {}): InboxStore {
+  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: InboxSavedIndex } = {}): InboxStore {
     return InboxStore.openWith(dataDir, options, true);
   }
 
   /** `full`: also what a start does after the lines (repairs, pins, snoozes, Priority, tags); a store read only to save the index does none of it. */
-  private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean }, full: boolean): InboxStore {
+  private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: InboxSavedIndex }, full: boolean): InboxStore {
     const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
     let failed: string | null = null;
-    if (options.savedIndex) {
+    const shape = options.savedIndex?.shape();
+    if (options.savedIndex && shape) {
       try {
         const fromIndex = make();
-        if (fromIndex.loadFromIndex(full)) {
+        if (fromIndex.loadFromIndex(full, options.savedIndex, shape)) {
           fromIndex.commitLoadWrites();
           return fromIndex;
         }
@@ -1929,18 +1931,20 @@ export class InboxStore {
    * own loop never carries the work): from the last index and the lines after it when that one holds, else from
    * every line. The index covers each file only as far as this read it. Writes nothing else.
    */
-  static saveIndexFromFiles(dataDir: string, options: { now?: () => Date; zstd?: number } = {}): InboxIndexSave {
+  static saveIndexFromFiles(dataDir: string, index: InboxSavedIndex, options: { now?: () => Date; zstd?: number } = {}): InboxIndexSave {
+    const shape = index.shape();
+    if (!shape) return { written: false, restored: false, seq: 0, readMs: 0, saveMs: 0, bytes: 0, error: "This build knows no saved index shape." };
     const started = performance.now();
-    const store = InboxStore.openWith(dataDir, { now: options.now, log: (dir) => jsonlInboxLog(dir, { readOnly: true }), savedIndex: true }, false);
+    const store = InboxStore.openWith(dataDir, { now: options.now, log: (dir) => jsonlInboxLog(dir, { readOnly: true }), savedIndex: index }, false);
     const read = Math.round(performance.now() - started);
     const out: InboxIndexSave = { written: false, restored: store.indexSaved.restored, seq: store.seq, readMs: read, saveMs: 0, bytes: 0, error: null };
     const replayed = store.log.replayedTo?.();
     if (!store.log.files || !replayed) return { ...out, error: "This log keeps no saved index." };
     const t = performance.now();
     try {
-      const state = serializeInboxIndex(store.indexFields(), InboxStore.indexClasses!);
+      const state = serializeInboxIndex(store.indexFields(), InboxStore.indexClasses!, index);
       const files = inboxIndexFiles(store.dir, store.log.files(), replayed);
-      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, shape: INBOX_INDEX_SHAPE, build: inboxIndexWriter(), seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
+      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, shape, build: index.writer, seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
       out.written = true;
     } catch (err) {
       out.error = err instanceof Error ? err.message : String(err);
@@ -1984,18 +1988,18 @@ export class InboxStore {
    * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, or a throw, with this
    * store half read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
    */
-  private loadFromIndex(full: boolean): boolean {
+  private loadFromIndex(full: boolean, index: InboxSavedIndex, shape: string): boolean {
     if (!this.log.files) return false;
     this.loadWrites = [];
     this.beginLoad(full);
-    const saved = readInboxIndex(this.dir);
+    const saved = readInboxIndex(this.dir, shape);
     if (!saved) return false;
     const files = this.log.files();
     const from = inboxIndexCoverage(this.dir, saved.meta.files, files);
     if (!from) return false;
     let state: Record<string, unknown>;
     try {
-      state = deserializeInboxIndex(saved.payload, InboxStore.indexClasses!);
+      state = deserializeInboxIndex(saved.payload, InboxStore.indexClasses!, index);
     } catch {
       return false;
     }
