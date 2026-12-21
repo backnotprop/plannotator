@@ -185,7 +185,7 @@ async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
   const store = InboxStore.open(dataDir, { savedIndex });
-  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus().restored, afterOpen: procStatus("self") };
+  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus?.().restored, afterOpen: procStatus("self") };
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
   let t = performance.now();
