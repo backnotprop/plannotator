@@ -11768,7 +11768,7 @@ export class InboxStore {
    * it (`last_sent`): never anything an agent reads.
    */
   personLastSent(threadId: string): InboxRowLastSent | null {
-    const facts = this.keptFacts.get(threadId);
+    const facts = this.factsFor(threadId);
     if (facts?.lastSent !== undefined) return facts.lastSent;
     const ids = this.memberIds(threadId);
     let sent: InboxRowLastSent | null = null;
@@ -11782,11 +11782,22 @@ export class InboxStore {
 
   /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept with its summary. */
   threadNudge(threadId: string): InboxGridNudgeRow | undefined {
-    const facts = this.keptFacts.get(threadId);
+    const facts = this.factsFor(threadId);
     if (facts?.nudge !== undefined) return facts.nudge ?? undefined;
     const value = gridNudgeOfThread(this, threadId);
     if (facts) facts.nudge = value ?? null;
     return value;
+  }
+
+  /** The thread's summary, worked out now when it is not kept; null for a thread no summary reads. */
+  private factsFor(threadId: string): InboxThreadFacts | null {
+    const kept = this.keptFacts.get(threadId);
+    if (kept) return kept;
+    try {
+      return this.summaryOf(threadId);
+    } catch {
+      return null;
+    }
   }
 
   /** What the Codex reach and a launch's turn read of a thread, worked out while its messages are in memory. */
@@ -11805,7 +11816,7 @@ export class InboxStore {
 
   /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept with its summary. */
   threadHostWrites(threadId: string, host: string): InboxThreadHostWrites {
-    const facts = host === INBOX_CODEX_HOST ? this.keptFacts.get(threadId) : undefined;
+    const facts = host === INBOX_CODEX_HOST ? this.factsFor(threadId) : null;
     if (facts?.codex !== undefined) return facts.codex;
     const value: InboxThreadHostWrites = { moved: null, sessions: new Map() };
     for (const id of this.memberIds(threadId)) {
@@ -11828,7 +11839,7 @@ export class InboxStore {
 
   /** The thread's newest message that is not a moved-questions note or a stop line (a launch's turn), kept with its summary. */
   threadTurnLast(threadId: string): InboxTurnLast | null {
-    const facts = this.keptFacts.get(threadId);
+    const facts = this.factsFor(threadId);
     if (facts?.turnLast !== undefined) return facts.turnLast;
     const ids = this.memberIds(threadId);
     let value: InboxTurnLast | null = null;
