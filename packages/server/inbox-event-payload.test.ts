@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLine, InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore, isStoredMessageLine } from "@plannotator/shared/inbox/store";
-import { writeInboxWorld } from "@plannotator/shared/inbox/store-log/world";
+import { writeInboxWorld } from "../shared/inbox/store-log/world";
 import { inboxEventPayload, inboxEventPayloadText } from "./inbox-event-payload";
 
 const roots: string[] = [];
