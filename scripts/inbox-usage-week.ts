@@ -56,7 +56,8 @@ export function inboxUsageWeekText(dataDir: string, now: number = Date.now()): s
   const real = join(dataDir, "inbox");
   if (!existsSync(real)) return `No Inbox store in ${dataDir}.\n`;
   const scratch = mkdtempSync(join(tmpdir(), "inbox-usage-week-"));
-  const store = InboxStore.open(scratch, { log: readOnlyLog(real) });
+  // Opened at `now`: the per-day counts keep the days a report on `now` asks (usageCountsFrom).
+  const store = InboxStore.open(scratch, { log: readOnlyLog(real), now: () => new Date(now) });
   const today = Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`);
   const days = Array.from({ length: 7 }, (_, i) => new Date(today - (7 - i) * DAY_MS).toISOString().slice(0, 10));
   const deps = { store, config: () => ({}), links: () => [], devices: () => [], budgetMs: 60_000 };
