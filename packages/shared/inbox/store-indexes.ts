@@ -254,6 +254,8 @@ export class InboxMessageIndexes {
   readonly approvalsTold = new Set<string>();
   /** Agents' messages with a Looks good or a 👍 that is no reaction (`approvalThreads`). */
   readonly goodMarks = new Set<string>();
+  /** Agents' messages with a picture inline, or a picture, video or page attached (`approvalThreads`). */
+  readonly pictured = new Set<string>();
   /** The messages the person's messages answer (`reply_to`; `approvalThreads`). */
   readonly personReplied = new Counted();
   /** Per session, the threads of the person's messages addressed to it (`to`; `sessionThreads`). */
@@ -304,6 +306,7 @@ export class InboxMessageIndexes {
       this.setAsideNotes.set(id, { thread: next.thread_id, set_aside: next.set_aside ?? [], reopened: next.reopened ?? [] });
     } else if (this.setAsideNotes.size > 0) this.setAsideNotes.delete(id);
     setWhile(this.approvalsTold, id, !!next.approvals?.[""]?.told);
+    setWhile(this.pictured, id, next.author.kind === "agent" && ((next.inline_images?.length ?? 0) > 0 || (next.attachments ?? []).some((a) => a.kind === "image" || a.kind === "video" || a.kind === "html")));
     setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
     const prevPerson = !!prev && isPersonAuthor(prev.author);
     const repliedBefore = prevPerson ? prev!.reply_to : null;

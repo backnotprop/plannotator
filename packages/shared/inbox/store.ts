@@ -2678,12 +2678,20 @@ export class InboxStore {
     return this.scanEveryThread ? new Set(this.threadMembers.keys()) : null;
   }
 
-  /** The threads of these questions' messages, from the record directory. */
-  private threadsOfQuestions(ids: Iterable<string>): Set<string> {
+  /** The thread of a question's message, unless its thread's archive closed it (`closedByArchive`): no message is read. */
+  private liveQuestionThread(record: InboxQuestionRecord): string | undefined {
+    const threadId = this.messageThread(record.message_id);
+    if (!threadId) return undefined;
+    // Kept only while the root is archived, so it is the archive line `archiveSeq` reads.
+    const archiveSeq = this.resolvedSeq.get(threadId);
+    return archiveSeq !== undefined && (this.messageSeq.get(record.message_id) ?? 0) < archiveSeq ? undefined : threadId;
+  }
+
+  private threadsOfLiveQuestions(ids: Iterable<string>): Set<string> {
     const out = new Set<string>();
     for (const id of ids) {
       const record = this.questions.get(id);
-      const threadId = record && this.messageThread(record.message_id);
+      const threadId = record && this.liveQuestionThread(record);
       if (threadId) out.add(threadId);
     }
     return out;
@@ -2703,7 +2711,7 @@ export class InboxStore {
     const out = new Set<string>();
     for (const record of this.questions.values()) {
       if (!record.set_aside || record.superseded_by) continue;
-      const threadId = this.messageThread(record.message_id);
+      const threadId = this.liveQuestionThread(record);
       if (!threadId) continue;
       const key = `${threadId}\0${record.id}`;
       if (!told.has(key) || reopened.has(key)) out.add(threadId);
@@ -2716,23 +2724,23 @@ export class InboxStore {
   }
 
   /**
-   * Every thread with an entry in the approval record (approvals.ts), and maybe more: a yes told, or on a message
-   * with files an agent's Looks good or 👍, the person's answer, or a card answered. No message is read.
+   * Every thread with an entry in the approval record (approvals.ts), and maybe more: a yes told, or on an agent's
+   * message with pictures its Looks good or 👍, the person's answer, or a card answered. No message is read.
    */
   approvalThreads(): Set<string> {
     const all = this.everyThreadOrNull();
     if (all) return all;
-    const { approvalsTold, goodMarks, personReplied, files } = this.messageIndexes;
+    const { approvalsTold, goodMarks, personReplied, pictured } = this.messageIndexes;
     const out = new Set<string>();
     const add = (id: string) => {
       const threadId = this.messageThread(id);
       if (threadId) out.add(threadId);
     };
     for (const id of approvalsTold) add(id);
-    for (const id of goodMarks) if (files.has(id)) add(id);
-    for (const id of personReplied.keys()) if (files.has(id)) add(id);
+    for (const id of goodMarks) if (pictured.has(id)) add(id);
+    for (const id of personReplied.keys()) if (pictured.has(id)) add(id);
     for (const record of this.questions.values()) {
-      if (record.kind === "action" || !files.has(record.message_id)) continue;
+      if (record.kind === "action" || !pictured.has(record.message_id)) continue;
       if (record.answered_in_reply || record.answer !== null) add(record.message_id);
     }
     return out;
@@ -4058,7 +4066,7 @@ export class InboxStore {
    */
   openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
-    const asking = this.everyThreadOrNull() ?? this.threadsOfQuestions(this.questionsWaiting);
+    const asking = this.everyThreadOrNull() ?? this.threadsOfLiveQuestions(this.questionsWaiting);
     for (const [threadId] of this.threadMembers) {
       if (!asking.has(threadId)) continue;
       const root = this.messages.get(threadId);

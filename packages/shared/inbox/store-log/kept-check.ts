@@ -141,6 +141,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     setAsideNotes: Object.fromEntries([...indexes.setAsideNotes].sort(([a], [b]) => a.localeCompare(b))),
     approvalsTold: sortedIds(indexes.approvalsTold),
     goodMarks: sortedIds(indexes.goodMarks),
+    pictured: sortedIds(indexes.pictured),
     personReplied: Object.fromEntries([...indexes.personReplied.keys()].sort().map((id) => [id, indexes.personReplied.count(id)])),
     personTo: Object.fromEntries(
       [...indexes.personTo].flatMap(([session, threads]) => [...threads.keys()].map((t) => [`${session} ${t}`, threads.count(t)] as const)).sort(([a], [b]) => a.localeCompare(b)),
@@ -186,6 +187,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     ),
     approvalsTold: ids(messages.filter((m) => m.approvals?.[""]?.told)),
     goodMarks: ids(messages.filter((m) => m.author.kind === "agent" && (m.looked?.at || (m.ack && !m.ack.reaction)))),
+    pictured: ids(messages.filter((m) => m.author.kind === "agent" && (m.inline_images?.length || m.attachments?.some((a) => ["image", "video", "html"].includes(a.kind))))),
     personReplied: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.reply_to ? [m.reply_to] : []))),
     personTo: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.to?.session ? [`${m.to.session} ${m.thread_id}`] : []))),
     rows: todayRows,
