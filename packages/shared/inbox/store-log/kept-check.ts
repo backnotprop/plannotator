@@ -160,8 +160,7 @@ function scanAgentSessions(messages: readonly InboxMessage[], host: string, woke
 function scanWakingSessions(store: InboxStore, messages: readonly InboxMessage[], host: string): Set<string> {
   const out = new Set<string>();
   for (const m of messages) {
-    const ghostSay = m.author.kind === "agent" && !!store.ghostParentOf(m.thread_id);
-    if (m.author.kind === "agent" && !ghostSay) {
+    if (m.author.kind === "agent" && !store.isGhostSay(m)) {
       if (m.wakes === true && m.author.host === host && m.author.session) out.add(m.author.session);
       continue;
     }
