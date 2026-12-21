@@ -22,6 +22,12 @@ export interface InboxCommentDraft {
 
 export type InboxCommentDraftSave = { draft: InboxCommentDraft | null } | { conflict: InboxCommentDraft | null };
 
+/** What a comment draft holds, whatever its times: two drafts the same here are the same draft to the person (null: none). */
+export function sameCommentDraftContent(a: InboxCommentDraft | null, b: InboxCommentDraft | null): boolean {
+  const content = (draft: InboxCommentDraft | null) => (draft === null ? null : JSON.stringify({ text: draft.text, images: draft.images }));
+  return content(a) === content(b);
+}
+
 const DIR = "comment-drafts";
 /**
  * The key of a decision reason kept for a linked computer's thread (`<ibx id>\0decision-reason:<message id>/<key>`), or
