@@ -10,10 +10,12 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
 import { inboxQuestionState } from "@plannotator/core/inbox-questions";
-import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { isGrillMeSkill } from "@plannotator/core/grill-me";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
-import { GRILL_ME_TEXT } from "../grill-me-tip";
+import { GRILL_ME_TEXT, grillMeTipAnswered } from "../grill-me-tip";
+import { inboxHabitAnswered } from "../habit";
+import { toInboxQuestion } from "@plannotator/core/inbox-questions";
 import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
 import type { InboxDecideFacts, InboxStore } from "../store";
@@ -21,6 +23,36 @@ import { picturedOf } from "../store-indexes";
 import { InboxUsageDays, usageFirstAgentOf, usageFirstBefore, usageMessageOf, usageQuestionOf } from "../usage-days";
 
 const ALL_DAYS = "9999-12-31";
+
+/** What the store's indexes over every question say, worked out from every record (`kept().questionIndexes`). */
+function scanQuestionIndexes(questions: readonly InboxQuestionRecord[], pictured: ReadonlyMap<string, { refs: string[] }>) {
+  const ids = (keep: (q: InboxQuestionRecord) => boolean) => questions.filter(keep).map((q) => q.id).sort();
+  const dontAsk: Record<string, string[]> = {};
+  for (const q of [...questions].sort((a, b) => a.id.localeCompare(b.id))) {
+    const reply = q.dont_ask?.reply_id;
+    if (reply) (dontAsk[reply] ??= []).push(q.id);
+  }
+  return {
+    setAside: ids((q) => !!q.set_aside && !q.superseded_by),
+    unsentAnswers: ids((q) => (q.answer !== null || q.action_result != null) && !(q.revision > 0 && q.sent_revision === q.revision)),
+    answerPictures: ids((q) => (q.answer?.images?.length ?? 0) > 0),
+    habitAnswers: Object.fromEntries(
+      questions
+        .filter((q) => inboxHabitAnswered(q) && Number.isFinite(Date.parse(q.picked_at ?? "")))
+        .map((q) => [q.id, Date.parse(q.picked_at!)] as const)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    blockAnswers: ids(grillMeTipAnswered),
+    cardPictures: ids((q) => {
+      const shown = q.kind === "action" ? undefined : pictured.get(q.message_id);
+      if (!shown?.refs.length || (!q.answered_in_reply && q.answer === null)) return false;
+      const texts = [false, true].map((closed) => JSON.stringify(toInboxQuestion(q, closed)));
+      return shown.refs.some((ref) => texts.some((text) => text.includes(JSON.stringify(ref).slice(1, -1))));
+    }),
+    dontAsk: Object.fromEntries(Object.entries(dontAsk).sort(([a], [b]) => a.localeCompare(b))),
+    odd: Object.fromEntries(questions.filter((q) => q.id.slice(0, q.id.indexOf("/")) !== q.message_id).map((q) => [q.id, q.message_id] as const).sort(([a], [b]) => a.localeCompare(b))),
+  };
+}
 
 /** Every message a question names (asking, sent reply, replacing), sorted. */
 function questionRefIds(store: InboxStore): string[] {
@@ -167,6 +199,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
     htmlMessages: [...indexes.htmlMessages].sort(),
     questionsWaiting: [...questionsWaiting].sort(),
+    questionIndexes: store.kept().questionIndexes(),
     reopenHeld: sortedIds(indexes.reopenHeld),
     setAsideNotes: Object.fromEntries([...indexes.setAsideNotes].sort(([a], [b]) => a.localeCompare(b))),
     approvalsTold: sortedIds(indexes.approvalsTold),
@@ -237,6 +270,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
       })
       .map((q) => q.id)
       .sort(),
+    questionIndexes: scanQuestionIndexes([...store.allQuestionRecords()], indexes.pictured),
     reopenHeld: ids(messages.filter((m) => m.reopen_held_at != null)),
     setAsideNotes: Object.fromEntries(
       messages

@@ -1,23 +1,23 @@
 /**
- * The messages of the threads in use, held in memory by thread; any other thread's messages are read again from
- * their latest lines (the record directory's places) the first time something asks for one. The JSONL files stay the
- * only source: evicting a thread costs a read, never a record.
+ * The messages and question records of the threads in use, held in memory by thread; any other thread's are read
+ * again from their latest lines (the record directory's places) the first time something asks for one. The JSONL files
+ * stay the only source: evicting a thread costs a read, never a record.
  *
  * A thread is in one of three states, kept explicitly per thread:
  * - absent: never read, or evicted (no slot);
  * - loading: its lines are being read (`load`); asking for one of its messages then is a bug and throws;
- * - resident: every message of the thread is in memory, and stays there until evicted.
- * The unit is the whole thread: a thread is never partly in memory, so a message missing from a resident thread does
+ * - resident: every message and question of the thread is in memory, and stays there until evicted.
+ * The unit is the whole thread: a thread is never partly in memory, so a record missing from a resident thread does
  * not exist.
  *
  * Eviction takes the least recently used threads first, never a pinned one (`InboxThreadSource.pinned`: unsent work),
- * one a store call is writing to (`busy`), or one holding a message its latest line does not give back (a line that
- * only adds page actions to the lines before it, a log with no files). It runs when a read goes over the limits, on
+ * one a store call is writing to (`busy`), or one holding a record its latest line does not give back (a line that
+ * only adds page actions to the lines before it, a question put back in memory only, a log with no files). It runs when a read goes over the limits, on
  * `sweep` (idle threads, or all under memory pressure), and never while a leaving thread's summary is worked out
  * (`leaving`). The start's replay holds nothing: a thread leaves as at any time, and a later line reads it back.
  * Synchronous like the store.
  */
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxMessage, InboxQuestionRecord } from "@plannotator/core/inbox-types";
 
 export type InboxThreadState = "absent" | "loading" | "resident";
 
@@ -42,11 +42,20 @@ const REPLAY_WINDOW = 8;
  */
 export const ESTIMATE_PER_LINE_BYTE = 3;
 
+export type InboxCachedKind = "message" | "question";
+
+interface InboxCachedRecords {
+  message: InboxMessage;
+  question: InboxQuestionRecord;
+}
+
+export type InboxCachedPut = <K extends InboxCachedKind>(kind: K, id: string, record: InboxCachedRecords[K], bytes: number) => void;
+
 export interface InboxThreadSource {
-  /** The thread a message is in; undefined when the store has no such message. */
-  threadOf(id: string): string | null | undefined;
-  /** Read every message of a thread from its latest line, each to `put` with its line's length. */
-  read(threadId: string, put: (id: string, record: InboxMessage, bytes: number) => void): void;
+  /** The thread a record is in; undefined when the store has no such record, null when it is in no thread. */
+  threadOf(kind: InboxCachedKind, id: string): string | null | undefined;
+  /** Read every message and question of a thread from its latest line, each to `put` with its line's length. */
+  read(threadId: string, put: InboxCachedPut): void;
   /** A thread that must stay in memory now (unsent work). */
   pinned(threadId: string): boolean;
   /** The thread is about to leave memory: what is kept of it (its summary) is worked out now, while its messages are here. */
@@ -56,28 +65,31 @@ export interface InboxThreadSource {
 interface Slot {
   threadId: string;
   state: "loading" | "resident";
-  /** Each message's id and estimated bytes. */
-  messages: Map<string, number>;
+  /** Each record's id and estimated bytes, by kind. */
+  records: { message: Map<string, number>; question: Map<string, number> };
   bytes: number;
   usedAt: number;
-  /** The messages its lines do not give back as held: while any, the thread is never evicted. */
+  /** The records its lines do not give back as held (`kind:id`): while any, the thread is never evicted. */
   unbacked: Set<string>;
 }
 
-/** The messages as a Map's reads: answered from the resident threads, or by reading the message's thread. */
-export class InboxRecordView {
-  private readonly map = new Map<string, InboxMessage>();
+/** One kind of record as a Map's reads: answered from the resident threads, or by reading the record's thread. */
+export class InboxRecordView<T = InboxMessage> {
+  private readonly map = new Map<string, T>();
   private readonly owners = new Map<string, Slot>();
 
-  constructor(private readonly cache: InboxThreadCache) {}
+  constructor(
+    private readonly cache: InboxThreadCache,
+    private readonly kind: InboxCachedKind = "message",
+  ) {}
 
-  get(id: string): InboxMessage | undefined {
+  get(id: string): T | undefined {
     const hit = this.map.get(id);
     if (hit !== undefined) {
       this.cache.touch(this.owners.get(id)!);
       return hit;
     }
-    if (!this.cache.read(id)) return undefined;
+    if (!this.cache.read(this.kind, id)) return undefined;
     return this.map.get(id);
   }
 
@@ -85,13 +97,18 @@ export class InboxRecordView {
     return this.get(id) !== undefined;
   }
 
-  /** The messages held now: the resident threads' only. */
-  resident(): IterableIterator<InboxMessage> {
+  /** The record when it is held now, without reading anything or counting a use. */
+  peek(id: string): T | undefined {
+    return this.map.get(id);
+  }
+
+  /** The records held now: the resident threads' only. */
+  resident(): IterableIterator<T> {
     return this.map.values();
   }
 
   /** @internal The cache's own writes. */
-  put(id: string, record: InboxMessage, slot: Slot): void {
+  put(id: string, record: T, slot: Slot): void {
     this.map.set(id, record);
     this.owners.set(id, slot);
   }
@@ -115,7 +132,8 @@ export class InboxRecordView {
 }
 
 export class InboxThreadCache {
-  readonly messages = new InboxRecordView(this);
+  readonly messages = new InboxRecordView<InboxMessage>(this, "message");
+  readonly questions = new InboxRecordView<InboxQuestionRecord>(this, "question");
   /** Resident and loading threads, least recently used first. */
   private readonly slots = new Map<string, Slot>();
   /** The last slot in `slots`: a read of the thread used last moves nothing. */
@@ -174,28 +192,29 @@ export class InboxThreadCache {
   }
 
   /**
-   * A message a line just put (the thread `use`d first). `bytes`: its line's length; null when the line does not give
-   * the message back as held (it only adds page actions to the lines before it, or there is no file).
+   * A record a line just put (the thread `use`d first). `bytes`: its line's length; null when the line does not give
+   * the record back as held (it only adds page actions to the lines before it, it was put back in memory only, or there
+   * is no file).
    */
-  set(threadId: string, id: string, record: InboxMessage, bytes: number | null): void {
+  set<K extends InboxCachedKind>(kind: K, threadId: string, id: string, record: InboxCachedRecords[K], bytes: number | null): void {
     const slot = this.slots.get(threadId);
     if (!slot || slot.state !== "resident") throw new Error(`Inbox thread ${threadId} written while not in memory.`);
-    this.place(slot, id, record, (bytes ?? 0) * ESTIMATE_PER_LINE_BYTE);
-    if (bytes === null) slot.unbacked.add(id);
-    else slot.unbacked.delete(id);
+    this.place(slot, kind, id, record, (bytes ?? 0) * ESTIMATE_PER_LINE_BYTE);
+    if (bytes === null) slot.unbacked.add(`${kind}:${id}`);
+    else slot.unbacked.delete(`${kind}:${id}`);
   }
 
-  /** @internal A view's miss: read the message's thread. False when the store has no such message, or it is not in its thread. */
-  read(id: string): boolean {
+  /** @internal A view's miss: read the record's thread. False when the store has no such record, or it is not in its thread. */
+  read(kind: InboxCachedKind, id: string): boolean {
     if (typeof id !== "string") return false;
-    const threadId = this.source.threadOf(id);
+    const threadId = this.source.threadOf(kind, id);
     if (threadId == null) return false;
     const slot = this.slots.get(threadId);
-    if (slot?.state === "loading") throw new Error(`Inbox message ${id} asked for while its thread is being read.`);
+    if (slot?.state === "loading") throw new Error(`Inbox ${kind} ${id} asked for while its thread is being read.`);
     if (slot) return false;
     this.load(threadId);
     this.trim(threadId);
-    return this.messages.holds(id);
+    return this.view(kind).holds(id);
   }
 
   /** Evict idle threads (`idleMs`), or every one that may go (`pressure`: memory is short). */
@@ -219,26 +238,32 @@ export class InboxThreadCache {
     this.busyThreads.clear();
     this.bytes = 0;
     this.messages.clear();
+    this.questions.clear();
   }
 
   stats(): { threads: number; bytes: number; reads: number; evictions: number } {
     return { threads: this.slots.size, bytes: this.bytes, reads: this.reads, evictions: this.evictions };
   }
 
-  private place(slot: Slot, id: string, record: InboxMessage, bytes: number): void {
-    const was = slot.messages.get(id) ?? 0;
-    slot.messages.set(id, bytes);
+  private view<K extends InboxCachedKind>(kind: K): InboxRecordView<InboxCachedRecords[K]> {
+    return (kind === "message" ? this.messages : this.questions) as InboxRecordView<InboxCachedRecords[K]>;
+  }
+
+  private place<K extends InboxCachedKind>(slot: Slot, kind: K, id: string, record: InboxCachedRecords[K], bytes: number): void {
+    const sizes = slot.records[kind];
+    const was = sizes.get(id) ?? 0;
+    sizes.set(id, bytes);
     slot.bytes += bytes - was;
     this.bytes += bytes - was;
-    this.messages.put(id, record, slot);
+    this.view(kind).put(id, record, slot);
   }
 
   private load(threadId: string): void {
-    const slot: Slot = { threadId, state: "loading", messages: new Map(), bytes: 0, usedAt: this.now(), unbacked: new Set() };
+    const slot: Slot = { threadId, state: "loading", records: { message: new Map(), question: new Map() }, bytes: 0, usedAt: this.now(), unbacked: new Set() };
     this.slots.set(threadId, slot);
     this.newest = slot;
     try {
-      this.source.read(threadId, (id, record, bytes) => this.place(slot, id, record, bytes * ESTIMATE_PER_LINE_BYTE));
+      this.source.read(threadId, (kind, id, record, bytes) => this.place(slot, kind, id, record, bytes * ESTIMATE_PER_LINE_BYTE));
     } catch (error) {
       this.evict(threadId, slot, true);
       throw error;
@@ -270,7 +295,8 @@ export class InboxThreadCache {
       }
       if (this.slots.get(threadId) !== slot) return;
     }
-    for (const id of slot.messages.keys()) this.messages.drop(id);
+    for (const id of slot.records.message.keys()) this.messages.drop(id);
+    for (const id of slot.records.question.keys()) this.questions.drop(id);
     this.bytes -= slot.bytes;
     this.slots.delete(threadId);
     if (this.newest === slot) this.newest = null;

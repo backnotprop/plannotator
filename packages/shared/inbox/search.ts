@@ -70,6 +70,7 @@ import {
   type InboxMessage,
   type InboxProject,
   type InboxQuestion,
+  type InboxQuestionRecord,
   type InboxSectionId,
 } from "@plannotator/core/inbox-types";
 import { inboxRowArchived } from "./list";
@@ -570,11 +571,12 @@ export class InboxSearchIndex {
     for (const project of this.store.allProjects()) this.indexProject(project);
     for (const threadId of threadIds) {
       // Read without keeping the thread in memory (`peekThread`), so the build never empties the thread cache.
-      const messages = this.store.peekThread(threadId);
+      const questions = new Map<string, InboxQuestionRecord>();
+      const messages = this.store.peekThread(threadId, questions);
       // A slice ends between messages, so one thread of long messages never holds the server.
       const root = messages.find((message) => message.id === threadId);
       for (const message of messages) {
-        this.indexMessage(message, root);
+        this.indexMessage(message, root, questions);
         if (!(await maybeYield())) return;
       }
       this.indexThread(threadId, false, messages);
@@ -771,9 +773,9 @@ export class InboxSearchIndex {
 
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
   /** `root`: the thread's root, already read with the message (the build). */
-  private messageFields(message: InboxMessage, root?: InboxMessage): FieldSet {
+  private messageFields(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): FieldSet {
     if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
-    const questions = root ? this.store.questionsOfRead(message, root) : this.store.questionsOf(message.id);
+    const questions = root ? this.store.questionsOfRead(message, root, peeked) : this.store.questionsOf(message.id);
     return { title: [], other: [{ body: message.body }, ...questions.flatMap(questionTexts), inboxAgentName(message.author)] };
   }
 
@@ -803,17 +805,17 @@ export class InboxSearchIndex {
     }
   }
 
-  private indexMessage(message: InboxMessage, root?: InboxMessage): void {
+  private indexMessage(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): void {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
     if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
     if (isPersonAuthor(message.author)) {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
-      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root), `${message.body.length}`);
+      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
       return;
     }
-    const fields = this.messageFields(message, root);
+    const fields = this.messageFields(message, root, peeked);
     // After the body: each question's texts, then the agent's name.
     const questions = fields.other.slice(1, -1) as string[];
     const name = fields.other[fields.other.length - 1] as string;

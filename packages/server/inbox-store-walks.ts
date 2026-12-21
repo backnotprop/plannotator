@@ -4,7 +4,7 @@
  * the threads that can change its answer. `inbox-store-walks.test.ts` holds each to the walk it replaced.
  */
 import { isAgentAuthor } from "@plannotator/core/inbox-types";
-import { grillMeTipSkills, grillMeTipTexts, revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
+import { grillMeTipSkills, grillMeTipTexts, revealGrillMeGap } from "@plannotator/shared/inbox/grill-me-tip";
 import { REVEAL_HEAVY_USE, revealHeavyUse } from "@plannotator/shared/inbox/reveals";
 import { ROUTINES_INTRO_GOOD_DAYS, ROUTINES_INTRO_SENDS_PER_DAY } from "@plannotator/shared/inbox/routines-intro";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -38,9 +38,7 @@ export function inboxGrillMeGap(store: InboxStore): boolean {
   let shown: ReturnType<InboxStore["grillMeMessages"]> | null = null;
   const signs = () => (shown ??= store.grillMeMessages());
   return revealGrillMeGap({
-    questions: (function* (): Generator<GrillMeTipQuestion> {
-      for (const question of store.allQuestionRecords()) if (store.hasMessage(question.message_id)) yield question;
-    })(),
+    questions: store.answeredBlocks(),
     skills: (function* () {
       for (const message of signs()) yield* grillMeTipSkills(message);
     })(),

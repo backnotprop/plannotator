@@ -8,10 +8,10 @@ function cacheOf(limits: Partial<InboxThreadCacheLimits>, now?: () => number) {
   const reads: string[] = [];
   const cache = new InboxThreadCache(
     {
-      threadOf: (id) => id.split(":")[0],
+      threadOf: (_kind, id) => id.split(":")[0],
       read: (threadId, put) => {
         reads.push(threadId);
-        put(`${threadId}:1`, { id: `${threadId}:1`, thread_id: threadId } as InboxMessage, 10);
+        put("message", `${threadId}:1`, { id: `${threadId}:1`, thread_id: threadId } as InboxMessage, 10);
       },
       pinned: () => false,
     },
