@@ -259,6 +259,23 @@ async function catchup(dataDir: string): Promise<void> {
     out.firstPayloadMs = Math.round(firstPayload * 100) / 100;
     out.payloadChars = sent;
   }
+  // What a newly paired phone's catch-up costs on this side: each line sealed for the relay (relay-sealed frames).
+  const { encryptWithKey } = await import("../../packages/core/crypto");
+  const key = Buffer.alloc(32, 7).toString("base64url");
+  t = performance.now();
+  let sealed = 0;
+  if (payloads) {
+    for (const line of store.eachChangeSince(0, true)) {
+      const [first, ...rest] = payloads.inboxEventPayloadParts(store, line);
+      const head = `{"v":1,"type":"record","after":0,${first.slice(1)}`;
+      const plain = rest.length ? Buffer.concat([Buffer.from(head), ...rest.map((piece) => (typeof piece === "string" ? Buffer.from(piece) : piece))]) : head;
+      sealed += (await encryptWithKey(plain, key)).length;
+    }
+  } else {
+    for (const line of store.eachChangeSince(0)) sealed += (await encryptWithKey(JSON.stringify({ v: 1, type: "record", after: 0, ...line }), key)).length;
+  }
+  out.sealAllMs = Math.round(performance.now() - t);
+  out.sealedChars = sealed;
   const files = readdirSync(join(dataDir, "inbox", "projects")).flatMap((p) =>
     readdirSync(join(dataDir, "inbox", "projects", p)).filter((f) => f.endsWith(".jsonl")).map((f) => join(dataDir, "inbox", "projects", p, f)),
   );
