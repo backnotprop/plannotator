@@ -85,6 +85,14 @@ const startsFrom = (says: unknown): string => {
   return line ? ` It starts from ${line}.` : "";
 };
 
+export type TellHeldUp = { by: "held" } | { by: "inbox_off" } | { by: "not_taking"; since: number };
+
+const heldUpWords = (held: TellHeldUp): string => {
+  if (held.by === "inbox_off") return "the person turned the Inbox off in its session: it gets this once they turn it back on there";
+  if (held.by === "held") return "its session takes nothing until the person types there: it gets this after that";
+  return `its session has not taken an earlier message since ${new Date(held.since).toISOString()} (a used-up usage limit does this): it gets this once it takes messages again`;
+};
+
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
   /** A thread's root on this computer (`store.message(threadId)` when it is a root), or null. */
@@ -114,6 +122,8 @@ export interface CoordinatorRunDeps {
   launchOn?: () => boolean;
   /** Whether words for this agent may go: off, not to a stopped one this Inbox launched, which they would start again. Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
+  /** Why words wait at a session that is there, as its connection last said; null: it takes them. Absent: never known. */
+  heldUp?: (session: string) => TellHeldUp | null;
   /** The linked computer's coordinator that started this thread here and looks after it still, or may while it is away (`away`). Absent: none. */
   linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
@@ -611,6 +621,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
     const json = { thread: threadId, to: { name, session: agent.session }, delivered: "queued", message: note.id };
     if (deps.agents.ended(threadId, agent.session)) return { text: `Left for ${name} in ${threadId}, but its session has ended: it reads this only if that session is opened again.`, json: { ...json, ended: true } };
+    const held = deps.heldUp?.(agent.session) ?? null;
+    if (held) return { text: `Left for ${name} in ${threadId}, but ${heldUpWords(held)}.`, json: { ...json, held_up: held.by } };
     return { text: `Told ${name} in ${threadId}. It gets it as its next turn.`, json };
   };
 
