@@ -495,6 +495,30 @@ jobs:
           }
           Write-Host "✓ Both Gemini slash command files contain the '!' prefix"
 
+      # Agent apps reload every running session when one of these files is
+      # rewritten, so an update copies only what changed. A rewrite would carry
+      # the new checkout's (or the new temp file's) time.
+      - name: A second install.cmd leaves unchanged command and policy files alone
+        shell: pwsh
+        run: |
+          $files = @(
+            "$env:USERPROFILE\.gemini\commands\plannotator-review.toml",
+            "$env:USERPROFILE\.gemini\commands\plannotator-annotate.toml",
+            "$env:USERPROFILE\.gemini\policies\plannotator.toml"
+          )
+          $before = @{}
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Expected $f from the first install.cmd run" }
+            $before[$f] = (Get-Item $f).LastWriteTimeUtc
+          }
+          Start-Sleep -Seconds 2
+          & cmd /c 'scripts\install.cmd v0.17.1 --skip-attestation'
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd exited $LASTEXITCODE" }
+          foreach ($f in $files) {
+            if ((Get-Item $f).LastWriteTimeUtc -ne $before[$f]) { throw "install.cmd rewrote $f though it did not change" }
+          }
+          Write-Host "✓ A second install.cmd left the unchanged Gemini commands and policy alone"
+
       - name: Unknown flag is rejected with non-zero exit
         shell: pwsh
         run: |
