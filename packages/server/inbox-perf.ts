@@ -146,7 +146,7 @@ export function syncSection<T>(name: string, fn: () => T): T {
  * `heap_mb` and `rss_mb`: the process's memory at the stall (a large heap makes collections long).
  * `timed_ms`: the time inside every named section since the last tick; far below the stall, `in` is not its cause.
  * `faults`: pages read back from disk (memory was short); `preempted`: times the CPU was taken away. A low `cpu_ms`
- * with neither is a call that waited, usually on the disk.
+ * with few of either is a call that waited, usually on the disk.
  */
 export interface StallCause {
   in: string | null;
