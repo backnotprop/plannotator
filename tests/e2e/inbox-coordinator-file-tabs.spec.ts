@@ -960,3 +960,29 @@ test('a swipe up or down over the artifacts strip moves the Threads list; a side
     await context.close();
   }
 });
+
+// On a phone the tab's verdict sits in the full-view dock, which takes no presses: Approve did nothing, Contents under it.
+test("a phone: Approve on the chat's file that waits for approval sends the verdict, clear of Contents", async ({ browser }) => {
+  writeFileSync(join(folder, 'design', 'retry-spec.md'), '# Retry spec\n\n## Schedule\n\nFour tries over 14 days.\n\n## Stopping\n\nThe subscription pauses.\n');
+  await tool({ reply_to: chat, body: 'The retry spec, for your yes.', agent_host: 'pi', agent_session: PI, approval: 'design/retry-spec.md' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    const tile = chatPane(page).locator('[data-attachment-name="retry-spec.md"]').first();
+    await tile.tap();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    const approve = viewer(page).locator('[data-approval-primary]');
+    const contents = viewer(page).locator('[data-contents-open]');
+    await expect(approve).toBeVisible();
+    await expect(contents).toBeVisible();
+    const [a, c] = [(await approve.boundingBox())!, (await contents.boundingBox())!];
+    expect(a.y >= c.y + c.height || c.y >= a.y + a.height || a.x >= c.x + c.width || c.x >= a.x + a.width).toBe(true);
+    await approve.tap({ timeout: 5_000 });
+    await expect(viewer(page).locator('[data-approval-done]')).toHaveText('Approved');
+    await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
+    await expect(tile.locator('[data-approval="approved"]')).toHaveText('Approved');
+  } finally {
+    await context.close();
+  }
+});
