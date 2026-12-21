@@ -27,7 +27,7 @@
  * after emptying the cache, with how many threads each read from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapStats } from "bun:jsc";
@@ -36,6 +36,7 @@ import { InboxStore } from "../../packages/shared/inbox/store";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
 import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { InboxSearchIndex } from "../../packages/shared/inbox/search";
+import { startInboxIndexSaves } from "../../packages/server/inbox-index";
 import { revealGrillMeGap } from "../../packages/shared/inbox/grill-me-tip";
 import { revealHeavyUse } from "../../packages/shared/inbox/reveals";
 import { routinesIntroGoodDays, routinesIntroSend } from "../../packages/shared/inbox/routines-intro";
@@ -181,11 +182,11 @@ async function live(dataDir: string, port: number): Promise<void> {
   console.log(JSON.stringify(out));
 }
 
-function store(dataDir: string): void {
+async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
-  const store = InboxStore.open(dataDir);
-  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), afterOpen: procStatus("self") };
+  const store = InboxStore.open(dataDir, { savedIndex });
+  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus?.().restored, afterOpen: procStatus("self") };
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
   let t = performance.now();
@@ -244,6 +245,24 @@ function store(dataDir: string): void {
   t = performance.now();
   store.diskUsage();
   out.storageMs = Math.round(performance.now() - t);
+  // Search: the build from the store, how many threads it left in memory, its size, and a few searches.
+  const cache = (store as unknown as { cache: { stats(): { threads: number; bytes: number } } }).cache;
+  out.residentBeforeSearch = cache.stats().threads;
+  const search = new InboxSearchIndex(store);
+  t = performance.now();
+  await search.ensureBuilt();
+  out.searchBuildMs = Math.round(performance.now() - t);
+  const stats = search.lastBuildStats();
+  out.searchLongestSliceMs = stats ? ms(stats.longestSliceMs) : null;
+  out.searchIndexMb = stats ? Math.round(stats.indexBytes / 1048576) : null;
+  out.residentAfterSearch = cache.stats().threads;
+  const queries: number[] = [];
+  for (const q of ["rate limit", "deploy", "bench", "the", "ses", "plan review"]) {
+    t = performance.now();
+    search.search({ q });
+    queries.push(performance.now() - t);
+  }
+  out.searchQueryMs = ms(median(queries));
   out.atEnd = procStatus("self");
   console.log(JSON.stringify(out));
 }
@@ -524,14 +543,47 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
   console.log(JSON.stringify(out));
 }
 
+/** Write the saved index as the Inbox's child does, at a zstd level: how long, how large, the child's peak memory. */
+function saveIndex(dataDir: string, zstd: number): void {
+  refuseRealDataDir(dataDir, "memory save-index");
+  const saved = InboxStore.saveIndexFromFiles(dataDir, { zstd });
+  console.log(JSON.stringify({ ...saved, zstd, indexMb: Math.round(saved.bytes / 1048576), peak: procStatus("self") }));
+}
+
+/**
+ * The Inbox's side of a save: the store opened as the server opens it, then its child writes the index while a 5 ms
+ * timer measures the longest stall of this loop.
+ */
+async function saveStall(dataDir: string): Promise<void> {
+  refuseRealDataDir(dataDir, "memory save-stall");
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: true });
+  const entry = join(mkdtempSync(join(tmpdir(), "inbox-index-entry-")), "entry.ts");
+  writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(join(import.meta.dir, "..", "..", "packages", "server", "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
+  let maxLagMs = 0;
+  let last = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    maxLagMs = Math.max(maxLagMs, now - last - 5);
+    last = now;
+  }, 5);
+  const t = performance.now();
+  const result = await new Promise<Record<string, unknown>>((done) => {
+    startInboxIndexSaves(store, dataDir, { afterRebuildMs: 0, invocation: { binary: process.execPath, entry }, log: (event, data) => done({ event, ...data }) });
+  });
+  clearInterval(timer);
+  console.log(JSON.stringify({ restored: store.indexStatus().restored, childMs: Math.round(performance.now() - t), maxLagMs: Math.round(maxLagMs), child: result }));
+}
+
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "live") await live(args[0]!, Number(args[1]));
-else if (mode === "store") store(args[0]!);
+else if (mode === "store") await store(args[0]!, args.includes("index"));
+else if (mode === "save-index") saveIndex(args[0]!, Number(args[1] ?? 1));
+else if (mode === "save-stall") await saveStall(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!, args.includes("keep"), args.includes("gc"));
 else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|catchup|live|store|server-loops|loops|walks …");
+  console.error("usage: memory.ts scale|catchup|live|store [index]|save-index [zstd]|save-stall|server-loops|loops|walks …");
   process.exit(2);
 }

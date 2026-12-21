@@ -105,6 +105,7 @@ import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { runInboxCompactCommand } from "@plannotator/server/inbox-compact";
+import { runInboxIndexCommand } from "@plannotator/server/inbox-index";
 import { runUpdateStageCommand } from "@plannotator/server/update-stage";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
@@ -1269,6 +1270,11 @@ if (args[0] === "update-prepare") {
 // priority (inbox-compact.ts). The name is INBOX_COMPACT_COMMAND.
 if (args[0] === "inbox-compact") {
   process.exit(await runInboxCompactCommand(getCliVersion() ?? "dev"));
+}
+
+// Internal: the Inbox's saved index, written at low priority (inbox-index.ts). The name is INBOX_INDEX_COMMAND.
+if (args[0] === "inbox-index") {
+  process.exit(await runInboxIndexCommand());
 }
 
 // Internal: the Inbox's background download of a newer release, at low

@@ -174,7 +174,7 @@ import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/ques
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -300,10 +300,11 @@ import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
 import { INBOX_THREAD_CACHE_LIMITS, InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
-import { InboxMessageIndexes } from "./store-indexes";
+import { Counted, InboxKeyIndex, InboxMessageIndexes, InboxThreadMarks } from "./store-indexes";
 import { usageCountsFrom, usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
+import { deserializeInboxIndex, type InboxIndexFile, INBOX_INDEX_SHAPE, INBOX_INDEX_VERSION, inboxIndexBytes, inboxIndexWriter, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
@@ -1123,6 +1124,19 @@ function askExcerpt(head: InboxAskHead): string | null {
 }
 
 /** A thread's summary: its row facts, and the messages (their row fields) and counts the read-time decoration reads (`decoratedRow`). */
+/** A thread's newest message (ms) and each session of one host's newest message in it, with its first message's seq. */
+export interface InboxThreadHostWrites {
+  moved: number | null;
+  sessions: Map<string, { project: string; at: number; seq: number; first: number }>;
+}
+
+/** A thread's newest message that is not a moved-questions note or a stop line, as a launch's turn reads it. */
+export interface InboxTurnLast {
+  person: boolean;
+  to: string | null;
+  scheduledRun: boolean;
+}
+
 export interface InboxThreadFacts {
   row: InboxRowFacts;
   root: InboxRowMessage;
@@ -1143,6 +1157,11 @@ export interface InboxThreadFacts {
   decide: InboxDecideFacts | null;
   /** `threadOwner` without live sessions. */
   owner: { host: string | null; session: string } | null;
+  /** Read from the thread's messages while they are in memory, on first ask (undefined until then). */
+  lastSent: InboxRowLastSent | null | undefined;
+  nudge: InboxGridNudgeRow | null | undefined;
+  codex: InboxThreadHostWrites | undefined;
+  turnLast: InboxTurnLast | null | undefined;
 }
 
 /**
@@ -1278,6 +1297,63 @@ function readExactly(fd: number, offset: number, length: number, into?: Buffer):
     at += read;
   }
   return bytes;
+}
+
+/**
+ * The store's fields a saved index leaves out: what this process holds for its own life (the thread cache, live
+ * sessions, listeners, memos, hand-overs) and what a start reads from files of their own (drafts, pins, snoozes,
+ * Priority, tags). The rest is what applying the lines built, and a start from the index takes it back.
+ */
+const INDEX_SKIP = new Set([
+  "dir",
+  "now",
+  "log",
+  "cache",
+  "messages",
+  "messageSeq",
+  "deliveryPresence",
+  "handover",
+  "heldAnswers",
+  "stillOpenWritten",
+  "deliveryAlerts",
+  "usageRefs",
+  "rowsMemo",
+  "rowCommentWords",
+  "previewLines",
+  "askThreads",
+  "launchesRead",
+  "markCuts",
+  "scanEveryThread",
+  "indexSaved",
+  "listeners",
+  "replyDraftListeners",
+  "pinListeners",
+  "artifactPinListeners",
+  "snoozeListeners",
+  "priorityListeners",
+  "deletionListeners",
+  "threadTagListeners",
+  "replyDrafts",
+  "replyDraftRemovals",
+  "replyDraftSentAs",
+  "replyDraftKeys",
+  "pinList",
+  "artifactPinList",
+  "snoozeList",
+  "priorityState",
+  "threadTagMarks",
+  "tagColourState",
+]);
+
+/** What `InboxStore.saveIndexFromFiles` did: read from the last index or every line, and what it wrote. */
+export interface InboxIndexSave {
+  written: boolean;
+  restored: boolean;
+  seq: number;
+  readMs: number;
+  saveMs: number;
+  bytes: number;
+  error: string | null;
 }
 
 /** Lines read by their places, each file opened once until `close`. */
@@ -1435,7 +1511,8 @@ export class InboxStore {
   /** Each question's link before each reply that sent it, for a take-back of that reply (take-back.ts `InboxSentBefore`). */
   private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
-  private readonly messageQuestions = new Map<string, Set<string>>();
+  /** Each asking message's question ids: one id alone, more as an array in the order they came. */
+  private readonly messageQuestions = new Map<string, string | string[]>();
   /** The messages questions name (asking, sent reply, replacing), as the usage facts read them; null for one not seen yet. */
   private readonly questionRefs = new Map<string, UsageMessage | null>();
   /** Each question as the usage facts read it, worked out again when it or a message it names changes. */
@@ -1627,10 +1704,8 @@ export class InboxStore {
    * Per thread, the person's latest send (`personLastSent`) with the `threadVersion` it was read at: a list read with
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
-  private readonly lastSends = new Map<string, { reloads: number; lines: number; sent: InboxRowLastSent | null }>();
   /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
   private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
-  private readonly nudges = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
   private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
@@ -1669,16 +1744,78 @@ export class InboxStore {
       limits,
     );
     this.messages = this.cache.messages;
+    InboxStore.indexClasses ??= inboxIndexClasses(this.indexFields(), [InboxThreadMarks, Counted, InboxKeyIndex]);
+  }
+
+  /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
+  private static indexClasses: object[] | null = null;
+  /** When the saved index was last written or read, and whether this start read it. */
+  private indexSaved: { seq: number; restored: boolean; failed: string | null } = { seq: 0, restored: false, failed: null };
+
+  private indexFields(): Record<string, unknown> {
+    const self = this as unknown as Record<string, unknown>;
+    const state: Record<string, unknown> = {};
+    for (const key of Object.getOwnPropertyNames(this)) {
+      const value = self[key];
+      if (!INDEX_SKIP.has(key) && typeof value !== "function") state[key] = value;
+    }
+    return state;
   }
 
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
    * default. `threadCache`: how many threads' messages stay in memory (`INBOX_THREAD_CACHE_LIMITS` by default).
    */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
-    store.load();
+  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean } = {}): InboxStore {
+    return InboxStore.openWith(dataDir, options, true);
+  }
+
+  /** `full`: also what a start does after the lines (repairs, pins, snoozes, Priority, tags); a store read only to save the index does none of it. */
+  private static openWith(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits; savedIndex?: boolean }, full: boolean): InboxStore {
+    const make = () => new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    let failed: string | null = null;
+    if (options.savedIndex) {
+      try {
+        const fromIndex = make();
+        if (fromIndex.loadFromIndex(full)) return fromIndex;
+      } catch (error) {
+        failed = error instanceof Error ? error.message : String(error);
+        try {
+          removeInboxIndex(inboxDir(dataDir));
+        } catch {
+          // The next save writes over it.
+        }
+      }
+    }
+    const store = make();
+    store.load(full);
+    store.indexSaved.failed = failed;
     return store;
+  }
+
+  /**
+   * Read the store as another process writes it, and write its saved index (the Inbox runs this in a child, so its
+   * own loop never carries the work): from the last index and the lines after it when that one holds, else from
+   * every line. The index covers each file only as far as this read it. Writes nothing else.
+   */
+  static saveIndexFromFiles(dataDir: string, options: { now?: () => Date; zstd?: number } = {}): InboxIndexSave {
+    const started = performance.now();
+    const store = InboxStore.openWith(dataDir, { now: options.now, log: (dir) => jsonlInboxLog(dir, { readOnly: true }), savedIndex: true }, false);
+    const read = Math.round(performance.now() - started);
+    const out: InboxIndexSave = { written: false, restored: store.indexSaved.restored, seq: store.seq, readMs: read, saveMs: 0, bytes: 0, error: null };
+    const replayed = store.log.replayedTo?.();
+    if (!store.log.files || !replayed) return { ...out, error: "This log keeps no saved index." };
+    const t = performance.now();
+    try {
+      const state = serializeInboxIndex(store.indexFields(), InboxStore.indexClasses!);
+      const files = inboxIndexFiles(store.dir, store.log.files(), replayed);
+      out.bytes = writeInboxIndex(store.dir, { version: INBOX_INDEX_VERSION, shape: INBOX_INDEX_SHAPE, build: inboxIndexWriter(), seq: store.seq, files, savedAt: store.now().toISOString() }, state, options.zstd);
+      out.written = true;
+    } catch (err) {
+      out.error = err instanceof Error ? err.message : String(err);
+    }
+    out.saveMs = Math.round(performance.now() - t);
+    return out;
   }
 
   /** Let idle threads' messages leave memory, or every thread's that may go when memory is short (`pressure`). */
@@ -1688,13 +1825,121 @@ export class InboxStore {
 
   // ─────────────────────────── reading ───────────────────────────
 
-  private load(): void {
-    this.changes += 1;
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  private load(full = true): void {
+    this.beginLoad(full);
+    this.usageSince = null;
+    this.usageReplay = true;
+    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
+    // the rest are worked out once it ends, so the first list reads none from disk.
+    this.cache.replaying(true);
     try {
-      chmodSync(this.dir, 0o700);
+      const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
+      if (!this.log.replay(apply)) {
+        this.clearRecords();
+        if (this.usageSince !== null) this.messageIndexes.usageDays.countFrom(this.usageSince);
+        this.log.replay(apply, { sort: true });
+      }
+      this.endLoad(full);
+    } finally {
+      this.cache.replaying(false);
+      this.usageReplay = false;
+    }
+  }
+
+  /**
+   * Read the saved index and replay only the lines written after it (`saved-index.ts`). False, or a throw, with this
+   * store half read, when there is none or it cannot be trusted: the caller reads a new store from the files instead.
+   */
+  private loadFromIndex(full: boolean): boolean {
+    if (!this.log.files) return false;
+    this.beginLoad(full);
+    const saved = readInboxIndex(this.dir);
+    if (!saved) return false;
+    const files = this.log.files();
+    const from = inboxIndexCoverage(this.dir, saved.meta.files, files);
+    if (!from) return false;
+    let state: Record<string, unknown>;
+    try {
+      state = deserializeInboxIndex(saved.payload, InboxStore.indexClasses!);
     } catch {
-      // Best effort (Windows, a filesystem without modes).
+      return false;
+    }
+    const self = this as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(state)) self[key] = value;
+    this.seq = Math.max(this.seq, this.log.seqFloor());
+    let later = true;
+    this.cache.replaying(true);
+    try {
+      const replayed = this.log.replay(
+        (line, place) => {
+          if (line.seq <= saved.meta.seq) later = false;
+          if (later) this.apply(line, place);
+        },
+        { from },
+      );
+      if (!replayed || !later || !this.sameFilesReplayed(saved.meta.files) || !this.indexAgrees()) return false;
+      this.endLoad(full);
+    } finally {
+      this.cache.replaying(false);
+    }
+    this.indexSaved = { seq: saved.meta.seq, restored: true, failed: null };
+    return true;
+  }
+
+  /** The replay read the files the index covered, not ones a compaction swap put back after they were checked. */
+  private sameFilesReplayed(files: readonly InboxIndexFile[]): boolean {
+    const read = this.log.replayedTo?.();
+    if (!read) return false;
+    for (const file of files) {
+      if (file.covered === 0) continue;
+      if (read.get(join(this.dir, file.path))?.ino !== file.ino) return false;
+    }
+    return true;
+  }
+
+  /** A few threads' summaries, worked out again from their lines, equal the index's. */
+  private indexAgrees(): boolean {
+    const threads = [...this.records.threadsWithMessages()];
+    const step = Math.max(1, Math.floor(threads.length / 6));
+    const picked = new Set<string>();
+    for (let i = 0; i < threads.length && picked.size < 6; i += step) picked.add(threads[i]!);
+    for (const threadId of threads.slice(-2)) picked.add(threadId);
+    for (const threadId of picked) {
+      const kept = this.keptFacts.get(threadId);
+      if (!kept) continue;
+      let fresh: InboxThreadFacts | null;
+      try {
+        fresh = this.threadFacts(threadId);
+      } catch {
+        return false;
+      }
+      if (!fresh || !Bun.deepEquals({ ...kept.row }, { ...fresh.row }) || !Bun.deepEquals(kept.decide, fresh.decide) || !Bun.deepEquals(kept.owner, fresh.owner)) return false;
+    }
+    return true;
+  }
+
+  /** The Inbox's child wrote the saved index (`saveIndexFromFiles`), covering the lines to `seq`. */
+  noteIndexWritten(seq: number): void {
+    this.indexSaved = { ...this.indexSaved, seq: Math.max(this.indexSaved.seq, seq) };
+  }
+
+  /**
+   * Whether this start read the saved index, how many seqs came after the index it read or its child last wrote, and
+   * `failed`: the error that made this start drop the index it was reading and read the files instead.
+   */
+  indexStatus(): { restored: boolean; seqsSince: number; failed: string | null } {
+    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq, failed: this.indexSaved.failed };
+  }
+
+  private beginLoad(full: boolean): void {
+    this.changes += 1;
+    if (full) {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        chmodSync(this.dir, 0o700);
+      } catch {
+        // Best effort (Windows, a filesystem without modes).
+      }
     }
     this.seq = Math.max(this.seq, this.log.seqFloor());
     this.replyDrafts.clear();
@@ -1705,36 +1950,26 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
-    this.usageSince = null;
-    this.usageReplay = true;
-    const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
-    // the rest are worked out once it ends, so the first list reads none from disk.
-    this.cache.replaying(true);
-    try {
-      if (!this.log.replay(apply)) {
-        this.clearRecords();
-        if (this.usageSince !== null) this.messageIndexes.usageDays.countFrom(this.usageSince);
-        this.log.replay(apply, { sort: true });
-      }
+  }
+
+  private endLoad(full: boolean): void {
+    if (full) {
       this.repairUnsentAnswers();
       this.loadPins();
       this.loadArtifactPins();
       this.loadSnoozes();
       this.loadPriority();
       this.loadThreadTags();
-      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
-        for (const threadId of this.records.threadsWithMessages()) {
-          try {
-            this.summaryOf(threadId);
-          } catch {
-            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
-          }
+    }
+    if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+      for (const threadId of this.records.threadsWithMessages()) {
+        if (this.keptFacts.has(threadId)) continue;
+        try {
+          this.summaryOf(threadId);
+        } catch {
+          // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
         }
       }
-    } finally {
-      this.cache.replaying(false);
-      this.usageReplay = false;
     }
   }
 
@@ -2058,8 +2293,10 @@ export class InboxStore {
         this.noteQuestionReplies(line.record);
         this.notePersonAct(this.messageThread(line.record.message_id), personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
-        if (ids) ids.add(line.record.id);
-        else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
+        if (ids === undefined) this.messageQuestions.set(line.record.message_id, line.record.id);
+        else if (typeof ids === "string") {
+          if (ids !== line.record.id) this.messageQuestions.set(line.record.message_id, [ids, line.record.id]);
+        } else if (!ids.includes(line.record.id)) ids.push(line.record.id);
         // Named once, read once: the asking message, a sent reply or a replacing message was just written, so its
         // thread is in memory unless the limits let it go since.
         for (const ref of [line.record.message_id, line.record.sent_reply_id, line.record.superseded_by?.message_id]) {
@@ -3352,7 +3589,7 @@ export class InboxStore {
 
   private questionRecords(messageId: string): InboxQuestionRecord[] {
     const out: InboxQuestionRecord[] = [];
-    for (const id of this.messageQuestions.get(messageId) ?? []) out.push(this.questions.get(id)!);
+    for (const id of this.questionIdsOf(messageId)) out.push(this.questions.get(id)!);
     // The body's by position, then each attached file's (issue #2828), the files in the order they were written.
     return inboxQuestionsInPlaceOrder(out);
   }
@@ -3573,8 +3810,8 @@ export class InboxStore {
     for (const member of this.threadMessages(message.thread_id)) {
       if (!isUnlistedNote(member)) messages += 1;
       if (session && member.author.kind === "agent" && member.author.session === session && !member.author.subagent) latest = member;
-      const ids = this.messageQuestions.get(member.id);
-      if (!ids) continue;
+      const ids = this.questionIdsOf(member.id);
+      if (ids.length === 0) continue;
       const closed = this.closedByArchive(member);
       for (const id of ids) {
         const record = this.questions.get(id)!;
@@ -3896,6 +4133,7 @@ export class InboxStore {
       // The list's last send and Nudge too, while the thread's messages are in memory.
       this.personLastSent(threadId);
       if (!gridNudgeNeverStale({ waiting_since: facts.row.waiting_since, questions: facts.row.questions, section: "quiet" })) this.threadNudge(threadId);
+      this.seedThreadReads(threadId);
     }
     return facts;
   }
@@ -4140,6 +4378,10 @@ export class InboxStore {
       guideUnanswered,
       decide: this.decideFactsIn(all),
       owner: this.ownerOf(all),
+      lastSent: undefined,
+      nudge: undefined,
+      codex: undefined,
+      turnLast: undefined,
     };
   }
 
@@ -4148,7 +4390,7 @@ export class InboxStore {
     for (const message of messages) {
       if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
       let waits = false;
-      for (const id of this.messageQuestions.get(message.id) ?? []) if (this.questionsWaiting.has(id)) waits = true;
+      for (const id of this.questionIdsOf(message.id)) if (this.questionsWaiting.has(id)) waits = true;
       if (waits) asks.push(askHead(message));
     }
     return asks.length > 0 ? { asks, reask: this.reaskNotesIn(messages) } : null;
@@ -6669,8 +6911,8 @@ export class InboxStore {
     const projects: InboxProjectUsage[] = [];
     const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));
     // Every blob once in the total; a project and a thread count each blob they use once.
-    // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted.
-    let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes();
+    // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted. So does the saved index.
+    let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes() + inboxIndexBytes(this.dir);
     // Size and Delete stay per folder: a combined project keeps its own files, so it keeps its own row, by its own name.
     for (const stored of this.allProjects()) {
       const head = this.canonicalProjectId(stored.id);
@@ -10006,13 +10248,18 @@ export class InboxStore {
   }
 
   /** What Decision data counts, from memory: the store's records, not a copy of them. */
+  private questionIdsOf(messageId: string): readonly string[] {
+    const ids = this.messageQuestions.get(messageId);
+    return ids === undefined ? [] : typeof ids === "string" ? [ids] : ids;
+  }
+
   private readonly usageRefs = { get: (id: string) => this.questionRefs.get(id) ?? undefined };
 
   /** A message a question names changed: it, and the questions that read it, as the usage facts read them. */
   private usageRefChanged(record: InboxMessage): void {
     this.questionRefs.set(record.id, usageMessageOf(record));
     if (!this.usageQuestionsBuilt) return;
-    for (const id of [...(this.messageQuestions.get(record.id) ?? []), ...(this.refQuestions.get(record.id) ?? [])]) {
+    for (const id of [...(this.questionIdsOf(record.id)), ...(this.refQuestions.get(record.id) ?? [])]) {
       const question = this.questions.get(id);
       if (question) this.usageQuestions.set(id, usageQuestionOf(question, this.usageRefs));
     }
@@ -10102,9 +10349,7 @@ export class InboxStore {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
-    this.lastSends.clear();
     this.lastSentAts.clear();
-    this.nudges.clear();
     this.threadLines.clear();
     this.latest.clear();
     this.records = new InboxRecordDirectory();
@@ -10207,6 +10452,8 @@ export class InboxStore {
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
     const stillNamed = this.markupsOf(() => true);
     removeInboxMarkups(this.dir, [...deletedMarkups].filter((name) => !stillNamed.has(name)));
+    // The saved index holds what was deleted: it goes now, and the next one is written without it.
+    removeInboxIndex(this.dir);
     for (const listener of this.deletionListeners) {
       try {
         listener();
@@ -11768,38 +12015,100 @@ export class InboxStore {
 
   /**
    * The person's latest send in the thread (core inbox-last-sent.ts), or null; a message they took back is none. Kept
-   * per thread until one of its messages changes (`lastSends`, by `threadVersion`), so a list read costs a lookup per
+   * per thread until one of its messages changes (with its summary), so a list read costs a lookup per
    * row; worked out again, it reads from the newest message back. Only the list the window and the phone read carries
    * it (`last_sent`): never anything an agent reads.
    */
   personLastSent(threadId: string): InboxRowLastSent | null {
-    const lines = this.threadLines.get(threadId) ?? 0;
-    const kept = this.lastSends.get(threadId);
-    if (kept?.reloads === this.reloads && kept.lines === lines) return kept.sent;
+    const facts = this.factsFor(threadId);
+    if (facts?.lastSent !== undefined) return facts.lastSent;
     const ids = this.memberIds(threadId);
     let sent: InboxRowLastSent | null = null;
     for (let i = ids.length - 1; i >= 0 && !sent; i--) {
       const message = this.messages.get(ids[i]!);
       if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message], (id) => this.sentCommentWords(threadId, id));
     }
-    this.lastSends.set(threadId, { reloads: this.reloads, lines, sent });
+    if (facts) facts.lastSent = sent;
     return sent;
+  }
+
+  /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept with its summary. */
+  threadNudge(threadId: string): InboxGridNudgeRow | undefined {
+    const facts = this.factsFor(threadId);
+    if (facts?.nudge !== undefined) return facts.nudge ?? undefined;
+    const value = gridNudgeOfThread(this, threadId);
+    if (facts) facts.nudge = value ?? null;
+    return value;
+  }
+
+  /** The thread's summary, worked out now when it is not kept; null for a thread no summary reads. */
+  private factsFor(threadId: string): InboxThreadFacts | null {
+    const kept = this.keptFacts.get(threadId);
+    if (kept) return kept;
+    try {
+      return this.summaryOf(threadId);
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the Codex reach and a launch's turn read of a thread, worked out while its messages are in memory. */
+  private seedThreadReads(threadId: string): void {
+    let codex = false;
+    let launched = false;
+    for (const id of this.memberIds(threadId)) {
+      const message = this.messages.get(id);
+      if (!message) continue;
+      if (message.author.kind === "agent" && message.author.host === INBOX_CODEX_HOST) codex = true;
+      if (message.launch !== undefined || message.scheduled_run) launched = true;
+    }
+    if (codex) this.threadHostWrites(threadId, INBOX_CODEX_HOST);
+    if (launched) this.threadTurnLast(threadId);
+  }
+
+  /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept with its summary. */
+  threadHostWrites(threadId: string, host: string): InboxThreadHostWrites {
+    const facts = host === INBOX_CODEX_HOST ? this.factsFor(threadId) : null;
+    if (facts?.codex !== undefined) return facts.codex;
+    const value: InboxThreadHostWrites = { moved: null, sessions: new Map() };
+    for (const id of this.memberIds(threadId)) {
+      const message = this.messages.get(id);
+      if (!message || message.taken_back_at) continue;
+      const at = Date.parse(message.created_at);
+      if (!Number.isFinite(at)) continue;
+      value.moved = Math.max(value.moved ?? at, at);
+      const session = message.author.kind === "agent" && message.author.host === host ? message.author.session : null;
+      const project = session ? this.projectsById.get(message.project_id) : null;
+      if (!session || !project) continue;
+      const seq = this.messageSeq.get(id) ?? 0;
+      const newest = value.sessions.get(session);
+      if (!newest) value.sessions.set(session, { project: project.id, at, seq, first: seq });
+      else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
+    }
+    if (facts) facts.codex = value;
+    return value;
+  }
+
+  /** The thread's newest message that is not a moved-questions note or a stop line (a launch's turn), kept with its summary. */
+  threadTurnLast(threadId: string): InboxTurnLast | null {
+    const facts = this.factsFor(threadId);
+    if (facts?.turnLast !== undefined) return facts.turnLast;
+    const ids = this.memberIds(threadId);
+    let value: InboxTurnLast | null = null;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (!message || message.moved_note || message.ship_note?.kind === "stop") continue;
+      value = { person: message.author.kind === "person", to: message.to?.session ?? null, scheduledRun: !!message.scheduled_run };
+      break;
+    }
+    if (facts) facts.turnLast = value;
+    return value;
   }
 
   /**
    * When the person last sent in the thread (`personLastSent`'s time alone), or null. Never reads a send's words or
    * comments; kept per thread until one of its messages changes, worked out again from the newest message back.
    */
-  /** The thread's `grid_nudge` (shared `gridNudgeOfThread`), kept per thread until one of its lines changes. */
-  threadNudge(threadId: string): InboxGridNudgeRow | undefined {
-    const version = this.threadVersion(threadId);
-    const kept = this.nudges.get(threadId);
-    if (kept?.version === version) return kept.value;
-    const value = gridNudgeOfThread(this, threadId);
-    this.nudges.set(threadId, { version, value });
-    return value;
-  }
-
   personLastSentAt(threadId: string): string | null {
     const version = this.threadVersion(threadId);
     const kept = this.lastSentAts.get(threadId);
@@ -12014,7 +12323,7 @@ export class InboxStore {
     if (!isPersonAuthor(reply.author) || reply.ack_of) return false;
     for (const member of this.threadMessages(reply.thread_id)) {
       if (!isAgentAuthor(member.author) || member.author.session !== session) continue;
-      for (const id of this.messageQuestions.get(member.id) ?? []) {
+      for (const id of this.questionIdsOf(member.id)) {
         const record = this.questions.get(id);
         if (record && record.kind !== "action" && record.sent_reply_id === reply.id && record.answer && !record.answer.skipped) return true;
       }
@@ -12032,7 +12341,7 @@ export class InboxStore {
     const by = (message: InboxMessage | undefined) => (message?.author.kind === "agent" && message.author.session === session ? (message.author.subagent ?? null) : null);
     let found: { id: string; name: string } | null = null;
     for (const member of this.threadMessages(reply.thread_id)) {
-      for (const id of this.messageQuestions.get(member.id) ?? []) {
+      for (const id of this.questionIdsOf(member.id)) {
         if (this.questions.get(id)?.sent_reply_id !== reply.id) continue;
         const one = by(member);
         if (!one || (found && found.id !== one.id)) return null;

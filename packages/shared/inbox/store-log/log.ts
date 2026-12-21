@@ -39,7 +39,14 @@ export interface InboxLog {
    * stored lines turn out not to be in seq order: `apply` then saw some out of order, and the store replays again
    * with `sort`, which reads every line first. `place`: where the line is, from a log that keeps records in files.
    */
-  replay(apply: (line: InboxLine, place?: InboxLinePlace) => void, options?: { sort?: boolean }): boolean;
+  replay(apply: (line: InboxLine, place?: InboxLinePlace) => void, options?: { sort?: boolean; from?: ReadonlyMap<string, number> }): boolean;
+  /**
+   * Every file a replay reads, in its order: what a saved index covers (`saved-index.ts`). A replay `from` a file's
+   * offset reads only its lines after it. A log without files keeps no saved index.
+   */
+  files?(): string[];
+  /** What the last replay read of each file: to its size then, and which file it was. */
+  replayedTo?(): ReadonlyMap<string, { size: number; ino: number }>;
   /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects). Throws when not written. */
   append(line: InboxLine, project: InboxProject | null): InboxLinePlace | void;
   /** Whether a new project may not take this folder key: something is already stored under it. */

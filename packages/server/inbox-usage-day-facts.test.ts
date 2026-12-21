@@ -38,17 +38,23 @@ test("every day's facts are the walk's, held and read back, and the read-back st
   expect(busy).toBeGreaterThan(5);
 });
 
-test("opened later, the counts skip what no report asks, and every day a report asks is the walk's", () => {
+test("opened later, from the files or from an index saved before, every day a report asks is the walk's", () => {
   const times = [...w.store.streamMessages()].map((m) => m.created_at).sort();
+  expect(InboxStore.saveIndexFromFiles(w.dataDir, { now: w.now }).error).toBeNull();
+  const held = { maxThreads: Infinity, maxBytes: Infinity, idleMs: Infinity };
   const lastDay = Date.parse(`${times.at(-1)!.slice(0, 10)}T00:00:00Z`);
   for (const after of [4, 7, 10]) {
     const at = lastDay + after * 86_400_000 + 12 * 3_600_000;
-    const later = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: { maxThreads: Infinity, maxBytes: Infinity, idleMs: Infinity } });
+    const later = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held });
     // Some of the world's messages are before the counts' first day.
     expect(later.kept().indexes.usageDays.countsFrom > times[0]!.slice(0, 10)).toBe(true);
+    const fromIndex = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: held, savedIndex: true });
+    expect(fromIndex.indexStatus().restored).toBe(true);
     for (let back = 0; back <= USAGE_MAX_DAYS_BACK; back++) {
       const day = new Date(at - back * 86_400_000).toISOString().slice(0, 10);
-      expect(sorted(inboxUsageFacts(day, { ...deps, store: later }))).toEqual(sorted(walkUsageFacts(day, { ...deps, store: w.store })));
+      const walked = sorted(walkUsageFacts(day, { ...deps, store: w.store }));
+      expect(sorted(inboxUsageFacts(day, { ...deps, store: later }))).toEqual(walked);
+      expect(sorted(inboxUsageFacts(day, { ...deps, store: fromIndex }))).toEqual(walked);
     }
   }
 });

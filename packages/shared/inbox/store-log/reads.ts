@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type { InboxTidyReach } from "@plannotator/core/inbox-types";
 import { ownApprovals } from "../approvals";
 import type { InboxStore } from "../store";
+import { usageCountsFrom, type InboxUsageDays } from "../usage-days";
 import { inboxTidyPlan, inboxTidyRun, type InboxTidyOptions } from "../tidy";
 
 export interface EveryReadOptions {
@@ -23,6 +24,21 @@ export interface EveryReadOptions {
   threadSessions?: (threadId: string) => readonly string[];
   /** Compare Settings → Storage's byte counts too (same log on both sides). */
   bytes: boolean;
+  /**
+   * The clock both stores read: the usage counts are compared from the first day a store opened then counts
+   * (`usageCountsFrom`), as one restored from an older saved index counts from an earlier day.
+   */
+  now?: () => Date;
+}
+
+/** The usage counts a report reads: per-day counts from `from` on, and each thread's earliest agent message before it as one. */
+function usageAsReported(days: InboxUsageDays, firstAgent: (number | undefined)[], from: string): { days: unknown; firstAgent: unknown[] } {
+  const { oldAgents: _old, ...snapshot } = days.snapshot() as Record<string, Record<string, unknown>>;
+  for (const key of ["threads", "hosts", "sessions", "attachments", "nudges", "runs", "failed", "agentMessages", "replies"]) {
+    snapshot[key] = Object.fromEntries(Object.entries(snapshot[key]!).filter(([day]) => day >= from));
+  }
+  const fromMs = from ? Date.parse(`${from}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
+  return { days: snapshot, firstAgent: firstAgent.map((at) => (at !== undefined && at < fromMs ? "before" : at)) };
 }
 
 /** A plain value: Maps and Sets as sorted arrays, functions dropped, so `toEqual` compares what a reader sees. */
@@ -210,8 +226,11 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield [
     "usageDays",
     {
-      days: usage.days.snapshot(),
-      firstAgent: threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
+      ...usageAsReported(
+        usage.days,
+        threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
+        options.now ? usageCountsFrom(options.now()) : usage.days.countsFrom,
+      ),
       questions: [...usage.questions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
       launches: [...usage.launches()],
     },
