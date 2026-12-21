@@ -1081,6 +1081,8 @@ const ROW_MESSAGE_FIELDS = [
   "not_marked",
   "tidy",
   "action_report",
+  "ship_it",
+  "agent_checked_seq",
 ] as const satisfies readonly (keyof InboxMessage)[];
 export type InboxRowMessage = Pick<InboxMessage, (typeof ROW_MESSAGE_FIELDS)[number]>;
 
@@ -1131,6 +1133,8 @@ export interface InboxThreadFacts {
   guideUnanswered: boolean;
   /** What Decide's queue reads of the thread (`openDecisions`); null when nothing in it can wait. */
   decide: InboxDecideFacts | null;
+  /** `threadOwner` without live sessions. */
+  owner: { host: string | null; session: string } | null;
 }
 
 /**
@@ -1724,7 +1728,7 @@ export class InboxStore {
     this.changes += 1;
     this.questions.set(record.id, record);
     this.noteActionWaiting(record);
-    this.factsChanged(this.messages.get(record.message_id)?.thread_id);
+    this.factsChanged(this.messageThread(record.message_id));
     this.noteQuestionReplies(record);
     const key = `question:${record.id}`;
     const line = this.latest.get(key);
@@ -1780,7 +1784,7 @@ export class InboxStore {
       case "message":
         return line.record.thread_id;
       case "question":
-        return this.messages.get(line.record.message_id)?.thread_id ?? null;
+        return this.messageThread(line.record.message_id) ?? null;
       case "annotation":
       case "steps":
       case "thread_pull":
@@ -1999,9 +2003,9 @@ export class InboxStore {
         inboxNoteSentBefore(this.sentBefore, this.questions.get(line.record.id), line.record);
         this.questions.set(line.record.id, line.record);
         this.noteActionWaiting(line.record);
-        this.factsChanged(this.messages.get(line.record.message_id)?.thread_id);
+        this.factsChanged(this.messageThread(line.record.message_id));
         this.noteQuestionReplies(line.record);
-        this.notePersonAct(this.messages.get(line.record.message_id)?.thread_id, personActOfQuestion(line.record));
+        this.notePersonAct(this.messageThread(line.record.message_id), personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
         if (ids) ids.add(line.record.id);
         else this.messageQuestions.set(line.record.message_id, new Set([line.record.id]));
@@ -4053,6 +4057,7 @@ export class InboxStore {
       draftMarks: { done: draftDone, cant: draftCant, skipped: draftSkipped },
       guideUnanswered,
       decide: this.decideFactsIn(all),
+      owner: this.ownerOf(all),
     };
   }
 
@@ -4515,7 +4520,7 @@ export class InboxStore {
     for (const record of this.questions.values()) {
       if (record.answer === null && record.action_result == null) continue;
       if (record.revision > 0 && record.sent_revision === record.revision) continue;
-      const threadId = this.messages.get(record.message_id)?.thread_id;
+      const threadId = this.messageThread(record.message_id);
       if (threadId) threads.add(threadId);
     }
     const out: InboxListRow[] = [];
@@ -5892,7 +5897,18 @@ export class InboxStore {
    * latest (the window's `followedSession`, the same rule).
    */
   threadOwner(threadId: string, isLive?: (session: string) => boolean): { host: string | null; session: string } | null {
-    return this.ownerOf(this.threadMessages(threadId), isLive);
+    const kept = isLive ? undefined : this.keptFacts.get(threadId);
+    return kept ? kept.owner : this.ownerOf(this.threadMessages(threadId), isLive);
+  }
+
+  /** A thread's root as its kept summary copies it (`InboxRowMessage`), else the root itself. */
+  private rootHead(threadId: string): InboxRowMessage | undefined {
+    return this.keptFacts.get(threadId)?.root ?? this.messages.get(threadId);
+  }
+
+  /** The root's Ship it, read from its kept summary: each list row asks. */
+  threadShipIt(threadId: string): InboxMessage["ship_it"] {
+    return this.rootHead(threadId)?.ship_it;
   }
 
   private ownerOf(messages: readonly InboxMessage[], isLive?: (session: string) => boolean): { host: string | null; session: string } | null {
@@ -10168,7 +10184,7 @@ export class InboxStore {
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    if (!message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.messages.get(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
+    if (!message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
     return true;
   }
 

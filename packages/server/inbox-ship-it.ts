@@ -33,7 +33,7 @@ const TICK_MS = 30_000;
 export const SHIP_IT_ENDED_TEXT = "The agent's session ended.";
 export const SHIP_IT_NO_AGENT_TEXT = "No agent is attached to this thread.";
 
-type Store = Pick<InboxStore, "message" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
+type Store = Pick<InboxStore, "message" | "threadShipIt" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
 
 export interface InboxShipItDeps {
   store: Store;
@@ -186,7 +186,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
 
   /** A list row with its record: placed while it ships (Quiet, or Waiting on you when stuck), as it is once shipped. */
   const row = (listed: InboxListRow): InboxListRow => {
-    const shipIt = store.message(listed.thread_id)?.ship_it;
+    const shipIt = store.threadShipIt(listed.thread_id);
     if (!shipIt) return listed;
     if (!shipItOn(shipIt)) return { ...listed, ship_it: shipIt };
     const waiting = shipItWaiting(shipIt, messages(listed.thread_id));
@@ -197,7 +197,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   const resume = (): void => {
-    for (const listed of store.listRows()) if (shipItOn(store.message(listed.thread_id)?.ship_it)) shipping.add(listed.thread_id);
+    for (const listed of store.listRows()) if (shipItOn(store.threadShipIt(listed.thread_id))) shipping.add(listed.thread_id);
     timer ??= setInterval(() => syncSection("timer:ship-it", tick), TICK_MS);
     (timer as { unref?: () => void }).unref?.();
   };
