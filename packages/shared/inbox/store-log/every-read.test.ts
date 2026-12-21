@@ -8,7 +8,7 @@
  * every line crosses a read and many are longer than one; and with a file out of seq order.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -53,16 +53,13 @@ test("a store file out of seq order reads as if it were in order", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-read-order-"));
   roots.push(dataDir);
   const world = writeInboxWorld({ dataDir, seed: 5, steps: 220 });
-  const copy = mkdtempSync(join(tmpdir(), "plannotator-every-read-order-copy-"));
-  roots.push(copy);
-  cpSync(dataDir, copy, { recursive: true });
-  const projects = join(copy, "inbox", "projects");
+  const inOrder = everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true });
+  const projects = join(dataDir, "inbox", "projects");
   const largest = readdirSync(projects)
     .map((key) => join(projects, key, "messages.jsonl"))
     .sort((a, b) => readFileSync(b, "utf8").length - readFileSync(a, "utf8").length)[0]!;
   const lines = readFileSync(largest, "utf8").split("\n").filter(Boolean);
   expect(lines.length).toBeGreaterThan(2);
   writeFileSync(largest, `${lines.reverse().join("\n")}\n`);
-  const inOrder = everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true });
-  expect(everyRead(InboxStore.open(copy, { now: world.now }), { sessions: SESSIONS, bytes: true })).toEqual(inOrder);
+  expect(everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true })).toEqual(inOrder);
 });
