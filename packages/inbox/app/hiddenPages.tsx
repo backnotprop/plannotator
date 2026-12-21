@@ -4,7 +4,7 @@
  */
 import { useEffect, type ComponentProps } from 'react';
 import type { SettingsModel } from '../api';
-import { usePartReady } from '../lazyParts';
+import { PanePart, usePartReady } from '../lazyParts';
 import { GridPart } from '../grid/gridPart';
 import { writeRoute } from './writeRoute';
 import { SpacesRoute } from '../spaces/SpacesRoute';
@@ -28,7 +28,11 @@ export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { 
     if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
   }, [settingsKnown, on]);
   if (!on || !ready) return <section className="ib-dpage" aria-busy={!settingsKnown || !ready || undefined} data-grid-waiting="" />;
-  return <GridPart.Part phone={phone} outbox={outbox} bulk={bulk} onOpen={onOpen} />;
+  return (
+    <PanePart onFailed={GridPart.retry} load={GridPart.preload}>
+      <GridPart.Part phone={phone} outbox={outbox} bulk={bulk} onOpen={onOpen} />
+    </PanePart>
+  );
 }
 
 export function HiddenPage({ route, settings, gridOn, phone, outbox, bulk, go }: { route: Route; settings: SettingsModel | null; gridOn: boolean; phone: boolean; outbox?: GridProps['outbox']; bulk?: GridProps['bulk']; go: (to: Route) => void }) {
