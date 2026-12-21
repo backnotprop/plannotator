@@ -53,9 +53,14 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
   const stopped = () => abort.signal.aborted;
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
-      const wait = setTimeout(resolve, ms);
+      const done = () => {
+        clearTimeout(wait);
+        abort.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const wait = setTimeout(done, ms);
       wait.unref?.();
-      abort.signal.addEventListener("abort", () => (clearTimeout(wait), resolve()), { once: true });
+      abort.signal.addEventListener("abort", done, { once: true });
     });
 
   /** Until the store took no write for `quietMs`; false once stopped. */
