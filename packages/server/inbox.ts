@@ -52,7 +52,7 @@ import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-r
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { freemem, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
@@ -740,6 +740,9 @@ const THEME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Remote mode's fixed port: the Inbox never takes it. */
 export const INBOX_FORBIDDEN_PORT = 19432;
 const SSE_HEARTBEAT_MS = 15_000;
+/** How often threads' messages are let go (store-log/thread-cache.ts sweep), and below what share of free memory all go. */
+const INBOX_THREAD_SWEEP_MS = 60_000;
+const INBOX_MEMORY_SHORT = 0.05;
 /** The cards read's list rows per initiative for its tagged threads: what the preview lists, plus the thread it is opened in (left out there). */
 const INITIATIVE_THREAD_ROWS = INBOX_INITIATIVE_PEEK_THREADS + 1;
 /**
@@ -1572,6 +1575,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
   const store = InboxStore.open(dataDir, options.storeNow ? { now: options.storeNow } : {});
+  // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
+  const threadSweep = setInterval(() => store.sweepThreads({ pressure: freemem() < totalmem() * INBOX_MEMORY_SHORT }), INBOX_THREAD_SWEEP_MS);
+  threadSweep.unref?.();
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
   const storeLoadMs = performance.now() - storeLoadStarted;
   // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
@@ -13155,6 +13161,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Recent activity's notes waiting for their write go in now too (acted.ts).
     acted.flush();
     clearInterval(dataCheck);
+    clearInterval(threadSweep);
     windows.stop();
     liveSites.stop();
     for (const timer of setAsideTimers) clearTimeout(timer);
