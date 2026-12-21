@@ -1077,12 +1077,30 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames)), [taggable, tagOwner, thread.project.id, agentNames, tagSeam]); // a coordinator's chat: its own list
   // Until the list is read (or from an older Inbox) `@` is plain text.
   const swarmAdd = useSwarmAddLink(thread, participants, onChanged, (error) => onToast?.({ icon: 'warn', lead: 'Not made a swarm', detail: error })); // Swarm on: the add line's Make this a swarm
+  // A kept draft keeps its tags (InboxReplyDraft.tags): the box tags them again while their `@label` stands, and each save names the box's own.
+  const draftTagKey = replyDraft.draft?.tags?.map((tag) => tag.session).join('\n') ?? '';
+  const draftTagIds = useMemo(() => (draftTagKey ? draftTagKey.split('\n') : undefined), [draftTagKey]);
+  const tagsNamed = useRef(false);
+  useEffect(() => {
+    tagsNamed.current = false;
+  }, [thread.thread_id]);
+  useEffect(() => {
+    // Until the box has tagged someone, its empty list says nothing: the draft's own tags wait to be tagged again.
+    if (tagSeam || (typedTags.length === 0 && !tagsNamed.current)) return;
+    tagsNamed.current = true;
+    replyDraft.tags(typedTags.flatMap((id) => {
+      const option = tagOpts.find((o) => o.id === id);
+      return option ? [{ session: id, label: option.label }] : [];
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedTags, tagOpts, tagSeam]);
   const composerTags = useMemo(
     () =>
       taggable
         ? {
             options: tagOpts,
             onChange: onTagsChange,
+            ...(draftTagIds && !tagSeam ? { restore: draftTagIds } : {}),
             // One line under the box (approval "inbox-tag-handoff", A2): "Asks X · Add instead · Hand off instead".
             note: tagSeam ? undefined : ({ id, tagged, focusField }: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => (
               <TagModeNote id={id} tagged={tagged} mode={tagMode} swarm={swarmAdd.link}
@@ -1095,7 +1113,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             ),
           }
         : undefined,
-    [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link],
+    [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link, draftTagIds, tagSeam],
   );
   // The mode a Send of the words uses now, who it hands the thread to, and who the thread was handed to before.
   const { sendMode, handingTo, handedOff, replyName } = replyHandoff(thread, taggedIds, tagOpts, tagMode);

@@ -4771,6 +4771,14 @@ export interface InboxReplyDraft {
    * with the words so any window or device that opens the draft has them. Absent: none, or an older Inbox's draft.
    */
   mentions?: InboxReplyMention[];
+  /** The agents tagged with `@` in the words (approval "inbox-tag-agents"), each while its `@label` stands in `body`. Absent: none. */
+  tags?: InboxReplyDraftTag[];
+}
+
+/** An agent a reply draft tags: its session, and the label its `@` token shows in the words. */
+export interface InboxReplyDraftTag {
+  session: string;
+  label: string;
 }
 
 /**
