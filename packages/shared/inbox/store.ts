@@ -1664,26 +1664,31 @@ export class InboxStore {
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    // Threads leave memory during the replay as at any time, their summaries worked out as they go (`leaving`); the
-    // rest are worked out once it ends, so the first list reads none from disk.
-    if (!this.log.replay(apply)) {
-      this.clearRecords();
-      this.log.replay(apply, { sort: true });
-    }
-    this.repairUnsentAnswers();
-    this.loadPins();
-    this.loadArtifactPins();
-    this.loadSnoozes();
-    this.loadPriority();
-    this.loadThreadTags();
-    if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
-      for (const threadId of this.threadMembers.keys()) {
-        try {
-          this.summaryOf(threadId);
-        } catch {
-          // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
+    // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
+    // the rest are worked out once it ends, so the first list reads none from disk.
+    this.cache.replaying(true);
+    try {
+      if (!this.log.replay(apply)) {
+        this.clearRecords();
+        this.log.replay(apply, { sort: true });
+      }
+      this.repairUnsentAnswers();
+      this.loadPins();
+      this.loadArtifactPins();
+      this.loadSnoozes();
+      this.loadPriority();
+      this.loadThreadTags();
+      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+        for (const threadId of this.threadMembers.keys()) {
+          try {
+            this.summaryOf(threadId);
+          } catch {
+            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
+          }
         }
       }
+    } finally {
+      this.cache.replaying(false);
     }
   }
 

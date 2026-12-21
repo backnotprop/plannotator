@@ -33,6 +33,9 @@ export interface InboxThreadCacheLimits {
 /** 64 MB or 300 threads, whichever comes first; idle threads go after 10 minutes. */
 export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 300, maxBytes: 64 * 1024 * 1024, idleMs: 10 * 60_000 };
 
+/** While the start's replay runs (`replaying`), this many times `maxBytes` stay, so a thread it writes again soon is not read back. */
+const REPLAY_WINDOW = 8;
+
 /**
  * Memory a message takes per byte of its JSON line, measured on generated data: a message held about 4 KB for a
  * 1.4 KB line (strings in two bytes per character, an object per value).
@@ -108,6 +111,7 @@ export class InboxThreadCache {
   private readonly slots = new Map<string, Slot>();
   private bytes = 0;
   private holding = 0;
+  private replay = false;
   /** Threads a store call is writing to now (`busy`): never evicted until it is done. */
   private readonly busyThreads = new Map<string, number>();
   /** Threads read from disk so far, and evicted (`stats`). */
@@ -119,6 +123,12 @@ export class InboxThreadCache {
     readonly limits: InboxThreadCacheLimits = INBOX_THREAD_CACHE_LIMITS,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** The start's replay runs (`on`) until it ends: only bytes bound it, `REPLAY_WINDOW` times `maxBytes`. */
+  replaying(on: boolean): void {
+    this.replay = on;
+    if (!on) this.trim(null);
+  }
 
   state(threadId: string): InboxThreadState {
     return this.slots.get(threadId)?.state ?? "absent";
@@ -222,9 +232,10 @@ export class InboxThreadCache {
   /** Back under the limits, least recently used first; `keep`: the thread just read or written. */
   private trim(keep: string | null): void {
     if (this.holding > 0) return;
-    if (this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes) return;
+    const within = () => (this.replay ? this.bytes <= this.limits.maxBytes * REPLAY_WINDOW : this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes);
+    if (within()) return;
     for (const [threadId, slot] of [...this.slots]) {
-      if (this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes) return;
+      if (within()) return;
       if (threadId !== keep) this.evict(threadId, slot);
     }
   }
