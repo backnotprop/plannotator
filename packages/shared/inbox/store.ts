@@ -3573,7 +3573,7 @@ export class InboxStore {
 
   /** The message's alert waits a moment (do-it.ts): it is no news and waits on nobody yet, wherever it is read. */
   alertHeld(id: string): boolean {
-    return this.messages.get(id)?.alert_held_until !== undefined;
+    return this.messageIndexes.heldAlerts.has(id);
   }
 
   /** Whether this line is the one that tells people of its message: its first, or the one that let a held alert go. */
@@ -3817,9 +3817,16 @@ export class InboxStore {
   }
 
   /** The one question state for every reader: closed when the archive closed its message, else as recorded. */
+  /** From the record directory and the archive lines: no message is read (a catch-up sends every question). */
   questionWire(record: InboxQuestionRecord): InboxQuestion {
-    const message = this.messages.get(record.message_id);
-    return toInboxQuestion(record, message ? this.closedByArchive(message) : false);
+    const thread = this.messageThread(record.message_id);
+    const archiveSeq = thread === undefined ? undefined : this.resolvedSeq.get(thread);
+    return toInboxQuestion(record, archiveSeq !== undefined && (this.messageSeq.get(record.message_id) ?? 0) < archiveSeq);
+  }
+
+  /** The thread of a message, from the record directory: no message is read. */
+  threadOfMessage(id: string): string | null {
+    return this.messageThread(id) ?? null;
   }
 
   /** An agent wrote in the thread after its archive line (a reply_to reply): a reply can still come, and be answered. */
