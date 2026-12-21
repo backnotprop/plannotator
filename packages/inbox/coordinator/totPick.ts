@@ -2,7 +2,7 @@
  * Opening a coordinator's Tot picker (docs/agent-guides/inbox-coordinator.md, "Its Tot"). Small and loaded with the
  * window: the chat's "…" menu (CoordinatorMenuItem.tsx) draws before the coordinator's chunk may be in. The picker
  * opens on the face named by `place`: the sidebar entry's (`nav`) or the chat header's (`head`), from a long press on
- * it (touch) or "Change Tot" in that place's "…" menu. Focus goes back where it was when the picker closes.
+ * it (touch) or "Change icon" in that place's "…" menu. Focus goes back where it was when the picker closes.
  */
 import { useSyncExternalStore } from 'react';
 import { isTouchScreen } from '../phone';

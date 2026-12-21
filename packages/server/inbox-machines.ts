@@ -2269,7 +2269,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesChanged,
     rows,
     /** The Drafts page's rows of linked machines' threads holding unsent work (mark `reply-drafts`), each with its first words. */
-    replyDraftRows: () => drafts.rowsFor([...peers.values()], rows()),
+    replyDraftRows: () => drafts.rowsForPeers([...peers.values()]),
     projects,
     agents,
     sessionNames,

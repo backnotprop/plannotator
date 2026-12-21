@@ -182,7 +182,7 @@ import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuoted
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
-import { inboxSkillsBlockFor, inboxSkillsRoute } from "./inbox-skills";
+import { createInboxSkillsCache, inboxSkillsBlockFor, inboxSkillsRouteAsync } from "./inbox-skills";
 import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
@@ -210,6 +210,7 @@ import { InboxCatchUpError, InboxStore, type InboxStoredMessageLine } from "@pla
 import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
@@ -280,9 +281,7 @@ import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
-import { ghostWakeOf } from "./inbox-swarm-wake";
-import { ghostRoute } from "./inbox-ghost-route";
-import { ghostWire, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
+import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
@@ -905,6 +904,8 @@ export interface InboxServerOptions {
   superCurateTimeoutMs?: number;
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
+  /** Tests: the thread cache's limits (default `INBOX_THREAD_CACHE_LIMITS`). */
+  threadCache?: NonNullable<Parameters<typeof InboxStore.open>[1]>["threadCache"];
   /** A clock for the live sessions (their grace), for tests. */
   sessionsNow?: () => number;
   /** Tests: the file system the Claude Code restart verdicts read with (inbox-restart-verdicts.ts), so a test can make it slow. */
@@ -1585,7 +1586,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadStarted = performance.now();
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
-  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), savedIndex: true });
+  const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), ...(options.threadCache ? { threadCache: options.threadCache } : {}), savedIndex: inboxSavedIndex });
   const indexFailed = store.indexStatus().failed;
   if (indexFailed) process.stderr.write(`Inbox: the saved index could not be read (${indexFailed.slice(0, 200)}); started from the files.\n`);
   const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });
@@ -1648,6 +1649,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // Search (packages/server/inbox-search.ts): the index is built on the first search, not here.
   const search = createInboxSearchRoutes({ store, serverSession, index: options.searchIndex });
+  // Skills (packages/server/inbox-skills.ts): cached with async non-blocking discovery and warmed quietly off the main path.
+  const skillsCache = createInboxSkillsCache();
+  skillsCache.scheduleWarm();
   // Mark read: the note to the asking agents goes once the Undo window has passed.
   const setAsideDelayMs = options.setAsideDelayMs ?? INBOX_SET_ASIDE_DELAY_MS;
   const setAsideTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -2741,7 +2745,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /**
    * When the person last did something in each thread (approval "inbox-recent-activity-filter", shared's acted.ts):
-   * what the log holds (`store.personActedAt`) and what acted.json holds (an open, a film, a draft, an Ask AI question). `withActed` puts
+   * what the log holds (`store.personActedAt`) and what acted.json holds (a film, a draft, an Ask AI question; not an open). `withActed` puts
    * it on the rows the window and the phone read as `acted_at`, never on `store.listRow`, which agents read through.
    * With it, the same way, `last_sent` (core inbox-last-sent.ts, `store.personLastSent`): the list's Last sent
    * view. A linked machine's row keeps the `last_sent` its own Inbox gave it (this store holds none of its messages).
@@ -2954,7 +2958,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return tags ? { ...row, tags } : row;
     };
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
-    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id));
     const allOwn = store
       .listRows()
       .map((row) => {
@@ -6018,9 +6022,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
-    // A thread with two or more agents: the person's first message to each one there names its ghost thread (inbox-swarm-wake.ts `ghostWakeOf`).
     const receiver = session ?? store.recipientOf(reply)?.session ?? null;
-    const wake = ghostWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn(), receiver);
+    const wake = swarmWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn());
     const one = receiver && subagentsOn() ? store.subagentOf(reply, receiver) : null;
     // A coordinator's tell, answer or plan is itself a notice (moved). It too starts the worker's next turn.
     const body = receiver && !one && !wake.tidy && !wake.ack_of && !wake.handed_away && (!wake.moved || reply.coordinator_note) && agentStepsOn()
@@ -6602,10 +6605,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ]),
     onLabel: (session, label, title) => sessionLabelStore.note(session, label, title),
   });
-  // The ghost thread (ghost-thread.ts): a connection that said it takes no tags is never handed ghost words, and a
-  // session known to have ended (`endedOf`: it polled in this run and no longer does) never reads them, so neither is a
-  // member. One not heard from since this Inbox started counts until its first poll.
-  setGhostReach(store, (session) => live.takesTags(session) !== false && !live.endedOf(session));
 
   // The Codex wake: the person's items for a Codex thread go in as a new turn through `codex queue`,
   // once each (inbox-codex-wake.ts). Worded like any bridge command.
@@ -9455,8 +9454,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(launch.opensOf(thread.thread_id, (session) => rexHints([session]).has(session) && rex.offersShow("anywhere")) ? { agent_opens: true as const } : {}),
       // Swarm (additive, only while its switch is on): the summary row, the Ghost button and the status view read it.
       ...(swarmOn() && store.swarmOf(thread.thread_id) ? { swarm: swarmWire(store, thread.thread_id, swarmCtx.live, swarmCtx.far?.nameOf) } : {}),
-      // Any other thread with two or more agents (ghost-thread.ts, behind no switch): its agents' ghost thread, for the Ghost button.
-      ...((ghost) => (ghost ? { ghost } : {}))(ghostWire(store, thread.thread_id)),
     };
     // `run` (additive, launch only): the launched thread's run line; null while the agent rests.
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
@@ -9851,12 +9848,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const bare = queue && url.searchParams.get("summary") === "1";
         const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts, bare }).filter((decision) => !snoozedNow.has(decision.thread.id));
         for (const id of snoozedNow) counts?.delete(id);
-        if (!bare) await writerReposRead(open.map((decision) => store.message(decision.message.id)?.from_project));
+        if (!bare) await writerReposRead(open.map((decision) => store.askFromProject(decision.thread.id, decision.message.id)));
         const decisions = bare ? open : open.map((decision) => {
           // The thread's own folder: `thread.project` is the head of a combined project.
-          const root = store.thread(decision.thread.id)?.project.root;
+          const root = store.threadProject(decision.thread.id)?.root;
           const repo = root ? repos.get(root) : null;
-          const from = store.message(decision.message.id)?.from_project;
+          const from = store.askFromProject(decision.thread.id, decision.message.id);
           const writer = from ? { repo: repos.known(from.root) ? (repos.get(from.root) ?? repo) : null } : {};
           return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
         });
@@ -9870,7 +9867,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           linked && queue ? machines.farCoordinators.read(true) : [],
         ]);
         snoozedWorkers.push(...far.snoozed);
-        const holds = (id: string) => !!store.message(id);
+        const holds = (id: string) => store.hasMessage(id);
         const all = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
         // A linked computer's decisions come whole (its door answers every one): counted here, kept for the threads asked.
         const merged = counts && only ? all.filter((d) => !d.machine || (counts.set(d.thread.id, (counts.get(d.thread.id) ?? 0) + 1), only.has(d.thread.id))) : all;
@@ -10989,11 +10986,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
         if (answer) return answer;
       }
-      // The ghost thread of any thread with two or more agents (inbox-ghost-route.ts), behind no switch: an agent's `plannotator inbox ghost`, and the ghost pane's.
-      if (path === "/api/inbox/ghost" || (path.endsWith("/ghost") && path.startsWith("/api/inbox/threads/"))) {
-        const answer = await ghostRoute(req, url, { store, serverSession }, readBody, fromDeviceDoor.has(req));
-        if (answer) return answer;
-      }
       // Ship it on a thread (inbox-ship-it.ts), behind no switch: a window's, a phone's and a linked computer's (the door).
       if (path.startsWith("/api/inbox/threads/") && path.endsWith("/ship-it")) {
         const answer = await shipItRoute(req, path, shipIt, store, readBody, serverSession);
@@ -11523,11 +11515,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       });
       if (searched) return searched;
       // The composers' skill picker and the SKILL.md a Send pastes in (inbox-skills.ts): read routes.
-      const skills = inboxSkillsRoute(req, url, {
+      const skills = await inboxSkillsRouteAsync(req, url, {
         codeReview: codeReviewOn(),
         routines: scheduledCap.on(),
         swarm: swarmOn(),
         diagrams: chapterDiagramsOn(),
+        cache: skillsCache,
         threadRoot: (threadId) => store.project(store.message(threadId)?.project_id ?? "")?.root ?? null,
       });
       if (skills) return skills;
@@ -11964,10 +11957,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "through_seq: a message seq (a whole number, 0 or more).", { field: "through_seq" });
         }
         const looked = store.markSeen(seenMatch[1]!, typeof through === "number" ? through : undefined);
-        // `opened` (additive): the person chose this thread (the window's opening look): "Recent activity" (acted.ts).
+        // `opened` (additive): the person chose this thread (the window's opening look). Opening is not acting, so it
+        // never sets "Recent activity" (acted.ts): only genuine work does (a reply, pick, 👍, comment, saved draft,
+        // film, Ask AI). The anonymous usage totals still count the open (inbox-usage.ts).
         if (body.opened === true) {
-          acted.note(seenMatch[1]!);
-          // The anonymous usage totals: a thread the person opened (inbox-usage.ts).
           usage.count("inbox.person.threads_opened");
         }
         return json({ thread: looked });
@@ -13212,6 +13205,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     connectStop.abort();
     updates.stop();
     search.dispose();
+    skillsCache.stop();
     // No capture writes after stop (a restart to update starts the next binary on this store).
     imageCapture.stop();
     clearInterval(uploadSweep);

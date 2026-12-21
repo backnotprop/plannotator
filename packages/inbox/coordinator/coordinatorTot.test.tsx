@@ -3,7 +3,7 @@
  * the agents set as reads would leave them, the saves answered by a stand-in fetch. What this catches: the automatic Tot
  * chosen over a face picked for the agent closing the picker and changing nothing; a pick missing from the coordinator's
  * messages in its workers' threads, a linked computer's too; refused picks leaving a face
- * nobody kept; Change Tot pressed with a key in a narrow window leaving the keys nothing to move; and each face walking
+ * nobody kept; Change icon pressed with a key in a narrow window leaving the keys nothing to move; and each face walking
  * every coordinator to find its own.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -287,7 +287,7 @@ test.skipIf(!hasDom)('two picks refused in turn put back the Tot its owner kept;
   expect(drawn.slice(4)).toEqual(['librarian', 'photographer', 'librarian']);
 });
 
-test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys move and choose at once; a finger gets no focus ring', async () => {
+test.skipIf(!hasDom)('Change icon pressed with a key in a narrow window: the keys move and choose at once; a finger gets no focus ring', async () => {
   narrow = true;
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const { CoordinatorNavMore } = await import('./CoordinatorNavMore');

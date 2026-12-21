@@ -22,7 +22,7 @@ import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbox-cloud-accounts";
-import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
+import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
@@ -451,27 +451,36 @@ export function isInboxNote(message: {
  * waits on the person") reads it, on the server (the row's `steps_waiting`) and in the window (the foot's button),
  * so the two agree. `messages` may be the store's or the wire's (a 👍 rides its agent message on both).
  */
-export function inboxPersonAnsweredSince(
-  messages: readonly {
-    author: { kind: string };
-    created_at: string;
-    ack?: { at: string } | null;
-    set_aside?: readonly string[] | null;
-    reopened?: readonly string[] | null;
-    not_marked?: readonly string[] | null;
-    ack_of?: string | null;
-    tidy?: InboxTidyMark | null;
-    coordinator_note?: { kind: string } | null;
-  }[],
-  since: string,
-): boolean {
-  const after = Date.parse(since) || 0;
-  return messages.some(
-    (message) =>
-      // A coordinator's answer to the thread's question counts: what the agent waited for has come. Its plan press does not.
-      (message.author.kind === "person" && !isInboxNote(message) && message.coordinator_note?.kind !== "plan" && Date.parse(message.created_at) >= after) ||
-      (message.author.kind === "agent" && message.ack != null && Date.parse(message.ack.at) >= after),
-  );
+export function inboxPersonAnsweredSince(messages: readonly InboxAnswerMessage[], since: string): boolean {
+  return (inboxPersonAnsweredAt(messages) ?? Number.NEGATIVE_INFINITY) >= (Date.parse(since) || 0);
+}
+
+type InboxAnswerMessage = {
+  author: { kind: string };
+  created_at: string;
+  ack?: { at: string } | null;
+  set_aside?: readonly string[] | null;
+  reopened?: readonly string[] | null;
+  not_marked?: readonly string[] | null;
+  ack_of?: string | null;
+  tidy?: InboxTidyMark | null;
+  coordinator_note?: { kind: string } | null;
+};
+
+/** The latest time (ms) `inboxPersonAnsweredSince` counts as the person's answer, or null. */
+export function inboxPersonAnsweredAt(messages: readonly InboxAnswerMessage[]): number | null {
+  let latest: number | null = null;
+  for (const message of messages) {
+    // A coordinator's answer to the thread's question counts: what the agent waited for has come. Its plan press does not.
+    const at =
+      message.author.kind === "person" && !isInboxNote(message) && message.coordinator_note?.kind !== "plan"
+        ? Date.parse(message.created_at)
+        : message.author.kind === "agent" && message.ack != null
+          ? Date.parse(message.ack.at)
+          : Number.NaN;
+    if (!Number.isNaN(at) && (latest === null || at > latest)) latest = at;
+  }
+  return latest;
 }
 
 /**
@@ -3342,8 +3351,6 @@ export interface InboxThread {
   agent_opens?: true;
   /** The window's read only, with Swarm on (config `experimental.swarm`): the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
-  /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */
-  ghost?: InboxThreadGhost;
   /**
    * The window's read only (`GET /api/inbox/threads/:id`): the seq of the
    * archive line of a resolved thread, null for an open one. A message whose

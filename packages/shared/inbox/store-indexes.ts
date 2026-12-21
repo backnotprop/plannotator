@@ -5,6 +5,7 @@
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
 import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import { grillMeShown } from "./grill-me-tip";
 import { lookMayStand } from "./looks";
@@ -238,6 +239,8 @@ export class InboxThreadMarks {
   reviews = 0;
   /** A picture among the files (the copies' backfill). */
   images = 0;
+  /** A permission prompt's message (an agent message from a `perm:` session). */
+  permissionAsks = 0;
   /** The last message's `created_at`, as `Date.parse` reads it, while the thread has a picture. */
   lastAt: number | null = null;
   /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
@@ -250,6 +253,8 @@ export interface Pictured {
   shows: boolean;
   stands: boolean;
 }
+
+const permissionAsk = (message: InboxMessage) => message.author.kind === "agent" && isInboxPermissionSession(message.author.session);
 
 const SHOWN_KINDS: ReadonlySet<string> = new Set(["image", "video", "html"]);
 
@@ -443,10 +448,11 @@ export class InboxMessageIndexes {
     const images = step(!!prev && holdsImage(prev), image);
     const shows = step(!!picturedBefore?.shows, !!pictured?.shows);
     const counts = step(!!picturedBefore?.stands, !!pictured?.stands);
+    const permission = step(!!prev && permissionAsk(prev), permissionAsk(next));
     const moved = !!prev && prev.created_at !== next.created_at;
     const turned = !!prev && (prev.author.kind === "agent") !== agent;
     // Most later lines change none of it: the thread's marks are not looked up.
-    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0) return;
+    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0 && permission === 0) return;
     let marks = this.threadMarks.get(next.thread_id);
     if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
     marks.artifacts += artifacts;
@@ -454,6 +460,7 @@ export class InboxMessageIndexes {
     marks.images += images;
     marks.lookShows += shows;
     marks.lookCounts += counts;
+    marks.permissionAsks += permission;
     if (!prev) {
       // Only a thread with a picture is asked its last time (the picture copies' backfill); any other reads it.
       marks.lastAt = marks.images > 0 ? Date.parse(next.created_at) : null;

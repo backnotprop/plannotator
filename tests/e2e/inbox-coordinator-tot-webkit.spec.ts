@@ -3,7 +3,7 @@
  * in WebKit against the compiled binary: a phone (390×844, touch) and a computer (1440×900).
  *
  * The owner, 2026-12-14: "Add a Tot picker to the coordinator, so you choose which crew member it is": a finger held on its sidebar entry
- * or the chat's header, or Change Tot in either "…", opens the crew; a pick shows on every face of it at once and is
+ * or the chat's header, or Change icon in either "…", opens the crew; a pick shows on every face of it at once and is
  * kept on its record, so a reload (another device, a linked computer) shows it too.
  *
  * Pictures: PLANNOTATOR_COORDINATOR_TOT_SHOTS (default .local/proof/coordinator-tot).
@@ -160,7 +160,7 @@ test('phone: a finger held on the chat header opens the Tot picker on its face; 
   }
 });
 
-test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" open the picker; keys move and choose; Escape and a choice give focus back', async ({ browser }) => {
+test('desktop: Change icon in the chat\'s "…" and the sidebar entry\'s "…" open the picker; keys move and choose; Escape and a choice give focus back', async ({ browser }) => {
   const context = await contextOf(browser, false);
   const page = await context.newPage();
   try {

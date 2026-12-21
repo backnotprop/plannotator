@@ -3,7 +3,7 @@
  * this a coordinator" on a thread that can be one (this computer's, with an agent in it: one the Inbox launched, a
  * session the person wrote to or an agent's own thread; not a routine's run or a Swarm copy; not held by a coordinator:
  * packages/shared/inbox/coordinator.ts `chatRefusal`, `makeRefusal`), and
- * "Instructions and setup" (its page), "Switch agent…" (the page with its Agent menu open), "Change Tot" (the Tot picker on the header's face, totPick.ts) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
+ * "Instructions and setup" (its page), "Switch agent…" (the page with its Agent menu open), "Change icon" (the Tot picker on the header's face, totPick.ts) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
  */
 import { Menu } from '@base-ui/react/menu';
 import { inboxHolderOf, inboxRemovedFrom, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';

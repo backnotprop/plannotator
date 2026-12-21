@@ -108,7 +108,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/swarm": "not yet",
   "POST threads/:id/swarm/add": "not yet",
   "POST threads/:id/swarm/start": "not yet",
-  "POST threads/:id/ghost": "not yet",
   "POST threads/:id/ship-it": "not yet",
   // Send later: `plannotator inbox later` (inbox-later-command.ts) schedules on this computer's own Inbox, not yet through this table.
   "POST later": "not yet",

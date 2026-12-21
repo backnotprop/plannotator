@@ -10,7 +10,7 @@
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
  *  3. From Studio's window, in Laptop's chat: the chat box puts the mic and Send on the right, and a reply sent
- *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
+ *     there lands in Laptop's thread; Change icon in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *

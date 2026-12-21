@@ -9,12 +9,13 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
+import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
-import { codexPluginSkills } from "./plugin-skills-codex";
-import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
-import { opencodeConfigSkills } from "./plugin-skills-opencode";
-import { type DiscoveredSkill, sandboxAllows } from "./skill-dirs";
+import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, readJsonAsync, skillsAt, skillsAtAsync, userHome } from "./plugin-skill-reads";
+import { codexPluginSkills, codexPluginSkillsAsync } from "./plugin-skills-codex";
+import { geminiExtensionSkills, geminiExtensionSkillsAsync, qwenExtensionSkills, qwenExtensionSkillsAsync } from "./plugin-skills-extensions";
+import { opencodeConfigSkills, opencodeConfigSkillsAsync } from "./plugin-skills-opencode";
+import { type DiscoveredSkill, sandboxAllows, sandboxAllowsAsync } from "./skill-dirs";
 
 /** Where Claude Code reads managed settings on this platform. */
 export function claudeManagedDir(): string {
@@ -95,6 +96,86 @@ export function discoverPluginSkills(managedDir: string = claudeManagedDir()): D
   for (const [harness, read] of sources) {
     try {
       out.push(...read());
+    } catch (err) {
+      console.error(`[plannotator] Skipped ${harness} plugin skills: ${errorText(err)}`);
+    }
+  }
+  return out;
+}
+
+async function claudeEnabledPluginsAsync(claudeHome: string, managedDir: string): Promise<Map<string, unknown>> {
+  const files = [join(claudeHome, "settings.json"), join(managedDir, "managed-settings.json")];
+  const dropIns = join(managedDir, "managed-settings.d");
+  let dropInsExists = false;
+  if (await sandboxAllowsAsync(dropIns)) {
+    try {
+      await access(dropIns);
+      dropInsExists = true;
+    } catch {
+      dropInsExists = false;
+    }
+  }
+  if (dropInsExists) {
+    try {
+      for (const name of (await readdir(dropIns)).filter((n) => n.endsWith(".json")).sort()) {
+        files.push(join(dropIns, name));
+      }
+    } catch (err) {
+      console.error(`[plannotator] Could not read ${dropIns}: ${errorText(err)}`);
+    }
+  }
+  const enabled = new Map<string, unknown>();
+  for (const path of files) {
+    const settings = await readJsonAsync(path, "user");
+    if (!isRecord(settings) || !isRecord(settings.enabledPlugins)) continue;
+    for (const [key, value] of Object.entries(settings.enabledPlugins)) enabled.set(key, value);
+  }
+  return enabled;
+}
+
+/** Async counterpart of `claudePluginSkills`. */
+export async function claudePluginSkillsAsync(
+  home: string = userHome(),
+  managedDir: string = claudeManagedDir(),
+): Promise<DiscoveredSkill[]> {
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude");
+  const installed = await readJsonAsync(join(claudeHome, "plugins", "installed_plugins.json"), "user");
+  if (!isRecord(installed) || !isRecord(installed.plugins)) return [];
+  const enabled = await claudeEnabledPluginsAsync(claudeHome, managedDir);
+
+  const out: DiscoveredSkill[] = [];
+  for (const [key, installs] of Object.entries(installed.plugins)) {
+    if (enabled.get(key) !== true || !Array.isArray(installs)) continue;
+    for (const install of installs) {
+      if (!isRecord(install) || typeof install.installPath !== "string") continue;
+      if (install.scope !== "user" && install.scope !== "managed") continue;
+      const installPath = install.installPath;
+      const manifest = await readJsonAsync(join(installPath, ".claude-plugin", "plugin.json"), "plugin");
+      const pluginName = manifestName(manifest, key.replace(/@.*$/, ""));
+      const paths = [
+        join(installPath, "skills"),
+        ...manifestSkillPaths(installPath, isRecord(manifest) ? manifest.skills : undefined),
+      ];
+      out.push(...(await skillsAtAsync(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`, "plugin")));
+    }
+  }
+  return out;
+}
+
+/** Async counterpart of `discoverPluginSkills`. */
+export async function discoverPluginSkillsAsync(managedDir: string = claudeManagedDir()): Promise<DiscoveredSkill[]> {
+  const home = userHome();
+  const sources: Array<[harness: string, read: () => Promise<DiscoveredSkill[]>]> = [
+    ["Claude Code", () => claudePluginSkillsAsync(home, managedDir)],
+    ["Codex", () => codexPluginSkillsAsync(home)],
+    ["Gemini CLI", () => geminiExtensionSkillsAsync(home)],
+    ["Qwen Code", () => qwenExtensionSkillsAsync(home)],
+    ["OpenCode", () => opencodeConfigSkillsAsync(home)],
+  ];
+  const out: DiscoveredSkill[] = [];
+  for (const [harness, read] of sources) {
+    try {
+      out.push(...(await read()));
     } catch (err) {
       console.error(`[plannotator] Skipped ${harness} plugin skills: ${errorText(err)}`);
     }

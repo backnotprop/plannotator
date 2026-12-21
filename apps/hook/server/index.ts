@@ -86,6 +86,7 @@
 // First import: the allowed Plannotator settings from the start folder's `.env`
 // files reach process.env before any module reads it (project-env-load.ts).
 import "./project-env-load";
+import "./managed-env-load";
 // Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "@plannotator/shared/review-live";
@@ -570,15 +571,6 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         ensureRunning: () => ensureInboxRunning(swarmDataDir),
       }),
     );
-  }
-}
-// `plannotator inbox ghost --thread <id> [--to <name>] "<text>"`: an agent's words in a thread's ghost thread (inbox-ghost-command.ts).
-{
-  const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "ghost") {
-    const ghostDataDir = getPlannotatorDataDir();
-    const { runInboxGhostCommand } = await import("./inbox-ghost-command");
-    process.exit(await runInboxGhostCommand(args.slice(2), { env: process.env, askAiChild: isAskAiChild(process.env), ensureRunning: () => ensureInboxRunning(ghostDataDir) }));
   }
 }
 // `plannotator inbox bring|quiet <event-id> --why "..."`: Super Threads reading-agent verdicts (inbox-super-verdict-command.ts).

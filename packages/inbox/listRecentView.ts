@@ -8,7 +8,9 @@
  *   menu's "Recent activity" row, no count, ticked while on). Picking it while on leaves the view as Done does.
  * - While on, the list is the threads the person acted in during the last `RECENT_ACTIVITY_HOURS` hours, newest
  *   first by that act (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real
- *   picks keep. The folded Snoozed band is not the view's: its rows and count stay the filter's.
+ *   picks keep. The folded Snoozed, Shipping and Done bands hold only such threads too, as Last sent's do
+ *   (listSentView.ts), and are gone while they hold none: an open Done band under the view once drew every finished
+ *   thread, months back (the owner, 2026-12-21: Recent "showing threads from November I haven't touched").
  * - Not a filter: not in the filter's badge, its tooltip, its menu counts or the cookie (listFilter.ts has no
  *   `recent`; an older cookie's `recent: true` is read as nothing).
  * - Kept nowhere: this page's memory only. It lasts until Done, Escape (one more rung of the window's Escape ladder,
@@ -21,7 +23,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { rowRecentlyActed } from './listFilterRecent';
-import { foldedBand } from './held';
 import { countListSort } from './listUsage';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
@@ -82,8 +83,8 @@ export function useRecentViewLeaves(place: string | null): void {
 
 /**
  * The list with the view on: of `kept` (what the filter's picks keep of `listed`), only the threads acted in lately,
- * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The folded Snoozed and
- * Done bands keep the filter's rows, so their counts are never the view's. `now`: the clock now, which the age reaches back from.
+ * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles), the folded bands'
+ * rows included. `now`: the clock now, which the age reaches back from.
  */
 export function recentViewSections(
   listed: readonly InboxListSection[],
@@ -91,8 +92,7 @@ export function recentViewSections(
   held: (listed: readonly InboxListSection[], kept: InboxListSection[], now: number) => InboxListSection[],
   now: number,
 ): InboxListSection[] {
-  const recent = kept.map((section) => (foldedBand(section.id) ? section : { ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) }));
-  return held(listed, recent, now).map((section, i) => (foldedBand(section.id) ? kept[i]! : section));
+  return held(listed, kept.map((section) => ({ ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) })), now);
 }
 
 /** Tests only: a fresh page. */

@@ -490,9 +490,6 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/swarm/add": "append",
   // Make this a swarm: the swarm and its one message to the agents, written once under its key, as Add an agent's.
   "POST threads/:id/swarm/start": "append",
-  // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
-  // person's words to the agents, or "looked at", as Swarm's pane.
-  "POST threads/:id/ghost": "now",
   // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
   "POST threads/:id/ship-it": "now",
   // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or
