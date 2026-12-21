@@ -21,10 +21,10 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
       return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: shownSubject(line.record) };
     }
     case "question":
-      if (store.alertHeld(line.record.message_id)) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: store.message(line.record.message_id)!.thread_id };
+      if (store.alertHeld(line.record.message_id)) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: store.threadOfMessage(line.record.message_id)! };
       // The store's one question state: a question an agent asked after the archive line is live (notifications, the sound).
       // `thread_id` (additive): its message's thread, so a window re-reads its open thread only for that thread's records.
-      return { seq: line.seq, kind: line.kind, id: line.id, thread_id: store.message(line.record.message_id)?.thread_id ?? null, question: store.questionWire(line.record) };
+      return { seq: line.seq, kind: line.kind, id: line.id, thread_id: store.threadOfMessage(line.record.message_id), question: store.questionWire(line.record) };
     case "annotation":
       return { seq: line.seq, kind: line.kind, id: line.id, annotation: line.record };
     case "card":
