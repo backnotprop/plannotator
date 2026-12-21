@@ -10,6 +10,7 @@
  */
 import { rmSync } from "node:fs";
 import { setPriority, constants as osConstants } from "node:os";
+import { childEnv } from "@plannotator/shared/child-env";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { compactProject, type InboxCompactJob, type InboxCompactResult } from "@plannotator/shared/inbox/store-log/compact";
 import { updatePrepareInvocation } from "./auto-update";
@@ -158,7 +159,7 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
 /** The child: this binary's `inbox-compact`, the job on its stdin, the result on its stdout. */
 async function runInChild(job: InboxCompactJob, signal: AbortSignal, invocation: { binary: string; entry: string }): Promise<InboxCompactResult> {
   const command = atBackgroundPriority([invocation.binary, ...(invocation.entry ? [invocation.entry] : []), INBOX_COMPACT_COMMAND]);
-  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
+  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv() });
   if (process.platform === "win32") {
     try {
       setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
