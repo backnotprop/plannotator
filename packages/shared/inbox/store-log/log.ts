@@ -16,6 +16,13 @@
  */
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 
+/** Where a stored line's bytes are: its file and the byte range of the line, without its newline. */
+export interface InboxLinePlace {
+  file: string;
+  offset: number;
+  length: number;
+}
+
 /** Settings → Storage: one stored line that may belong to a thread (messages, questions, annotations, steps, PRs). */
 export interface InboxLogLine {
   kind: InboxLine["kind"];
@@ -30,15 +37,15 @@ export interface InboxLog {
    * Every readable line still stored, to `apply` one at a time in seq order (equal seqs in one fixed order), at start
    * and after a deletion; unreadable lines (a torn last line) are left out. False, having stopped partway, when the
    * stored lines turn out not to be in seq order: `apply` then saw some out of order, and the store replays again
-   * with `sort`, which reads every line first.
+   * with `sort`, which reads every line first. `place`: where the line is, from a log that keeps records in files.
    */
-  replay(apply: (line: InboxLine) => void, options?: { sort?: boolean }): boolean;
+  replay(apply: (line: InboxLine, place?: InboxLinePlace) => void, options?: { sort?: boolean }): boolean;
   /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects). Throws when not written. */
-  append(line: InboxLine, project: InboxProject | null): void;
+  append(line: InboxLine, project: InboxProject | null): InboxLinePlace | void;
   /** Whether a new project may not take this folder key: something is already stored under it. */
   keyTaken(key: string): boolean;
   /** A new project: its first line, written whole. */
-  createProject(project: InboxProject, line: InboxLine): void;
+  createProject(project: InboxProject, line: InboxLine): InboxLinePlace | void;
   /**
    * Remove threads' messages, questions, annotations, steps and PRs, all of one project, in one pass (`messageIds`: the
    * threads' messages); keep `seq` as the floor. What is left is what deleting them one at a time leaves.
@@ -68,15 +75,25 @@ export interface InboxCompactionSnapshot {
   ends: Record<string, string>;
 }
 
+/** A compacted copy of one file: `keptBytes`, its length; `moves`, each kept line's offset in the file then in the copy. */
+export interface InboxCompactedCopy {
+  path: string;
+  temp: string;
+  keptBytes: number;
+  moves: readonly number[];
+}
+
 export interface InboxLogCompaction {
   snapshot(project: InboxProject): InboxCompactionSnapshot | null;
   /**
    * Put each compacted copy (`temp`, the kept lines of the file's first `bytes`) in place of its file, with the lines
    * appended since; the file as it was stays beside it as `<file>.pre-compact`. False, nothing changed, when the
    * files moved on in a way the copy does not follow (a deletion, a file shorter or changed). `step` runs between
-   * each two disk changes: a test throws there to stand in for a stop at that point.
+   * each two disk changes: a test throws there to stand in for a stop at that point. `swapped` runs as each file is in
+   * place, with the file's length the copy holds the lines of: the store's own (`logCompaction`) moves that file's
+   * places in its record directory there.
    */
-  swap(snapshot: InboxCompactionSnapshot, compacted: readonly { path: string; temp: string }[], step?: () => void): boolean;
+  swap(snapshot: InboxCompactionSnapshot, compacted: readonly InboxCompactedCopy[], step?: () => void, swapped?: (copy: InboxCompactedCopy, bytes: number) => void): boolean;
   /** Remove what earlier runs left: originals kept until this start, and copies never put in place. */
   dropKept(): void;
 }

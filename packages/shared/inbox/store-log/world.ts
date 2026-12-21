@@ -62,6 +62,8 @@ export interface InboxWorldOptions {
   log?: InboxLogFactory;
   /** Leave out the steps that rewrite or delete (the size budget only grows a store). */
   growOnly?: boolean;
+  /** Told the store as soon as it is open, before the first step. */
+  onOpen?: (store: InboxStore) => void;
 }
 
 export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
@@ -71,6 +73,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   let clock = Date.parse("2026-10-01T09:00:00.000Z");
   const now = () => new Date(clock);
   const store = InboxStore.open(options.dataDir, { now, log: options.log });
+  options.onOpen?.(store);
   const projects = ["web", "api", "billing"].map((name) => store.ensureProject({ name, root: `/work/${name}` }));
   const roots: string[] = [];
   /** Threads the person started, with the session each went to. */

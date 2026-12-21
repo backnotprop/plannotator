@@ -108,22 +108,30 @@ function fingerprint(record: Record<string, unknown>, latestOnly: ReadonlySet<st
   return createHash("sha256").update(JSON.stringify(rest)).digest("base64");
 }
 
-/** Write the planned lines of a file's first `bytes` to `temp`, each exactly as it is. */
-export function writeCompacted(path: string, bytes: number, keep: readonly number[], temp: string): void {
+/**
+ * Write the planned lines of a file's first `bytes` to `temp`, each exactly as it is. Returns where each kept line
+ * moved, as pairs of its offset before and after, so the store can move its record directory's places.
+ */
+export function writeCompacted(path: string, bytes: number, keep: readonly number[], temp: string): number[] {
   const reader = FileLines.open(path, READ_BYTES, bytes);
   if (!reader) throw new Error(`${path} is gone`);
   const out = new FileWriter(temp);
+  const moves: number[] = [];
   try {
     let next = 0;
     let index = -1;
+    let written = 0;
     for (let raw = reader.next(); raw && next < keep.length; raw = reader.next()) {
       if (++index === keep[next]) {
+        moves.push(reader.at, written);
         out.line(raw);
+        written += raw.length + 1;
         next++;
       }
     }
     if (next !== keep.length) throw new Error(`${path} changed while it was compacted`);
     out.close();
+    return moves;
   } catch (error) {
     out.abandon();
     throw error;
@@ -140,9 +148,20 @@ export interface InboxCompactJob {
   worth?: { share: number; bytes: number };
 }
 
+export interface InboxCompactedFile {
+  path: string;
+  temp: string;
+  lines: number;
+  kept: number;
+  bytes: number;
+  keptBytes: number;
+  /** Each kept line's offset in the file, then in the copy. */
+  moves: number[];
+}
+
 export interface InboxCompactResult {
-  /** Copies ready to swap in, each with its file's lines and bytes before and after. */
-  compacted: { path: string; temp: string; lines: number; kept: number; bytes: number; keptBytes: number }[];
+  /** Copies ready to swap in, each with its file's lines and bytes before and after, and where its kept lines moved. */
+  compacted: InboxCompactedFile[];
   skipped: { path: string; why: string }[];
   /** Null when nothing was worth compacting; false when the replays differed (nothing is left to swap). */
   same: boolean | null;
@@ -169,8 +188,8 @@ export function compactProject(job: InboxCompactJob): InboxCompactResult {
       continue;
     }
     const temp = compactTempPath(path, job.pid);
-    writeCompacted(path, bytes, plan.keep, temp);
-    compacted.push({ path, temp, lines: plan.lines, kept: plan.kept, bytes, keptBytes: statSync(temp).size });
+    const moves = writeCompacted(path, bytes, plan.keep, temp);
+    compacted.push({ path, temp, lines: plan.lines, kept: plan.kept, bytes, keptBytes: statSync(temp).size, moves });
   }
   if (compacted.length === 0) return { compacted, skipped, same: null, ms: performance.now() - started };
   let same = false;

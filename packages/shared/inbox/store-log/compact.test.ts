@@ -2,7 +2,7 @@
  * Compaction loses nothing a read sees: a generated Inbox compacted reads exactly as the same Inbox never compacted,
  * after a restart, after more writes and a second compaction, at every cursor an agent, window, phone or linked
  * machine may resume from, after a stop at any step of the swap, with lines appended while the copy was made, and
- * not at all when a deletion came in between. The failures this guards: a dropped line that a fact read from the
+ * not at all when a deletion came in between; and the running store's record directory follows every swap. The failures this guards: a dropped line that a fact read from the
  * order of lines needed (an archive, a name, a Send before a take-back, a PR event), a lost latest line, a lost
  * append, a deleted thread brought back, or a store left unreadable by a stop.
  */
@@ -14,6 +14,7 @@ import fc from "fast-check";
 import { InboxStore } from "../store";
 import { compactProject } from "./compact";
 import { PRE_COMPACT_SUFFIX } from "./jsonl-log";
+import { keptAgainstToday } from "./kept-check";
 import { everyRead, everyReadDigest } from "./reads";
 import { writeInboxWorld } from "./world";
 
@@ -64,7 +65,14 @@ function compactAll(store: InboxStore, now: () => Date, step?: () => void): numb
     expect(result.same === null || result.same === true).toBe(true);
     if (result.compacted.length > 0 && compaction.swap(snapshot, result.compacted, step)) swapped += result.compacted.length;
   }
+  expectPlacesRight(store);
   return swapped;
+}
+
+/** The running store's record directory still points every record at its latest line, in the files as they are now. */
+function expectPlacesRight(store: InboxStore): void {
+  const { kept, today } = keptAgainstToday(store);
+  expect(kept).toEqual(today);
 }
 
 function leftovers(dataDir: string): string[] {
@@ -172,6 +180,7 @@ describe("compaction", () => {
     store.savePicks(sent.message.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Yes"] } }]);
     store.markSeen(thread);
     expect(compaction.swap(snapshot, result.compacted)).toBe(true);
+    expectPlacesRight(store);
     const live = reads(store);
     expect(reads(InboxStore.open(dataDir, { now }))).toEqual(live);
 
