@@ -11059,10 +11059,12 @@ export class InboxStore {
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
     const out: { message: InboxMessage; seq: number }[] = [];
-    for (const message of this.deliveryCandidates.values()) {
-      if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
-      if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
-    }
+    this.inSwarmPass(() => {
+      for (const message of this.deliveryCandidates.values()) {
+        if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
+        if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
+      }
+    });
     return out.sort((a, b) => a.seq - b.seq).map((entry) => entry.message);
   }
 
@@ -11076,30 +11078,32 @@ export class InboxStore {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
     const checkTags = options.tags !== false;
-    for (const message of this.deliveryCandidates.values()) {
-      if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
-      const owner = message.to ? message.to.session : this.askedSession(message);
-      if (owner && sessions.has(owner) && this.pendingFor(message, owner, options)) {
-        const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
-        list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
-      }
-      const tags = checkTags ? message.tags : undefined;
-      if (tags && tags.length > 0) {
-        let seen: Set<string> | null = null;
-        for (const tag of tags) {
-          const session = tag.session;
-          if (session === owner || !sessions.has(session)) continue;
-          if (tags.length > 1) {
-            seen ??= new Set();
-            if (seen.has(session)) continue;
-            seen.add(session);
-          }
-          if (!this.pendingFor(message, session, options)) continue;
-          const list = found.get(session) ?? found.set(session, []).get(session)!;
+    this.inSwarmPass(() => {
+      for (const message of this.deliveryCandidates.values()) {
+        if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
+        const owner = message.to ? message.to.session : this.askedSession(message);
+        if (owner && sessions.has(owner) && this.pendingFor(message, owner, options)) {
+          const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
           list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
         }
+        const tags = checkTags ? message.tags : undefined;
+        if (tags && tags.length > 0) {
+          let seen: Set<string> | null = null;
+          for (const tag of tags) {
+            const session = tag.session;
+            if (session === owner || !sessions.has(session)) continue;
+            if (tags.length > 1) {
+              seen ??= new Set();
+              if (seen.has(session)) continue;
+              seen.add(session);
+            }
+            if (!this.pendingFor(message, session, options)) continue;
+            const list = found.get(session) ?? found.set(session, []).get(session)!;
+            list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
+          }
+        }
       }
-    }
+    });
     return new Map([...found].map(([session, list]) => [session, list.sort((a, b) => a.seq - b.seq).map((entry) => entry.message)]));
   }
 
@@ -13122,7 +13126,7 @@ export class InboxStore {
     const parent = this.ghostParents.get(message.thread_id);
     if (!parent || message.id === message.thread_id || !this.ghostSaidSinceOn(message)) return [];
     const author = message.author.kind === "agent" ? message.author.session : null;
-    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && !this.ghostKept(message.id, tag.session) && this.isSwarmMember(parent, tag.session)).map((tag) => tag.session);
+    return this.inSwarmPass(() => (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && !this.ghostKept(message.id, tag.session) && this.isSwarmMember(parent, tag.session)).map((tag) => tag.session));
   }
 
   /** Whether `session` joined the swarm of `threadId`, while it and the switch are on, and the person has not removed it. */
@@ -13137,7 +13141,27 @@ export class InboxStore {
    * the thread, when nobody was ever removed from it.
    */
   swarmRemoved(threadId: string): ReadonlyMap<string, InboxRemoval> {
-    return (this.messages.get(threadId)?.removed?.length ?? 0) > 0 ? this.removedFrom(threadId) : new Map();
+    const known = this.swarmPass?.removed.get(threadId);
+    if (known) return known;
+    const removed: ReadonlyMap<string, InboxRemoval> = (this.messages.get(threadId)?.removed?.length ?? 0) > 0 ? this.removedFrom(threadId) : new Map();
+    this.swarmPass?.removed.set(threadId, removed);
+    return removed;
+  }
+
+  /**
+   * What one synchronous look over many ghost messages reads once: the switch (a read of config.json) and each swarm's
+   * removals. Gone when the look ends, and nothing is written inside one, so it never answers from an earlier look.
+   */
+  private swarmPass: { on: boolean | null; removed: Map<string, ReadonlyMap<string, InboxRemoval>> } | null = null;
+
+  private inSwarmPass<T>(look: () => T): T {
+    if (this.swarmPass) return look();
+    this.swarmPass = { on: null, removed: new Map() };
+    try {
+      return look();
+    } finally {
+      this.swarmPass = null;
+    }
   }
 
   /**
@@ -13150,7 +13174,9 @@ export class InboxStore {
   private swarmSwitchOnSeq = 0;
 
   private swarmSwitchOn(): boolean {
+    if (this.swarmPass && this.swarmPass.on !== null) return this.swarmPass.on;
     const on = this.swarmSwitch();
+    if (this.swarmPass) this.swarmPass.on = on;
     if (!on) this.swarmSwitchOffSeq = this.seq;
     else if (this.swarmSwitchWas === false) this.swarmSwitchOnSeq = this.swarmSwitchOffSeq;
     this.swarmSwitchWas = on;
