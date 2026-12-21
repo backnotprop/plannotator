@@ -1586,7 +1586,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });
   // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
   const threadSweep = setInterval(() => {
-    void inboxMemoryShort().then((pressure) => store.sweepThreads({ pressure }));
+    void inboxMemoryShort().then((pressure) => {
+      store.sweepThreads({ pressure });
+      // Short of memory: the search index goes after a minute without a search. Otherwise it stays built.
+      if (pressure) search.index.dropIfIdle(60_000);
+    });
     indexSaves.tick();
   }, INBOX_THREAD_SWEEP_MS);
   threadSweep.unref?.();
