@@ -260,7 +260,8 @@ export function deserializeInboxIndex(payload: Uint8Array, classes: readonly obj
 /** Write the index; `zstd` is the compression level (0: none). Returns the bytes written. */
 export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" | "hash" | "zstd">, state: Buffer, zstd = INBOX_INDEX_ZSTD): number {
   const path = inboxIndexPath(dir);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // Never the Inbox folder itself: one removed while the Inbox runs stays removed.
+  if (!existsSync(dirname(path))) mkdirSync(dirname(path), { mode: 0o700 });
   for (const name of readdirSync(dirname(path))) if (name.endsWith(".tmp")) rmSync(join(dirname(path), name), { force: true });
   const payload = zstd > 0 ? Bun.zstdCompressSync(state, { level: zstd }) : state;
   const head = Buffer.from(JSON.stringify({ ...meta, bytes: payload.length, hash: hashOf(payload), zstd: zstd > 0 }));

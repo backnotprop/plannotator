@@ -1807,7 +1807,7 @@ export class InboxStore {
   // ─────────────────────────── reading ───────────────────────────
 
   private load(full = true): void {
-    this.beginLoad();
+    this.beginLoad(full);
     // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
     // the rest are worked out once it ends, so the first list reads none from disk.
     this.cache.replaying(true);
@@ -1829,7 +1829,7 @@ export class InboxStore {
    */
   private loadFromIndex(full: boolean): boolean {
     if (!this.log.files) return false;
-    this.beginLoad();
+    this.beginLoad(full);
     const build = inboxIndexBuild();
     const saved = readInboxIndex(this.dir, build);
     if (!saved) return false;
@@ -1895,13 +1895,15 @@ export class InboxStore {
     return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq };
   }
 
-  private beginLoad(): void {
+  private beginLoad(full: boolean): void {
     this.changes += 1;
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    try {
-      chmodSync(this.dir, 0o700);
-    } catch {
-      // Best effort (Windows, a filesystem without modes).
+    if (full) {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        chmodSync(this.dir, 0o700);
+      } catch {
+        // Best effort (Windows, a filesystem without modes).
+      }
     }
     this.seq = Math.max(this.seq, this.log.seqFloor());
     this.replyDrafts.clear();
