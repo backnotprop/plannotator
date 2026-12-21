@@ -310,9 +310,9 @@ test('the widest phone keeps every word: "‹ Inbox", the title and the count', 
     await expect(pane.locator('.ib-pbody h2')).toHaveCount(0);
     await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /./);
     await expect(pane.locator('[data-artifacts-button]')).toBeVisible();
-    // Work and decisions in the bar, its count in its name; no figure on any of its icons.
+    // Work and decisions in the bar, its count on its icon and in its name.
     await expect(pane.locator('.ib-phead [data-thread-pane-button]')).toHaveAttribute('aria-label', 'Work and decisions, 1 waiting on you');
-    await expect(pane.locator('.ib-phead .ib-artbtn-n, .ib-phead .ib-cnt')).toHaveCount(0);
+    await expect(pane.locator('.ib-phead [data-thread-pane-button] [data-thread-pane-count]')).toHaveText('1');
   } finally {
     await context.close();
   }
