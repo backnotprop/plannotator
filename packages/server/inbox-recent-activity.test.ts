@@ -98,6 +98,26 @@ describe("the row's acted_at", () => {
     expect(server.store.listRow(replied.thread_id)).not.toHaveProperty("acted_at");
   });
 
+  test("a comment draft the person changes sets it; the box re-saving the same comment, or an empty one, does not", async () => {
+    const { server, send } = await setup();
+    const commented = await send("Mind reviewing the spec diff?", "ses_c");
+    const quiet = await send("CI is green on main.", "ses_cq");
+
+    // An empty comment box on a thread with no draft: nothing changed, so no act (as an empty reply box is none).
+    await ok(post(server, `/api/inbox/threads/${quiet.thread_id}/comment-draft`, { key: "c-1", text: "", base: null }));
+    expect(await actedOf(server, quiet.thread_id)).toBeNull();
+
+    // A real comment draft: the person's doing, so it sets acted_at.
+    const saved = (await (await post(server, `/api/inbox/threads/${commented.thread_id}/comment-draft`, { key: "c-1", text: "This paragraph is wrong.", base: null })).json()) as { draft: { updated_at: string } };
+    const first = await actedOf(server, commented.thread_id);
+    expect(first).not.toBeNull();
+
+    // The box re-saving the very same comment is not a new act: acted_at must not advance (the regression — it did).
+    await new Promise((r) => setTimeout(r, 5));
+    await ok(post(server, `/api/inbox/threads/${commented.thread_id}/comment-draft`, { key: "c-1", text: "This paragraph is wrong.", base: saved.draft.updated_at }));
+    expect(await actedOf(server, commented.thread_id)).toBe(first);
+  });
+
   test("a 👍 from the window and from the phone's door, and an Ask AI question, each set it; the agent's next message does not", async () => {
     const { server, send, dataDir } = await setup();
     const fromWindow = await send("Merged. CI is green.", "ses_w");
