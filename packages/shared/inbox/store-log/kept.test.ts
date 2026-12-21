@@ -41,25 +41,35 @@ function refused(run: () => unknown): void {
   }
 }
 
-/** Replies with questions, picks, a Send, looks, archives and a comment, each after every summary was worked out. */
+/**
+ * Replies with questions, picks, Sends (one with comments only), looks, archives, 👍s that settle, and a thread
+ * started for a one-off session then sent to another: each line with every summary worked out before it.
+ */
 function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
+  const off = store.subscribe(() => summarize(store));
   const threads = store.threadIds();
   for (let i = 0; i < 10; i++) {
-    summarize(store);
     const root = store.message(threads[(i * 7 + round) % threads.length]!)!;
     const agent = world.agents[i % world.agents.length]!;
     refused(() => store.sendMessage({ project_id: root.project_id, author: agent, body: `more ${round}.${i}\n\n:::question\nShip ${i}?\n\n- [ ] Yes\n- [ ] No\n:::`, reply_to: root.id, idempotency_key: `more-${round}-${i % 4}` }));
-    summarize(store);
     const last = store.threadMessageIds(root.id).at(-1)!;
     const open = store.questionsOf(last).filter((q) => q.state === "open" && q.kind !== "action");
     if (open.length > 0) refused(() => store.savePicks(last, open.map((q) => ({ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Yes"] } }))));
-    summarize(store);
     if (i % 3 === 0) refused(() => store.sendReply(last, { words: "go", questions: store.questionsOf(last).filter((q) => q.state === "picked").map((q) => ({ key: q.key, revision: q.revision })), idempotency_key: `more-send-${round}-${i}` }));
-    summarize(store);
     if (i % 4 === 1) refused(() => store.markSeen(root.id));
     if (i % 4 === 2) refused(() => store.resolveThread(root.id, true, "person"));
-    if (i % 5 === 3) refused(() => store.saveMessageAnnotation(last, { id: `more-c-${round}-${i}`, type: "COMMENT", originalText: "more", text: "a note" }));
+    if (i % 5 === 3) {
+      refused(() => store.saveMessageAnnotation(last, { id: `more-c-${round}-${i}`, type: "COMMENT", originalText: "more", text: `a note ${i}` }));
+      refused(() => store.sendReply(last, { questions: [], idempotency_key: `more-comments-${round}-${i}` }));
+    }
+    if (i % 3 === 1) refused(() => store.ackMessage(last, true));
   }
+  refused(() => store.settleAcks(0));
+  const started = store.startPersonThread({ project_id: store.message(threads[0]!)!.project_id, body: "for a one-off session", to: { host: "codex", session: `ses_more_${round}` }, idempotency_key: `more-start-${round}` });
+  expect(store.wakingSessionsOfHost("codex").has(`ses_more_${round}`)).toBe(true);
+  store.readdressMessage(started.message.id, { host: "pi", session: "ses_world_c" }, { askerEnded: true });
+  expect(store.wakingSessionsOfHost("codex").has(`ses_more_${round}`)).toBe(false);
+  off();
 }
 
 test("the kept structures say what today's maps say, written, restarted, torn and out of order", () => {
