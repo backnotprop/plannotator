@@ -199,6 +199,19 @@ function store(dataDir: string): void {
   }
   out.pollMs = ms(median(polls));
   out.sessions = sessions.size;
+  // A catch-up after the last 20 seqs (a window or phone back from sleep), and one from nothing (a new phone).
+  const lines = store.changesSince(0);
+  const tail = lines.at(-21)?.seq ?? 0;
+  const tails: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    t = performance.now();
+    store.changesSince(tail);
+    tails.push(performance.now() - t);
+  }
+  out.catchUpTailMs = ms(median(tails));
+  t = performance.now();
+  out.catchUpAllLines = store.changesSince(0).length;
+  out.catchUpAllMs = Math.round(performance.now() - t);
   out.atEnd = procStatus("self");
   console.log(JSON.stringify(out));
 }

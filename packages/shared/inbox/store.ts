@@ -297,7 +297,7 @@ import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-ch
 import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
-import { INBOX_THREAD_CACHE_LIMITS, InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
+import { InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
 import { InboxMessageIndexes } from "./store-indexes";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
@@ -1123,6 +1123,9 @@ function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): bool
 /** Where `apply` puts a message in the thread cache: its thread, and its line's length (null: not readable back alone). */
 type InboxKept = { thread: string; bytes: number | null };
 
+/** Every thread's messages stay in memory (the cache never evicts). */
+const INBOX_KEEP_EVERY_THREAD: InboxThreadCacheLimits = { maxThreads: Number.POSITIVE_INFINITY, maxBytes: Number.POSITIVE_INFINITY, idleMs: Number.POSITIVE_INFINITY };
+
 /** How many latest lines `eachChangeSince` reads at once. */
 const CHANGES_READ_AHEAD = 256;
 
@@ -1476,10 +1479,11 @@ export class InboxStore {
 
   /**
    * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
-   * default. `threadCache`: how many threads' messages stay in memory (`INBOX_THREAD_CACHE_LIMITS` by default).
+   * default. `threadCache`: how many threads' messages stay in memory (every one, by default, until every read of all
+   * threads reads summaries or indexes: with limits, such a read would read each evicted thread from disk).
    */
   static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_THREAD_CACHE_LIMITS);
+    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_KEEP_EVERY_THREAD);
     store.load();
     return store;
   }
@@ -1518,7 +1522,7 @@ export class InboxStore {
       this.loadSnoozes();
       this.loadPriority();
       this.loadThreadTags();
-      for (const threadId of this.threadMembers.keys()) this.summaryOf(threadId);
+      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) for (const threadId of this.threadMembers.keys()) this.summaryOf(threadId);
     } finally {
       this.cache.release();
     }
@@ -2729,11 +2733,6 @@ export class InboxStore {
   /** A thread's messages in seq order (a message's thread never changes, so the index only grows). */
   private threadMessages(threadId: string): InboxMessage[] {
     return (this.threadMembers.get(threadId) ?? []).map((id) => this.messages.get(id)!).filter((message) => !message.taken_back_at);
-  }
-
-  /** Threads unused for the cache's idle time leave memory; under memory pressure every one that may. How many left. */
-  sweepThreads(options: { pressure?: boolean } = {}): number {
-    return this.cache.sweep(options);
   }
 
   /** The thread of a stored message, from the record directory: no message is read. */

@@ -52,7 +52,7 @@ import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-r
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { freemem, homedir, totalmem } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
@@ -741,9 +741,6 @@ const THEME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Remote mode's fixed port: the Inbox never takes it. */
 export const INBOX_FORBIDDEN_PORT = 19432;
 const SSE_HEARTBEAT_MS = 15_000;
-/** How often idle threads leave memory, and the share of free memory under which every thread that may goes. */
-const INBOX_THREAD_SWEEP_MS = 60_000;
-const INBOX_LOW_MEMORY_SHARE = 0.1;
 /** The cards read's list rows per initiative for its tagged threads: what the preview lists, plus the thread it is opened in (left out there). */
 const INITIATIVE_THREAD_ROWS = INBOX_INITIATIVE_PEEK_THREADS + 1;
 /**
@@ -9014,9 +9011,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The trash timer runs with the sweep, never at start: by then every record that names a blob has been read.
   const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), artifactMarks.timer())), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
-  // Threads idle for a while leave memory, and every one that may when the machine runs short (store-log/thread-cache.ts).
-  const threadSweep = setInterval(() => store.sweepThreads({ pressure: freemem() < totalmem() * INBOX_LOW_MEMORY_SHARE }), INBOX_THREAD_SWEEP_MS);
-  (threadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;
   /** Stop and start again on the binary on disk: the window's Restart, or a linked machine's Update once its install is in. False: this Inbox cannot. */
@@ -13248,7 +13242,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // No capture writes after stop (a restart to update starts the next binary on this store).
     imageCapture.stop();
     clearInterval(uploadSweep);
-    clearInterval(threadSweep);
     stopPinEvents();
     stopDeletionEvents();
     stopPriorityEvents();
