@@ -1163,16 +1163,20 @@ function storedHeadOf(line: InboxLine): number {
   if (line.kind !== "message" || line.v !== INBOX_RECORD_VERSION) return 0;
   const record = line.record;
   if (record.alert_held_until || record.alerted) return 0;
-  if (record.subject && displayInboxSubject(record.subject) !== record.subject) return 0;
+  if (record.subject && !PLAIN_SUBJECT.test(record.subject) && displayInboxSubject(record.subject) !== record.subject) return 0;
   for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return 0;
   let at = 0;
   for (const key in line) if (key !== AS_STORED_KEYS[at++]) return 0;
-  if (at !== AS_STORED_KEYS.length || !PLAIN_ID.test(line.id) || typeof line.at !== "string") return 0;
-  const head = Buffer.byteLength(`{"v":${line.v},"seq":${line.seq},"at":${JSON.stringify(line.at)},"kind":"message","id":"${line.id}","record":`);
+  if (at !== AS_STORED_KEYS.length || typeof line.at !== "string" || !PLAIN_ID.test(line.id) || !PLAIN_ID.test(line.at)) return 0;
+  // `{"v":1,"seq":` seq `,"at":"` at `","kind":"message","id":"` id `","record":`, one byte a character.
+  const head = 13 + String(line.seq).length + 7 + line.at.length + 25 + line.id.length + 11;
   return head < 0xffff ? head : 0;
 }
 
-/** An id written in JSON as itself (no escapes, one byte a character). */
+/** A subject shown as stored (`displayInboxSubject` changes nothing): no line break, control, bidi mark or `<`, no space at either end. */
+const PLAIN_SUBJECT = /^(?!\s)[^<\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}]*(?<!\s)$/u;
+
+/** Text written in JSON as itself (no escapes, one byte a character). */
 const PLAIN_ID = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
 
 /** Whether `bytes` at `at` hold `text` (ASCII). */
