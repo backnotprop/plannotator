@@ -251,7 +251,7 @@ describe("compaction", () => {
     writeFileSync(target.path, `${text.slice(0, -2)} \n`);
     expect(compaction.swap(snapshot, result.compacted)).toBe(false);
     writeFileSync(target.path, text.slice(0, -1));
-    expect(statSync(target.path).size).toBe(text.length - 1);
+    expect(statSync(target.path).size).toBe(Buffer.byteLength(text) - 1);
     const torn = compactProject({ snapshot: compaction.snapshot(project)!, now: now().toISOString(), pid: process.pid, worth: ALL });
     expect(torn.compacted.map((file) => file.path)).not.toContain(target.path);
     expect(torn.skipped.find((file) => file.path === target.path)?.why).toBe("its last line is torn");
