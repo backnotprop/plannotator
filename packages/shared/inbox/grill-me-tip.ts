@@ -73,7 +73,7 @@ export interface GrillMeTipMessage {
 
 /** The skills a person's skills block names; empty for anyone else's message or no block. */
 export function grillMeTipSkills(message: GrillMeTipMessage): string[] {
-  if (message.author.kind !== "person" || !message.body.includes("**Skills referenced**")) return [];
+  if (message.author.kind !== "person" || typeof message.body !== "string" || !message.body.includes("**Skills referenced**")) return [];
   return (splitInboxSkillsBlock(message.body)?.skills ?? []).map((skill) => skill.name);
 }
 
