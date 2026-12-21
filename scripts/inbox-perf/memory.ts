@@ -1,0 +1,212 @@
+/**
+ * The Inbox memory numbers (docs/agent-guides/project-and-development.md, "Inbox memory"), at the sizes the memory
+ * design names: a seeded world (seed.ts) copied larger, then one live Inbox and one store in a fresh process over it.
+ *
+ *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
+ *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
+ *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
+ *
+ * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
+ * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
+ * U+00FF on every line (37% of the owner's lines carry one). `live` starts the Inbox in the sandbox of
+ * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
+ * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
+ * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
+ * Each prints one JSON line.
+ */
+import { randomBytes } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { heapStats } from "bun:jsc";
+import { InboxStore } from "../../packages/shared/inbox/store";
+import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
+
+const [mode, ...args] = process.argv.slice(2);
+
+function procStatus(pid: number | "self"): { rssMb: number; hwmMb: number } | null {
+  try {
+    const text = readFileSync(`/proc/${pid}/status`, "utf8");
+    const kb = (key: string) => Number(new RegExp(`${key}:\\s+(\\d+)`).exec(text)?.[1] ?? 0);
+    return { rssMb: Math.round(kb("VmRSS") / 1024), hwmMb: Math.round(kb("VmHWM") / 1024) };
+  } catch {
+    return null;
+  }
+}
+
+const median = (samples: number[]) => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+const ms = (n: number) => Math.round(n * 100) / 100;
+
+async function scale(src: string, dst: string, copies: number, share: number): Promise<void> {
+  refuseRealDataDir(src, "memory scale src");
+  refuseRealDataDir(dst, "memory scale dst");
+  const ID = /\b((?:msg|crd|stp|att|ann)_[0-9A-HJKMNP-TV-Z]{26})\b/g;
+  const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  cpSync(src, dst, { recursive: true });
+  rmSync(join(dst, "inbox", "inbox.json"), { force: true });
+  const projects = join(dst, "inbox", "projects");
+  const files: string[] = [];
+  for (const key of readdirSync(projects)) for (const name of readdirSync(join(projects, key))) if (name.endsWith(".jsonl")) files.push(join(projects, key, name));
+  let top = 0;
+  const scanTop = (path: string) => {
+    for (const raw of readFileSync(path, "utf8").split("\n")) {
+      const m = /"seq":(\d+)/.exec(raw);
+      if (m) top = Math.max(top, Number(m[1]));
+    }
+  };
+  for (const file of files) scanTop(file);
+  for (const extra of ["initiatives.jsonl", "scheduled.jsonl"]) if (existsSync(join(dst, "inbox", extra))) scanTop(join(dst, "inbox", extra));
+  const hash = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return (h >>> 0) / 4294967296;
+  };
+  let lines = 0;
+  let bytes = 0;
+  for (const file of files) {
+    const source = readFileSync(file, "utf8").split("\n").filter((l) => l.trim());
+    const writer = Bun.file(file).writer();
+    for (let c = 0; c < copies; c++) {
+      const tag = B32[1 + (c >> 5)]! + B32[c & 31]!;
+      for (const raw of source) {
+        let line: { seq: number; kind: string; id: string; record?: { body?: unknown } };
+        try {
+          line = JSON.parse(c === 0 ? raw : raw.replace(ID, (id) => `${id.slice(0, 4)}${tag}${id.slice(6)}`));
+        } catch {
+          continue;
+        }
+        line.seq += c * top;
+        if (share > 0 && line.kind === "message" && typeof line.record?.body === "string" && hash(line.id) < share) line.record.body += " — ✓";
+        const out = `${JSON.stringify(line)}\n`;
+        writer.write(out);
+        lines += 1;
+        bytes += Buffer.byteLength(out);
+      }
+    }
+    await writer.end();
+  }
+  writeFileSync(join(dst, "inbox", "seq.json"), `${JSON.stringify({ seq: top * copies + 10 })}\n`);
+  console.log(JSON.stringify({ dst, copies, share, lines, recordBytes: bytes }));
+}
+
+async function live(dataDir: string, port: number): Promise<void> {
+  refuseRealDataDir(dataDir, "memory live");
+  const repo = join(import.meta.dir, "..", "..");
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "inbox-memory-live-")));
+  for (const dir of ["home", "bin", "gh", "xdg", "codex"]) mkdirSync(join(scratch, dir), { recursive: true });
+  symlinkSync(process.execPath, join(scratch, "bin", "bun"));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: false }, inboxScheduledThreads: false }));
+  mkdirSync(join(dataDir, "inbox"), { recursive: true });
+  const version = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
+  const deadEntry = { v: 1, pid: 99999, port, url: `http://127.0.0.1:${port}`, version, token: randomBytes(32).toString("hex"), serverSession: "seeded-dead-entry", startedAt: new Date(Date.now() - 86_400_000).toISOString() };
+  writeFileSync(join(dataDir, "inbox", "inbox.json"), JSON.stringify(deadEntry), { mode: 0o600 });
+  const started = performance.now();
+  const proc = Bun.spawn(["/bin/sh", join(repo, "scripts", "inbox-perf", "live-inbox.sh"), repo, dataDir, scratch], { env: { PATH: "/usr/bin:/bin" }, cwd: scratch, stdin: "ignore", stdout: Bun.file(join(scratch, "out.log")), stderr: Bun.file(join(scratch, "err.log")) });
+  const pid = proc.pid;
+  const out: Record<string, unknown> = {};
+  let ready = false;
+  for (let i = 0; i < 12000 && proc.exitCode === null; i++) {
+    try {
+      if ((JSON.parse(readFileSync(join(dataDir, "inbox", "inbox.json"), "utf8")) as { pid: number }).pid === pid) {
+        const ok = await fetch(`http://127.0.0.1:${port}/api/inbox/health`).then((r) => r.ok).catch(() => false);
+        if (ok) {
+          ready = true;
+          break;
+        }
+      }
+    } catch {
+      // Not written yet.
+    }
+    await Bun.sleep(25);
+  }
+  out.readyMs = Math.round(performance.now() - started);
+  out.atReady = procStatus(pid);
+  if (!ready) {
+    out.error = readFileSync(join(scratch, "err.log"), "utf8").slice(-3000);
+    proc.kill("SIGKILL");
+    console.log(JSON.stringify(out));
+    return;
+  }
+  await Bun.sleep(10_000);
+  out.after10s = procStatus(pid);
+  const get = async (path: string) => {
+    const t = performance.now();
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+    const body = await response.text();
+    return { ms: Math.round(performance.now() - t), status: response.status, bytes: body.length, body };
+  };
+  const list = await get("/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1");
+  out.listCold = { ms: list.ms, status: list.status, bytes: list.bytes };
+  out.afterList = procStatus(pid);
+  out.listWarmMs = (await get("/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1")).ms;
+  const ids = [...list.body.matchAll(/"thread_id":"(msg_[0-9A-Z]+)"/g)].map((m) => m[1]!);
+  const pick = ids[Math.floor(ids.length / 2)];
+  if (pick) {
+    out.threadColdMs = (await get(`/api/inbox/threads/${pick}`)).ms;
+    out.threadWarmMs = (await get(`/api/inbox/threads/${pick}`)).ms;
+  }
+  out.atEnd = procStatus(pid);
+  proc.kill("SIGTERM");
+  await Promise.race([proc.exited, Bun.sleep(5000)]);
+  if (proc.exitCode === null) proc.kill("SIGKILL");
+  console.log(JSON.stringify(out));
+}
+
+function store(dataDir: string): void {
+  refuseRealDataDir(dataDir, "memory store");
+  const t0 = performance.now();
+  const store = InboxStore.open(dataDir);
+  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), afterOpen: procStatus("self") };
+  Bun.gc(true);
+  out.heapMb = Math.round(heapStats().heapSize / 1048576);
+  let t = performance.now();
+  const rows = store.listRows();
+  out.listFirstMs = Math.round(performance.now() - t);
+  out.rows = rows.length;
+  out.afterList = procStatus("self");
+  Bun.gc(true);
+  out.heapAfterListMb = Math.round(heapStats().heapSize / 1048576);
+  const threads = store.threadIds();
+  const cold = threads[Math.floor(threads.length / 3)]!;
+  t = performance.now();
+  store.agentThread(cold);
+  out.threadColdMs = ms(performance.now() - t);
+  t = performance.now();
+  store.agentThread(cold);
+  out.threadWarmMs = ms(performance.now() - t);
+  const root = store.message(threads[Math.floor(threads.length / 2)]!)!;
+  const author = { kind: "agent" as const, host: "claude-code", session: "ses_memory_bench", name: null };
+  const sends: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    t = performance.now();
+    store.sendMessage({ project_id: root.project_id, author, body: `bench ${i}`, reply_to: root.id, idempotency_key: `memory-bench-${i}` });
+    sends.push(performance.now() - t);
+  }
+  out.keyedSendMs = ms(median(sends));
+  t = performance.now();
+  store.listRows();
+  out.listAfterWritesMs = ms(performance.now() - t);
+  const sessions = new Set<string>();
+  for (const id of threads.slice(0, 2000)) {
+    const m = store.message(id);
+    if (m?.author.kind === "agent" && m.author.session) sessions.add(m.author.session);
+  }
+  const polls: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    t = performance.now();
+    store.pendingRepliesFor(sessions, { tags: true });
+    polls.push(performance.now() - t);
+  }
+  out.pollMs = ms(median(polls));
+  out.sessions = sessions.size;
+  out.atEnd = procStatus("self");
+  console.log(JSON.stringify(out));
+}
+
+if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
+else if (mode === "live") await live(args[0]!, Number(args[1]));
+else if (mode === "store") store(args[0]!);
+else {
+  console.error("usage: memory.ts scale|live|store …");
+  process.exit(2);
+}

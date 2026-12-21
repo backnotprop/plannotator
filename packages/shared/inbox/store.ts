@@ -3892,10 +3892,11 @@ export class InboxStore {
     const wroteIn = filter.session ? this.threadsSessionWroteIn(filter.session) : null;
     for (const threadId of this.threadMembers.keys()) {
       if (wroteIn && !wroteIn.has(threadId)) continue;
-      const facts = this.summaryOf(threadId);
-      if (!facts) continue;
-      if (filter.projectId && !this.sameProject(facts.root.project_id, filter.projectId)) continue;
-      const row = this.decoratedRow(threadId, facts);
+      if (filter.projectId) {
+        const facts = this.summaryOf(threadId);
+        if (!facts || !this.sameProject(facts.root.project_id, filter.projectId)) continue;
+      }
+      const row = this.listRow(threadId);
       if (row) out.push(row);
     }
     return out.sort(newestRowFirst);
