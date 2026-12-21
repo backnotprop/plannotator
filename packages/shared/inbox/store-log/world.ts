@@ -13,6 +13,7 @@ import { parseInboxThreadPullRefs, isAgentAuthor } from "@plannotator/core/inbox
 import { InboxError } from "../schema";
 import { InboxStore } from "../store";
 import type { InboxLogFactory } from "./log";
+import type { InboxThreadCacheLimits } from "./thread-cache";
 
 type Agent = Extract<InboxAuthor, { kind: "agent" }> & { session: string };
 
@@ -64,6 +65,8 @@ export interface InboxWorldOptions {
   growOnly?: boolean;
   /** Told the store as soon as it is open, before the first step. */
   onOpen?: (store: InboxStore) => void;
+  /** How many threads' records the store keeps in memory (`InboxStore.open`'s `threadCache`). */
+  threadCache?: InboxThreadCacheLimits;
 }
 
 export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
@@ -72,7 +75,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const chance = (p: number) => random() < p;
   let clock = Date.parse("2026-10-01T09:00:00.000Z");
   const now = () => new Date(clock);
-  const store = InboxStore.open(options.dataDir, { now, log: options.log });
+  const store = InboxStore.open(options.dataDir, { now, log: options.log, threadCache: options.threadCache });
   options.onOpen?.(store);
   const projects = ["web", "api", "billing"].map((name) => store.ensureProject({ name, root: `/work/${name}` }));
   const roots: string[] = [];

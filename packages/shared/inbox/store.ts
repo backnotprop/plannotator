@@ -294,9 +294,10 @@ import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalFacts, inboxApprovalWaits, ty
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
-import { InboxError, inboxDir } from "./schema";
+import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
 import { InboxRecordDirectory } from "./store-log/directory";
+import { InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
 import { InboxMessageIndexes } from "./store-indexes";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
@@ -1119,6 +1120,22 @@ function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): bool
   return true;
 }
 
+/** Where `apply` puts a message in the thread cache: its thread, and its line's length (null: not readable back alone). */
+type InboxKept = { thread: string; bytes: number | null };
+
+/** Every thread's records stay in memory (the cache never evicts). */
+const INBOX_KEEP_EVERY_THREAD: InboxThreadCacheLimits = { maxThreads: Number.POSITIVE_INFINITY, maxBytes: Number.POSITIVE_INFINITY, idleMs: Number.POSITIVE_INFINITY };
+
+/** Older stores kept the raw root ID in an attachment's `diagram_id`: only that derived field is normalized, in place, as a message is read. */
+function normalizeStoredMessage(record: InboxMessage): void {
+  for (const attachment of record.attachments ?? []) {
+    if (attachment?.diagram_id === undefined) continue;
+    const id = readInboxDiagramId(attachment.diagram_id);
+    if (!id) delete attachment.diagram_id;
+    else if (id !== attachment.diagram_id) attachment.diagram_id = id;
+  }
+}
+
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
 export class InboxStore {
@@ -1146,7 +1163,9 @@ export class InboxStore {
   /** Each project's display name (`inboxProjectLabels`), worked out again when the projects change. */
   private projectLabels: Map<string, string> | null = null;
   private projectGroups: { heads: Map<string, string>; members: Map<string, string[]> } | null = null;
-  private readonly messages = new Map<string, InboxMessage>();
+  /** Messages, held by thread while in use and read from their lines otherwise (store-log/thread-cache.ts). */
+  private readonly cache: InboxThreadCache;
+  private readonly messages: InboxRecordView;
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
@@ -1412,15 +1431,30 @@ export class InboxStore {
   /** Where the records are kept (`store-log/log.ts`). */
   private readonly log: InboxLog;
 
-  private constructor(dataDir: string, now: () => Date, log: InboxLogFactory) {
+  private constructor(dataDir: string, now: () => Date, log: InboxLogFactory, limits: InboxThreadCacheLimits) {
     this.dir = inboxDir(dataDir);
     this.now = now;
     this.log = log(this.dir);
+    this.cache = new InboxThreadCache(
+      {
+        threadOf: (id) => {
+          const entry = this.records.find("message", id);
+          return entry < 0 ? undefined : this.records.threadOf(entry);
+        },
+        read: (threadId, put) => this.readThread(threadId, put),
+        pinned: (threadId) => this.replyDrafts.has(threadId) || (this.unsentAnnotations.get(threadId) ?? 0) > 0,
+      },
+      limits,
+    );
+    this.messages = this.cache.messages;
   }
 
-  /** Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by default. */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog);
+  /**
+   * Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by
+   * default. `threadCache`: how many threads' records stay in memory (every one, by default).
+   */
+  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory; threadCache?: InboxThreadCacheLimits } = {}): InboxStore {
+    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.threadCache ?? INBOX_KEEP_EVERY_THREAD);
     store.load();
     return store;
   }
@@ -1445,11 +1479,17 @@ export class InboxStore {
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
-    if (!this.log.replay(apply)) {
-      this.clearRecords();
-      this.log.replay(apply, { sort: true });
+    // Every thread the replay writes stays in memory until it ends: a later line of it would read it back otherwise.
+    this.cache.hold();
+    try {
+      if (!this.log.replay(apply)) {
+        this.clearRecords();
+        this.log.replay(apply, { sort: true });
+      }
+      this.repairUnsentAnswers();
+    } finally {
+      this.cache.release();
     }
-    this.repairUnsentAnswers();
     this.loadPins();
     this.loadArtifactPins();
     this.loadSnoozes();
@@ -1506,6 +1546,44 @@ export class InboxStore {
     if (threadId) this.keptFacts.delete(threadId);
   }
 
+  /** The thread a message is kept under in the cache: its directory entry's (fixed at its first line), else its own. */
+  private cachedThread(id: string, threadId: string): string {
+    const entry = this.records.find("message", id);
+    return (entry < 0 ? null : this.records.threadOf(entry)) ?? threadId;
+  }
+
+  /**
+   * Every message of a thread, read from its latest line by its place in the record directory, as `apply` put it in
+   * memory. A line that does not read back as its entry says (another record, another seq) means the directory no
+   * longer matches the files: it throws rather than give a wrong record.
+   */
+  private readThread(threadId: string, put: (id: string, record: InboxMessage, bytes: number) => void): void {
+    const fds = new Map<string, number>();
+    try {
+      for (const entry of this.records.threadEntries(threadId)) {
+        if (this.records.kindOf(entry) !== "message") continue;
+        const place = this.records.placeOf(entry);
+        if (!place || this.records.partial(entry)) throw new Error(`Inbox message in thread ${threadId} has no line to read it back from.`);
+        let fd = fds.get(place.file);
+        if (fd === undefined) fds.set(place.file, (fd = openSync(place.file, "r")));
+        const bytes = Buffer.allocUnsafe(place.length);
+        for (let at = 0; at < place.length; ) {
+          const read = readSync(fd, bytes, at, place.length - at, place.offset + at);
+          if (read <= 0) break;
+          at += read;
+        }
+        const line = parseInboxLine(bytes.toString("utf8"));
+        if (!line || line.kind !== "message" || line.seq !== this.records.latestSeqOf(entry) || this.records.find("message", line.id) !== entry) {
+          throw new Error(`Inbox message line at ${place.file}:${place.offset} is not the one the record directory names.`);
+        }
+        normalizeStoredMessage(line.record);
+        put(line.id, line.record, place.length);
+      }
+    } finally {
+      for (const fd of fds.values()) closeSync(fd);
+    }
+  }
+
   /** The thread a line's record belongs to, for the directory. */
   private threadOfLine(line: InboxLine): string | null {
     switch (line.kind) {
@@ -1536,15 +1614,7 @@ export class InboxStore {
       if (line.seq > this.seq) this.seq = line.seq;
       return;
     }
-    // Older stores kept the raw root ID. Normalize only the derived metadata when replaying their messages.
-    if (line.kind === "message") {
-      for (const attachment of line.record.attachments ?? []) {
-        if (attachment?.diagram_id === undefined) continue;
-        const id = readInboxDiagramId(attachment.diagram_id);
-        if (!id) delete attachment.diagram_id;
-        else if (id !== attachment.diagram_id) attachment.diagram_id = id;
-      }
-    }
+    if (line.kind === "message") normalizeStoredMessage(line.record);
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
     // A new agent message, and a look (only the read position moved), affect their
@@ -1557,9 +1627,26 @@ export class InboxStore {
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
     if (previous && previous.seq > line.seq) return;
+    // A message's thread in memory before anything reads the record as it was (an evicted thread is read back first).
+    const thread = line.kind === "message" ? this.cachedThread(line.id, line.record.thread_id) : this.threadOfLine(line);
+    if (line.kind !== "message") return this.applyRecord(line, place, id, previous, thread);
+    this.cache.use(thread!);
+    // Nothing the line's apply reads may evict the thread it writes to.
+    this.cache.busy(thread!, true);
+    try {
+      this.applyRecord(line, place, id, previous, thread);
+    } finally {
+      this.cache.busy(thread!, false);
+    }
+  }
+
+  /** `apply` from where the record's thread is known (and, for a message, question or annotation, in memory). */
+  private applyRecord(line: InboxLine, place: InboxLinePlace | undefined, id: string, previous: InboxLine | undefined, thread: string | null): void {
     this.latest.set(id, line);
     const addsActions = line.kind === "message" && !!(line.record.page_actions as { added?: boolean } | undefined)?.added;
-    const entry = this.records.put(line, this.threadOfLine(line), place, addsActions);
+    const entry = this.records.put(line, thread, place, addsActions);
+    // Where the cache keeps the record: a line that only adds page actions does not give the record back alone.
+    const kept: InboxKept | null = line.kind === "message" ? { thread: thread!, bytes: place && !addsActions ? place.length : null } : null;
     this.entryKeys[entry] = id;
     switch (line.kind) {
       case "message": {
@@ -1600,7 +1687,7 @@ export class InboxStore {
           this.indexThreadName(record.project_id, { name: record.thread_name!, routes }, record.id);
         }
         const first = !this.messageSeq.has(record.id);
-        this.placeMessage(record, line.seq, first);
+        this.placeMessage(record, line.seq, first, kept!);
         this.messageIndexes.message(prev, record, entry, this.isGhostSay(record), !!prev && this.isGhostSay(prev));
         this.factsChanged(record.thread_id);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -1642,9 +1729,9 @@ export class InboxStore {
   }
 
   /** A message's latest record in memory; `first`: its first line, at `firstSeq` (its place in the thread and the log). */
-  private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
+  private placeMessage(record: InboxMessage, firstSeq: number, first: boolean, kept: InboxKept): void {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
-    this.messages.set(record.id, record);
+    this.cache.set(kept.thread, record.id, record, kept.bytes);
     // Tags settle independently, including an agent's words in a ghost thread.
     if ((isPersonAuthor(record.author) && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
       this.deliveryCandidates.set(record.id, record);
@@ -2586,7 +2673,19 @@ export class InboxStore {
 
   /** Every message kept, in no promised order. */
   everyMessage(): Iterable<InboxMessage> {
-    return this.messages.values();
+    return this.storedMessages();
+  }
+
+  /**
+   * Every stored message, in the order each was first written, read from `latest`: the walk of every message the reads
+   * that still need one make (memory piece 4 moves them off it).
+   */
+  private *storedMessages(): Generator<InboxMessage> {
+    for (const key of this.entryKeys) {
+      if (!key?.startsWith("message:")) continue;
+      const line = this.latest.get(key);
+      if (line?.kind === "message") yield line.record;
+    }
   }
 
   /** The messages of `ids` that exist, in log order (their first line's seq), as a walk of every message meets them. */
@@ -3172,6 +3271,8 @@ export class InboxStore {
     return {
       directory: this.records,
       indexes: this.messageIndexes,
+      cache: this.cache,
+
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
       row: (threadId: string, facts: InboxThreadFacts) => this.decoratedRow(threadId, facts),
       freshRow: (threadId: string): InboxListRow | null => {
@@ -8790,7 +8891,7 @@ export class InboxStore {
   /** Each thread of a project with the blobs its attachments use. */
   private threadBlobs(projectId: string): Map<string, Set<string>> {
     const out = new Map<string, Set<string>>();
-    for (const message of this.messages.values()) {
+    for (const message of this.storedMessages()) {
       if (message.project_id !== projectId || (!message.attachments?.length && !message.inline_images?.length && !message.guide)) continue;
       const blobs = out.get(message.thread_id) ?? new Set<string>();
       for (const attachment of message.attachments ?? []) blobs.add(attachment.sent_sha256);
@@ -9184,7 +9285,7 @@ export class InboxStore {
     return {
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
       labelOf: (id) => this.decisionProjectLabel(id),
-      messages: [...this.messages.values()],
+      messages: [...this.storedMessages()],
       byId: this.messages,
       closedByArchive: (message) => this.closedByArchive(message),
       reaskListedIds: (threadId) => this.reaskListedIds(threadId),
@@ -9241,7 +9342,9 @@ export class InboxStore {
     this.projectsByRoot.clear();
     this.projectLabels = null;
     this.projectGroups = null;
-    this.messages.clear();
+    this.cache.clear();
+    this.annotations.clear();
+    this.questions.clear();
     this.deliveryCandidates.clear();
     this.launchedRootIds.clear();
     this.launchesSeq++;
@@ -9257,7 +9360,6 @@ export class InboxStore {
     this.resolvedSeq.clear();
     this.unarchivedSeq.clear();
     this.readdressed.clear();
-    this.questions.clear();
     this.sentBefore.clear();
     this.messageQuestions.clear();
     this.questionsByReply.clear();
@@ -9265,7 +9367,6 @@ export class InboxStore {
     this.namedThreads.clear();
     this.routedRoots.clear();
     this.personNamed.clear();
-    this.annotations.clear();
     this.unsentAnnotations.clear();
     this.cards.clear();
     this.cardHeardSeq.clear();
@@ -9301,7 +9402,7 @@ export class InboxStore {
     this.load();
     const used = pendingInboxUploadBlobs(this.dir);
     const attachmentIds = new Set<string>();
-    for (const message of this.messages.values()) {
+    for (const message of this.storedMessages()) {
       for (const attachment of message.attachments ?? []) {
         used.add(attachment.sent_sha256);
         attachmentIds.add(attachment.id);
@@ -10844,7 +10945,7 @@ export class InboxStore {
   /** `latestAgentMessages` from every message: the index's check. */
   private scanLatestAgentMessages(): Map<string, InboxMessage> {
     const latest = new Map<string, { message: InboxMessage; seq: number }>();
-    for (const message of this.messages.values()) {
+    for (const message of this.storedMessages()) {
       if (!isAgentAuthor(message.author) || !message.author.session) continue;
       const seq = this.messageSeq.get(message.id) ?? 0;
       const known = latest.get(message.author.session);

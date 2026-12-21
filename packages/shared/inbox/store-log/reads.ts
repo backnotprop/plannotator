@@ -154,7 +154,9 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield ["snoozes", store.snoozes()];
   yield ["artifactPins", store.artifactPins()];
   yield ["blobs", store.usedBlobs()];
-  yield ["decisionData", store.decisionDataInput()];
+  // Without `byId`, the store's own lookup of every message: `messages` holds each one.
+  const { byId: _byId, ...decisionData } = store.decisionDataInput();
+  yield ["decisionData", decisionData];
   yield ["storage", options.bytes ? store.diskUsage() : withoutBytes(store.diskUsage())];
 }
 

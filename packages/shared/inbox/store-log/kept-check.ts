@@ -112,6 +112,13 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
 
   const scans = scansAgainstStore(store, messages, latestLines(), annotations(), cursors);
 
+  // Every message read back from its line on disk (the thread cache emptied first) against the record `latest` holds.
+  const { cache } = store.kept();
+  const held = latestLines().filter((line) => line.kind === "message");
+  cache.evictAll();
+  const readBack = held.map((line) => [line.id, store.message(line.id)]);
+  const heldRecords = held.map((line) => [line.id, line.record]);
+
   const kept = {
     scans: scans.kept,
     records: keptRecords,
@@ -129,6 +136,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     blobs: [...indexes.blobs.keys()].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, sortedIds(indexes.attachments.get(id) ?? [])[0] ?? null])),
     rows: keptRows,
+    readBack,
   };
   const today = {
     scans: scans.today,
@@ -147,6 +155,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     blobs: [...scanBlobs(messages)].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, messages.find((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((a) => a.id === id))?.id ?? null])),
     rows: todayRows,
+    readBack: heldRecords,
   };
   return { kept, today };
 }

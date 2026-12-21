@@ -49,6 +49,39 @@ describe.each(LOGS)("every read through the $name log", ({ name, log }) => {
   );
 });
 
+/** One thread in memory at a time, and none after each line: every read after a line reads its thread back from disk. */
+const READ_BACK = { maxThreads: 1, maxBytes: 0, idleMs: 0 };
+
+test(
+  "a generated Inbox whose threads are read back from disk after every line reads the same as one that holds them all",
+  () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 2 ** 31 - 1 }), (seed) => {
+        const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-read-cache-"));
+        roots.push(dataDir);
+        const world = writeInboxWorld({
+          dataDir,
+          seed,
+          steps: 220,
+          threadCache: READ_BACK,
+          onOpen: (store) => {
+            store.subscribe(() => store.kept().cache.evictAll());
+          },
+        });
+        const reference = everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true });
+        expect((reference.threads as unknown[]).length).toBeGreaterThan(10);
+        world.store.kept().cache.evictAll();
+        expect(everyRead(world.store, { sessions: SESSIONS, bytes: true })).toEqual(reference);
+        expect(world.store.kept().cache.stats().reads).toBeGreaterThan(100);
+        const restarted = InboxStore.open(dataDir, { now: world.now, threadCache: READ_BACK });
+        expect(everyRead(restarted, { sessions: SESSIONS, bytes: true })).toEqual(reference);
+      }),
+      { numRuns: 4 },
+    );
+  },
+  180_000,
+);
+
 test("a store file out of seq order reads as if it were in order", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-read-order-"));
   roots.push(dataDir);
