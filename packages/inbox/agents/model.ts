@@ -256,7 +256,13 @@ export interface AgentFacts {
   rows: [string, string][];
 }
 
+const titleWords = (rest: string) => rest.split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
 export function modelName(id: string): string {
+  const gemini = /^gemini-(\d+(?:\.\d+)?)((?:-[a-z]+)*)$/.exec(id);
+  if (gemini) return `Gemini ${gemini[1]}${gemini[2] ? ` ${titleWords(gemini[2])}` : ''}`;
+  const gpt = /^gpt-(\d+(?:\.\d+)?)((?:-[a-z]+)*)$/.exec(id);
+  if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ` ${titleWords(gpt[2])}` : ''}`;
   const parts = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id);
   if (!parts) return id;
   const family = parts[1]!.charAt(0).toUpperCase() + parts[1]!.slice(1);

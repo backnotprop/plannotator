@@ -63,3 +63,8 @@ test("a row finds its own computer's agent by key or session, never a same-named
   expect(findListedAgent(who({ key: 'ibx_studio\u0000ag_far', session: null }), groups, 'ibx_mini')?.id).toBe('ag_far');
   expect(findListedAgent(who({ session: 'ses_x', machine: 'ibx_laptop' }), groups, 'ibx_mini')).toBeNull();
 });
+
+test('models read as people write them; an id the card does not know stays as it came', () => {
+  const model = (id: string) => card(agent({ model: id })).rows.Model;
+  expect(['claude-sonnet-5-5', 'gemini-3.1-pro', 'gpt-5.5-codex', 'gpt-5', 'kimi-k2'].map(model)).toEqual(['Sonnet 5.5', 'Gemini 3.1 Pro', 'GPT-5.5 Codex', 'GPT-5', 'kimi-k2']);
+});

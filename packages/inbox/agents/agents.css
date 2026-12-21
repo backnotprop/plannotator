@@ -304,8 +304,8 @@
 .pn-inbox [data-pn-tooltip]:has(> .ib-agcs) { padding: 10px 12px 11px; max-width: min(300px, calc(100vw - 1rem)); border-radius: var(--ib-lr-md, 10px); }
 .ib-agcs { display: flex; flex-direction: column; gap: 14px; min-width: 210px; line-height: 1.45; }
 .ib-agc { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.ib-agc-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.ib-agc-mark { flex: none; width: 18px; height: 18px; display: grid; place-items: center; }
+.ib-agc-head { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.ib-agc-mark { flex: none; width: 18px; height: 18px; margin-top: 1px; display: grid; place-items: center; }
 .ib-agc-mark .ib-mk { width: 100%; height: 100%; }
 .ib-agc-id { display: flex; flex-direction: column; min-width: 0; }
 .ib-agc-name { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
