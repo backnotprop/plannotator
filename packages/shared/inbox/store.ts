@@ -1622,7 +1622,15 @@ export class InboxStore {
       this.loadSnoozes();
       this.loadPriority();
       this.loadThreadTags();
-      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) for (const threadId of this.threadMembers.keys()) this.summaryOf(threadId);
+      if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
+        for (const threadId of this.threadMembers.keys()) {
+          try {
+            this.summaryOf(threadId);
+          } catch {
+            // A record of a shape no summary reads (an older or broken line): worked out when a read asks, as without limits.
+          }
+        }
+      }
     } finally {
       this.cache.release();
     }
