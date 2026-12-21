@@ -18,7 +18,7 @@ await page.setViewportSize({ width: 1900, height: 1000 });
 
 writeFileSync(join(work, "n.md"), "# Notes\n\nhello\n");
 writeFileSync(join(work, "in.json"), JSON.stringify({ hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "# Plan\n\n1. step one\n2. step two\n" }, session_id: "s1", cwd: work }));
-const server = spawn(bin, ["--browser", "none"], { env: { ...process.env, PLANNOTATOR_PORT: "19503" }, cwd: work, stdio: [openSync(join(work, "in.json"), "r"), "ignore", "ignore"] });
+const server = spawn(bin, ["--browser", "/usr/bin/true"], { env: { ...process.env, PLANNOTATOR_PORT: "19503" }, cwd: work, stdio: [openSync(join(work, "in.json"), "r"), "ignore", "ignore"] });
 for (let i = 0; i < 60; i++) { try { if ((await fetch("http://127.0.0.1:19503/api/plan")).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
 for (let i = 0; i < 40; i++) { const j = await (await fetch("http://127.0.0.1:19503/api/plan")).json(); if (i === 39 || j.updateAvailable || mode === "offline") console.log("ADVERT", JSON.stringify(j.updateAvailable), JSON.stringify(j.updateCheckFailing), i); if (j.updateAvailable || mode === "offline") break; await new Promise((r) => setTimeout(r, 500)); }
 await page.goto("http://127.0.0.1:19503/");

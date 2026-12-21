@@ -12,7 +12,7 @@ if [ "$MAN" != none ]; then mkdir -p /etc/plannotator; echo "$MAN" > /etc/planno
 python3 -I /tmp/proof/dns.py $OUT/dns.log & D=$!
 python3 -I /tmp/proof/stand.py $OUT/stand.log & S=$!
 sleep 1
-export HOME=$OUT/home PLANNOTATOR_DATA_DIR=$OUT/data PLANNOTATOR_BROWSER=true NO_COLOR=1
+export HOME=$OUT/home PLANNOTATOR_DATA_DIR=$OUT/data PLANNOTATOR_BROWSER=/usr/bin/true NO_COLOR=1
 mkdir -p $HOME $PLANNOTATOR_DATA_DIR $OUT/bin; printf "#!/bin/sh\nexit 1\n" > $OUT/bin/claude; chmod +x $OUT/bin/claude; export PATH=$OUT/bin:$PATH
 unset CI NO_ANON_PING DO_NOT_TRACK GITHUB_ACTIONS
 strace -f -qq -e trace=connect -s 100 -o $OUT/connect.log python3 -I /tmp/proof/driver.py $BIN $OUT
