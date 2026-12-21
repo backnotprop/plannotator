@@ -20,6 +20,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 - agent and person messages, questions and answers, replies (delivered and pending), tags and hand-offs;
 - attachments (small files under `src/`) and images named by path, about a third of them missing;
 - launched-agent threads (two agents in three), Board cards, initiatives, routines (all off), snoozes, pins and archived threads;
+- PRs linked to threads (`--pulls`, the share of threads, default 0.4): one to four each on `acme/<project>-0..2`, a quarter also holding an earlier PR of the same project, most merged and some closed, open, draft or never read; checklists on about one thread in six;
 - projects whose folders do not exist on this machine (`/home/...`, another user's `/Users/...`);
 - one 400-message thread.
 
