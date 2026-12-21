@@ -7,7 +7,7 @@
  * line stays whole. A deletion rewrites the project's files whole (temp file, then rename) and keeps the
  * highest seq in `seq.json`, so an agent's cursor already past it never sees that number again.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
@@ -27,7 +27,7 @@ import {
   STEPS_FILE,
   SWARM_FILE,
 } from "../schema";
-import type { InboxLog, InboxLogContents, InboxLogUsage } from "./log";
+import type { InboxLinePlace, InboxLog, InboxLogContents, InboxLogUsage } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -63,27 +63,30 @@ class JsonlInboxLog implements InboxLog {
     this.tornFiles.clear();
     let seqFloor = this.readSeqFloor();
     const lines: InboxLine[] = [];
+    const places: InboxLinePlace[] = [];
     // The Board's initiatives: one file for every project, on the same seq.
-    this.readLines(join(this.dir, INITIATIVES_FILE), lines);
-    this.readLines(join(this.dir, SCHEDULED_FILE), lines);
+    this.readLines(join(this.dir, INITIATIVES_FILE), lines, places);
+    this.readLines(join(this.dir, SCHEDULED_FILE), lines, places);
     const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
-    if (!existsSync(projectsDir)) return { lines, seqFloor };
+    if (!existsSync(projectsDir)) return { lines, places, seqFloor };
     for (const key of readdirSync(projectsDir)) {
       const folder = join(projectsDir, key);
       // Decisions were removed (2026-10): an older store's decisions.jsonl is
       // left on disk and never applied, but its seqs still count, so a seq is
       // never handed out twice.
       seqFloor = Math.max(seqFloor, legacySeqFloor(join(folder, LEGACY_DECISIONS_FILE)));
-      for (const name of PROJECT_FILES) this.readLines(join(folder, name), lines);
+      for (const name of PROJECT_FILES) this.readLines(join(folder, name), lines, places);
     }
-    return { lines, seqFloor };
+    return { lines, places, seqFloor };
   }
 
-  append(line: InboxLine, project: InboxProject | null): void {
+  append(line: InboxLine, project: InboxProject | null): InboxLinePlace {
     const file = line.kind === "initiative" || line.kind === "scheduled" || !project ? join(this.dir, FILE_OF[line.kind]) : join(this.folder(project), FILE_OF[line.kind]);
     const prefix = this.tornFiles.has(file) ? "\n" : "";
+    const text = JSON.stringify(line);
+    const place = { file, offset: fileSize(file) + prefix.length, length: Buffer.byteLength(text) };
     try {
-      appendFileSync(file, `${prefix}${JSON.stringify(line)}\n`, { mode: 0o600 });
+      appendFileSync(file, `${prefix}${text}\n`, { mode: 0o600 });
     } catch (error) {
       // A failed append may have left part of the line (disk full): the next
       // append starts on a fresh line so it cannot be glued to the fragment.
@@ -91,26 +94,29 @@ class JsonlInboxLog implements InboxLog {
       throw error;
     }
     this.tornFiles.delete(file);
-    if (!FLOORED.has(line.kind)) return;
+    if (!FLOORED.has(line.kind)) return place;
     try {
       this.keepSeqFloor(line.seq);
     } catch {
       // Best effort: the line is written; only a downgrade would read the floor.
     }
+    return place;
   }
 
   keyTaken(key: string): boolean {
     return existsSync(join(this.dir, INBOX_PROJECTS_DIR, key));
   }
 
-  createProject(project: InboxProject, line: InboxLine): void {
+  createProject(project: InboxProject, line: InboxLine): InboxLinePlace {
     const folder = this.folder(project);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     // The first line, written whole: temp file then rename (a rename appends later lines through append()).
     const path = join(folder, PROJECT_FILE);
     const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    const text = JSON.stringify(line);
+    writeFileSync(temp, `${text}\n`, { mode: 0o600 });
     renameSync(temp, path);
+    return { file: path, offset: 0, length: Buffer.byteLength(text) };
   }
 
   /** Every thread of the batch in one pass per file: the same lines go as deleting them one at a time. */
@@ -198,8 +204,8 @@ class JsonlInboxLog implements InboxLog {
     return join(this.dir, INBOX_PROJECTS_DIR, project.key);
   }
 
-  /** One store file's lines into `into` (none when it is missing); a torn last line is noted for the next append. */
-  private readLines(path: string, into: InboxLine[]): void {
+  /** One store file's lines and their places (none when it is missing); a torn last line is noted for the next append. */
+  private readLines(path: string, into: InboxLine[], places: InboxLinePlace[]): void {
     let text: string;
     try {
       text = readFileSync(path, "utf8");
@@ -207,9 +213,15 @@ class JsonlInboxLog implements InboxLog {
       return;
     }
     if (text.length > 0 && !text.endsWith("\n")) this.tornFiles.add(path);
+    let offset = 0;
     for (const raw of text.split("\n")) {
       const line = parseInboxLine(raw);
-      if (line) into.push(line);
+      const length = Buffer.byteLength(raw);
+      if (line) {
+        into.push(line);
+        places.push({ file: path, offset, length });
+      }
+      offset += length + 1;
     }
   }
 
@@ -228,6 +240,14 @@ class JsonlInboxLog implements InboxLog {
     } catch {
       return 0;
     }
+  }
+}
+
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
   }
 }
 

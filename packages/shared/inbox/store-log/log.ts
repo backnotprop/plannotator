@@ -16,9 +16,18 @@
  */
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 
+/** Where a stored line's bytes are: its file and the byte range of the line, without its newline. */
+export interface InboxLinePlace {
+  file: string;
+  offset: number;
+  length: number;
+}
+
 export interface InboxLogContents {
   /** Every readable line still stored, in any order. Unreadable lines (a torn last line) are left out. */
   lines: InboxLine[];
+  /** Each line's place, by index into `lines`, from a log that keeps records in files. */
+  places?: InboxLinePlace[];
   /** The highest seq ever handed out that `lines` may no longer show (deleted lines, an older store's decisions); 0 for none. */
   seqFloor: number;
 }
@@ -35,11 +44,11 @@ export interface InboxLog {
   /** Everything stored, read whole at start and after a deletion. */
   read(): InboxLogContents;
   /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects). Throws when not written. */
-  append(line: InboxLine, project: InboxProject | null): void;
+  append(line: InboxLine, project: InboxProject | null): InboxLinePlace | void;
   /** Whether a new project may not take this folder key: something is already stored under it. */
   keyTaken(key: string): boolean;
   /** A new project: its first line, written whole. */
-  createProject(project: InboxProject, line: InboxLine): void;
+  createProject(project: InboxProject, line: InboxLine): InboxLinePlace | void;
   /**
    * Remove threads' messages, questions, annotations, steps and PRs, all of one project, in one pass (`messageIds`: the
    * threads' messages); keep `seq` as the floor. What is left is what deleting them one at a time leaves.
