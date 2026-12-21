@@ -59,9 +59,11 @@ export function returnFromSqlite(dataDir: string, options: InboxReturnOptions = 
       const exported = exportInboxDb(db, partial);
       lines = exported.lines;
       options.step?.("exported");
-      const back = jsonlInboxLog(partial).read();
-      if (back.lines.length !== exported.lines || back.seqFloor !== exported.seqFloor) {
-        throw new Error(`the files read back ${back.lines.length} of ${exported.lines} lines`);
+      const back = jsonlInboxLog(partial);
+      let readBack = 0;
+      back.replay(() => readBack++, { sort: true });
+      if (readBack !== exported.lines || back.seqFloor() !== exported.seqFloor) {
+        throw new Error(`the files read back ${readBack} of ${exported.lines} lines`);
       }
       syncTree(partial);
       const name = freeBackupName(inboxDir, now(), "sqlite");

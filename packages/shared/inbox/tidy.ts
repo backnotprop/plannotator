@@ -184,7 +184,13 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     item.lines.push(...lines);
   };
 
+  // Only a session in scope that can be asked gets a signal: the threads it wrote in or was written to in, and its steps.
+  const asks = (session: string | null) => session !== null && inScope(session) && !!options.reachOf(session);
+  const flagged = store.sessionThreads(asks);
+  const stepsStale = options.stepsStale;
+  if (stepsStale) for (const id of store.threadsWithSteps((record) => asks(record.agent.session) && stepsStale(record))) flagged.add(id);
   for (const threadId of store.threadIds()) {
+    if (!flagged.has(threadId)) continue;
     const root = store.message(threadId);
     if (!root || root.resolved_at !== null) continue;
     if (picked) {
@@ -354,7 +360,10 @@ function cooling(store: InboxStore, session: string, now: number): boolean {
   if (last.delivery.host === INBOX_TIDY_WITHDRAWN_HOST) return false;
   if (now - Date.parse(last.created_at) >= INBOX_TIDY_COOLDOWN_MS) return false;
   const after = store.messageCursor(last.id) ?? 0;
+  // A person's message goes to the session it names (`to`) or to the one that wrote what it answers.
+  const threads = store.sessionThreads((s) => s === session);
   for (const threadId of store.threadIds()) {
+    if (!threads.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
       if (!m || !isPersonAuthor(m.author) || isInboxNote(m) || (store.messageCursor(id) ?? 0) <= after) continue;
@@ -478,7 +487,9 @@ export function inboxTidyRun(
   }
   // Every thread each session wrote in since its delivery.
   const wrote = new Map<string, Set<string>>();
+  const woken = store.sessionThreads((session) => sessions.has(session));
   for (const threadId of store.threadIds()) {
+    if (!woken.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
       if (!m || !isAgentAuthor(m.author) || !m.author.session) continue;

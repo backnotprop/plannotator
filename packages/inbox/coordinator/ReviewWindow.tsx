@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -7,6 +7,8 @@ import { InboxApiError } from '../apiError';
 import { inboxApi } from '../api';
 import { noteThreadMarks } from '../data/artifactMarks';
 import { DecisionMode } from '../decisions/DecisionMode';
+import { WhereMenu } from '../decisions/WhereMenu';
+import { plainLabel } from '../folding';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { CoordinatorTitle } from './CoordinatorPresence';
@@ -17,6 +19,7 @@ import { ReviewWall } from './ReviewWall';
 import { questionSource, SourceLink } from './QuestionSource';
 import { ReviewStrip } from './ReviewStrip';
 import { held } from './reviewList';
+import { useSitting, type SittingRow } from './reviewSitting';
 import { feedbackSender, markAllSeen, markGood, markSeen, present } from './reviewActions';
 
 export function ReviewSwitch({ review }: { review: Review }) {
@@ -24,9 +27,16 @@ export function ReviewSwitch({ review }: { review: Review }) {
   return <Tip content={active ? 'Back to the chat' : count ? `Review · ${count} waiting` : 'Review'}>
     <button type="button" className="ib-iconbtn ib-artbtn ib-review-icon" aria-pressed={active}
       aria-label={count ? `Review, ${count}` : 'Review'} onClick={() => review.show(!active)}>
-      <Icon name="stack" size={17} />
+      <Icon name="stack" size={17} />{!!count && <span className="ib-artbtn-n" aria-hidden="true">{count}</span>}
     </button>
   </Tip>;
+}
+
+const MAX_DOTS = 24;
+
+function Asked({ id, set }: { id: string; set: (id: string) => void }) {
+  useEffect(() => set(id), [id, set]);
+  return null;
 }
 
 export function ReviewWindow({ coordinator, thread, review, host, open }: {
@@ -40,6 +50,16 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [undo, setUndo] = useState<{ ship: string } | { seen: string[] } | null>(null);
+  const [asked, setAsked] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
+  const live = useMemo<SittingRow[]>(() => [
+    ...(review.cards ?? []).map(d => ({ id: d.id, kind: 'question' as const, done: false, title: plainLabel(d.question.prompt),
+      sub: d.thread.id === thread.thread_id ? null : d.thread.thread_name || d.thread.subject, mark: { host: d.session.host, session: d.session.session } })),
+    ...review.strip.map(item => ({ id: item.key, kind: 'look' as const, done: !held(item) && item.seen_at != null, title: item.title,
+      sub: [item.thread.thread_name, item.thread.subject].find(name => name && name !== item.title) ?? null, mark: { host: item.agent.host, session: item.agent.session } })),
+  ], [review.cards, review.strip, thread.thread_id]);
+  const rows = useSitting(active, live);
+  if (!active && jump.id) setJump(j => ({ id: null, nonce: j.nonce }));
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(null), 9500);
@@ -90,6 +110,18 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     review.complete(current);
   });
   const wall = !current && !review.deciding;
+  const here = review.deciding ? asked : current?.key ?? null;
+  const at = here ? rows.findIndex(row => row.id === here) : -1;
+  const lastWhere = useRef<string | null>(null);
+  const where = wall || rows.length < 2 ? null : at < 0 ? lastWhere.current : `${at + 1} of ${rows.length}`;
+  if (at >= 0 && !wall) lastWhere.current = where;
+  const done = rows.filter(row => row.done).length;
+  const goTo = (id: string) => {
+    const look = review.strip.find(item => item.key === id);
+    if (look) return review.select(look);
+    setJump(j => ({ id, nonce: j.nonce + 1 }));
+    show(true, 'queue');
+  };
   const hasItems = !!(current || review.count || groups.seen.length || groups.other.length);
   const step = (delta: 1 | -1) => {
     if (!current || pending) return;
@@ -102,6 +134,13 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   return <section className="ib-review-window" aria-label="Review">
     <header>
       <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      {where && <WhereMenu align="end" where={where} label={`${where}, ${done} done`} current={here} pick={goTo}
+        lead={rows.length <= MAX_DOTS && <span className="ib-dm-dots" aria-hidden="true">
+          {rows.map(row => <i key={row.id} data-state={row.id === here ? 'current' : row.done ? 'done' : undefined} />)}
+        </span>}
+        groups={[['Questions', 'question'], ['Results', 'look']].map(([title, kind]) => ({ title, rows: rows.filter(row => row.kind === kind)
+          .map(row => ({ ...row, sub: row.done ? ['Done', row.sub].filter(Boolean).join(' · ') : row.sub,
+            gone: row.done && !live.some(l => l.id === row.id) })) }))} />}
       <div className="ib-review-tools">
         {undo && <button type="button" className="ib-co-btn" disabled={pending} onClick={() => void write(async () => {
           if ('ship' in undo) await markGood(undo.ship, false);
@@ -119,7 +158,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       </div>
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}
-    {review.deciding && host.review ? <DecisionMode open start={questionPlace.current} globalQueue decisions={review.cards}
+    {review.deciding && host.review ? <DecisionMode open start={jump.id ?? questionPlace.current} startNonce={jump.nonce} globalQueue decisions={review.cards}
       embedded={{ chat: thread.thread_id, later: () => review.strip.length ? review.select(review.strip[0]!) : show(true, 'wall'),
         source: (decision, body, flush) => {
           const own = decision.thread.id === thread.thread_id;
@@ -128,7 +167,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
             name: (own && coordinator.name) || decision.thread.thread_name || decision.thread.subject || 'Original thread' };
           const why = coordinator.managed.find(entry => entry.thread_id === source.id)?.passed_up
             ?.find(item => item.id === decision.id || item.as === decision.id)?.why;
-          return <><SourceLink source={source} open={() => {
+          return <><Asked id={decision.id} set={setAsked} /><SourceLink source={source} open={() => {
             flush();
             questionPlace.current = decision.id;
             full(source);

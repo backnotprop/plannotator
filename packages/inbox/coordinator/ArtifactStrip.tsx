@@ -3,11 +3,10 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { INBOX_ARTIFACTS_THREADS_MAX, type InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { inboxApi } from '../api';
-import { htmlArtifactName } from '../artifacts';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { rowTimeIso } from '../rowDelivery';
 import { usePdfPages, WallFace } from '../components/WallFace';
-import { wallArtifact } from '../components/wallRows';
+import { nameOf, wallArtifact } from '../components/wallRows';
 import { Tip } from '../components/Tip';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
@@ -20,23 +19,22 @@ const STRIP_MAX = 12;
 
 export type StripOpen = (at: { thread_id: string; message_id: string; name: string; file?: CoordinatorFile }) => void;
 
-function nameOf(row: InboxArtifactRow): string {
-  if (row.html) return htmlArtifactName(row.html);
-  return row.attachment ? row.attachment.name : (row.guide?.title ?? 'Guided review');
+/** What a press on one of the coordinator's artifacts opens: a file beside the chat, an html block big in its thread, a guided review. */
+export function pressArtifact(row: InboxArtifactRow, open: StripOpen): void {
+  const name = nameOf(row);
+  if (row.attachment) return open({ thread_id: row.thread_id, message_id: row.message_id, name, file: { id: row.attachment.id, version: row.attachment.kind === 'plannotator-diagram' ? 'sent' : 'current', focus: null } });
+  if (row.html) {
+    openHtmlArtifact(row.thread_id, row.key);
+    return open({ thread_id: row.thread_id, message_id: row.message_id, name });
+  }
+  writeRoute({ page: 'inbox', project: null, thread: row.thread_id, guide: row.message_id });
 }
 
 function Tile({ row, open }: { row: InboxArtifactRow; open: StripOpen }) {
   const pages = usePdfPages(row.attachment);
   const artifact = wallArtifact(row);
   const name = nameOf(row);
-  const press = () => {
-    if (row.attachment) return open({ thread_id: row.thread_id, message_id: row.message_id, name, file: { id: row.attachment.id, version: row.attachment.kind === 'plannotator-diagram' ? 'sent' : 'current', focus: null } });
-    if (row.html) {
-      openHtmlArtifact(row.thread_id, row.key);
-      return open({ thread_id: row.thread_id, message_id: row.message_id, name });
-    }
-    writeRoute({ page: 'inbox', project: null, thread: row.thread_id, guide: row.message_id });
-  };
+  const press = () => pressArtifact(row, open);
   return (
     <li>
       <Tip content={`${name} · ${row.thread_title}`}><button type="button" className="ib-co-strip-tile" onClick={press} aria-label={`${name}, in ${row.thread_title}`} data-co-strip-tile={row.key}>

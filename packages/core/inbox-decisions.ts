@@ -117,7 +117,7 @@ export interface DecisionExportV1 {
 export interface DecisionExportInput {
   thread: { id: string; subject: string | null; project: string | null };
   messages: readonly InboxMessage[];
-  byId: ReadonlyMap<string, InboxMessage>;
+  byId: Pick<ReadonlyMap<string, InboxMessage>, "get">;
   headOf: (projectId: string) => string;
   closedByArchive: (message: InboxMessage) => boolean;
   questions: readonly InboxQuestionRecord[];

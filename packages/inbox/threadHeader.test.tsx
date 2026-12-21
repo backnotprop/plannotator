@@ -247,12 +247,15 @@ test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked
   }
 });
 
-test.skipIf(!hasDom)("a coordinator's chat has no Artifacts button, here or on a linked computer; an ordinary thread keeps it", async () => {
+test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its threads' artifacts, here or on a linked computer; none or not read yet, no button", async () => {
   const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  const view = () => null;
   for (const machine of [null, far]) {
-    for (const coordinatorChat of [false, true]) {
-      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat });
-      expect(!!head().querySelector('[data-artifacts-button]')).toBe(!coordinatorChat);
+    for (const [coordinatorArtifacts, shown] of [[null, false], [{ count: 0, view }, false], [{ count: 163, view }, true], [{ count: null, view }, false]] as const) {
+      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat: true, coordinatorArtifacts });
+      const button = head().querySelector('[data-artifacts-button]');
+      expect(!!button).toBe(shown);
+      if (coordinatorArtifacts?.count) expect(button?.getAttribute('aria-label')).toBe(`Artifacts, ${coordinatorArtifacts.count}`);
       act(() => root!.unmount());
       host!.remove();
     }
@@ -281,14 +284,15 @@ test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is 
   }
 });
 
-test.skipIf(!hasDom)('a busy bar draws no number: 20 PRs, open questions and files are icons alone, their counts in their names', async () => {
+test.skipIf(!hasDom)('a busy bar draws its counts on the icons: 20 PRs, open questions and files each carry their number, and their names too', async () => {
   const busy = { ...OPENED, pulls: { count: 20, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
   attachments = ATTACHMENTS.map((file) => ({ ...file, message_id: askingThread().messages[0]!.id }));
   for (const phone of [false, true]) {
     await render(busy, phone, askingThread());
     await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]') && !!head().querySelector('[data-artifacts-button]'), 'the bar\'s three content buttons');
-    for (const at of ['[data-pr-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) expect(head().querySelector(at)!.textContent).toBe('');
-    expect(head().querySelector('.ib-artbtn-n, .ib-cnt')).toBeNull();
+    for (const at of ['[data-pr-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) expect(head().querySelector(`${at} .ib-artbtn-n`)).not.toBeNull();
+    expect(head().querySelector('[data-pr-button] .ib-artbtn-n')!.textContent).toBe('20');
+    expect(head().querySelector('[data-artifacts-button] .ib-artbtn-n')!.textContent).toBe('6');
     expect(head().querySelector('[data-pr-button]')!.getAttribute('aria-label')).toStartWith('20 pull requests');
     expect(head().querySelector('[data-questions-only-switch]')!.getAttribute('aria-label')).toMatch(/^Only questions, \d+ open$/);
     expect(head().querySelector('[data-artifacts-button]')!.getAttribute('aria-label')).toBe('Artifacts, 6');

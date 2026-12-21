@@ -208,6 +208,11 @@ export function useThreadSidePane(input: {
         data-thread-pane-button=""
       >
         <ListCheckGlyph size={17} />
+        {waitingCount > 0 && (
+          <span className="ib-artbtn-n" aria-hidden="true" data-thread-pane-count="">
+            {waitingCount}
+          </span>
+        )}
       </button>
     </Tip>
   );

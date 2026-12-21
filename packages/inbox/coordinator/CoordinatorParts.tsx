@@ -104,6 +104,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
         <Tip content={pending > 0 ? `Threads · ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'}>
           <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
             <Icon name="contents" size={17} />
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}

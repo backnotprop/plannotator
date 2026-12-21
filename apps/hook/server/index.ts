@@ -104,6 +104,9 @@ import { runGuideCli } from "@plannotator/server/guide-cli";
 import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
+import { runInboxCompactCommand } from "@plannotator/server/inbox-compact";
+import { runInboxIndexCommand } from "@plannotator/server/inbox-index";
+import { runUpdateStageCommand } from "@plannotator/server/update-stage";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
 import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
@@ -300,20 +303,22 @@ import {
 // when a server first needs one (then kept). Not `type: "text"`: from Bun 1.4
 // that stores each page as its own embedded file, in UTF-16 when it holds any
 // character past Latin-1 (these do), so the three ~20 MB pages cost twice
-// their size in the binary (+64 MB, #2215). As files they are stored as built.
+// their size in the binary (+64 MB, #2215). Stored zstd-compressed
+// (build/compress-embedded.ts): 91 MB of pages embed as 21 MB, which every
+// update downloads, unpacks, checksums and has macOS scan before first run.
 // The read is from the binary's embedded files, which Bun holds from startup:
 // replacing the binary (the installer renames a new one over it) does not
 // change what a running process reads (smoke-binaries checks this).
 // @ts-ignore - Bun import attribute for file
-import planHtmlPath from "../dist/index.html" with { type: "file" };
+import planHtmlPath from "../dist/embedded-pages/index.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import reviewHtmlPath from "../dist/review.html" with { type: "file" };
+import reviewHtmlPath from "../dist/embedded-pages/review.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import inboxHtmlPath from "../dist/inbox.html" with { type: "file" };
+import inboxHtmlPath from "../dist/embedded-pages/inbox.html.zst" with { type: "file" };
 
 function embeddedPage(path: unknown): () => string {
   let html: string | undefined;
-  return () => (html ??= readFileSync(path as string, "utf8"));
+  return () => (html ??= Bun.zstdDecompressSync(readFileSync(path as string)).toString("utf8"));
 }
 const planHtmlContent = embeddedPage(planHtmlPath);
 const reviewHtmlContent = embeddedPage(reviewHtmlPath);
@@ -1259,6 +1264,23 @@ if (args[0] === "update") {
 // checksums into a private temp dir and prints the dir (update-prepare.ts).
 if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
+}
+
+// Internal: the Inbox's compaction of one project's record files, at low
+// priority (inbox-compact.ts). The name is INBOX_COMPACT_COMMAND.
+if (args[0] === "inbox-compact") {
+  process.exit(await runInboxCompactCommand(getCliVersion() ?? "dev"));
+}
+
+// Internal: the Inbox's saved index, written at low priority (inbox-index.ts). The name is INBOX_INDEX_COMMAND.
+if (args[0] === "inbox-index") {
+  process.exit(await runInboxIndexCommand());
+}
+
+// Internal: the Inbox's background download of a newer release, at low
+// priority (update-stage.ts). The name is UPDATE_STAGE_COMMAND.
+if (args[0] === "update-stage") {
+  process.exit(await runUpdateStageCommand(args.slice(1), { platform: process.platform, dataDir: getPlannotatorDataDir() }));
 }
 
 // Internal: the detached Windows update's host. It runs the update wrapper in

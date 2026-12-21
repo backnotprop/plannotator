@@ -353,7 +353,7 @@ export function UpdateDialog({ details, update, error, busy, onUpdateNow, onRemi
         </button>
         {managed && (
           <button type="button" className="ib-btn ib-pri" onClick={onUpdateNow} disabled={busy} data-update-now="">
-            Update now
+            {update.staged ? 'Restart to update' : 'Update now'}
           </button>
         )}
       </div>
