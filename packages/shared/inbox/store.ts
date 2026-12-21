@@ -174,7 +174,7 @@ import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/ques
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -1118,6 +1118,19 @@ function askExcerpt(head: InboxAskHead): string | null {
 }
 
 /** A thread's summary: its row facts, and the messages (their row fields) and counts the read-time decoration reads (`decoratedRow`). */
+/** A thread's newest message (ms) and each session of one host's newest message in it, with its first message's seq. */
+export interface InboxThreadHostWrites {
+  moved: number | null;
+  sessions: Map<string, { project: string; at: number; seq: number; first: number }>;
+}
+
+/** A thread's newest message that is not a moved-questions note or a stop line, as a launch's turn reads it. */
+export interface InboxTurnLast {
+  person: boolean;
+  to: string | null;
+  scheduledRun: boolean;
+}
+
 export interface InboxThreadFacts {
   row: InboxRowFacts;
   root: InboxRowMessage;
@@ -1618,6 +1631,8 @@ export class InboxStore {
   /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
   private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
   private readonly nudges = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
+  private readonly hostWrites = new Map<string, { version: string; value: InboxThreadHostWrites }>();
+  private readonly turnLasts = new Map<string, { version: string; value: InboxTurnLast | null }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
   private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
@@ -3879,6 +3894,7 @@ export class InboxStore {
       // The list's last send and Nudge too, while the thread's messages are in memory.
       this.personLastSent(threadId);
       if (!gridNudgeNeverStale({ waiting_since: facts.row.waiting_since, questions: facts.row.questions, section: "quiet" })) this.threadNudge(threadId);
+      this.seedThreadReads(threadId);
     }
     return facts;
   }
@@ -11764,6 +11780,63 @@ export class InboxStore {
     if (kept?.version === version) return kept.value;
     const value = gridNudgeOfThread(this, threadId);
     this.nudges.set(threadId, { version, value });
+    return value;
+  }
+
+  /** What the Codex reach and a launch's turn read of a thread, worked out while its messages are in memory. */
+  private seedThreadReads(threadId: string): void {
+    let codex = false;
+    let launched = false;
+    for (const id of this.memberIds(threadId)) {
+      const message = this.messages.get(id);
+      if (!message) continue;
+      if (message.author.kind === "agent" && message.author.host === INBOX_CODEX_HOST) codex = true;
+      if (message.launch !== undefined || message.scheduled_run) launched = true;
+    }
+    if (codex) this.threadHostWrites(threadId, INBOX_CODEX_HOST);
+    if (launched) this.threadTurnLast(threadId);
+  }
+
+  /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept per thread version. */
+  threadHostWrites(threadId: string, host: string): InboxThreadHostWrites {
+    const key = `${host}\0${threadId}`;
+    const version = this.threadVersion(threadId);
+    const kept = this.hostWrites.get(key);
+    if (kept?.version === version) return kept.value;
+    const value: InboxThreadHostWrites = { moved: null, sessions: new Map() };
+    for (const id of this.memberIds(threadId)) {
+      const message = this.messages.get(id);
+      if (!message || message.taken_back_at) continue;
+      const at = Date.parse(message.created_at);
+      if (!Number.isFinite(at)) continue;
+      value.moved = Math.max(value.moved ?? at, at);
+      const session = message.author.kind === "agent" && message.author.host === host ? message.author.session : null;
+      const project = session ? this.projectsById.get(message.project_id) : null;
+      if (!session || !project) continue;
+      const seq = this.messageSeq.get(id) ?? 0;
+      const newest = value.sessions.get(session);
+      if (!newest) value.sessions.set(session, { project: project.id, at, seq, first: seq });
+      else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
+    }
+    if (value.sessions.size > 0) this.hostWrites.set(key, { version, value });
+    else this.hostWrites.delete(key);
+    return value;
+  }
+
+  /** The thread's newest message that is not a moved-questions note or a stop line (a launch's turn), kept per thread version. */
+  threadTurnLast(threadId: string): InboxTurnLast | null {
+    const version = this.threadVersion(threadId);
+    const kept = this.turnLasts.get(threadId);
+    if (kept?.version === version) return kept.value;
+    const ids = this.memberIds(threadId);
+    let value: InboxTurnLast | null = null;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (!message || message.moved_note || message.ship_note?.kind === "stop") continue;
+      value = { person: message.author.kind === "person", to: message.to?.session ?? null, scheduledRun: !!message.scheduled_run };
+      break;
+    }
+    this.turnLasts.set(threadId, { version, value });
     return value;
   }
 
