@@ -11,7 +11,10 @@
  * The tests compare `everyRead` whole; compaction (`compact.ts`) compares `everyReadDigest`, one part at a time.
  */
 import { createHash } from "node:crypto";
+import type { InboxTidyReach } from "@plannotator/core/inbox-types";
+import { ownApprovals } from "../approvals";
 import type { InboxStore } from "../store";
+import { inboxTidyPlan, inboxTidyRun, type InboxTidyOptions } from "../tidy";
 
 export interface EveryReadOptions {
   /** The agent sessions to read as (pending replies, and a thread as that agent reads it unless `threadSessions`). */
@@ -70,6 +73,37 @@ function decisionExport(store: InboxStore, threadId: string) {
   return rest;
 }
 
+/** A session's reach for Tidy, fixed per session so both stores are asked the same. */
+const tidyReach = (session: string): InboxTidyReach | null => (session.endsWith("a") ? "wakes" : session.endsWith("b") ? "next_call" : null);
+
+/** What reads every thread for a few (`openDecisions`, `setAsideDue`, approvals, Tidy), with its filters. */
+export function everyThreadReads(store: InboxStore) {
+  const threads = store.threadIds();
+  const projects = store.allProjects();
+  const only = new Set(threads.filter((_, i) => i % 3 === 0));
+  const counts = new Map<string, number>();
+  const window = store.openDecisions({ only, counts, bare: true });
+  const picked = new Set(threads.filter((_, i) => i % 4 === 1));
+  const tidy = (now: number, surface: InboxTidyOptions["surface"], projectId: string | null, threadIds: ReadonlySet<string> | null, stepsStale: InboxTidyOptions["stepsStale"]) =>
+    inboxTidyPlan(store, { projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
+  // Just after the last Tidy (its run still shown), and long after.
+  const lastTidy = store.tidyNotes().at(-1);
+  const times = [lastTidy ? Date.parse(lastTidy.created_at) + 60_000 : 0, Date.parse("2027-01-01T00:00:00.000Z")];
+  return {
+    decisions: { perProject: projects.map((p) => store.openDecisions({ projectId: p.id })), bare: store.openDecisions({ bare: true }), window, counts },
+    setAsideDue: [0, 60_000, 3_600_000_000].map((afterMs) => store.setAsideDue(afterMs)),
+    approvals: ownApprovals(store),
+    tidy: times.flatMap((now) => [
+      tidy(now, "list", null, null, () => true),
+      tidy(now, "board", null, null, null),
+      tidy(now, "list", projects[0]?.id ?? null, null, (record) => record.steps.length > 1),
+      tidy(now, "list", null, picked, () => true),
+      inboxTidyRun(store, { now, idleSince: () => null, reachOf: tidyReach }),
+      inboxTidyRun(store, { now, idleSince: () => now, reachOf: () => null }),
+    ]),
+  };
+}
+
 /** Each read as `[name, value]`, one thread and one message at a time, so a reader can take one part at a time. */
 function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
   const threads = store.threadIds();
@@ -90,6 +124,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     },
   ];
   yield ["threads", threads];
+  yield ["everyThread", everyThreadReads(store)];
   for (const id of threads) {
     yield [
       `thread ${id}`,
@@ -113,6 +148,9 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
         sentMessageAnnotations: store.sentMessageAnnotations(id),
         replyDraft: store.replyDraft(id),
         decisionExport: decisionExport(store, id),
+        peek: store.peekThread(id),
+        rootSeen: store.rootSeenSeq(id),
+        agentLatestAt: store.agentLatestAt(id),
       },
     ];
   }
@@ -123,6 +161,8 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
         {
           wire: store.messageWire(id),
           cursor: store.messageCursor(id),
+          has: store.hasMessage(id),
+          questionsRead: store.questionsOfRead(store.message(id)!, store.message(thread)),
           questions: store.questionsOf(id).map((q) => ({ q, record: store.questionRecord(`${id}/${q.key}`), lineSeq: store.questionLineSeq(`${id}/${q.key}`) })),
         },
       ];
@@ -147,6 +187,14 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
       initiativeThreads: store.initiativeThreads(),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
+    },
+  ];
+  yield [
+    "indexed",
+    {
+      grillMe: store.grillMeMessages().map((m) => m.id),
+      sendsPerDay: [...store.personSendsPerDay()].sort((a, b) => a - b),
+      projects: projects.map((p) => [p.id, [...store.agentProjectThreads(p.id)].sort(), [...store.projectRootIds(p.id)].sort()]),
     },
   ];
   yield ["pins", store.pins()];

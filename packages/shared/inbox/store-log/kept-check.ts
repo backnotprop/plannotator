@@ -10,7 +10,13 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { inboxQuestionState } from "@plannotator/core/inbox-questions";
 import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isGrillMeSkill } from "@plannotator/core/grill-me";
+import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { GRILL_ME_TEXT } from "../grill-me-tip";
+import { revealDay } from "../reveals";
+import { routinesIntroSend } from "../routines-intro";
 import type { InboxStore } from "../store";
+import { picturedOf } from "../store-indexes";
 
 /** The row's keys `decoratedRow` adds at read time. */
 const DECORATION = ["unsent", "delivery", "project", "super", "section", "unread", "session_ended"] as const;
@@ -40,7 +46,7 @@ function lineAt(place: { file: string; offset: number; length: number } | null):
 const HOSTS = ["claude-code", "codex", "pi"];
 
 export function keptAgainstToday(store: InboxStore): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const { directory, indexes, summary, row, freshRow, latestLines, annotations } = store.kept();
+  const { directory, indexes, questionsWaiting, summary, row, freshRow, latestLines, annotations } = store.kept();
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
@@ -136,6 +142,24 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     blobs: [...indexes.blobs.keys()].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, sortedIds(indexes.attachments.get(id) ?? [])[0] ?? null])),
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
+    questionsWaiting: [...questionsWaiting].sort(),
+    reopenHeld: sortedIds(indexes.reopenHeld),
+    setAsideNotes: Object.fromEntries([...indexes.setAsideNotes].sort(([a], [b]) => a.localeCompare(b))),
+    approvalsTold: sortedIds(indexes.approvalsTold),
+    goodMarks: sortedIds(indexes.goodMarks),
+    pictured: Object.fromEntries([...indexes.pictured].sort(([a], [b]) => a.localeCompare(b))),
+    personReplied: Object.fromEntries([...indexes.personReplied.keys()].sort().map((id) => [id, indexes.personReplied.count(id)])),
+    personTo: Object.fromEntries(
+      [...indexes.personTo].flatMap(([session, threads]) => [...threads.keys()].map((t) => [`${session} ${t}`, threads.count(t)] as const)).sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    threadFacts: {
+      rootSeen: Object.fromEntries([...indexes.rootSeen].sort(([a], [b]) => a.localeCompare(b))),
+      seenOf: threads.map((id) => store.rootSeenSeq(id)),
+      agentLatestAt: Object.fromEntries([...indexes.agentLatestAt].sort(([a], [b]) => a.localeCompare(b))),
+      agentProjectThreads: Object.fromEntries([...indexes.agentProjectThreads].map(([p, t]) => [p, [...t].sort()] as const).sort(([a], [b]) => a.localeCompare(b))),
+      grillMe: store.grillMeMessages().map((m) => m.id),
+      sendDays: Object.fromEntries([...indexes.sendDays.keys()].sort().map((day) => [day, indexes.sendDays.count(day)])),
+    },
     rows: keptRows,
     readBack,
   };
@@ -161,10 +185,66 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
         .map((m) => [m.id, { project: m.project_id, thread: m.thread_id, blobs: [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => a.sent_sha256).concat(m.guide ? [m.guide.sha256] : []), attachments: (m.attachments ?? []).map((a) => a.id) }] as const)
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
+    questionsWaiting: [...store.allQuestionRecords()]
+      .filter((q) => {
+        const state = inboxQuestionState(q, false);
+        return state === "open" || (state === "picked" && (q.kind !== "action" || (q.action_result?.by === "person" && q.action_result.staged === true)));
+      })
+      .map((q) => q.id)
+      .sort(),
+    reopenHeld: ids(messages.filter((m) => m.reopen_held_at != null)),
+    setAsideNotes: Object.fromEntries(
+      messages
+        .filter((m) => isPersonAuthor(m.author) && !m.taken_back_at && (m.set_aside?.length || m.reopened?.length))
+        .map((m) => [m.id, { thread: m.thread_id, set_aside: m.set_aside ?? [], reopened: m.reopened ?? [] }] as const)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    approvalsTold: ids(messages.filter((m) => m.approvals?.[""]?.told)),
+    goodMarks: ids(messages.filter((m) => m.author.kind === "agent" && (m.looked?.at || (m.ack && !m.ack.reaction)))),
+    pictured: Object.fromEntries(messages.flatMap((m) => (picturedOf(m) ? [[m.id, picturedOf(m)] as const] : [])).sort(([a], [b]) => a.localeCompare(b))),
+    personReplied: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.reply_to ? [m.reply_to] : []))),
+    personTo: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.to?.session ? [`${m.to.session} ${m.thread_id}`] : []))),
+    threadFacts: scanThreadFacts(messages, threads),
     rows: todayRows,
     readBack: heldRecords,
   };
   return { kept, today };
+}
+
+function countsOf(keys: readonly string[]): Record<string, number> {
+  const out = new Map<string, number>();
+  for (const key of keys) out.set(key, (out.get(key) ?? 0) + 1);
+  return Object.fromEntries([...out].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** What the per-thread indexes replaced: each root's look, the agent messages' latest time and projects, grill-me signs, sends per day. */
+function scanThreadFacts(messages: readonly InboxMessage[], threads: readonly string[]) {
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const seen = (m: InboxMessage | undefined) => (typeof m?.person_seen_seq === "number" ? m.person_seen_seq : null);
+  const agentLatestAt = new Map<string, number>();
+  const agentProjectThreads = new Map<string, Set<string>>();
+  const sendDays = new Map<string, number>();
+  for (const m of messages) {
+    if (m.author.kind === "agent") {
+      const at = Date.parse(m.created_at);
+      if (!Number.isNaN(at)) agentLatestAt.set(m.thread_id, Math.max(at, agentLatestAt.get(m.thread_id) ?? at));
+      agentProjectThreads.set(m.project_id, (agentProjectThreads.get(m.project_id) ?? new Set()).add(m.thread_id));
+    }
+    const at = Date.parse(m.created_at);
+    if (routinesIntroSend(m) && !Number.isNaN(at)) sendDays.set(revealDay(at), (sendDays.get(revealDay(at)) ?? 0) + 1);
+  }
+  const grillMe = (m: InboxMessage) =>
+    (isPersonAuthor(m.author) && m.body.includes("**Skills referenced**") && (splitInboxSkillsBlock(m.body)?.skills ?? []).some((skill) => isGrillMeSkill(skill.name))) ||
+    (m.id === m.thread_id && [m.subject, m.thread_name].some((text) => !!text && GRILL_ME_TEXT.test(text))) ||
+    (m.author.kind === "agent" && GRILL_ME_TEXT.test(m.body));
+  return {
+    rootSeen: Object.fromEntries(messages.filter((m) => m.id === m.thread_id && seen(m) !== null).map((m) => [m.id, seen(m)] as const).sort(([a], [b]) => a.localeCompare(b))),
+    seenOf: threads.map((id) => seen(byId.get(id))),
+    agentLatestAt: Object.fromEntries([...agentLatestAt].sort(([a], [b]) => a.localeCompare(b))),
+    agentProjectThreads: Object.fromEntries([...agentProjectThreads].map(([p, t]) => [p, [...t].sort()] as const).sort(([a], [b]) => a.localeCompare(b))),
+    grillMe: messages.filter(grillMe).map((m) => m.id),
+    sendDays: Object.fromEntries([...sendDays].sort(([a], [b]) => a.localeCompare(b))),
+  };
 }
 
 function scanAgentSessions(messages: readonly InboxMessage[], host: string, woke: boolean): Set<string> {

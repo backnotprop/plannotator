@@ -85,14 +85,13 @@ let lastSealKey: { key: string; cryptoKey: Promise<CryptoKey> } | null = null;
  * with a fresh 12-byte IV, under a key the caller holds (base64url, 32 bytes).
  * The plaintext is UTF-8 text, JSON in practice.
  */
-export async function encryptWithKey(plaintext: string | Uint8Array, key: string): Promise<string> {
+export async function encryptWithKey(plaintext: string, key: string): Promise<string> {
   if (lastSealKey?.key !== key) {
     lastSealKey = { key, cryptoKey: crypto.subtle.importKey('raw', base64urlToBytes(key).buffer as ArrayBuffer, { name: 'AES-GCM', length: 256 }, false, ['encrypt']) };
   }
   const cryptoKey = await lastSealKey.cryptoKey;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const bytes = typeof plaintext === 'string' ? new TextEncoder().encode(plaintext) : plaintext;
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, bytes as Uint8Array<ArrayBuffer>);
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, new TextEncoder().encode(plaintext));
   const combined = new Uint8Array(iv.length + encrypted.byteLength);
   combined.set(iv, 0);
   combined.set(new Uint8Array(encrypted), iv.length);

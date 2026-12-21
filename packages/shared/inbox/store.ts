@@ -1249,6 +1249,8 @@ function normalizeStoredMessage(record: InboxMessage): void {
   }
 }
 
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
 export class InboxStore {
@@ -1269,6 +1271,10 @@ export class InboxStore {
   private readonly annotationsByThread = new Map<string, Set<string>>();
   /** Action items the person marked whose Undo window runs (`actionsPending`, `actionsDue`). */
   private readonly actionsWaiting = new Set<string>();
+  /** Questions that may wait on the person, by their record alone (`openDecisions`, `waitingQuestionIds`). */
+  private readonly questionsWaiting = new Set<string>();
+  /** Test-only (`kept().scanEveryThread`): the reads that look at a few threads look at every one, as they did. */
+  private scanEveryThread = false;
   /** Each thread's summary (`threadFacts`) as last worked out: any line that changes what it reads drops it. */
   private readonly keptFacts = new Map<string, InboxThreadFacts>();
   private readonly projectsById = new Map<string, InboxProject>();
@@ -1653,6 +1659,10 @@ export class InboxStore {
     const waits = record.kind === "action" && record.action_result?.by === "person" && !record.action_result.staged && inboxQuestionState(record, false) === "picked";
     if (waits) this.actionsWaiting.add(record.id);
     else this.actionsWaiting.delete(record.id);
+    const state = inboxQuestionState(record, false);
+    const waiting = state === "open" || (state === "picked" && (record.kind !== "action" || (record.action_result?.by === "person" && record.action_result.staged === true)));
+    if (waiting) this.questionsWaiting.add(record.id);
+    else this.questionsWaiting.delete(record.id);
   }
 
   /** Only this thread's row reads what changed: the next `listRows()` works out that one again and keeps the others. */
@@ -2860,6 +2870,55 @@ export class InboxStore {
     return this.messageSeq.get(id) ?? null;
   }
 
+  /** Whether the store holds the message, from the record directory: no message is read. */
+  hasMessage(id: string): boolean {
+    return this.records.find("message", id) >= 0;
+  }
+
+  /** The thread root's `person_seen_seq`, when it is a number: no message is read. */
+  rootSeenSeq(threadId: string): number | null {
+    return this.messageIndexes.rootSeen.get(threadId) ?? null;
+  }
+
+  /** The latest `created_at` (ms) of the thread's agent messages, taken back or not; null when it has none. */
+  agentLatestAt(threadId: string): number | null {
+    return this.messageIndexes.agentLatestAt.get(threadId) ?? null;
+  }
+
+  /** The threads that hold an agent message of the project (its own id, not its group's), possibly more. */
+  agentProjectThreads(projectId: string): ReadonlySet<string> {
+    return this.messageIndexes.agentProjectThreads.get(projectId) ?? EMPTY_IDS;
+  }
+
+  /** Threads whose root was ever in the project (its own id): a reader checks the root's project. */
+  projectRootIds(projectId: string): ReadonlySet<string> {
+    return this.rootsByProject.get(projectId) ?? EMPTY_IDS;
+  }
+
+  /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`), in log order, read a thread at a time. */
+  grillMeMessages(): InboxMessage[] {
+    const thread = (id: string) => this.messageThread(id) ?? "";
+    return this.inLogOrder([...this.messageIndexes.grillMe].sort((a, b) => thread(a).localeCompare(thread(b))));
+  }
+
+  /** How many sends of the person's own (routines-intro.ts `routinesIntroSend`) each local day holds. */
+  personSendsPerDay(): number[] {
+    const { sendDays } = this.messageIndexes;
+    return [...sendDays.keys()].map((day) => sendDays.count(day));
+  }
+
+  /**
+   * A thread's messages, taken back too, in `threadMessageIds` order: from memory when the thread is resident, else
+   * read from its lines without keeping them, so a walk of every thread neither fills nor empties the thread cache.
+   */
+  peekThread(threadId: string): InboxMessage[] {
+    const ids = this.threadMembers.get(threadId) ?? [];
+    if (this.cache.state(threadId) === "resident") return ids.flatMap((id) => this.messages.get(id) ?? []);
+    const read = new Map<string, InboxMessage>();
+    if (ids.length > 0) this.readThread(threadId, (id, record) => read.set(id, record));
+    return ids.flatMap((id) => read.get(id) ?? this.messages.get(id) ?? []);
+  }
+
   /** The message's alert waits a moment (do-it.ts): it is no news and waits on nobody yet, wherever it is read. */
   alertHeld(id: string): boolean {
     return this.messages.get(id)?.alert_held_until !== undefined;
@@ -2894,6 +2953,106 @@ export class InboxStore {
     this.appendMessage({ ...rest, alerted: { at, seq: this.seq + 1 } }, at);
     for (const record of this.questionRecords(id)) if (inboxQuestionState(record, false) === "open") this.appendQuestion(record, at);
     return true;
+  }
+
+  private everyThreadOrNull(): Set<string> | null {
+    return this.scanEveryThread ? new Set(this.threadMembers.keys()) : null;
+  }
+
+  /** The thread of a question's message, unless its thread's archive closed it (`closedByArchive`): no message is read. */
+  private liveQuestionThread(record: InboxQuestionRecord): string | undefined {
+    const threadId = this.messageThread(record.message_id);
+    if (!threadId) return undefined;
+    // Kept only while the root is archived, so it is the archive line `archiveSeq` reads.
+    const archiveSeq = this.resolvedSeq.get(threadId);
+    return archiveSeq !== undefined && (this.messageSeq.get(record.message_id) ?? 0) < archiveSeq ? undefined : threadId;
+  }
+
+  private threadsOfLiveQuestions(ids: Iterable<string>): Set<string> {
+    const out = new Set<string>();
+    for (const id of ids) {
+      const record = this.questions.get(id);
+      const threadId = record && this.liveQuestionThread(record);
+      if (threadId) out.add(threadId);
+    }
+    return out;
+  }
+
+  /**
+   * Every thread `setAsideDue` may list, and maybe more: a set-aside question not named in every note of its thread
+   * that names it (`toldSetAside`, whatever their order), or a held reopened note.
+   */
+  private setAsideOwedThreads(): Set<string> {
+    const told = new Set<string>();
+    const reopened = new Set<string>();
+    for (const note of this.messageIndexes.setAsideNotes.values()) {
+      for (const id of note.set_aside) told.add(`${note.thread}\0${id}`);
+      for (const id of note.reopened) reopened.add(`${note.thread}\0${id}`);
+    }
+    const out = new Set<string>();
+    for (const record of this.questions.values()) {
+      if (!record.set_aside || record.superseded_by) continue;
+      const threadId = this.liveQuestionThread(record);
+      if (!threadId) continue;
+      const key = `${threadId}\0${record.id}`;
+      if (!told.has(key) || reopened.has(key)) out.add(threadId);
+    }
+    for (const id of this.messageIndexes.reopenHeld) {
+      const threadId = this.messageThread(id);
+      if (threadId) out.add(threadId);
+    }
+    return out;
+  }
+
+  /**
+   * Every thread with an entry in the approval record (approvals.ts), and maybe more: a yes told, or on an agent's
+   * message with pictures its Looks good or 👍, the person's answer, or a card answered. No message is read.
+   */
+  approvalThreads(): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
+    const { approvalsTold, goodMarks, personReplied, pictured } = this.messageIndexes;
+    const out = new Set<string>();
+    for (const id of approvalsTold) {
+      const threadId = this.messageThread(id);
+      if (threadId) out.add(threadId);
+    }
+    // A look's yes or the person's words on it: only on a message that is an item (marked, before and after, or the
+    // last one shown in a thread whose pull requests merged).
+    for (const id of [...goodMarks, ...personReplied.keys()]) {
+      const shown = pictured.get(id);
+      if (shown?.shows && (shown.stands || this.pullsMerged(shown.thread))) out.add(shown.thread);
+    }
+    // A card's answer, with a picture of its message named in the card.
+    for (const record of this.questions.values()) {
+      const shown = record.kind === "action" ? undefined : pictured.get(record.message_id);
+      if (!shown?.refs.length || (!record.answered_in_reply && record.answer === null)) continue;
+      const texts = [false, true].map((closed) => JSON.stringify(toInboxQuestion(record, closed)));
+      if (shown.refs.some((ref) => texts.some((text) => text.includes(JSON.stringify(ref).slice(1, -1))))) out.add(shown.thread);
+    }
+    return out;
+  }
+
+  /** `threadLooks`' merged: every pull request of the thread merged or closed, one merged. */
+  private pullsMerged(threadId: string): boolean {
+    const pulls = [...(this.pullIdsByThread.get(threadId) ?? [])].flatMap((id) => {
+      const pull = this.pullsById.get(id);
+      return pull && pull.removed_at === undefined ? [pull] : [];
+    });
+    return pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
+  }
+
+  /**
+   * Every thread an agent session `keep` takes wrote in (on any host), or the person addressed a message to it in
+   * (`to`). No message is read.
+   */
+  sessionThreads(keep: (session: string) => boolean): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
+    const out = new Set<string>();
+    for (const [key, threads] of this.messageIndexes.agentThreads) if (keep(key.slice(key.indexOf("\0") + 1))) for (const id of threads) out.add(id);
+    for (const [session, threads] of this.messageIndexes.personTo) if (keep(session)) for (const id of threads.keys()) out.add(id);
+    return out;
   }
 
   /** A thread's messages in seq order (a message's thread never changes, so the index only grows). */
@@ -2993,7 +3152,10 @@ export class InboxStore {
 
   /** The seq of a resolved thread's archive line, or null for an open thread. */
   archiveSeq(threadId: string): number | null {
-    const root = this.messages.get(threadId);
+    return this.archiveSeqOf(this.messages.get(threadId) ?? null);
+  }
+
+  private archiveSeqOf(root: InboxMessage | null): number | null {
     if (!root || root.resolved_at == null) return null;
     return this.resolvedSeq.get(root.id) ?? Number.MAX_SAFE_INTEGER;
   }
@@ -3039,6 +3201,13 @@ export class InboxStore {
     if (!message) return [];
     const closed = this.closedByArchive(message);
     return this.questionRecords(messageId).map((record) => toInboxQuestion(record, closed));
+  }
+
+  /** `questionsOf` for a message already read with its thread's root (`peekThread`): no message is read again. */
+  questionsOfRead(message: InboxMessage, root: InboxMessage | null): InboxQuestion[] {
+    const archiveSeq = this.archiveSeqOf(root?.id === message.thread_id ? root : null);
+    const closed = archiveSeq !== null && (this.messageSeq.get(message.id) ?? 0) < archiveSeq;
+    return this.questionRecords(message.id).map((record) => toInboxQuestion(record, closed));
   }
 
   private wire(message: InboxStoredMessage): InboxMessageWire {
@@ -3514,6 +3683,10 @@ export class InboxStore {
       cache: this.cache,
       failReads: (fault: ((file: string) => boolean) | null) => {
         this.readFault = fault;
+      },
+      questionsWaiting: this.questionsWaiting as ReadonlySet<string>,
+      scanEveryThread: (on: boolean) => {
+        this.scanEveryThread = on;
       },
 
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
@@ -4214,7 +4387,9 @@ export class InboxStore {
    */
   openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
+    const asking = this.everyThreadOrNull() ?? this.threadsOfLiveQuestions(this.questionsWaiting);
     for (const [threadId] of this.threadMembers) {
+      if (!asking.has(threadId)) continue;
       const root = this.messages.get(threadId);
       if (!root || root.thread_id !== threadId) continue;
       if (filter.projectId && !this.sameProject(root.project_id, filter.projectId)) continue;
@@ -4972,7 +5147,9 @@ export class InboxStore {
   /** The open threads with a set-aside note due (a question a Mark read closed at least `afterMs` ago, not yet named). */
   setAsideDue(afterMs: number): string[] {
     const out: string[] = [];
+    const owed = this.everyThreadOrNull() ?? this.setAsideOwedThreads();
     for (const threadId of this.threadMembers.keys()) {
+      if (!owed.has(threadId)) continue;
       const root = this.messages.get(threadId);
       if (!root || root.thread_id !== threadId) continue;
       // A held reopened note is listed while its hold is saved, owed or not, so `tellSetAside` sends it or drops the hold.
@@ -9588,6 +9765,7 @@ export class InboxStore {
     this.rootsByProject.clear();
     this.annotationsByThread.clear();
     this.actionsWaiting.clear();
+    this.questionsWaiting.clear();
     this.keptFacts.clear();
     this.projectsById.clear();
     this.projectsByRoot.clear();
@@ -11483,6 +11661,15 @@ export class InboxStore {
   }
 
   /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */
+  /** The threads holding a steps list (not a subagent's) that `keep` takes, from the steps alone: no message is read. */
+  threadsWithSteps(keep: (record: InboxSteps) => boolean): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
+    const out = new Set<string>();
+    for (const record of this.stepsById.values()) if (record.steps.length > 0 && !record.agent.subagent && keep(record)) out.add(record.thread_id);
+    return out;
+  }
+
   allSteps(): InboxSteps[] {
     const out: InboxSteps[] = [];
     for (const record of this.stepsById.values()) {
