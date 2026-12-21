@@ -4,9 +4,9 @@
  * `RECENT_ACTIVITY_HOURS` hours, newest first by when they last did.
  *
  * When is the row's `acted_at` (the server's rule, shared's inbox/acted.ts: a message, a pick, an action item's
- * mark, a comment, a draft, an open), or a film this window saw the person play since (recentActs.ts), whichever is
- * later. Tidying from the list (a star, Priority, a snooze, archive, a tag, mark read or unread) and anything an
- * agent does never sets it.
+ * mark, a comment, a draft), or a film this window saw the person play since (recentActs.ts), whichever is
+ * later. Opening a thread is a look, not an act, so it never sets it. Tidying from the list (a star, Priority, a
+ * snooze, archive, a tag, mark read or unread) and anything an agent does never sets it.
  *
  * While on, the list is one list, newest first by that time, whatever the view (Smart groups, Simple list or Agents):
  * the owner asked for "the most recent ones I actually interacted with", so a minute-old act in Quiet never draws
