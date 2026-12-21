@@ -3515,7 +3515,7 @@ export class InboxStore {
     const ids = this.memberIds(threadId);
     if (this.cache.state(threadId) === "resident") return ids.flatMap((id) => this.messages.get(id) ?? []);
     const read = new Map<string, InboxMessage>();
-    if (ids.length > 0) this.readThread(threadId, (id, record) => read.set(id, record));
+    if (ids.length > 0) this.readThread(threadId, (kind, id, record) => kind === "message" && read.set(id, record as InboxMessage));
     return ids.flatMap((id) => read.get(id) ?? this.messages.get(id) ?? []);
   }
 
@@ -3680,7 +3680,7 @@ export class InboxStore {
       }
       if (!this.records.hasMessages(threadId)) continue;
       const read: InboxMessage[] = [];
-      this.readThread(threadId, (_id, record) => read.push(record));
+      this.readThread(threadId, (kind, _id, record) => kind === "message" && read.push(record as InboxMessage));
       yield* read;
     }
   }
