@@ -57,21 +57,7 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
     if (line.kind === "message") dirty.add(line.record.thread_id);
   });
   const readThread = (threadId: string): ThreadRead => {
-    const read: ThreadRead = { moved: null, sessions: new Map() };
-    for (const id of store.threadMessageIds(threadId)) {
-      const message = store.message(id);
-      if (!message || message.taken_back_at) continue;
-      const at = Date.parse(message.created_at);
-      if (!Number.isFinite(at)) continue;
-      read.moved = Math.max(read.moved ?? at, at);
-      const session = message.author.kind === "agent" && message.author.host === INBOX_CODEX_HOST ? message.author.session : null;
-      const project = session ? store.project(message.project_id) : null;
-      if (!session || !project) continue;
-      const seq = store.messageCursor(id) ?? 0;
-      const newest = read.sessions.get(session);
-      if (!newest) read.sessions.set(session, { project: project.id, at, seq, first: seq });
-      else if (at >= newest.at) Object.assign(newest, { project: project.id, at, seq });
-    }
+    const read = store.threadHostWrites(threadId, INBOX_CODEX_HOST);
     if (read.sessions.size > 0) threadsRead.set(threadId, read);
     else threadsRead.delete(threadId);
     return read;
