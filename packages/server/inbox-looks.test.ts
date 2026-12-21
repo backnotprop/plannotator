@@ -440,7 +440,7 @@ test("what is merged and not in a release is named to the coordinator, on either
   }
 }, 60_000);
 
-test("Review's items read only the threads where an agent sent pictures or files, and are the ones reading every thread gave", () => {
+test("Review's items read only the threads that hold one, and are the ones reading every thread gave", () => {
   const w = everyThreadWorld();
   try {
     const before = ownLooksRead(unindexed(w.store), [], 5_000);
@@ -449,14 +449,7 @@ test("Review's items read only the threads where an agent sent pictures or files
     const evicted = w.evicted();
     const { value, reads } = withReads(evicted, () => ownLooksRead(evicted, [], 5_000));
     expect(value).toEqual(before);
-    const agentFiles = w.store.threadIds().filter((id) =>
-      w.store.threadMessageIds(id).some((m) => {
-        const message = w.store.message(m)!;
-        return message.author.kind === "agent" && (!!message.attachments?.length || !!message.inline_images?.length);
-      }),
-    );
-    expect(reads).toBeLessThanOrEqual(agentFiles.length);
-    expect(reads).toBeLessThan(w.store.threadIds().length / 2);
+    expect(reads).toBeLessThanOrEqual(new Set(before.items.map((item) => item.thread.id)).size);
   } finally {
     w.remove();
   }

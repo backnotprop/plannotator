@@ -16,6 +16,7 @@ import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { GRILL_ME_TEXT } from "../grill-me-tip";
 import { revealDay } from "../reveals";
 import { routinesIntroSend } from "../routines-intro";
+import { lookMarksOf } from "../looks";
 import type { InboxStore } from "../store";
 
 /** The row's keys `decoratedRow` adds at read time. */
@@ -144,7 +145,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
     marks: threads.map((id) => {
       const m = indexes.threadMarks.get(id);
-      return [id, m?.artifacts ?? 0, m?.agentFiles ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id)];
+      return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id)];
     }),
     agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
     rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
@@ -198,7 +199,8 @@ function scanMarks(threadId: string, thread: readonly InboxMessage[]): unknown[]
   return [
     threadId,
     count((m) => files(m) || !!m.guide || (m.author.kind === "agent" && mayHoldInboxHtmlBlock(m.body))),
-    count((m) => m.author.kind === "agent" && files(m)),
+    count((m) => lookMarksOf(m).shows),
+    count((m) => lookMarksOf(m).counts),
     count((m) => m.author.kind === "agent" && !!m.guide?.review),
     count((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((f) => f.kind === "image")),
     Date.parse(thread.at(-1)?.created_at ?? ""),

@@ -7,6 +7,7 @@
 import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { grillMeShown } from "./grill-me-tip";
+import { lookMarksOf } from "./looks";
 import { revealDay } from "./reveals";
 import { routinesIntroSend } from "./routines-intro";
 
@@ -216,7 +217,6 @@ function samePlaces(a: string[] | null, b: string[] | null): boolean {
 
 const isImage = (file: { kind: string }) => file.kind === "image";
 const holdsArtifact = (m: InboxMessage) => hasFiles(m) || !!m.guide || (m.author.kind === "agent" && typeof m.body === "string" && mayHoldInboxHtmlBlock(m.body));
-const holdsLook = (m: InboxMessage) => m.author.kind === "agent" && hasFiles(m);
 const holdsReview = (m: InboxMessage) => m.author.kind === "agent" && !!m.guide?.review;
 const holdsImage = (m: InboxMessage) => !!m.attachments?.some(isImage) || !!m.inline_images?.some(isImage);
 const rootAgentHost = (m: InboxMessage) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host) || null;
@@ -230,8 +230,10 @@ const step = (had: boolean, has: boolean) => (has ? 1 : 0) - (had ? 1 : 0);
 export class InboxThreadMarks {
   /** Files, a guided review, or an agent's text with an html fence (`threadArtifactRefs`). */
   artifacts = 0;
-  /** An agent's message with pictures or files (Review's looks). */
-  agentFiles = 0;
+  /** An agent's message with a picture, film or page to show (Review's looks, `lookMarksOf`). */
+  lookShows = 0;
+  /** Of those, one that may be an item without the thread's merge. */
+  lookCounts = 0;
   /** An agent's review card (`guide.review`, Reviews). */
   reviews = 0;
   /** A picture among the files (the copies' backfill). */
@@ -365,7 +367,12 @@ export class InboxMessageIndexes {
       if ((prev.author.kind === "agent") !== agent || (moved && agent)) marks.firstAgentAt = null;
     }
     marks.artifacts += step(!!prev && holdsArtifact(prev), holdsArtifact(next));
-    marks.agentFiles += step(!!prev && holdsLook(prev), holdsLook(next));
+    if (hasFiles(next) || (prev && hasFiles(prev))) {
+      const before = prev ? lookMarksOf(prev) : null;
+      const after = lookMarksOf(next);
+      marks.lookShows += step(!!before?.shows, after.shows);
+      marks.lookCounts += step(!!before?.counts, after.counts);
+    }
     marks.reviews += step(!!prev && holdsReview(prev), holdsReview(next));
     marks.images += step(!!prev && holdsImage(prev), holdsImage(next));
     const hostBefore = prev ? rootAgentHost(prev) : null;

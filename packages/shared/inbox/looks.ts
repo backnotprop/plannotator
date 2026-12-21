@@ -5,7 +5,7 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
-import { inboxLookSide, inboxLooksOf, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
+import { inboxLookSide, inboxLooksOf, inboxLookUnmarked, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import { inboxThreadPullText, type InboxMessage, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDecisionExcerpt } from "./decisions";
@@ -26,19 +26,47 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
     for (const [, , ref] of value.matchAll(IMAGE)) asked.add(ref!);
     return value;
   });
-  const alt = new Map<string, string>();
-  for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
+  const alt = altsOf(message.body);
   const seen = new Set<string>();
   const out: InboxLookView[] = [];
   for (const file of [...inline, ...files] as (InboxAttachment & { ref?: string })[]) {
     const ref = file.ref ?? null;
-    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && asked.has(ref)) || seen.has(file.sent_sha256)) continue;
+    if (!shown(file) || (ref !== null && asked.has(ref)) || seen.has(file.sent_sha256)) continue;
     seen.add(file.sent_sha256);
-    const label = (ref !== null && alt.get(ref)) || file.name;
-    out.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null });
+    out.push(viewOf(file, alt));
   }
   return out;
 }
+
+const shown = (file: InboxAttachment) => file.kind === "image" || file.kind === "video" || file.kind === "html";
+
+function altsOf(body: string): Map<string, string> {
+  const alt = new Map<string, string>();
+  for (const [, words, ref] of body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
+  return alt;
+}
+
+function viewOf(file: InboxAttachment & { ref?: string }, alt: ReadonlyMap<string, string>): InboxLookView {
+  const ref = file.ref ?? null;
+  const label = (ref !== null && alt.get(ref)) || file.name;
+  return { attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null };
+}
+
+/**
+ * From an agent's message alone, never its questions: `shows`, it has a picture, film or page to show; `counts`, it may
+ * be an item without the thread's merge (marked, or a before and an after). Its question's pictures and repeats are
+ * counted too, so neither is ever false where `lookViews` would make it true.
+ */
+export function lookMarksOf(message: InboxMessage): { shows: boolean; counts: boolean } {
+  if (message.author.kind !== "agent") return NOT_SHOWN;
+  const files = [...(message.inline_images ?? []), ...(message.attachments ?? [])].filter(shown);
+  if (files.length === 0) return NOT_SHOWN;
+  if (message.look) return COUNTS;
+  const alt = altsOf(message.body);
+  return { shows: true, counts: inboxLookUnmarked(files.map((file) => viewOf(file, alt))) };
+}
+const NOT_SHOWN = { shows: false, counts: false };
+const COUNTS = { shows: true, counts: true };
 
 /** What they wrote, else their comments on the pictures; "" when they only sent a file; null when the reply carries neither (an answer with its files, action items). */
 function personWords(store: InboxStore, message: InboxMessage, marked: () => ReadonlySet<string>): string | null {
@@ -58,12 +86,12 @@ const kept = new WeakMap<InboxStore, Map<string, Read>>();
 
 /** A thread's items, read again only once the thread or its pull requests' end changed: a list of a thousand threads stays cheap. */
 export function threadLooks(store: InboxStore, threadId: string): InboxLookVersions[] {
-  if (!store.threadMayHoldLooks(threadId)) return [];
+  const pulls = store.threadPulls(threadId);
+  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
+  if (!store.threadMayHoldLooks(threadId, merged)) return [];
   let reads = kept.get(store);
   if (!reads) kept.set(store, (reads = new Map()));
   const version = store.threadVersion(threadId);
-  const pulls = store.threadPulls(threadId);
-  const merged = pulls.length > 0 && pulls.every((p) => p.state === "merged" || p.state === "closed") && pulls.some((p) => p.state === "merged");
   const last = reads.get(threadId);
   if (last && last.version === version && last.merged === merged) return last.looks;
   const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);

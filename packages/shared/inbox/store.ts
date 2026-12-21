@@ -2112,9 +2112,10 @@ export class InboxStore {
     return (this.messageIndexes.threadMarks.get(threadId)?.artifacts ?? 0) > 0;
   }
 
-  /** False when no agent message of the thread has pictures or files: it has no looks (looks.ts). */
-  threadMayHoldLooks(threadId: string): boolean {
-    return (this.messageIndexes.threadMarks.get(threadId)?.agentFiles ?? 0) > 0;
+  /** False when the thread has no look for certain (looks.ts `threadLooks`); `merged`: its pull requests' work landed. */
+  threadMayHoldLooks(threadId: string, merged: boolean): boolean {
+    const marks = this.messageIndexes.threadMarks.get(threadId);
+    return !!marks && (marks.lookCounts > 0 || (merged && marks.lookShows > 0));
   }
 
   /** False when no agent message of the thread carries a review card (inbox-reviews.ts). */
@@ -11724,7 +11725,7 @@ export class InboxStore {
 
   /** The thread's PRs now (removed ones left out), in the order they were added. */
   threadPulls(threadId: string): InboxThreadPull[] {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const out: InboxThreadPull[] = [];
     for (const id of this.pullIdsByThread.get(root) ?? []) {
       const record = this.pullsById.get(id);
