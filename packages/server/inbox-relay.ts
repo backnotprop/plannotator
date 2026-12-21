@@ -57,6 +57,7 @@ import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
 import { jwtClaims } from "./plannotator-account";
+import { managedOffline } from "@plannotator/shared/config";
 
 /** The header a person's relay pass travels in (relay and sign-in contract, "Tying mailboxes and phones to an account"). */
 export const RELAY_ACCOUNT_HEADER = "X-Plannotator-Account";
@@ -194,13 +195,18 @@ export interface InboxRelayFile {
 }
 
 export function relayUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.PLANNOTATOR_RELAY_URL?.trim() || DEFAULT_RELAY_URL).replace(/\/+$/, "");
+  const raw = env.PLANNOTATOR_RELAY_URL?.trim();
+  // `off` (set by the managed settings): a closed loopback port, so the relay is unreachable and nothing leaves the computer.
+  if (raw?.toLowerCase() === "off") return "http://127.0.0.1:1";
+  return (raw || DEFAULT_RELAY_URL).replace(/\/+$/, "");
 }
 
 export function readRelayFile(dataDir: string): InboxRelayFile | null {
   try {
     const value = JSON.parse(readFileSync(join(inboxDir(dataDir), INBOX_RELAY_FILE), "utf8")) as InboxRelayFile;
-    return value?.v === 1 && typeof value.url === "string" && typeof value.mailbox_id === "string" && typeof value.secret === "string" ? value : null;
+    if (!(value?.v === 1 && typeof value.url === "string" && typeof value.mailbox_id === "string" && typeof value.secret === "string")) return null;
+    // Managed settings: a mailbox made at another relay earlier is not called; the managed relay (or none) is.
+    return managedOffline() ? { ...value, url: relayUrl() } : value;
   } catch {
     return null;
   }

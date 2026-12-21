@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inboxConfigWatch, inboxReminderRulesWatch, loadConfig, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "@plannotator/shared/config";
+import { applyManagedEnv, inboxConfigWatch, inboxReminderRulesWatch, loadConfig, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "@plannotator/shared/config";
 import { readImprovementHook } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
 import { isAskAiChild } from "@plannotator/shared/child-env";
@@ -248,6 +248,7 @@ async function runPlanReview(input: {
 }
 
 const PlannotatorPlugin: Plugin = async (ctx, rawOptions?: PlannotatorOpenCodeOptions) => {
+  applyManagedEnv();
   // An `opencode serve` Plannotator's Ask AI started (PLANNOTATOR_ASK_AI_CHILD=1):
   // no submit_plan, planning prompts, Inbox or agent tool in it.
   if (isAskAiChild(process.env)) return {};

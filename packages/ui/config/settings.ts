@@ -1090,6 +1090,15 @@ export const SETTINGS = {
     fromServer: (sc: Record<string, unknown>) => parseFirstRunSeen(sc.firstRunSeen),
     toServer: (v: FirstRunSeen) => ({ firstRunSeen: v }),
   },
+  /** Set by the managed settings (`offline` / `server`), never by a person: no page of ours is loaded from the web. Not shown anywhere. */
+  managedOffline: {
+    defaultValue: false,
+    fromCookie: (): boolean | undefined => undefined,
+    toCookie: (_v: boolean) => {},
+    serverKey: 'managedOffline',
+    fromServer: (sc: Record<string, unknown>) => (sc.managedOffline === true ? true : undefined),
+    toServer: (_v: boolean) => ({}),
+  },
   /* SettingDef<any>, not <unknown>: consumers compile this shipped source under
      their own strictFunctionTypes, where a narrow `toCookie: (v: string) => void`
      is contravariantly incompatible with `(value: unknown) => void`. */
