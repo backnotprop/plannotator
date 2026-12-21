@@ -40,7 +40,7 @@ function lineAt(place: { file: string; offset: number; length: number } | null):
 const HOSTS = ["claude-code", "codex", "pi"];
 
 export function keptAgainstToday(store: InboxStore): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const { directory, indexes, summary, row, freshRow, latestLines, annotations } = store.kept();
+  const { directory, indexes, questionsWaiting, summary, row, freshRow, latestLines, annotations } = store.kept();
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
@@ -136,6 +136,15 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     blobs: [...indexes.blobs.keys()].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, sortedIds(indexes.attachments.get(id) ?? [])[0] ?? null])),
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
+    questionsWaiting: [...questionsWaiting].sort(),
+    reopenHeld: sortedIds(indexes.reopenHeld),
+    setAsideNotes: Object.fromEntries([...indexes.setAsideNotes].sort(([a], [b]) => a.localeCompare(b))),
+    approvalsTold: sortedIds(indexes.approvalsTold),
+    goodMarks: sortedIds(indexes.goodMarks),
+    personReplied: Object.fromEntries([...indexes.personReplied.keys()].sort().map((id) => [id, indexes.personReplied.count(id)])),
+    personTo: Object.fromEntries(
+      [...indexes.personTo].flatMap(([session, threads]) => [...threads.keys()].map((t) => [`${session} ${t}`, threads.count(t)] as const)).sort(([a], [b]) => a.localeCompare(b)),
+    ),
     rows: keptRows,
     readBack,
   };
@@ -161,10 +170,34 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
         .map((m) => [m.id, { project: m.project_id, thread: m.thread_id, blobs: [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => a.sent_sha256).concat(m.guide ? [m.guide.sha256] : []), attachments: (m.attachments ?? []).map((a) => a.id) }] as const)
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
+    questionsWaiting: [...store.allQuestionRecords()]
+      .filter((q) => {
+        const state = inboxQuestionState(q, false);
+        return state === "open" || (state === "picked" && (q.kind !== "action" || (q.action_result?.by === "person" && q.action_result.staged === true)));
+      })
+      .map((q) => q.id)
+      .sort(),
+    reopenHeld: ids(messages.filter((m) => m.reopen_held_at != null)),
+    setAsideNotes: Object.fromEntries(
+      messages
+        .filter((m) => isPersonAuthor(m.author) && !m.taken_back_at && (m.set_aside?.length || m.reopened?.length))
+        .map((m) => [m.id, { thread: m.thread_id, set_aside: m.set_aside ?? [], reopened: m.reopened ?? [] }] as const)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    approvalsTold: ids(messages.filter((m) => m.approvals?.[""]?.told)),
+    goodMarks: ids(messages.filter((m) => m.author.kind === "agent" && (m.looked?.at || (m.ack && !m.ack.reaction)))),
+    personReplied: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.reply_to ? [m.reply_to] : []))),
+    personTo: countsOf(messages.flatMap((m) => (isPersonAuthor(m.author) && m.to?.session ? [`${m.to.session} ${m.thread_id}`] : []))),
     rows: todayRows,
     readBack: heldRecords,
   };
   return { kept, today };
+}
+
+function countsOf(keys: readonly string[]): Record<string, number> {
+  const out = new Map<string, number>();
+  for (const key of keys) out.set(key, (out.get(key) ?? 0) + 1);
+  return Object.fromEntries([...out].sort(([a], [b]) => a.localeCompare(b)));
 }
 
 function scanAgentSessions(messages: readonly InboxMessage[], host: string, woke: boolean): Set<string> {

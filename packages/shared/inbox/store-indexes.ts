@@ -4,7 +4,7 @@
  * the previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 
 let lastLow = 0;
 function hash64(text: string): number {
@@ -246,6 +246,18 @@ export class InboxMessageIndexes {
   readonly reviewLive = new Map<string, Set<string>>();
   /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
   readonly files = new Map<string, { project: string; thread: string; blobs: string[]; attachments: string[] }>();
+  /** Messages holding reopened notes (`reopen_held_at`; `setAsideDue`). */
+  readonly reopenHeld = new Set<string>();
+  /** The person's messages, not taken back, naming questions set aside or reopened (`setAsideDue`). */
+  readonly setAsideNotes = new Map<string, { thread: string; set_aside: readonly string[]; reopened: readonly string[] }>();
+  /** Messages carrying a yes told outside a card (`approvals[""].told`; `approvalThreads`). */
+  readonly approvalsTold = new Set<string>();
+  /** Agents' messages with a Looks good or a 👍 that is no reaction (`approvalThreads`). */
+  readonly goodMarks = new Set<string>();
+  /** The messages the person's messages answer (`reply_to`; `approvalThreads`). */
+  readonly personReplied = new Counted();
+  /** Per session, the threads of the person's messages addressed to it (`to`; `sessionThreads`). */
+  readonly personTo = new Map<string, Counted>();
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -285,6 +297,26 @@ export class InboxMessageIndexes {
       const ids = this.reviewLive.get(next.review_live.key);
       if (ids) ids.add(id);
       else this.reviewLive.set(next.review_live.key, new Set([id]));
+    }
+    setWhile(this.reopenHeld, id, next.reopen_held_at != null);
+    const person = isPersonAuthor(next.author);
+    if (person && !next.taken_back_at && (next.set_aside?.length || next.reopened?.length)) {
+      this.setAsideNotes.set(id, { thread: next.thread_id, set_aside: next.set_aside ?? [], reopened: next.reopened ?? [] });
+    } else if (this.setAsideNotes.size > 0) this.setAsideNotes.delete(id);
+    setWhile(this.approvalsTold, id, !!next.approvals?.[""]?.told);
+    setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
+    const prevPerson = !!prev && isPersonAuthor(prev.author);
+    const repliedBefore = prevPerson ? prev!.reply_to : null;
+    const replied = person ? next.reply_to : null;
+    if (repliedBefore !== replied) {
+      if (repliedBefore) this.personReplied.change(repliedBefore, -1);
+      if (replied) this.personReplied.change(replied, 1);
+    }
+    const toBefore = prevPerson ? prev!.to?.session : undefined;
+    const to = person ? next.to?.session : undefined;
+    if (toBefore !== to) {
+      if (toBefore) this.personTo.get(toBefore)?.change(next.thread_id, -1);
+      if (to) (this.personTo.get(to) ?? this.personTo.set(to, new Counted()).get(to)!).change(next.thread_id, 1);
     }
     if (next.guide || hasFiles(next)) {
       this.files.set(id, { project: next.project_id, thread: next.thread_id, blobs: blobsOf(next), attachments: (next.attachments ?? []).map((a) => a.id) });

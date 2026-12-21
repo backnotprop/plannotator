@@ -88,5 +88,6 @@ function threadApprovals(store: InboxStore, threadId: string): InboxApproval[] {
 
 /** Every entry of this computer's threads, unsettled: the caller joins computers, then settles. A side thread is left out. */
 export function ownApprovals(store: InboxStore): InboxApproval[] {
-  return store.threadIds().flatMap((id) => (store.ghostParentOf(id) ? [] : threadApprovals(store, id)));
+  const threads = store.approvalThreads();
+  return store.threadIds().flatMap((id) => (!threads.has(id) || store.ghostParentOf(id) ? [] : threadApprovals(store, id)));
 }

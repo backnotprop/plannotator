@@ -5,6 +5,7 @@
  *   bun scripts/inbox-perf/memory.ts scale <seed data dir> <new data dir> <copies> [non-Latin-1 share]
  *   bun scripts/inbox-perf/memory.ts live <data dir (a scratch copy: it is written to)> <port>
  *   bun scripts/inbox-perf/memory.ts store <data dir (a scratch copy)>
+ *   bun scripts/inbox-perf/memory.ts loops <data dir (a scratch copy)>
  *
  * `scale` repeats every thread record `copies` times with fresh ids and seqs after the last (projects and
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
@@ -12,14 +13,19 @@
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
  * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
- * Each prints one JSON line.
+ * `loops` opens the store with the thread cache's limits, builds the list, then times the reads that cover every
+ * thread for a few (Decide's queue, the set-aside check, approvals, Tidy) after emptying the cache, with how many
+ * threads each read from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapStats } from "bun:jsc";
+import { ownApprovals } from "../../packages/shared/inbox/approvals";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
+import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 const [mode, ...args] = process.argv.slice(2);
@@ -219,10 +225,47 @@ function store(dataDir: string): void {
   console.log(JSON.stringify(out));
 }
 
+function loops(dataDir: string): void {
+  refuseRealDataDir(dataDir, "memory loops");
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
+  const { cache } = store.kept();
+  store.listRows();
+  // The sessions alive: the ten that wrote last.
+  const latest = [...store.latestAgentMessages()].sort((a, b) => (store.messageCursor(b[1].id) ?? 0) - (store.messageCursor(a[1].id) ?? 0));
+  const live = new Set(latest.slice(0, 10).map(([session]) => session));
+  const reachOf = (session: string) => (live.has(session) ? ("wakes" as const) : null);
+  const now = Date.now();
+  const reads: Record<string, () => unknown> = {
+    decisions: () => store.openDecisions().length,
+    decisionsBare: () => store.openDecisions({ bare: true }).length,
+    setAsideDue: () => store.setAsideDue(0).length + store.setAsideDue(10_000).length,
+    approvals: () => ownApprovals(store).length,
+    tidyPlan: () => inboxTidyPlan(store, { projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.length,
+    tidyRun: () => inboxTidyRun(store, { now, idleSince: () => null, reachOf })?.agents.length ?? null,
+  };
+  const out: Record<string, unknown> = { threads: store.threadIds().length, live: live.size };
+  for (const [name, read] of Object.entries(reads)) {
+    const times: number[] = [];
+    let threadReads = 0;
+    let result: unknown = null;
+    for (let i = 0; i < 3; i++) {
+      cache.evictAll();
+      const before = cache.stats().reads;
+      const t = performance.now();
+      result = read();
+      times.push(performance.now() - t);
+      threadReads = cache.stats().reads - before;
+    }
+    out[name] = { ms: ms(median(times)), reads: threadReads, result };
+  }
+  console.log(JSON.stringify(out));
+}
+
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!);
+else if (mode === "loops") loops(args[0]!);
 else {
-  console.error("usage: memory.ts scale|live|store …");
+  console.error("usage: memory.ts scale|live|store|loops …");
   process.exit(2);
 }

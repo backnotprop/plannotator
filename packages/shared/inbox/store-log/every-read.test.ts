@@ -12,7 +12,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
+import { ownApprovals } from "../approvals";
 import { InboxStore } from "../store";
+import { inboxTidyPlan } from "../tidy";
 import { jsonlInboxLog } from "./jsonl-log";
 import { LOGS_UNDER_TEST } from "./logs-under-test";
 import { everyRead } from "./reads";
@@ -95,4 +97,48 @@ test("a store file out of seq order reads as if it were in order", () => {
   expect(lines.length).toBeGreaterThan(2);
   writeFileSync(largest, `${lines.reverse().join("\n")}\n`);
   expect(everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true })).toEqual(inOrder);
+});
+
+test("Decide's queue, the set-aside check, approvals and Tidy read only the threads that can answer, not every thread", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-every-thread-"));
+  roots.push(dataDir);
+  let clock = Date.parse("2026-10-01T09:00:00.000Z");
+  const now = () => new Date((clock += 1000));
+  const writer = InboxStore.open(dataDir, { now });
+  const project = writer.ensureProject({ name: "web", root: "/work/web" });
+  const send = (session: string, body: string) =>
+    writer.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: null }, body, subject: `s ${clock}`, reply_to: null }).message;
+  for (let i = 0; i < 40; i++) send("ses_ended", `quiet ${i}`);
+  const question = ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::";
+  const asking = send("ses_live", `asks\n\n${question}`);
+  const setAside = send("ses_ended", `asked\n\n${question}`);
+  writer.markRead(setAside.id, true);
+  const told = send("ses_ended", "done");
+  writer.linkApproval(told.id, "", { told: { at: new Date(clock).toISOString(), quote: "yes" } });
+
+  const reachOf = (session: string) => (session === "ses_live" ? ("wakes" as const) : null);
+  const reads = () => {
+    const out: Record<string, unknown> = {};
+    const count: Record<string, number> = {};
+    const measure = (name: string, read: () => unknown) => {
+      store.kept().cache.evictAll();
+      const before = store.kept().cache.stats().reads;
+      out[name] = read();
+      count[name] = store.kept().cache.stats().reads - before;
+    };
+    const late = Date.parse("2026-10-02T09:00:00.000Z");
+    measure("decisions", () => store.openDecisions().map((d) => d.id));
+    measure("setAside", () => store.setAsideDue(0));
+    measure("approvals", () => ownApprovals(store).map((a) => a.id));
+    measure("tidy", () => inboxTidyPlan(store, { projectId: null, surface: "list", now: late, reachOf, boardOn: false }).agents.map((a) => a.items.map((i) => i.thread_id)));
+    return { out, count };
+  };
+  let store = InboxStore.open(dataDir, { now: () => new Date(clock) });
+  const held = reads();
+  store = InboxStore.open(dataDir, { now: () => new Date(clock), threadCache: READ_BACK });
+  const readBack = reads();
+  expect(readBack.out).toEqual(held.out);
+  expect(held.out).toEqual({ decisions: [`${asking.id}/${writer.questionsOf(asking.id)[0]!.key}`], setAside: [setAside.id], approvals: [told.id], tidy: [[asking.id]] });
+  // On every thread before: 43 reads each.
+  expect(Object.entries(readBack.count).filter(([, n]) => n > 4)).toEqual([]);
 });
