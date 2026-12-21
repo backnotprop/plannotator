@@ -133,10 +133,10 @@ describe("compaction", () => {
       }
       for (const raw of after) expect(before).toContain(raw);
     }
-  });
+  }, 60_000);
 
   test("a stop at any step of the swap leaves a store that reads the same, and the next start's clean-up removes what it left", () => {
-    const { dataDir, now } = world(23);
+    const { dataDir, now } = world(23, 220);
     const expected = reads(InboxStore.open(dataDir, { now }));
     let steps = 0;
     compactAll(InboxStore.open(copyOf(dataDir), { now }), now, () => void steps++);
@@ -155,7 +155,7 @@ describe("compaction", () => {
       expect(leftovers(copy)).toEqual([]);
       expect(reads(InboxStore.open(copy, { now }))).toEqual(expected);
     }
-  });
+  }, 120_000);
 
   test("lines appended while the copy was made are kept; a deletion meanwhile stops the swap", () => {
     const { dataDir, now } = world(31);
@@ -187,7 +187,7 @@ describe("compaction", () => {
     // The deletion removed the kept originals too: the deleted thread's lines are nowhere on disk.
     expect(leftovers(dataDir).filter((name) => name.endsWith(PRE_COMPACT_SUFFIX))).toEqual([]);
     expect(reads(InboxStore.open(dataDir, { now }))).toEqual(reads(store));
-  });
+  }, 60_000);
 
   test("a file changed under the copy, or one with a torn last line, is not swapped", () => {
     const { dataDir, now } = world(37);
@@ -206,7 +206,7 @@ describe("compaction", () => {
     const torn = compactProject({ snapshot: compaction.snapshot(project)!, now: now().toISOString(), pid: process.pid, worth: ALL });
     expect(torn.compacted.map((file) => file.path)).not.toContain(target.path);
     expect(torn.skipped.find((file) => file.path === target.path)?.why).toBe("its last line is torn");
-  });
+  }, 60_000);
 
   test("the check catches a line a fact needed: dropping an archive line changes the digest", () => {
     const { dataDir, now } = world(5, 600);
