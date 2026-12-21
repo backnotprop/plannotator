@@ -301,7 +301,7 @@ import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } fr
 import { InboxRecordDirectory } from "./store-log/directory";
 import { INBOX_THREAD_CACHE_LIMITS, InboxThreadCache, type InboxRecordView, type InboxThreadCacheLimits } from "./store-log/thread-cache";
 import { InboxMessageIndexes } from "./store-indexes";
-import { usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
+import { usageCountsFrom, usageFirstAgentOf, usageMessageOf, usageQuestionOf, type UsageDayInput, type UsageMessage, type UsageQuestion } from "./usage-days";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
@@ -1435,6 +1435,8 @@ export class InboxStore {
   private readonly questionRefs = new Map<string, UsageMessage | null>();
   /** Each question as the usage facts read it, worked out again when it or a message it names changes. */
   private readonly usageQuestions = new Map<string, UsageQuestion>();
+  /** Whether `usageQuestions` is built: once, from the questions and the messages they name, never during the start. */
+  private usageQuestionsBuilt = false;
   /** The questions a sent reply or a replacing message is named by (the asking message's are `messageQuestions`). */
   private readonly refQuestions = new Map<string, string[]>();
   /**
@@ -1692,6 +1694,8 @@ export class InboxStore {
       this.replyDrafts.set(threadId, draft);
       if (lastKey) this.replyDraftKeys.set(threadId, lastKey);
     }
+    const countFrom = usageCountsFrom(this.now());
+    this.messageIndexes.usageDays.countFrom(countFrom);
     const apply = (line: InboxLine, place?: InboxLinePlace) => this.apply(line, place);
     // Threads leave memory during the replay past a wider window, their summaries worked out as they go (`leaving`);
     // the rest are worked out once it ends, so the first list reads none from disk.
@@ -1699,6 +1703,7 @@ export class InboxStore {
     try {
       if (!this.log.replay(apply)) {
         this.clearRecords();
+        this.messageIndexes.usageDays.countFrom(countFrom);
         this.log.replay(apply, { sort: true });
       }
       this.repairUnsentAnswers();
@@ -2055,7 +2060,7 @@ export class InboxStore {
           const message = this.messages.get(ref);
           this.questionRefs.set(ref, message ? usageMessageOf(message) : null);
         }
-        this.usageQuestions.set(line.record.id, usageQuestionOf(line.record, this.usageRefs));
+        if (this.usageQuestionsBuilt) this.usageQuestions.set(line.record.id, usageQuestionOf(line.record, this.usageRefs));
         break;
       }
       case "annotation":
@@ -9994,14 +9999,26 @@ export class InboxStore {
   /** A message a question names changed: it, and the questions that read it, as the usage facts read them. */
   private usageRefChanged(record: InboxMessage): void {
     this.questionRefs.set(record.id, usageMessageOf(record));
+    if (!this.usageQuestionsBuilt) return;
     for (const id of [...(this.messageQuestions.get(record.id) ?? []), ...(this.refQuestions.get(record.id) ?? [])]) {
       const question = this.questions.get(id);
       if (question) this.usageQuestions.set(id, usageQuestionOf(question, this.usageRefs));
     }
   }
 
+  /**
+   * Work out each question as the usage facts read it, once: from the questions and the copies of the messages they
+   * name, so no thread is read. On first use, or when the server is idle after its start (the first report waits minutes).
+   */
+  prepareUsageFacts(): void {
+    if (this.usageQuestionsBuilt) return;
+    for (const question of this.questions.values()) this.usageQuestions.set(question.id, usageQuestionOf(question, this.usageRefs));
+    this.usageQuestionsBuilt = true;
+  }
+
   /** What the usage report's day facts read (inbox-usage-facts.ts), from the indexes: no message is read. */
   usageDayInput(): UsageDayInput {
+    this.prepareUsageFacts();
     const days = this.messageIndexes.usageDays;
     const questions = this.usageQuestions;
     return {
@@ -10022,6 +10039,7 @@ export class InboxStore {
   }
 
   usageQuestion(id: string): UsageQuestion | undefined {
+    this.prepareUsageFacts();
     return this.usageQuestions.get(id);
   }
 
@@ -10113,6 +10131,7 @@ export class InboxStore {
     this.messageQuestions.clear();
     this.questionRefs.clear();
     this.usageQuestions.clear();
+    this.usageQuestionsBuilt = false;
     this.refQuestions.clear();
     this.questionsByReply.clear();
     this.namedThreads.clear();

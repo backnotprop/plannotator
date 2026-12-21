@@ -6,6 +6,7 @@
  */
 import { decisionRowOf, type DecisionFate } from "../../core/inbox-decision-rules";
 import { isAgentAuthor, isInboxCoordinatorReply, isInboxNote, isPersonAuthor, type InboxLaunchRecord, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { USAGE_MAX_DAYS_BACK } from "../../core/usage-metrics";
 import type { DecisionDataInput } from "./decision-data";
 
 export const usageDayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
@@ -162,27 +163,46 @@ function sameKinds(a: InboxMessage["attachments"], b: InboxMessage["attachments"
 }
 
 /** Every field the counts read is the same: a later line that changes none (most) costs nothing more. */
-function sameUsage(a: InboxMessage, b: InboxMessage): boolean {
+function sameUsage(a: InboxMessage, b: InboxMessage, since: string): boolean {
+  if (
+    !(
+      a.created_at === b.created_at &&
+      a.thread_id === b.thread_id &&
+      (a.reply_to === null) === (b.reply_to === null) &&
+      a.resolved_at === b.resolved_at &&
+      !a.taken_back_at === !b.taken_back_at &&
+      a.author.kind === b.author.kind &&
+      reasks(a) === reasks(b) &&
+      ((!a.launch && !b.launch) || JSON.stringify(a.launch) === JSON.stringify(b.launch))
+    )
+  )
+    return false;
+  // Before the counts' first day only the fields above count.
+  if (utcWritten(a.created_at) && a.created_at < since) return true;
   return (
-    a.created_at === b.created_at &&
-    a.thread_id === b.thread_id &&
-    (a.reply_to === null) === (b.reply_to === null) &&
-    a.resolved_at === b.resolved_at &&
-    !a.taken_back_at === !b.taken_back_at &&
-    a.author.kind === b.author.kind &&
     hostOf(a) === hostOf(b) &&
     sessionOf(a) === sessionOf(b) &&
     sameKinds(a.attachments, b.attachments) &&
     nudged(a) === nudged(b) &&
     !a.scheduled_run === !b.scheduled_run &&
     runFailed(a) === runFailed(b) &&
-    reasks(a) === reasks(b) &&
-    usagePersonAnswer(a) === usagePersonAnswer(b) &&
-    ((!a.launch && !b.launch) || JSON.stringify(a.launch) === JSON.stringify(b.launch))
+    usagePersonAnswer(a) === usagePersonAnswer(b)
   );
 }
 
+/**
+ * The first day the per-day counts keep, for a store opened at `now`: a report asks at most `USAGE_MAX_DAYS_BACK` days
+ * back, and its idle count looks a week before that day. Older messages count only toward each root and each thread's
+ * earliest agent message, so the start's replay spends little on them.
+ */
+export function usageCountsFrom(now: Date): string {
+  return new Date(now.getTime() - (USAGE_MAX_DAYS_BACK + 8) * 86_400_000).toISOString().slice(0, 10);
+}
+
 export class InboxUsageDays {
+  /** The first day counted per day (`usageCountsFrom`); "" counts every day. */
+  private since = "";
+  private sinceMs = Number.NEGATIVE_INFINITY;
   /** Roots by their archive's day, taken back or not. */
   private readonly archived = new Tally();
   /** The rest count messages not taken back with a day. Roots by day. */
@@ -203,8 +223,10 @@ export class InboxUsageDays {
   private readonly replies = new Map<string, Map<string, number[]>>();
   /** Each root: its thread, its day and its archive's day ("" for none). */
   private readonly rootDays = new Map<string, { thread: string; day: string; resolved: string }>();
-  /** Per thread, its earliest agent message (ms); null when a later line took that one away (read the thread). */
+  /** Per thread, its earliest agent message (ms) from `since` on; null when a later line took that one away (read the thread). */
   private readonly firstAgent = new Map<string, number | null>();
+  /** Per thread, its agents' messages before `since`. */
+  private readonly oldAgents = new Tally();
   /** Each message's launch, taken back or not. */
   private readonly launchOf = new Map<string, InboxLaunchRecord>();
   /** Per thread, the person's Re-ask notes, taken back or not: a thread with none has no question to ask again. */
@@ -220,8 +242,18 @@ export class InboxUsageDays {
     return day;
   }
 
+  /** Set before any message is counted (the store's load). */
+  countFrom(day: string): void {
+    this.since = day;
+    this.sinceMs = day ? Date.parse(`${day}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
+  }
+
+  get countsFrom(): string {
+    return this.since;
+  }
+
   message(prev: InboxMessage | undefined, next: InboxMessage): void {
-    if (prev && sameUsage(prev, next)) return;
+    if (prev && sameUsage(prev, next, this.since)) return;
     if (prev) this.count(prev, -1);
     this.count(next, 1);
   }
@@ -238,12 +270,16 @@ export class InboxUsageDays {
     if (m.taken_back_at) return;
     const day = this.dayOf(m.created_at);
     if (!day) return;
-    addIn(this.threads, day, m.thread_id, by);
     if (root) {
       this.roots.add(day, by);
       if (by > 0) this.rootDays.set(m.id, { thread: m.thread_id, day, resolved });
       else this.rootDays.delete(m.id);
     }
+    if (day < this.since) {
+      if (m.author.kind === "agent") this.oldAgents.add(m.thread_id, by);
+      return;
+    }
+    addIn(this.threads, day, m.thread_id, by);
     if (m.author.kind === "agent") {
       this.agentMessages.add(day, by);
       const host = hostOf(m);
@@ -293,7 +329,7 @@ export class InboxUsageDays {
   launch = (id: string) => this.launchOf.get(id);
   hasReaskNotes = (threadId: string) => this.reaskNotes.get(threadId) > 0;
 
-  /** Each thread's newest day on or before `day`. */
+  /** Each thread's newest day on or before `day`, from `since` on (a thread missing had none since). */
   newestUpTo(day: string): Map<string, string> {
     const out = new Map<string, string>();
     for (const [d, threads] of this.threads) {
@@ -308,6 +344,8 @@ export class InboxUsageDays {
 
   /** `UsageDayInput.firstAgentAt` from what is kept; null when only the thread can tell. */
   firstAgentUpTo(threadId: string, day: string): number | undefined | null {
+    // One before `since` is earlier than every time a report reads, which is all the answer is compared with.
+    if (this.oldAgents.get(threadId) > 0) return usageFirstBefore(this.sinceMs);
     const at = this.firstAgent.get(threadId);
     if (at === undefined || at === null) return at;
     // Kept only while its day is its time's UTC day: the earliest time is then the earliest day too.
@@ -334,9 +372,13 @@ export class InboxUsageDays {
       rootDays: Object.fromEntries([...this.rootDays].sort(byKey)),
       launches: Object.fromEntries([...this.launchOf].sort(byKey)),
       reaskNotes: tally(this.reaskNotes),
+      oldAgents: tally(this.oldAgents),
     };
   }
 }
+
+/** What `firstAgentAt` answers for a thread whose earliest agent message is before the counts' first day. */
+export const usageFirstBefore = (sinceMs: number) => sinceMs - 1;
 
 /** The thread's earliest agent message on or before `day`, from its messages: what `firstAgentAt` answers. */
 export function usageFirstAgentOf(messages: Iterable<InboxMessage>, day: string): number | undefined {

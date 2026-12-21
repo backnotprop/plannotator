@@ -4,6 +4,8 @@
  * held and with the data opened again one thread at a time, and that second store reads no thread back.
  */
 import { afterAll, expect, test } from "bun:test";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { USAGE_MAX_DAYS_BACK } from "@plannotator/core/usage-metrics";
 import { everyThreadWorld, withReads } from "../../tests/helpers/every-thread-world";
 import { walkUsageFacts } from "../../tests/helpers/usage-facts-walk";
 import { inboxUsageFacts } from "./inbox-usage-facts";
@@ -34,4 +36,19 @@ test("every day's facts are the walk's, held and read back, and the read-back st
     if (walked.some(([path, n]) => path === "inbox.threads.active" && n > 0)) busy++;
   }
   expect(busy).toBeGreaterThan(5);
+});
+
+test("opened later, the counts skip what no report asks, and every day a report asks is the walk's", () => {
+  const times = [...w.store.streamMessages()].map((m) => m.created_at).sort();
+  const lastDay = Date.parse(`${times.at(-1)!.slice(0, 10)}T00:00:00Z`);
+  for (const after of [4, 7, 10]) {
+    const at = lastDay + after * 86_400_000 + 12 * 3_600_000;
+    const later = InboxStore.open(w.dataDir, { now: () => new Date(at), threadCache: { maxThreads: Infinity, maxBytes: Infinity, idleMs: Infinity } });
+    // Some of the world's messages are before the counts' first day.
+    expect(later.kept().indexes.usageDays.countsFrom > times[0]!.slice(0, 10)).toBe(true);
+    for (let back = 0; back <= USAGE_MAX_DAYS_BACK; back++) {
+      const day = new Date(at - back * 86_400_000).toISOString().slice(0, 10);
+      expect(sorted(inboxUsageFacts(day, { ...deps, store: later }))).toEqual(sorted(walkUsageFacts(day, { ...deps, store: w.store })));
+    }
+  }
 });
