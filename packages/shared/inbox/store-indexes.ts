@@ -241,6 +241,8 @@ export class InboxThreadMarks {
   lastAt: number | null = null;
   /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
   firstAgentAt: number | null | undefined = undefined;
+}
+
 export interface Pictured {
   thread: string;
   refs: string[];
