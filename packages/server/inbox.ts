@@ -6182,7 +6182,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /** A connection's word that its next reply keeps failing before a claim: one log line when it starts or changes. */
-  const noteUndeliverable = inboxUndeliverableNotes();
+  const undeliverable = inboxUndeliverableNotes();
 
   /** `{ session, waitMs? }`: answers at once when a reply waits, else holds up to 25 s for one. */
   const bridgePoll = async (req: Request): Promise<Response> => {
@@ -6191,7 +6191,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Its first contact: it read the person's rules as they are now when it started; and whether its wakes' words carry
     // the "rules changed" paragraph (an older connection drops it). inbox-rules-told.ts.
     rulesTold.seen(session, bridgeHost(body), body[INBOX_RULES_CHANGED_POLL_FIELD] === true, body[INBOX_CONTEXT_SINCE_POLL_FIELD]);
-    noteUndeliverable(session, body[INBOX_UNDELIVERABLE_POLL_FIELD]);
+    undeliverable.note(session, body[INBOX_UNDELIVERABLE_POLL_FIELD]);
     const requested = typeof body.waitMs === "number" && Number.isFinite(body.waitMs) ? body.waitMs : 0;
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
@@ -8102,6 +8102,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorRunDeps: Omit<CoordinatorRunDeps, "coordinators" | "start" | "linked"> = {
     launchOn: () => launch.enabled(),
     mayWake,
+    heldUp: (session) => {
+      const connection = live.deliveryConnectionOf(session);
+      if (connection?.inbox_off) return { by: "inbox_off" };
+      if (connection?.held) return { by: "held" };
+      const since = undeliverable.since((polled) => threadAgents.isMe(session, polled));
+      return since === null ? null : { by: "not_taking", since };
+    },
     root: (threadId) => store.message(threadId),
     threadOwner: (threadId) => store.threadOwner(threadId),
     agents: threadAgents,
