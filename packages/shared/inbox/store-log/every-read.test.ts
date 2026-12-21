@@ -176,3 +176,30 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
   expect(Object.entries(readBack.count).filter(([, n]) => n > 4)).toEqual([]);
   expect([readBack.count.decisions, readBack.count.decisionsBare]).toEqual([0, 0]);
 });
+
+test("a project's threads, their removed PRs and its list read no thread once summaries are kept, taken-back threads too", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-kept-reads-"));
+  roots.push(dataDir);
+  let clock = Date.parse("2026-10-01T09:00:00.000Z");
+  const writer = InboxStore.open(dataDir, { now: () => new Date((clock += 1000)) });
+  const project = writer.ensureProject({ name: "web", root: "/work/web" });
+  for (let i = 0; i < 40; i++) writer.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: null }, body: `note ${i}`, subject: `s ${i}`, reply_to: null });
+  for (let i = 0; i < 3; i++) writer.takeBack(writer.sendMessage({ project_id: project.id, author: { kind: "person" }, body: `draft ${i}`, subject: null, reply_to: null }).message.id);
+
+  const whole = InboxStore.open(dataDir, { now: () => new Date(clock) });
+  const store = InboxStore.open(dataDir, { now: () => new Date(clock), threadCache: { maxThreads: 5, maxBytes: Number.POSITIVE_INFINITY, idleMs: Number.POSITIVE_INFINITY } });
+  const measured = <T>(read: () => T) => {
+    const before = store.kept().cache.stats().reads;
+    const value = read();
+    return { value, reads: store.kept().cache.stats().reads - before };
+  };
+  const threads = measured(() => store.threadsOf(project.id));
+  const removed = measured(() => threads.value.flatMap((thread) => store.threadPullsRemoved(thread.thread_id, "")));
+  const list = measured(() => store.listRows({ projectId: project.id }));
+  const listAgain = measured(() => store.listRows({ projectId: project.id }));
+  expect([threads.reads, removed.reads, list.reads, listAgain.reads]).toEqual([0, 0, 0, 0]);
+  expect(threads.value).toHaveLength(40);
+  expect(threads.value).toEqual(whole.threadsOf(project.id));
+  expect(threads.value).toEqual(threads.value.map((thread) => store.threadSummary(thread.thread_id)!));
+  expect(list.value).toEqual(whole.listRows({ projectId: project.id }));
+});

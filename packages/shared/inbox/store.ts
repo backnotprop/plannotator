@@ -1089,6 +1089,11 @@ const ROW_MESSAGE_FIELDS = [
 ] as const satisfies readonly (keyof InboxMessage)[];
 export type InboxRowMessage = Pick<InboxMessage, (typeof ROW_MESSAGE_FIELDS)[number]>;
 
+function summaryOfRow(row: InboxRowFacts): InboxThreadSummary {
+  const { thread_id, project_id, subject, author, created_at, last_at, last_author, message_count, resolved_at, questions, waiting_on_person } = row;
+  return { thread_id, project_id, subject, author, created_at, last_at, last_author, message_count, resolved_at, questions, waiting_on_person };
+}
+
 function rowMessage(message: InboxMessage): InboxRowMessage {
   const out: Record<string, unknown> = {};
   for (const key of ROW_MESSAGE_FIELDS) if (key in message) out[key] = message[key];
@@ -3842,11 +3847,9 @@ export class InboxStore {
   /** A project's threads (a combined project's, all of them), the newest activity first. */
   threadsOf(projectId: string): InboxThreadSummary[] {
     const out: InboxThreadSummary[] = [];
-    const roots = new Set(this.projectGroup(projectId).flatMap((id) => [...(this.rootsByProject.get(id) ?? [])]));
-    for (const message of this.inLogOrder(roots)) {
-      if (message.thread_id !== message.id || this.ghostParents.has(message.id) || !this.sameProject(message.project_id, projectId)) continue;
-      const summary = this.threadSummary(message.id);
-      if (summary) out.push(summary);
+    for (const id of new Set(this.projectGroup(projectId).flatMap((group) => [...(this.rootsByProject.get(group) ?? [])]))) {
+      const facts = this.summaryOf(id);
+      if (facts && this.sameProject(facts.root.project_id, projectId)) out.push(summaryOfRow(facts.row));
     }
     return out.sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
   }
@@ -3892,6 +3895,7 @@ export class InboxStore {
   private summaryOf(threadId: string): InboxThreadFacts | null {
     const kept = this.keptFacts.get(threadId);
     if (kept) return kept;
+    if (this.takenBackIds.has(threadId)) return null;
     const facts = this.threadFacts(threadId);
     if (facts) {
       this.keptFacts.set(threadId, facts);
@@ -10101,6 +10105,7 @@ export class InboxStore {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
+    this.lastSentAts.clear();
     this.threadLines.clear();
     this.latest.clear();
     this.records = new InboxRecordDirectory();
@@ -12483,7 +12488,7 @@ export class InboxStore {
 
   /** The thread's PRs removed at or after `since` and not back on it, the latest removal first. */
   threadPullsRemoved(threadId: string, since: string): InboxThreadPull[] {
-    const root = this.messages.get(threadId)?.thread_id ?? threadId;
+    const root = this.messageThread(threadId) ?? threadId;
     const out: InboxThreadPull[] = [];
     for (const id of this.pullIdsByThread.get(root) ?? []) {
       const record = this.pullsById.get(id);

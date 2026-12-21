@@ -54,6 +54,7 @@ export interface InboxThreadSource {
 }
 
 interface Slot {
+  threadId: string;
   state: "loading" | "resident";
   /** Each message's id and estimated bytes. */
   messages: Map<string, number>;
@@ -66,12 +67,17 @@ interface Slot {
 /** The messages as a Map's reads: answered from the resident threads, or by reading the message's thread. */
 export class InboxRecordView {
   private readonly map = new Map<string, InboxMessage>();
+  private readonly owners = new Map<string, Slot>();
 
   constructor(private readonly cache: InboxThreadCache) {}
 
   get(id: string): InboxMessage | undefined {
     const hit = this.map.get(id);
-    if (hit !== undefined || !this.cache.read(id)) return hit;
+    if (hit !== undefined) {
+      this.cache.touch(this.owners.get(id)!);
+      return hit;
+    }
+    if (!this.cache.read(id)) return undefined;
     return this.map.get(id);
   }
 
@@ -85,18 +91,21 @@ export class InboxRecordView {
   }
 
   /** @internal The cache's own writes. */
-  put(id: string, record: InboxMessage): void {
+  put(id: string, record: InboxMessage, slot: Slot): void {
     this.map.set(id, record);
+    this.owners.set(id, slot);
   }
 
   /** @internal */
   drop(id: string): void {
     this.map.delete(id);
+    this.owners.delete(id);
   }
 
   /** @internal */
   clear(): void {
     this.map.clear();
+    this.owners.clear();
   }
 
   /** @internal Whether it is held now, without reading anything. */
@@ -109,6 +118,8 @@ export class InboxThreadCache {
   readonly messages = new InboxRecordView(this);
   /** Resident and loading threads, least recently used first. */
   private readonly slots = new Map<string, Slot>();
+  /** The last slot in `slots`: a read of the thread used last moves nothing. */
+  private newest: Slot | null = null;
   private bytes = 0;
   private holding = 0;
   private replay = false;
@@ -138,16 +149,21 @@ export class InboxThreadCache {
   use(threadId: string): void {
     const slot = this.slots.get(threadId);
     if (slot?.state === "loading") throw new Error(`Inbox thread ${threadId} used while it is being read.`);
-    if (slot) {
-      // While a leaving thread's summary is worked out nothing is evicted, so the order and the time need no upkeep.
-      if (this.holding > 0) return;
-      this.slots.delete(threadId);
-      this.slots.set(threadId, slot);
-      slot.usedAt = this.now();
-      return;
-    }
+    if (slot) return this.touch(slot);
     this.load(threadId);
     this.trim(threadId);
+  }
+
+  /** @internal A read or write of a resident thread: it becomes the most recently used. */
+  touch(slot: Slot): void {
+    // While a leaving thread's summary is worked out nothing is evicted, so the order and the time need no upkeep.
+    if (this.holding > 0 || slot.state !== "resident") return;
+    if (this.newest !== slot) {
+      this.slots.delete(slot.threadId);
+      this.slots.set(slot.threadId, slot);
+      this.newest = slot;
+    }
+    slot.usedAt = this.now();
   }
 
   /** A store call writes to this thread from now (`on`) until it is done: nothing it reads meanwhile evicts it. */
@@ -199,6 +215,7 @@ export class InboxThreadCache {
 
   clear(): void {
     this.slots.clear();
+    this.newest = null;
     this.busyThreads.clear();
     this.bytes = 0;
     this.messages.clear();
@@ -213,12 +230,13 @@ export class InboxThreadCache {
     slot.messages.set(id, bytes);
     slot.bytes += bytes - was;
     this.bytes += bytes - was;
-    this.messages.put(id, record);
+    this.messages.put(id, record, slot);
   }
 
   private load(threadId: string): void {
-    const slot: Slot = { state: "loading", messages: new Map(), bytes: 0, usedAt: this.now(), unbacked: new Set() };
+    const slot: Slot = { threadId, state: "loading", messages: new Map(), bytes: 0, usedAt: this.now(), unbacked: new Set() };
     this.slots.set(threadId, slot);
+    this.newest = slot;
     try {
       this.source.read(threadId, (id, record, bytes) => this.place(slot, id, record, bytes * ESTIMATE_PER_LINE_BYTE));
     } catch (error) {
@@ -255,6 +273,7 @@ export class InboxThreadCache {
     for (const id of slot.messages.keys()) this.messages.drop(id);
     this.bytes -= slot.bytes;
     this.slots.delete(threadId);
+    if (this.newest === slot) this.newest = null;
     if (!force) this.evictions++;
   }
 }

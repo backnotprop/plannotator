@@ -426,7 +426,7 @@ import { claudePlanWindows, codexPlanWindows, createPlanLimits } from "./inbox-p
 import { codexRoom, codexResetReading, claudeRoom, reportedRoom, type LimitReading } from "./inbox-limit-waits";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
-import { readComputerLoad } from "./inbox-computer-load";
+import { macMemoryOf, macSysctl, readComputerLoad } from "./inbox-computer-load";
 import { createUsageRefresh } from "./inbox-usage-refresh";
 import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
@@ -747,12 +747,8 @@ const INBOX_MEMORY_SHORT = 0.1;
 async function inboxMemoryShort(): Promise<boolean> {
   if (process.platform !== "darwin") return freemem() < totalmem() * INBOX_MEMORY_SHORT;
   // macOS's freemem counts only free pages (under 10% on a Mac with most memory available); the kernel's level is what its memory pressure reads.
-  try {
-    const level = Number((await new Response(Bun.spawn(["sysctl", "-n", "kern.memorystatus_level"], { stderr: "ignore" }).stdout).text()).trim());
-    return Number.isFinite(level) && level > 0 && level < INBOX_MEMORY_SHORT * 100;
-  } catch {
-    return false;
-  }
+  const level = macMemoryOf(await macSysctl(["kern.memorystatus_level"])).memory_free_percent;
+  return level !== null && level > 0 && level < INBOX_MEMORY_SHORT * 100;
 }
 /** The cards read's list rows per initiative for its tagged threads: what the preview lists, plus the thread it is opened in (left out there). */
 const INITIATIVE_THREAD_ROWS = INBOX_INITIATIVE_PEEK_THREADS + 1;
