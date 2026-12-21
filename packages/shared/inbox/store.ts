@@ -1037,12 +1037,14 @@ function withAddedPageActions(prev: InboxMessage | undefined, line: InboxMessage
 /** What the live sessions answered while rows were worked out: each call, how to ask it again, and its answer. */
 type PresenceCalls = Map<string, { ask: () => unknown; answer: string }>;
 
-/** A thread's row as `threadFacts` works it out from the thread alone: what `decoratedRow` adds at read time is null in its place. */
+/**
+ * A thread's row as `threadFacts` works it out from the thread alone: what `decoratedRow` adds at read time is null in
+ * its place (`super` too, when the thread has one), so the row keeps its keys' order.
+ */
 export type InboxRowFacts = Omit<InboxListRow, "unsent" | "delivery" | "project" | "super" | "section" | "unread" | "session_ended"> & {
   unsent: null;
   delivery: null;
   project: null;
-  super?: null;
 };
 
 /** A thread's summary: its row facts, and the messages and counts the read-time decoration reads (`decoratedRow`). */
@@ -3031,7 +3033,6 @@ export class InboxStore {
     return {
       directory: this.records,
       indexes: this.messageIndexes,
-      candidates: this.deliveryCandidates as ReadonlyMap<string, InboxMessage>,
       summary: (threadId: string): InboxThreadFacts | null => {
         const kept = this.keptFacts.get(threadId);
         if (kept) return kept;
