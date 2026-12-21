@@ -8,6 +8,7 @@
  * Test-only.
  */
 import { closeSync, openSync, readSync } from "node:fs";
+import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
 import { inboxQuestionState } from "@plannotator/core/inbox-questions";
 import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "../store";
@@ -136,6 +137,12 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     blobs: [...indexes.blobs.keys()].sort(),
     attachments: Object.fromEntries([...attachmentIds].map((id) => [id, sortedIds(indexes.attachments.get(id) ?? [])[0] ?? null])),
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
+    marks: threads.map((id) => {
+      const m = indexes.threadMarks.get(id);
+      return [id, m?.artifacts ?? 0, m?.agentFiles ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id)];
+    }),
+    agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
+    rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
     rows: keptRows,
     readBack,
   };
@@ -161,10 +168,34 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
         .map((m) => [m.id, { project: m.project_id, thread: m.thread_id, blobs: [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => a.sent_sha256).concat(m.guide ? [m.guide.sha256] : []), attachments: (m.attachments ?? []).map((a) => a.id) }] as const)
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
+    marks: threads.map((id) => scanMarks(id, store.threadMessageIds(id).map((m) => store.message(m)!))),
+    agentHosts: scanAgentHosts(threads.flatMap((id) => store.threadMessageIds(id).map((m) => store.message(m)!))),
+    rootAgentHosts: [...new Set(messages.flatMap((m) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host ? [m.author.host] : [])))].sort(),
     rows: todayRows,
     readBack: heldRecords,
   };
   return { kept, today };
+}
+
+function scanMarks(threadId: string, thread: readonly InboxMessage[]): unknown[] {
+  const files = (m: InboxMessage) => !!m.attachments?.length || !!m.inline_images?.length;
+  const count = (test: (m: InboxMessage) => boolean) => thread.filter(test).length;
+  const firstAgent = thread.find((m) => m.author.kind === "agent");
+  return [
+    threadId,
+    count((m) => files(m) || !!m.guide || (m.author.kind === "agent" && mayHoldInboxHtmlBlock(m.body))),
+    count((m) => m.author.kind === "agent" && files(m)),
+    count((m) => m.author.kind === "agent" && !!m.guide?.review),
+    count((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((f) => f.kind === "image")),
+    Date.parse(thread.at(-1)?.created_at ?? ""),
+    firstAgent ? Date.parse(firstAgent.created_at) : null,
+  ];
+}
+
+function scanAgentHosts(messages: readonly InboxMessage[]): [string, string][] {
+  const out = new Map<string, string>();
+  for (const m of messages) if (m.author.kind === "agent" && m.author.host && (out.get(m.author.host) ?? "") <= m.created_at) out.set(m.author.host, m.created_at);
+  return [...out].sort(([a], [b]) => a.localeCompare(b));
 }
 
 function scanAgentSessions(messages: readonly InboxMessage[], host: string, woke: boolean): Set<string> {

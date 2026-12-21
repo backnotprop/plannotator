@@ -15,6 +15,8 @@ import { join } from "node:path";
 import type { InboxLookWord } from "@plannotator/core/inbox-looks";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
+import { ownLooksRead } from "./inbox-looks";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
@@ -437,3 +439,25 @@ test("what is merged and not in a release is named to the coordinator, on either
     laptop.stop();
   }
 }, 60_000);
+
+test("Review's items read only the threads where an agent sent pictures or files, and are the ones reading every thread gave", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = ownLooksRead(unindexed(w.store), [], 5_000);
+    expect(before.items.length).toBeGreaterThan(3);
+    expect(ownLooksRead(w.store, [], 5_000)).toEqual(before);
+    const evicted = w.evicted();
+    const { value, reads } = withReads(evicted, () => ownLooksRead(evicted, [], 5_000));
+    expect(value).toEqual(before);
+    const agentFiles = w.store.threadIds().filter((id) =>
+      w.store.threadMessageIds(id).some((m) => {
+        const message = w.store.message(m)!;
+        return message.author.kind === "agent" && (!!message.attachments?.length || !!message.inline_images?.length);
+      }),
+    );
+    expect(reads).toBeLessThanOrEqual(agentFiles.length);
+    expect(reads).toBeLessThan(w.store.threadIds().length / 2);
+  } finally {
+    w.remove();
+  }
+});

@@ -2105,6 +2105,69 @@ export class InboxStore {
     }
   }
 
+  /** False when the thread has no artifact for certain (`threadArtifactRefs` is empty): no message is read. */
+  threadMayHoldArtifacts(threadId: string): boolean {
+    return (this.messageIndexes.threadMarks.get(threadId)?.artifacts ?? 0) > 0;
+  }
+
+  /** False when no agent message of the thread has pictures or files: it has no looks (looks.ts). */
+  threadMayHoldLooks(threadId: string): boolean {
+    return (this.messageIndexes.threadMarks.get(threadId)?.agentFiles ?? 0) > 0;
+  }
+
+  /** False when no agent message of the thread carries a review card (inbox-reviews.ts). */
+  threadMayHoldReview(threadId: string): boolean {
+    return (this.messageIndexes.threadMarks.get(threadId)?.reviews ?? 0) > 0;
+  }
+
+  /** Whether a message of the thread has a picture among its files. */
+  threadHasImages(threadId: string): boolean {
+    return (this.messageIndexes.threadMarks.get(threadId)?.images ?? 0) > 0;
+  }
+
+  /** The thread's last message's `created_at` as `Date.parse` reads it (NaN for none). */
+  threadLastAt(threadId: string): number {
+    const at = this.messageIndexes.threadMarks.get(threadId)?.lastAt;
+    if (at !== null && at !== undefined) return at;
+    const ids = this.threadMessageIds(threadId);
+    return Date.parse(this.messages.get(ids[ids.length - 1] ?? threadId)?.created_at ?? "");
+  }
+
+  /** The thread's first agent message's `created_at` as `Date.parse` reads it, or null when no agent wrote in it. */
+  threadFirstAgentAt(threadId: string): number | null {
+    const at = this.messageIndexes.threadMarks.get(threadId)?.firstAgentAt;
+    if (at === undefined) return null;
+    if (at !== null) return at;
+    for (const id of this.threadMessageIds(threadId)) {
+      const message = this.messages.get(id);
+      if (message?.author.kind === "agent") return Date.parse(message.created_at);
+    }
+    return null;
+  }
+
+  /** The agent hosts that started a thread (a root's author). */
+  rootAgentHosts(): string[] {
+    return [...this.messageIndexes.rootAgentHosts.keys()];
+  }
+
+  /** Per agent host, the newest `created_at` of its messages in `threadIds()`'s threads, taken back or not. */
+  agentHostsLastAt(): ReadonlyMap<string, string> {
+    const threads = this.threadIds();
+    // The index counts every message: a message whose thread has no root of its own is read past only by the walk.
+    if (this.messageIndexes.agentHostsLastAtExact && threads.length === this.threadMembers.size) return this.messageIndexes.agentHostsLastAt;
+    const out = new Map<string, string>();
+    for (const threadId of threads) {
+      for (const id of this.threadMessageIds(threadId)) {
+        const message = this.messages.get(id);
+        const author = message?.author;
+        if (author?.kind !== "agent" || !author.host || typeof message!.created_at !== "string") continue;
+        const at = out.get(author.host);
+        if (at === undefined || message!.created_at > at) out.set(author.host, message!.created_at);
+      }
+    }
+    return out;
+  }
+
   /**
    * A thread's artifacts in reading order, keyed as the window keys them
    * (inboxThreadArtifactRefs): what a pin may name, and what the Wall lists.

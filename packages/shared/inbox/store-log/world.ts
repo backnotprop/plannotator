@@ -1,6 +1,6 @@
 /**
  * A realistic Inbox, written through the store's own write paths from a seeded random walk: agents' messages
- * with questions, action items, attachments and hashtags; the person's picks (typed notes too, a key at a time),
+ * with questions, action items, attachments (pictures too), html blocks and hashtags; the person's picks (typed notes too, a key at a time),
  * Sends, re-asks, comments, reads, archives and New messages; an agent naming a thread the person started, and
  * the person sending one on to another session; cards (an agent's drop the person then sees), initiatives, steps
  * and PRs; pins, thread tags, snoozes and reply drafts; project renames and combines; and thread deletions. A refused step (the store's own rules) is skipped, as a person
@@ -89,7 +89,9 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const actionBlock = () => [":::action", `Approve the ${pick(WORDS)} job`, "Stopped: the release", ":::"].join("\n");
   const attachment = (): InboxAttachment => {
     const id = `att_${String(++n).padStart(26, "0")}`;
-    return { id, path: `/work/notes/${id}.md`, named_path: null, name: `${id}.md`, kind: "markdown", sent_sha256: "0".repeat(64), size: 10, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
+    // Every third a picture.
+    const name = n % 3 === 0 ? `${id}.png` : `${id}.md`;
+    return { id, path: `/work/notes/${name}`, named_path: null, name, kind: n % 3 === 0 ? "image" : "markdown", sent_sha256: "0".repeat(64), size: 10, sent_at: "", sent_mtime: "2026-10-01T00:00:00.000Z" };
   };
   const answerFor = (q: InboxQuestion, label: string) => ({ v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [label] });
   const openQuestions = (messageId: string) => store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
@@ -102,6 +104,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     if (chance(0.5)) parts.push("", questionBlock(n++));
     if (chance(0.2)) parts.push("", questionBlock(n++));
     if (chance(0.15)) parts.push("", actionBlock());
+    // Now and then a page in the text (an html block).
+    if (n % 5 === 0) parts.push("", "```html", `<p>${words(3)}</p>`, "```");
     const sent = store.sendMessage({
       project_id: project.id,
       author,

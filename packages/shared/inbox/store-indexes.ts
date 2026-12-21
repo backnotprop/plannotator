@@ -4,6 +4,7 @@
  * the previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
+import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 
 let lastLow = 0;
@@ -210,6 +211,34 @@ function samePlaces(a: string[] | null, b: string[] | null): boolean {
   return a.length === b.length && a.every((place, i) => place === b[i]);
 }
 
+const isImage = (file: { kind: string }) => file.kind === "image";
+const holdsArtifact = (m: InboxMessage) => hasFiles(m) || !!m.guide || (m.author.kind === "agent" && typeof m.body === "string" && mayHoldInboxHtmlBlock(m.body));
+const holdsLook = (m: InboxMessage) => m.author.kind === "agent" && hasFiles(m);
+const holdsReview = (m: InboxMessage) => m.author.kind === "agent" && !!m.guide?.review;
+const holdsImage = (m: InboxMessage) => !!m.attachments?.some(isImage) || !!m.inline_images?.some(isImage);
+const rootAgentHost = (m: InboxMessage) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host) || null;
+const step = (had: boolean, has: boolean) => (has ? 1 : 0) - (had ? 1 : 0);
+
+/**
+ * Per thread, what the reads of every thread ask before they read one: counts of the messages that may give them
+ * something (a thread at 0 gives nothing), and two of its messages' times. A time is null once a later line changed
+ * a message's time or author: the store then reads the thread.
+ */
+export class InboxThreadMarks {
+  /** Files, a guided review, or an agent's text with an html fence (`threadArtifactRefs`). */
+  artifacts = 0;
+  /** An agent's message with pictures or files (Review's looks). */
+  agentFiles = 0;
+  /** An agent's review card (`guide.review`, Reviews). */
+  reviews = 0;
+  /** A picture among the files (the copies' backfill). */
+  images = 0;
+  /** The last message's `created_at`, as `Date.parse` reads it. */
+  lastAt: number | null = Number.NaN;
+  /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
+  firstAgentAt: number | null | undefined = undefined;
+}
+
 export class InboxMessageIndexes {
   readonly keys = new InboxKeyIndex();
   /** 👍s inside their Undo window (`acksPending`, `settleAcks`). */
@@ -246,6 +275,13 @@ export class InboxMessageIndexes {
   readonly reviewLive = new Map<string, Set<string>>();
   /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
   readonly files = new Map<string, { project: string; thread: string; blobs: string[]; attachments: string[] }>();
+  /** Per thread (`InboxThreadMarks`). */
+  readonly threadMarks = new Map<string, InboxThreadMarks>();
+  /** Agent hosts of the thread roots (`rootAgentHosts`). */
+  readonly rootAgentHosts = new Counted();
+  /** Per agent host, its newest message's `created_at` (Feedback's agent names); only grows, so false once a later line changed one. */
+  readonly agentHostsLastAt = new Map<string, string>();
+  agentHostsLastAtExact = true;
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -286,6 +322,7 @@ export class InboxMessageIndexes {
       if (ids) ids.add(id);
       else this.reviewLive.set(next.review_live.key, new Set([id]));
     }
+    this.marks(prev, next);
     if (next.guide || hasFiles(next)) {
       this.files.set(id, { project: next.project_id, thread: next.thread_id, blobs: blobsOf(next), attachments: (next.attachments ?? []).map((a) => a.id) });
     } else if (this.files.size > 0) this.files.delete(id);
@@ -299,6 +336,36 @@ export class InboxMessageIndexes {
       else this.attachments.delete(attachment);
     }
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
+  }
+
+  private marks(prev: InboxMessage | undefined, next: InboxMessage): void {
+    let marks = this.threadMarks.get(next.thread_id);
+    if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
+    const agent = next.author.kind === "agent";
+    if (!prev) {
+      marks.lastAt = Date.parse(next.created_at);
+      if (agent && marks.firstAgentAt === undefined) marks.firstAgentAt = Date.parse(next.created_at);
+    } else {
+      const moved = prev.created_at !== next.created_at;
+      if (moved) marks.lastAt = null;
+      if ((prev.author.kind === "agent") !== agent || (moved && agent)) marks.firstAgentAt = null;
+    }
+    marks.artifacts += step(!!prev && holdsArtifact(prev), holdsArtifact(next));
+    marks.agentFiles += step(!!prev && holdsLook(prev), holdsLook(next));
+    marks.reviews += step(!!prev && holdsReview(prev), holdsReview(next));
+    marks.images += step(!!prev && holdsImage(prev), holdsImage(next));
+    const hostBefore = prev ? rootAgentHost(prev) : null;
+    const host = rootAgentHost(next);
+    if (hostBefore !== host) {
+      if (hostBefore) this.rootAgentHosts.change(hostBefore, -1);
+      if (host) this.rootAgentHosts.change(host, 1);
+    }
+    const author = next.author;
+    if (prev && prev.author.kind === "agent" && (!agent || prev.author.host !== (author as { host?: string | null }).host || prev.created_at !== next.created_at)) this.agentHostsLastAtExact = false;
+    if (author.kind === "agent" && author.host && typeof next.created_at === "string") {
+      const at = this.agentHostsLastAt.get(author.host);
+      if (at === undefined || next.created_at > at) this.agentHostsLastAt.set(author.host, next.created_at);
+    }
   }
 
   private place(place: string, id: string, by: 1 | -1): void {
