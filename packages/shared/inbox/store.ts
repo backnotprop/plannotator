@@ -1,7 +1,7 @@
 /**
  * Plannotator Inbox store: the record log (`store-log/log.ts`; today per-project
- * append-only JSONL under `${dataDir}/inbox/`, `store-log/jsonl-log.ts`), read
- * whole at start and kept in memory.
+ * append-only JSONL under `${dataDir}/inbox/`, `store-log/jsonl-log.ts`), replayed
+ * line by line at start and kept in memory.
  *
  * One writer: the Inbox server process. Every change is ONE line, a full
  * snapshot of the record, persisted through the log; the in-memory view is
