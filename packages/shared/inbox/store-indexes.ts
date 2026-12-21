@@ -4,6 +4,7 @@
  * the previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
  * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
+import { mayHoldInboxHtmlBlock } from "@plannotator/core/inbox-html-blocks";
 import { isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import { grillMeShown } from "./grill-me-tip";
 import { lookMayStand } from "./looks";
@@ -214,6 +215,34 @@ function samePlaces(a: string[] | null, b: string[] | null): boolean {
   return a.length === b.length && a.every((place, i) => place === b[i]);
 }
 
+const isImage = (file: { kind: string }) => file.kind === "image";
+const holdsReview = (m: InboxMessage) => m.author.kind === "agent" && !!m.guide?.review;
+const holdsImage = (m: InboxMessage) => !!m.attachments?.some(isImage) || !!m.inline_images?.some(isImage);
+const rootAgentHost = (m: InboxMessage) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host) || null;
+const step = (had: boolean, has: boolean) => (has ? 1 : 0) - (had ? 1 : 0);
+
+/**
+ * Per thread, what the reads of every thread ask before they read one: counts of the messages that may give them
+ * something (a thread at 0 gives nothing), and two of its messages' times. A time is null when not known (a later line
+ * changed a message's time or author, or the thread has no picture): the store then reads the thread.
+ */
+export class InboxThreadMarks {
+  /** Files, a guided review, or an agent's text with an html fence (`threadArtifactRefs`). */
+  artifacts = 0;
+  /** An agent's message with a picture, film or page to show (Review's looks, `Pictured.shows`). */
+  lookShows = 0;
+  /** Of those, one that may be an item without the thread's merge (`Pictured.stands`). */
+  lookCounts = 0;
+  /** An agent's review card (`guide.review`, Reviews). */
+  reviews = 0;
+  /** A picture among the files (the copies' backfill). */
+  images = 0;
+  /** The last message's `created_at`, as `Date.parse` reads it, while the thread has a picture. */
+  lastAt: number | null = null;
+  /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
+  firstAgentAt: number | null | undefined = undefined;
+}
+
 export interface Pictured {
   thread: string;
   refs: string[];
@@ -267,6 +296,15 @@ export class InboxMessageIndexes {
   readonly reviewLive = new Map<string, Set<string>>();
   /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
   readonly files = new Map<string, { project: string; thread: string; blobs: string[]; attachments: string[] }>();
+  /** Per thread (`InboxThreadMarks`). */
+  readonly threadMarks = new Map<string, InboxThreadMarks>();
+  /** Agent hosts of the thread roots (`rootAgentHosts`). */
+  readonly rootAgentHosts = new Counted();
+  /** Per agent host, its newest message's `created_at` (Feedback's agent names); only grows, so false once a later line changed one. */
+  readonly agentHostsLastAt = new Map<string, string>();
+  agentHostsLastAtExact = true;
+  /** Agent messages whose text may hold an html block (the Wall's artifacts). */
+  readonly htmlMessages = new Set<string>();
   /** Messages holding reopened notes (`reopen_held_at`; `setAsideDue`). */
   readonly reopenHeld = new Set<string>();
   /** The person's messages, not taken back, naming questions set aside or reopened (`setAsideDue`). */
@@ -340,9 +378,11 @@ export class InboxMessageIndexes {
       this.setAsideNotes.set(id, { thread: next.thread_id, set_aside: next.set_aside ?? [], reopened: next.reopened ?? [] });
     } else if (this.setAsideNotes.size > 0) this.setAsideNotes.delete(id);
     setWhile(this.approvalsTold, id, !!next.approvals?.[""]?.told);
+    const picturedBefore = prev && this.pictured.size > 0 ? this.pictured.get(id) : undefined;
     const pictured = picturedOf(next);
     if (pictured) this.pictured.set(id, pictured);
     else if (this.pictured.size > 0) this.pictured.delete(id);
+    this.marks(prev, next, picturedBefore, pictured);
     setWhile(this.goodMarks, id, next.author.kind === "agent" && (!!next.looked?.at || (!!next.ack && !next.ack.reaction)));
     const prevPerson = !!prev && isPersonAuthor(prev.author);
     const repliedBefore = prevPerson ? prev!.reply_to : null;
@@ -371,6 +411,54 @@ export class InboxMessageIndexes {
       else this.attachments.delete(attachment);
     }
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
+  }
+
+  private marks(prev: InboxMessage | undefined, next: InboxMessage, picturedBefore: Pictured | undefined, pictured: Pictured | null): void {
+    const author = next.author;
+    const agent = author.kind === "agent";
+    const hostBefore = prev ? rootAgentHost(prev) : null;
+    const host = rootAgentHost(next);
+    if (hostBefore !== host) {
+      if (hostBefore) this.rootAgentHosts.change(hostBefore, -1);
+      if (host) this.rootAgentHosts.change(host, 1);
+    }
+    if (!prev) {
+      if (agent && author.host && typeof next.created_at === "string") {
+        const at = this.agentHostsLastAt.get(author.host);
+        if (at === undefined || next.created_at > at) this.agentHostsLastAt.set(author.host, next.created_at);
+      }
+    } else if ((prev.author.kind === "agent") !== agent || (agent && ((prev.author as { host?: string | null }).host !== author.host || prev.created_at !== next.created_at))) this.agentHostsLastAtExact = false;
+
+    // A message's earlier html and pictures are kept by id: its earlier record (likely out of the processor's caches) is not read again.
+    const id = next.id;
+    const html = agent && typeof next.body === "string" && mayHoldInboxHtmlBlock(next.body);
+    const hadHtml = !!prev && this.htmlMessages.size > 0 && this.htmlMessages.has(id);
+    if (html !== hadHtml) setWhile(this.htmlMessages, id, html);
+    const artifacts = step(!!prev && (hasFiles(prev) || !!prev.guide || hadHtml), hasFiles(next) || !!next.guide || html);
+    const reviews = step(!!prev && holdsReview(prev), holdsReview(next));
+    const image = holdsImage(next);
+    const images = step(!!prev && holdsImage(prev), image);
+    const shows = step(!!picturedBefore?.shows, !!pictured?.shows);
+    const counts = step(!!picturedBefore?.stands, !!pictured?.stands);
+    const moved = !!prev && prev.created_at !== next.created_at;
+    const turned = !!prev && (prev.author.kind === "agent") !== agent;
+    // Most later lines change none of it: the thread's marks are not looked up.
+    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0) return;
+    let marks = this.threadMarks.get(next.thread_id);
+    if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
+    marks.artifacts += artifacts;
+    marks.reviews += reviews;
+    marks.images += images;
+    marks.lookShows += shows;
+    marks.lookCounts += counts;
+    if (!prev) {
+      // Only a thread with a picture is asked its last time (the picture copies' backfill); any other reads it.
+      marks.lastAt = marks.images > 0 ? Date.parse(next.created_at) : null;
+      if (agent && marks.firstAgentAt === undefined) marks.firstAgentAt = Date.parse(next.created_at);
+      return;
+    }
+    if (moved || (images > 0 && marks.images === 1)) marks.lastAt = null;
+    if (turned || (moved && agent)) marks.firstAgentAt = null;
   }
 
   private threadFacts(prev: InboxMessage | undefined, next: InboxMessage): void {

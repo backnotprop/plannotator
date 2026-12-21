@@ -37,6 +37,8 @@ export interface InboxReviewIndexStore {
   cursor(): number;
   reloadCount(): number;
   threadIds(): string[];
+  /** False when no agent message of the thread carries a review card: it is not read. */
+  threadMayHoldReview(threadId: string): boolean;
   threadMessageIds(threadId: string): readonly string[];
   message(id: string): InboxMessage | null;
   threadSubject(threadId: string): string | null;
@@ -146,6 +148,7 @@ export function createInboxReviewIndex(store: InboxReviewIndexStore): InboxRevie
       };
       const threads: InboxReviewThread[] = [];
       for (const threadId of store.threadIds()) {
+        if (!store.threadMayHoldReview(threadId)) continue;
         const thread = inboxReviewThreadOf(store, threadId, sourceOf);
         if (thread) threads.push(thread);
       }
