@@ -244,6 +244,8 @@ export class InboxMessageIndexes {
   readonly agentThreads = new Map<string, Set<string>>();
   /** Per live review key (`review_live.key`), the messages that ever carried it (only added to; `reviewLiveThread`). */
   readonly reviewLive = new Map<string, Set<string>>();
+  /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
+  readonly files = new Map<string, { project: string; thread: string; blobs: string[]; attachments: string[] }>();
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -284,6 +286,9 @@ export class InboxMessageIndexes {
       if (ids) ids.add(id);
       else this.reviewLive.set(next.review_live.key, new Set([id]));
     }
+    if (next.guide || hasFiles(next)) {
+      this.files.set(id, { project: next.project_id, thread: next.thread_id, blobs: blobsOf(next), attachments: (next.attachments ?? []).map((a) => a.id) });
+    } else if (this.files.size > 0) this.files.delete(id);
     if (!hasFiles(next) && !(prev && hasFiles(prev))) return;
     const had = new Set(prev ? attachmentIdsOf(prev) : []);
     const has = new Set(attachmentIdsOf(next));

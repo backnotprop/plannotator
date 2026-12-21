@@ -2671,20 +2671,30 @@ export class InboxStore {
     return (this.threadMembers.get(threadId) ?? []).map((id) => this.messages.get(id)!).filter((message) => !message.taken_back_at);
   }
 
-  /** Every message kept, in no promised order. */
-  everyMessage(): Iterable<InboxMessage> {
-    return this.storedMessages();
+  /** The thread of a stored message, from the record directory: no message is read. */
+  private messageThread(id: string): string | undefined {
+    const entry = this.records.find("message", id);
+    return entry < 0 ? undefined : (this.records.threadOf(entry) ?? undefined);
   }
 
   /**
-   * Every stored message, in the order each was first written, read from `latest`: the walk of every message the reads
-   * that still need one make (memory piece 4 moves them off it).
+   * Every stored message, thread by thread in the order the threads began and each thread's in log order: a thread in
+   * memory from there, any other read from its lines without keeping it, so a walk of every message never fills or
+   * empties the thread cache. Callers that need an order across threads sort (`messageCursor`).
    */
-  private *storedMessages(): Generator<InboxMessage> {
-    for (const key of this.entryKeys) {
-      if (!key?.startsWith("message:")) continue;
-      const line = this.latest.get(key);
-      if (line?.kind === "message") yield line.record;
+  *streamMessages(): Generator<InboxMessage> {
+    for (const threadId of [...this.threadMembers.keys()]) {
+      if (this.cache.state(threadId) === "resident") {
+        for (const id of this.threadMembers.get(threadId) ?? []) {
+          const message = this.messages.get(id);
+          if (message) yield message;
+        }
+        continue;
+      }
+      if (!this.threadMembers.has(threadId)) continue;
+      const read: InboxMessage[] = [];
+      this.readThread(threadId, (_id, record) => read.push(record));
+      yield* read;
     }
   }
 
@@ -5984,7 +5994,7 @@ export class InboxStore {
                   : kind === "thread_pull"
                     ? this.pullsById.get(id)?.thread_id
                     : undefined;
-        const threadId = messageId ? this.messages.get(messageId)?.thread_id : undefined;
+        const threadId = messageId ? this.messageThread(messageId) : undefined;
         if (threadId) perThread.set(threadId, (perThread.get(threadId) ?? 0) + lineBytes);
       });
       bytes += onDisk;
@@ -8888,18 +8898,14 @@ export class InboxStore {
     if (line && line.kind === "annotation") this.latest.set(key, { ...line, record });
   }
 
-  /** Each thread of a project with the blobs its attachments use. */
+  /** Each thread of a project with the blobs its messages' files, body images and guided reviews use. */
   private threadBlobs(projectId: string): Map<string, Set<string>> {
     const out = new Map<string, Set<string>>();
-    for (const message of this.storedMessages()) {
-      if (message.project_id !== projectId || (!message.attachments?.length && !message.inline_images?.length && !message.guide)) continue;
-      const blobs = out.get(message.thread_id) ?? new Set<string>();
-      for (const attachment of message.attachments ?? []) blobs.add(attachment.sent_sha256);
-      // The images its body shows, captured as files of the thread.
-      for (const image of message.inline_images ?? []) blobs.add(image.sent_sha256);
-      // A guided review's snapshot is a blob too (step 5).
-      if (message.guide) blobs.add(message.guide.sha256);
-      out.set(message.thread_id, blobs);
+    for (const files of this.messageIndexes.files.values()) {
+      if (files.project !== projectId) continue;
+      const blobs = out.get(files.thread) ?? new Set<string>();
+      for (const sha256 of files.blobs) blobs.add(sha256);
+      out.set(files.thread, blobs);
     }
     return out;
   }
@@ -9285,7 +9291,7 @@ export class InboxStore {
     return {
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
       labelOf: (id) => this.decisionProjectLabel(id),
-      messages: [...this.storedMessages()],
+      messages: { [Symbol.iterator]: () => this.streamMessages() },
       byId: this.messages,
       closedByArchive: (message) => this.closedByArchive(message),
       reaskListedIds: (threadId) => this.reaskListedIds(threadId),
@@ -9402,13 +9408,9 @@ export class InboxStore {
     this.load();
     const used = pendingInboxUploadBlobs(this.dir);
     const attachmentIds = new Set<string>();
-    for (const message of this.storedMessages()) {
-      for (const attachment of message.attachments ?? []) {
-        used.add(attachment.sent_sha256);
-        attachmentIds.add(attachment.id);
-      }
-      for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
-      if (message.guide) used.add(message.guide.sha256);
+    for (const files of this.messageIndexes.files.values()) {
+      for (const sha256 of files.blobs) used.add(sha256);
+      for (const id of files.attachments) attachmentIds.add(id);
     }
     removeUnusedInboxBlobs(this.dir, used);
     // A deleted thread's reply draft goes with it.
@@ -10945,7 +10947,7 @@ export class InboxStore {
   /** `latestAgentMessages` from every message: the index's check. */
   private scanLatestAgentMessages(): Map<string, InboxMessage> {
     const latest = new Map<string, { message: InboxMessage; seq: number }>();
-    for (const message of this.storedMessages()) {
+    for (const message of this.streamMessages()) {
       if (!isAgentAuthor(message.author) || !message.author.session) continue;
       const seq = this.messageSeq.get(message.id) ?? 0;
       const known = latest.get(message.author.session);

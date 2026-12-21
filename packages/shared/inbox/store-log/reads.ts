@@ -154,9 +154,10 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield ["snoozes", store.snoozes()];
   yield ["artifactPins", store.artifactPins()];
   yield ["blobs", store.usedBlobs()];
-  // Without `byId`, the store's own lookup of every message: `messages` holds each one.
-  const { byId: _byId, ...decisionData } = store.decisionDataInput();
-  yield ["decisionData", decisionData];
+  // Its messages as a list in log order (the walk's order is not promised), without `byId`, the store's own lookup.
+  const { byId: _byId, messages, ...decisionData } = store.decisionDataInput();
+  const cursor = (id: string) => store.messageCursor(id) ?? 0;
+  yield ["decisionData", { ...decisionData, messages: [...messages].sort((a, b) => cursor(a.id) - cursor(b.id)) }];
   yield ["storage", options.bytes ? store.diskUsage() : withoutBytes(store.diskUsage())];
 }
 

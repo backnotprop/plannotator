@@ -21,8 +21,9 @@ export interface DecisionDataInput {
   headOf: (projectId: string) => string;
   /** A project's id -> the name the person sees, or null for a project no longer stored. */
   labelOf: (projectId: string) => string | null;
-  messages: readonly InboxMessage[];
-  /** The store's own map, read only, so a calculation adds no copy of it. */
+  /** Every message, read thread by thread as it is walked (`InboxStore.streamMessages`), in no promised order. */
+  messages: Iterable<InboxMessage>;
+  /** The store's own lookup, read only, so a calculation adds no copy of it. */
   byId: Pick<ReadonlyMap<string, InboxMessage>, "get">;
   /** The Inbox's own rule: the archive closed this message's questions. One an agent sent after the archive line stays live. */
   closedByArchive: (message: InboxMessage) => boolean;
