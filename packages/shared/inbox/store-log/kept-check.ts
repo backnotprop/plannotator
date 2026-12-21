@@ -209,7 +209,9 @@ function scansAgainstStore(
   annotations: readonly InboxAnnotationRecord[],
   cursors: readonly number[],
 ): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const sessions = new Set<string>();
+  // The sessions any index still names too, so a place a line should have taken out is checked.
+  const { indexes } = store.kept();
+  const sessions = new Set<string>([...indexes.sessionsHere.keys(), ...indexes.sessionsRootHere.keys(), ...indexes.sessionMachines.keys()]);
   for (const m of messages) {
     if (m.author.kind === "agent" && m.author.session) sessions.add(m.author.session);
     if (m.to?.session) sessions.add(m.to.session);
@@ -260,6 +262,7 @@ function scansAgainstStore(
       carriesAnswers: messages.map((m) => store.carriesAnswers(m.id)),
       actionsPending: store.actionsPending(),
       annotations: threads.map((t) => [store.threadAnnotationLists(t), [...store.repliesWithComments(t)].sort(), keptSent(t)]),
+      inOrder: [store.heldAlerts(), store.tidyNotes(), ...[...indexes.scheduledChanges.keys()].map((id) => store.scheduledChangeLines(id))].map((list) => list.map((m) => m.id)),
     },
     today: {
       changes: cursors.map((c) => latest.filter((line) => line.seq > c).map((line) => `${line.kind}:${line.id}@${line.seq}`)),
@@ -280,6 +283,7 @@ function scansAgainstStore(
       carriesAnswers: messages.map((m) => questions.some((q) => q.sent_reply_id === m.id)),
       actionsPending: questions.filter(waitingAction).length,
       annotations: threads.map((t) => [annotationLists(t), [...new Set(annotations.filter((r) => r.thread_id === t && r.removed_at === null && r.sent_reply_id !== null).map((r) => r.sent_reply_id!))].sort(), sentAnnotations(t)]),
+      inOrder: [messages.filter((m) => m.alert_held_until !== undefined), messages.filter((m) => m.tidy), ...[...indexes.scheduledChanges.keys()].map((id) => messages.filter((m) => m.scheduled_change?.scheduled_id === id))].map((list) => list.map((m) => m.id)),
     },
   };
 }
