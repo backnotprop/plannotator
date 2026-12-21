@@ -33,6 +33,7 @@ beforeEach(() => {
       names.push({ path: url.pathname, name });
       return Response.json({ thread_id: CHAT, thread_name: name });
     }
+    if (url.pathname === '/api/inbox/coordinators') return Response.json({ serverSession: 's', coordinators: [record(names.length ? { name: names.at(-1)!.name } : {})] });
     return Response.json({ error: 'not here' }, { status: 404 });
   }) as typeof fetch;
 });
@@ -111,7 +112,7 @@ test.skipIf(!hasDom)('a right-click on a coordinator\'s sidebar entry opens its 
   await key(field, 'Enter');
   await until(() => names.length > 0, 'the rename');
   expect(names).toEqual([{ path: `/api/inbox/threads/${CHAT}/name`, name: 'Harbor release desk' }]);
-  await until(() => entry() !== null, 'the entry again');
+  await until(() => entry()?.textContent?.includes('Harbor release desk') === true, 'the entry again, renamed');
   expectFocusOn(document.querySelector(`[data-coordinator-more="${ID}"]`), 'its "…", after the rename');
 });
 

@@ -454,8 +454,8 @@ describe("a coordinator's agents on a linked computer", () => {
       const kept = (await own()) as Json;
       expect([kept.tot, kept.picture?.type]).toEqual(["picture", "image/png"]);
       expect(readFileSync(join(there.w.dataDir, "inbox", "coordinator-pictures", there.coordinator)).equals(png)).toBe(true);
-      const listed = ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === there.coordinator)!;
-      expect([listed.machine, listed.tot, listed.picture?.at]).toEqual([there.id, "picture", kept.picture.at]);
+      const listed = await waitFor("the picture here", async () => ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === there.coordinator && c.picture?.at === kept.picture.at));
+      expect([listed!.machine, listed!.tot]).toEqual([there.id, "picture"]);
       const read = await fetch(`${base(here)}${far}/coordinators/${there.coordinator}/picture?v=${encodeURIComponent(kept.picture.at)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
       expect([read.status, read.headers.get("content-type")]).toEqual([200, "image/png"]);
       expect(Buffer.from(await read.arrayBuffer()).equals(png)).toBe(true);
