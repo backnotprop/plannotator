@@ -3281,6 +3281,45 @@ export interface InboxPriorityBefore {
   off_at: string | null;
 }
 
+export const INBOX_PRIORITY_URGENCIES = ["urgent", "high", "medium", "low"] as const;
+export type InboxPriorityUrgency = (typeof INBOX_PRIORITY_URGENCIES)[number];
+
+/** What an agent says when it puts a thread in the Priority ranking (docs/agent-guides/inbox-messages.md). */
+export interface InboxPriorityItemInput {
+  why?: string;
+  urgency?: InboxPriorityUrgency;
+  /** Threads (`msg_…`), decisions (`<message id>/<key>`), agents or pieces of work, by id or name. */
+  blocks?: string[];
+  blocked_by?: string[];
+}
+
+/** An agent's item in the Priority ranking, one per thread, kept on the thread's own computer. */
+export interface InboxPriorityItem {
+  thread_id: string;
+  at: string;
+  why: string;
+  urgency: InboxPriorityUrgency;
+  blocks: string[];
+  blocked_by: string[];
+  /** What it waits for: open questions (`<message id>/<key>`), or the agent's message when it asked none. */
+  waits: string[];
+  by?: InboxLineBy;
+}
+
+/** One place in the ranked list. `pinned`: the person put it there; the agent's fields are null or empty without an item. */
+export interface InboxRankedThread {
+  thread_id: string;
+  name: string;
+  project: string;
+  pinned: boolean;
+  since: string;
+  why: string | null;
+  urgency: InboxPriorityUrgency | null;
+  blocks: string[];
+  blocked_by: string[];
+  by?: InboxLineBy;
+}
+
 export const INBOX_PRIORITY_GROUP = { id: "priority", label: "Priority" } as const;
 
 /**
@@ -4922,6 +4961,9 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * A window offers Side on a linked machine's thread only with it.
  * `super`: its door answers its super threads while its switch is on (`super…`, server inbox-super-door.ts), for the
  * sidebar group's merged read (inbox-super-machines.ts).
+ * `priority-items`: it keeps agents' items of the Priority ranking for its threads (`threads/:id/priority` with `item`,
+ * an agent's answer with `priority_item`) and lists them (`agent-threads?priority=1`). An older one would take an
+ * agent's item as the person's own Priority, so it is sent none.
  * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
  * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
  * off the door answers 404 and nothing is said.
@@ -4938,7 +4980,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
