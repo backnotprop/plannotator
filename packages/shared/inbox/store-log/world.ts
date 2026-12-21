@@ -150,8 +150,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     const to = pick(AGENTS);
     // Sometimes named: typed (holds the name), or compose's suggestion (an agent may still replace it).
     const named = chance(0.4) ? { thread_name: `mine-${n}`, thread_name_auto: chance(0.5) } : {};
-    const body = n % 4 === 0 ? `${words(8)}\n\n${SKILLS_BLOCK}${pick(["grill-me", "bro"])}\`` : words(8);
-    const started = store.startPersonThread({ project_id: pick(projects).id, body, to: addressOf(to), idempotency_key: `p-${n++}`, ...named });
+    const started = store.startPersonThread({ project_id: pick(projects).id, body: words(8), to: addressOf(to), idempotency_key: `p-${n++}`, ...named });
     if (!roots.includes(started.message.thread_id)) roots.push(started.message.thread_id);
     personRoots.push({ id: started.message.id, to });
   };
@@ -196,7 +195,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     const id = picked.size > 0 && chance(0.8) ? pick([...picked]) : pick(agentMessages);
     picked.delete(id);
     const qs = store.questionsOf(id).filter((q) => q.state === "picked");
-    store.sendReply(id, { words: chance(0.7) ? `${words(6)}${chance(0.3) ? ` ${pick(TAGS)}` : ""}` : undefined, questions: qs.map((q) => ({ key: q.key, revision: q.revision })), idempotency_key: `r-${n++}` });
+    const said = chance(0.7) ? `${words(6)}${chance(0.3) ? ` ${pick(TAGS)}` : ""}` : undefined;
+    store.sendReply(id, { words: said && n % 3 === 0 ? `${said}\n\n${SKILLS_BLOCK}${pick(["grill-me", "bro"])}\`` : said, questions: qs.map((q) => ({ key: q.key, revision: q.revision })), idempotency_key: `r-${n++}` });
   };
 
   const ops: [weight: number, run: () => void][] = [

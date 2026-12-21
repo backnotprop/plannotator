@@ -2813,7 +2813,10 @@ export class InboxStore {
 
   /** The seq of a resolved thread's archive line, or null for an open thread. */
   archiveSeq(threadId: string): number | null {
-    const root = this.messages.get(threadId);
+    return this.archiveSeqOf(this.messages.get(threadId) ?? null);
+  }
+
+  private archiveSeqOf(root: InboxMessage | null): number | null {
     if (!root || root.resolved_at == null) return null;
     return this.resolvedSeq.get(root.id) ?? Number.MAX_SAFE_INTEGER;
   }
@@ -2859,6 +2862,13 @@ export class InboxStore {
     if (!message) return [];
     const closed = this.closedByArchive(message);
     return this.questionRecords(messageId).map((record) => toInboxQuestion(record, closed));
+  }
+
+  /** `questionsOf` for a message already read with its thread's root (`peekThread`): no message is read again. */
+  questionsOfRead(message: InboxMessage, root: InboxMessage | null): InboxQuestion[] {
+    const archiveSeq = this.archiveSeqOf(root?.id === message.thread_id ? root : null);
+    const closed = archiveSeq !== null && (this.messageSeq.get(message.id) ?? 0) < archiveSeq;
+    return this.questionRecords(message.id).map((record) => toInboxQuestion(record, closed));
   }
 
   private wire(message: InboxStoredMessage): InboxMessageWire {

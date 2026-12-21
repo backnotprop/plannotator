@@ -127,6 +127,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
           wire: store.messageWire(id),
           cursor: store.messageCursor(id),
           has: store.hasMessage(id),
+          questionsRead: store.questionsOfRead(store.message(id)!, store.message(thread)),
           questions: store.questionsOf(id).map((q) => ({ q, record: store.questionRecord(`${id}/${q.key}`), lineSeq: store.questionLineSeq(`${id}/${q.key}`) })),
         },
       ];

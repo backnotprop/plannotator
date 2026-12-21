@@ -14,7 +14,7 @@ import { revealHeavyUse } from "@plannotator/shared/inbox/reveals";
 import { routinesIntroGoodDays, routinesIntroSend } from "@plannotator/shared/inbox/routines-intro";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { writeInboxWorld } from "@plannotator/shared/inbox/store-log/world";
+import { writeInboxWorld } from "../shared/inbox/store-log/world";
 import type { InboxAgentWork } from "./inbox-combine-suggestions";
 import { inboxAgentWork, inboxGrillMeGap, inboxHeavyUse, inboxRoutinesGoodDays } from "./inbox-store-walks";
 

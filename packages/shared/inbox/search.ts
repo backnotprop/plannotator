@@ -551,8 +551,9 @@ export class InboxSearchIndex {
       // Read without keeping the thread in memory (`peekThread`), so the build never empties the thread cache.
       const messages = this.store.peekThread(threadId);
       // A slice ends between messages, so one thread of long messages never holds the server.
+      const root = messages.find((message) => message.id === threadId);
       for (const message of messages) {
-        this.indexMessage(message);
+        this.indexMessage(message, root);
         if (!(await maybeYield())) return;
       }
       this.indexThread(threadId, false, messages);
@@ -748,9 +749,11 @@ export class InboxSearchIndex {
   }
 
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
-  private messageFields(message: InboxMessage): FieldSet {
+  /** `root`: the thread's root, already read with the message (the build). */
+  private messageFields(message: InboxMessage, root?: InboxMessage): FieldSet {
     if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
-    return { title: [], other: [{ body: message.body }, ...this.store.questionsOf(message.id).flatMap(questionTexts), inboxAgentName(message.author)] };
+    const questions = root ? this.store.questionsOfRead(message, root) : this.store.questionsOf(message.id);
+    return { title: [], other: [{ body: message.body }, ...questions.flatMap(questionTexts), inboxAgentName(message.author)] };
   }
 
   /** The fields a document was indexed from, read again from the store (null: the record is gone). */
@@ -779,17 +782,17 @@ export class InboxSearchIndex {
     }
   }
 
-  private indexMessage(message: InboxMessage): void {
+  private indexMessage(message: InboxMessage, root?: InboxMessage): void {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
     if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
     if (isPersonAuthor(message.author)) {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
-      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message), `${message.body.length}`);
+      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root), `${message.body.length}`);
       return;
     }
-    const fields = this.messageFields(message);
+    const fields = this.messageFields(message, root);
     // After the body: each question's texts, then the agent's name.
     const questions = fields.other.slice(1, -1) as string[];
     const name = fields.other[fields.other.length - 1] as string;
