@@ -155,7 +155,26 @@ const attachmentIdsOf = (message: InboxMessage) => [...(message.attachments ?? [
 
 function setWhile(set: Set<string>, id: string, keep: boolean): void {
   if (keep) set.add(id);
-  else set.delete(id);
+  else if (set.size > 0) set.delete(id);
+}
+
+const hasFiles = (m: InboxMessage) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0;
+
+/** Whether two lines of a message put the same keys in the counted sets: most later lines change none of them. */
+function sameCounted(prev: InboxMessage, next: InboxMessage, prevGhostSay: boolean, ghostSay: boolean): boolean {
+  const a = prev.author;
+  const b = next.author;
+  if (prevGhostSay !== ghostSay || prev.wakes !== next.wakes || a.kind !== b.kind) return false;
+  if (a.kind === "agent" && b.kind === "agent" && (a.host !== b.host || a.session !== b.session)) return false;
+  if (prev.to?.host !== next.to?.host || prev.to?.session !== next.to?.session) return false;
+  const tags = prev.tags ?? [];
+  const nextTags = next.tags ?? [];
+  if (tags.length !== nextTags.length || tags.some((t, i) => t.host !== nextTags[i]!.host || t.session !== nextTags[i]!.session || t.wakes !== nextTags[i]!.wakes)) return false;
+  if (prev.guide?.sha256 !== next.guide?.sha256 || hasFiles(prev) !== hasFiles(next)) return false;
+  if (!hasFiles(next)) return true;
+  const files = blobsOf(prev);
+  const nextFiles = blobsOf(next);
+  return files.length === nextFiles.length && files.every((sha, i) => sha === nextFiles[i]);
 }
 
 export class InboxMessageIndexes {
@@ -180,8 +199,8 @@ export class InboxMessageIndexes {
   readonly wakingSessions = new Counted();
   /** Blobs the messages use (`usedBlobs`). */
   readonly blobs = new Counted();
-  /** Attachment and inline image ids to the messages that carry them (`attachment`). */
-  readonly attachments = new Map<string, Set<string>>();
+  /** Attachment and inline image ids to the messages that carry them (`attachment`), nearly always one. */
+  readonly attachments = new Map<string, string[]>();
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -201,12 +220,20 @@ export class InboxMessageIndexes {
       if (before) this.scheduledChanges.get(before)?.delete(id);
       if (after) (this.scheduledChanges.get(after) ?? this.scheduledChanges.set(after, new Set()).get(after)!).add(id);
     }
-    this.counted(prev, -1, prevGhostSay);
-    this.counted(next, 1, ghostSay);
+    if (!prev || !sameCounted(prev, next, prevGhostSay, ghostSay)) {
+      this.counted(prev, -1, prevGhostSay);
+      this.counted(next, 1, ghostSay);
+    }
+    if (!hasFiles(next) && !(prev && hasFiles(prev))) return;
     const had = new Set(prev ? attachmentIdsOf(prev) : []);
     const has = new Set(attachmentIdsOf(next));
-    for (const attachment of had) if (!has.has(attachment)) this.attachments.get(attachment)?.delete(id);
-    for (const attachment of has) if (!had.has(attachment)) (this.attachments.get(attachment) ?? this.attachments.set(attachment, new Set()).get(attachment)!).add(id);
+    for (const attachment of had) {
+      if (has.has(attachment)) continue;
+      const left = this.attachments.get(attachment)?.filter((m) => m !== id) ?? [];
+      if (left.length > 0) this.attachments.set(attachment, left);
+      else this.attachments.delete(attachment);
+    }
+    for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
   }
 
   private counted(message: InboxMessage | undefined, by: 1 | -1, ghostSay: boolean): void {

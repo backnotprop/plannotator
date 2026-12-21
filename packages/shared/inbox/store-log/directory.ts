@@ -20,10 +20,10 @@ const GONE = 1;
 export const DIRECTORY_PARTIAL = 2;
 
 let lastLow = 0;
-/** cyrb53's two lanes, both kept: the high lane is returned, the low one left in `lastLow`. */
-function hash64(text: string): number {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
+/** cyrb53's two lanes over a record's kind and id, both kept: the high lane is returned, the low one left in `lastLow`. */
+function hash64(kind: number, text: string): number {
+  let h1 = 0xdeadbeef ^ Math.imul(kind + 1, 0x9e3779b1);
+  let h2 = 0x41c6ce57 ^ Math.imul(kind + 1, 0x85ebca77);
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 2654435761);
@@ -66,7 +66,7 @@ export class InboxRecordDirectory {
 
   /** The record's entry, or -1. */
   find(kind: InboxDirectoryKind, id: string): number {
-    const high = hash64(`${kind}:${id}`);
+    const high = hash64(KIND_CODE.get(kind)!, id);
     return this.lookup(high, lastLow);
   }
 
@@ -75,12 +75,11 @@ export class InboxRecordDirectory {
    * from then on), else the place and latest seq move. `place` unknown: a log that keeps no files.
    */
   put(line: InboxLine, thread: string | null, place: InboxLinePlace | undefined, partial: boolean): number {
-    const high = hash64(`${line.kind}:${line.id}`);
+    const kind = KIND_CODE.get(line.kind)!;
+    const high = hash64(kind, line.id);
     const low = lastLow;
     let entry = this.lookup(high, low);
-    if (entry < 0) {
-      entry = this.add(high, low, KIND_CODE.get(line.kind)!, thread, line.seq);
-    }
+    if (entry < 0) entry = this.add(high, low, kind, thread, line.seq);
     this.latestSeq[entry] = line.seq;
     this.flags[entry] = partial ? this.flags[entry]! | DIRECTORY_PARTIAL : this.flags[entry]! & ~DIRECTORY_PARTIAL;
     if (place) this.locate(entry, place);
