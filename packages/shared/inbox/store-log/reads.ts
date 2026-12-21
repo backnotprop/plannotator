@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import type { InboxTidyReach } from "@plannotator/core/inbox-types";
 import { ownApprovals } from "../approvals";
 import type { InboxStore } from "../store";
-import { usageCountsFrom, type InboxUsageDays } from "../usage-days";
+import type { InboxUsageDays } from "../usage-days";
 import { inboxTidyPlan, inboxTidyRun, type InboxTidyOptions } from "../tidy";
 
 export interface EveryReadOptions {
@@ -25,10 +25,15 @@ export interface EveryReadOptions {
   /** Compare Settings → Storage's byte counts too (same log on both sides). */
   bytes: boolean;
   /**
-   * The clock both stores read: the usage counts are compared from the first day a store opened then counts
-   * (`usageCountsFrom`), as one restored from an older saved index counts from an earlier day.
+   * The first day the usage counts are compared from (`usageComparedFrom`): a store restored from a saved index counts
+   * from the day its index was first built, one read from the files from two weeks before it opened.
    */
-  now?: () => Date;
+  usageFrom?: string;
+}
+
+/** The later of the stores' first counted days: each counts every day from its own on. */
+export function usageComparedFrom(...stores: InboxStore[]): string {
+  return stores.map((store) => store.kept().indexes.usageDays.countsFrom).reduce((a, b) => (a > b ? a : b), "");
 }
 
 /** The usage counts a report reads: per-day counts from `from` on, and each thread's earliest agent message before it as one. */
@@ -229,7 +234,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
       ...usageAsReported(
         usage.days,
         threads.map((id) => usage.firstAgentAt(id, "9999-12-31")),
-        options.now ? usageCountsFrom(options.now()) : usage.days.countsFrom,
+        options.usageFrom ?? usage.days.countsFrom,
       ),
       questions: [...usage.questions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
       launches: [...usage.launches()],
