@@ -1,0 +1,99 @@
+/**
+ * The saved index (`store-log/saved-index.ts`), written by a child of this binary at background priority: it reads
+ * the store as this Inbox writes it (from the last index and the lines since, or every line) and writes the index, so
+ * the Inbox's loop and memory never carry it. Written a minute after a start that read every line, once
+ * `SAVE_SEQS` were written after the last one, and when the store has been quiet `QUIET_TICKS` minutes with
+ * anything written since or its files compacted (`stale`: a swapped file is never read from an index). Never at stop: a restart replays the lines after the last one.
+ */
+import { setPriority, constants as osConstants } from "node:os";
+import { childEnv } from "@plannotator/shared/child-env";
+import { InboxStore, type InboxIndexSave } from "@plannotator/shared/inbox/store";
+import { updatePrepareInvocation } from "./auto-update";
+import { atBackgroundPriority } from "./update-stage";
+
+/** The internal subcommand the child runs (apps/hook/server/index.ts). */
+export const INBOX_INDEX_COMMAND = "inbox-index";
+
+const AFTER_REBUILD_MS = 60_000;
+const SAVE_SEQS = 20_000;
+const QUIET_TICKS = 10;
+
+export type InboxIndexRun = (dataDir: string, signal: AbortSignal) => Promise<InboxIndexSave>;
+
+export interface InboxIndexSavesOptions {
+  run?: InboxIndexRun;
+  invocation?: { binary: string; entry: string };
+  afterRebuildMs?: number;
+  log?: (event: string, data: Record<string, unknown>) => void;
+}
+
+/** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted) and `stop` (a child running is killed). */
+export function startInboxIndexSaves(store: InboxStore, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; stop: () => void } {
+  const run = options.run ?? ((dir, signal) => runInChild(dir, signal, options.invocation ?? updatePrepareInvocation()));
+  const abort = new AbortController();
+  let running = false;
+  let lastSince = store.indexStatus().seqsSince;
+  let quiet = 0;
+  let stale = false;
+  const save = async () => {
+    if (running || abort.signal.aborted) return;
+    running = true;
+    stale = false;
+    try {
+      const result = await run(dataDir, abort.signal);
+      if (result.written) store.noteIndexWritten(result.seq);
+      options.log?.("index_saved", { ...result });
+    } catch (error) {
+      if (!abort.signal.aborted) options.log?.("index_save_failed", { error: String(error).slice(0, 200) });
+    } finally {
+      running = false;
+    }
+  };
+  const first = store.indexStatus().restored ? null : setTimeout(() => void save(), options.afterRebuildMs ?? AFTER_REBUILD_MS);
+  first?.unref?.();
+  return {
+    tick: () => {
+      const since = store.indexStatus().seqsSince;
+      quiet = since === lastSince ? quiet + 1 : 0;
+      lastSince = since;
+      if (since >= SAVE_SEQS || ((since > 0 || stale) && quiet >= QUIET_TICKS)) void save();
+    },
+    stale: () => {
+      stale = true;
+    },
+    stop: () => {
+      abort.abort();
+      if (first) clearTimeout(first);
+    },
+  };
+}
+
+async function runInChild(dataDir: string, signal: AbortSignal, invocation: { binary: string; entry: string }): Promise<InboxIndexSave> {
+  const command = atBackgroundPriority([invocation.binary, ...(invocation.entry ? [invocation.entry] : []), INBOX_INDEX_COMMAND]);
+  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv() });
+  if (process.platform === "win32") {
+    try {
+      setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
+    } catch {
+      // Normal priority, then.
+    }
+  }
+  const kill = () => child.kill();
+  signal.addEventListener("abort", kill, { once: true });
+  try {
+    child.stdin.write(JSON.stringify({ dataDir }));
+    await child.stdin.end();
+    const [out, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    if (exit !== 0) throw new Error(`inbox-index ended with ${exit}`);
+    return JSON.parse(out) as InboxIndexSave;
+  } finally {
+    signal.removeEventListener("abort", kill);
+  }
+}
+
+/** `plannotator inbox-index`: write the saved index of the Inbox named on stdin. */
+export async function runInboxIndexCommand(): Promise<number> {
+  const { dataDir } = JSON.parse(await new Response(Bun.stdin.stream()).text()) as { dataDir: string };
+  process.stdout.write(JSON.stringify(InboxStore.saveIndexFromFiles(dataDir)));
+  return 0;
+}

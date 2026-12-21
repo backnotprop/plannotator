@@ -343,6 +343,7 @@ import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-copies";
 import { startInboxCompaction } from "./inbox-compact";
+import { startInboxIndexSaves } from "./inbox-index";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
@@ -743,8 +744,6 @@ const SSE_HEARTBEAT_MS = 15_000;
 /** How often idle threads' messages are let go (store-log/thread-cache.ts sweep), and below what share of available memory all go. */
 const INBOX_THREAD_SWEEP_MS = 60_000;
 const INBOX_MEMORY_SHORT = 0.1;
-const INBOX_INDEX_AFTER_REBUILD_MS = 60_000;
-const INBOX_INDEX_SAVE_SEQS = 20_000;
 
 async function inboxMemoryShort(): Promise<boolean> {
   if (process.platform !== "darwin") return freemem() < totalmem() * INBOX_MEMORY_SHORT;
@@ -1584,21 +1583,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
   const store = InboxStore.open(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), savedIndex: true });
-  const saveIndex = () => {
-    try {
-      store.saveIndex();
-    } catch {
-      // Best effort: the next start reads the files.
-    }
-  };
-  // A start that read every line writes the index once it has settled, so the next start reads it instead.
-  const indexAfterRebuild = store.indexStatus().restored ? null : setTimeout(saveIndex, INBOX_INDEX_AFTER_REBUILD_MS);
-  indexAfterRebuild?.unref?.();
+  const indexSaves = startInboxIndexSaves(store, dataDir, { log: (event, data) => debugLog?.note(event, data) });
   // Threads idle past the cache's limit leave memory each minute; when the computer runs short, every thread that may.
-  // The index is written again once many lines came after it, so a start never replays more than about that many.
   const threadSweep = setInterval(() => {
     void inboxMemoryShort().then((pressure) => store.sweepThreads({ pressure }));
-    if (store.indexStatus().seqsSince >= INBOX_INDEX_SAVE_SEQS) saveIndex();
+    indexSaves.tick();
   }, INBOX_THREAD_SWEEP_MS);
   threadSweep.unref?.();
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
@@ -8973,6 +8962,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A deletion writes no record either: the other windows and the linked machines (an older one too) read the list again
   // on the same frame, so a deleted thread's row leaves them.
   const stopDeletionEvents = store.onDeletion(() => {
+    indexSaves.stale();
     for (const listener of pinListeners) listener();
   });
   const stopPriorityEvents = store.onPriorityChange(() => {
@@ -13166,7 +13156,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   }, 0);
 
   // Old record versions dropped in the background, a project at a time, in a child at low priority (inbox-compact.ts).
-  const stopCompaction = startInboxCompaction(store, { version, log: (event, data) => debugLog?.note(event, data) });
+  const stopCompaction = startInboxCompaction(store, {
+    version,
+    log: (event, data) => {
+      if (event === "compacted") indexSaves.stale();
+      debugLog?.note(event, data);
+    },
+  });
 
   let stopped = false;
   /** The tailnet port whose take-down failed at the stop, for the data-gone message. */
@@ -13185,8 +13181,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     acted.flush();
     clearInterval(dataCheck);
     clearInterval(threadSweep);
-    if (indexAfterRebuild) clearTimeout(indexAfterRebuild);
-    if (!store.indexStatus().written || store.indexStatus().seqsSince > 0) saveIndex();
+    indexSaves.stop();
     windows.stop();
     liveSites.stop();
     for (const timer of setAsideTimers) clearTimeout(timer);

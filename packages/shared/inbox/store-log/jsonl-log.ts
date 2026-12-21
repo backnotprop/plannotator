@@ -75,10 +75,12 @@ export interface JsonlInboxLogOptions {
   readBytes?: number;
   /** A read-only view (compaction's check): replay exactly these files, each only to its length. */
   files?: readonly { path: string; bytes: number }[];
+  /** Another process writes this store (the saved index's child): a replay leaves a broken compaction swap to it. */
+  readOnly?: boolean;
 }
 
 export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): InboxLog {
-  return new JsonlInboxLog(dir, options.readBytes, options.files);
+  return new JsonlInboxLog(dir, options.readBytes, options.files, options.readOnly);
 }
 
 /** One file in a replay's merge: its next readable line. */
@@ -93,6 +95,7 @@ interface Head {
 class JsonlInboxLog implements InboxLog {
   /** Files whose last line is torn: the next append starts on a fresh line. */
   private readonly tornFiles = new Set<string>();
+  private readonly replayed = new Map<string, { size: number; ino: number }>();
   /** Deletions and swaps so far: a compaction snapshot taken before one is not swapped in. */
   private rewrites = 0;
   /** Files put back from their kept original at this log's first replay (`restoreBrokenSwaps`). */
@@ -102,6 +105,7 @@ class JsonlInboxLog implements InboxLog {
     private readonly dir: string,
     private readonly readBytes?: number,
     private readonly view?: readonly { path: string; bytes: number }[],
+    private readonly readOnly = false,
   ) {}
 
   seqFloor(): number {
@@ -117,15 +121,17 @@ class JsonlInboxLog implements InboxLog {
    * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
    */
   replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean; from?: ReadonlyMap<string, number> } = {}): boolean {
-    if (!this.view && !this.restored) this.restored = this.restoreBrokenSwaps();
+    if (!this.view && !this.readOnly && !this.restored) this.restored = this.restoreBrokenSwaps();
     const from = options.from;
     this.tornFiles.clear();
+    this.replayed.clear();
     const files = this.storeFiles();
     if (options.sort) {
       const lines: { line: InboxLine; place: InboxLinePlace }[] = [];
       for (const path of files) {
         const reader = FileLines.open(path, this.readBytes ?? MAX_READ, this.cap(path), from?.get(path));
         if (!reader) continue;
+        this.replayed.set(path, { size: reader.size, ino: reader.ino });
         for (let raw = reader.next(); raw; raw = reader.next()) {
           const line = parseInboxLine(raw.toString("utf8"));
           if (line) lines.push({ line, place: { file: path, offset: reader.at, length: raw.length } });
@@ -141,6 +147,7 @@ class JsonlInboxLog implements InboxLog {
     files.forEach((path, order) => {
       const lines = FileLines.open(path, readBytes, this.cap(path), from?.get(path));
       if (!lines) return;
+      this.replayed.set(path, { size: lines.size, ino: lines.ino });
       const head = { path, order, lines, line: null as unknown as InboxLine, place: null as unknown as InboxLinePlace };
       if (this.advance(head)) heap.push(head);
     });
@@ -185,6 +192,10 @@ class JsonlInboxLog implements InboxLog {
 
   files(): string[] {
     return this.storeFiles();
+  }
+
+  replayedTo(): ReadonlyMap<string, { size: number; ino: number }> {
+    return this.replayed;
   }
 
   /** Every store file in the order the store always read them: initiatives, routines, then each project's. */
@@ -711,6 +722,7 @@ export class FileLines {
     private readonly path: string,
     readonly size: number,
     readBytes: number,
+    readonly ino: number,
   ) {
     this.buf = Buffer.allocUnsafe(Math.max(1, Math.min(readBytes, size)));
   }
@@ -720,7 +732,7 @@ export class FileLines {
     try {
       const stat = statSync(path);
       if (!stat.isFile()) return null;
-      const lines = new FileLines(path, Math.min(stat.size, limit ?? stat.size), readBytes);
+      const lines = new FileLines(path, Math.min(stat.size, limit ?? stat.size), readBytes, stat.ino);
       lines.pos = Math.min(from, lines.size);
       return lines;
     } catch {

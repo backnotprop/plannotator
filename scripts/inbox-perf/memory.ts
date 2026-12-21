@@ -35,6 +35,7 @@ import { InboxStore } from "../../packages/shared/inbox/store";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
 import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { InboxSearchIndex } from "../../packages/shared/inbox/search";
+import { startInboxIndexSaves } from "../../packages/server/inbox-index";
 import { revealGrillMeGap } from "../../packages/shared/inbox/grill-me-tip";
 import { revealHeavyUse } from "../../packages/shared/inbox/reveals";
 import { routinesIntroGoodDays, routinesIntroSend } from "../../packages/shared/inbox/routines-intro";
@@ -515,31 +516,47 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
   console.log(JSON.stringify(out));
 }
 
-/** Open the store from its files and write its saved index: how long the write takes and how large it is. */
-function saveIndex(dataDir: string): void {
+/** Write the saved index as the Inbox's child does, at a zstd level: how long, how large, the child's peak memory. */
+function saveIndex(dataDir: string, zstd: number): void {
   refuseRealDataDir(dataDir, "memory save-index");
-  const t0 = performance.now();
-  const store = InboxStore.open(dataDir);
-  const openMs = Math.round(performance.now() - t0);
+  const saved = InboxStore.saveIndexFromFiles(dataDir, { zstd });
+  console.log(JSON.stringify({ ...saved, zstd, indexMb: Math.round(saved.bytes / 1048576), peak: procStatus("self") }));
+}
+
+/**
+ * The Inbox's side of a save: the store opened as the server opens it, then its child writes the index while a 5 ms
+ * timer measures the longest stall of this loop.
+ */
+async function saveStall(dataDir: string): Promise<void> {
+  refuseRealDataDir(dataDir, "memory save-stall");
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: true });
+  const entry = join(mkdtempSync(join(tmpdir(), "inbox-index-entry-")), "entry.ts");
+  writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(join(import.meta.dir, "..", "..", "packages", "server", "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
+  let maxLagMs = 0;
+  let last = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    maxLagMs = Math.max(maxLagMs, now - last - 5);
+    last = now;
+  }, 5);
   const t = performance.now();
-  const saved = store.saveIndex();
-  const saveMs = Math.round(performance.now() - t);
-  let bytes = 0;
-  try {
-    bytes = statSync(join(dataDir, "inbox", "index", "state.bin")).size;
-  } catch {}
-  console.log(JSON.stringify({ openMs, saved, saveMs, indexMb: Math.round(bytes / 1048576), error: store.indexStatus().error }));
+  const result = await new Promise<Record<string, unknown>>((done) => {
+    startInboxIndexSaves(store, dataDir, { afterRebuildMs: 0, invocation: { binary: process.execPath, entry }, log: (event, data) => done({ event, ...data }) });
+  });
+  clearInterval(timer);
+  console.log(JSON.stringify({ restored: store.indexStatus().restored, childMs: Math.round(performance.now() - t), maxLagMs: Math.round(maxLagMs), child: result }));
 }
 
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "live") await live(args[0]!, Number(args[1]));
 else if (mode === "store") store(args[0]!, args.includes("index"));
-else if (mode === "save-index") saveIndex(args[0]!);
+else if (mode === "save-index") saveIndex(args[0]!, Number(args[1] ?? 1));
+else if (mode === "save-stall") await saveStall(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!, args.includes("keep"), args.includes("gc"));
 else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|catchup|live|store [index]|save-index|server-loops|loops|walks …");
+  console.error("usage: memory.ts scale|catchup|live|store [index]|save-index [zstd]|save-stall|server-loops|loops|walks …");
   process.exit(2);
 }

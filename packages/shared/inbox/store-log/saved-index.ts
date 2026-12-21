@@ -12,15 +12,18 @@
  *   the blocks of a file written to since, is the one change not seen); a file it never saw is read whole;
  * - every line after it has a later seq than any it covered.
  *
- * Written whole to a temporary file, synced and renamed over the last one. State is a structured clone of the store's
- * fields; class instances in it get their prototype back from `INDEX_CLASSES`, and one of any other class, or a
- * function held in it, means no index is written.
+ * Written by a child of the Inbox (`packages/server/inbox-index.ts`) whole to a temporary file, synced and renamed
+ * over the last one, zstd-compressed. State is a structured clone of the store's fields; class instances in it get
+ * their prototype back (`inboxIndexClasses`), and one of any other class, or a function held in it, means no index is
+ * written. A deletion removes it at once.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { deserialize, serialize } from "bun:jsc";
 
 export const INBOX_INDEX_VERSION = 1;
+/** The compression level the index is written at. */
+export const INBOX_INDEX_ZSTD = 1;
 const MAGIC = Buffer.from("PNINDEX1");
 /** What a start compares of each covered file: blocks of this size, spread over it and at its covered end. */
 const BLOCK_BYTES = 4096;
@@ -44,6 +47,7 @@ export interface InboxIndexMeta {
   savedAt: string;
   bytes: number;
   hash: string;
+  zstd: boolean;
 }
 
 export function inboxIndexPath(dir: string): string {
@@ -52,7 +56,7 @@ export function inboxIndexPath(dir: string): string {
 
 const hashOf = (bytes: Uint8Array): string => Bun.hash(bytes).toString(16);
 
-function blocksOf(path: string, end: number): string {
+function blocksOf(fd: number, end: number): string {
   const starts = new Set<number>();
   if (end > 0) {
     for (let i = 0; i < BLOCKS; i++) starts.add(Math.floor((Math.max(0, end - BLOCK_BYTES) * i) / BLOCKS));
@@ -60,50 +64,60 @@ function blocksOf(path: string, end: number): string {
   }
   const bytes = Buffer.alloc(starts.size * BLOCK_BYTES);
   let used = 0;
-  const fd = openSync(path, "r");
-  try {
-    for (const start of starts) {
-      const length = Math.min(BLOCK_BYTES, end - start);
-      for (let at = 0; at < length; ) {
-        const read = readSync(fd, bytes, used + at, length - at, start + at);
-        if (read <= 0) break;
-        at += read;
-      }
-      used += length;
+  for (const start of starts) {
+    const length = Math.min(BLOCK_BYTES, end - start);
+    for (let at = 0; at < length; ) {
+      const read = readSync(fd, bytes, used + at, length - at, start + at);
+      if (read <= 0) break;
+      at += read;
     }
-  } finally {
-    closeSync(fd);
+    used += length;
   }
   return hashOf(bytes.subarray(0, used));
 }
 
-/** The bytes of a file up to its last newline: a torn last line is read again after it. */
-function coveredOf(path: string, size: number): number {
-  if (size === 0) return 0;
-  const fd = openSync(path, "r");
+/** The bytes of a file up to its last newline before `size`: a torn last line is read again after it. */
+function coveredOf(fd: number, size: number): number {
+  const chunk = Buffer.alloc(Math.max(1, Math.min(size, 64 * 1024)));
+  for (let end = size; end > 0; ) {
+    const start = Math.max(0, end - chunk.length);
+    readSync(fd, chunk, 0, end - start, start);
+    const at = chunk.subarray(0, end - start).lastIndexOf(10);
+    if (at >= 0) return start + at + 1;
+    end = start;
+  }
+  return 0;
+}
+
+/** One file as an index covers it: read to `read.size` when the replay that built the state saw it (same inode), else to its end now. */
+function fileOf(dir: string, path: string, read: { size: number; ino: number } | undefined): InboxIndexFile | null {
+  let fd: number;
   try {
-    const chunk = Buffer.alloc(Math.min(size, 64 * 1024));
-    for (let end = size; end > 0; ) {
-      const start = Math.max(0, end - chunk.length);
-      readSync(fd, chunk, 0, end - start, start);
-      const at = chunk.subarray(0, end - start).lastIndexOf(10);
-      if (at >= 0) return start + at + 1;
-      end = start;
-    }
-    return 0;
+    fd = openSync(path, "r");
+  } catch {
+    if (read) throw new Error(`${path} was removed after it was read.`);
+    return null;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (read && stat.ino !== read.ino) throw new Error(`${path} was replaced after it was read.`);
+    const covered = coveredOf(fd, read ? Math.min(read.size, stat.size) : stat.size);
+    return { path: relative(dir, path), covered, ino: stat.ino, mtimeMs: stat.mtimeMs, size: stat.size, blocks: blocksOf(fd, covered) };
   } finally {
     closeSync(fd);
   }
 }
 
-/** Each file as it stands now, as an index covers it. */
-export function inboxIndexFiles(dir: string, files: readonly string[]): InboxIndexFile[] {
+/**
+ * Each file as an index covers it. With `read` (what the replay that built the state read of each file, when other
+ * writers append meanwhile), only those files, each to where it was read; a file replaced since means no index.
+ */
+export function inboxIndexFiles(dir: string, files: readonly string[], read?: ReadonlyMap<string, { size: number; ino: number }>): InboxIndexFile[] {
   const out: InboxIndexFile[] = [];
   for (const path of files) {
-    if (!existsSync(path)) continue;
-    const stat = statSync(path);
-    const covered = coveredOf(path, stat.size);
-    out.push({ path: relative(dir, path), covered, ino: stat.ino, mtimeMs: stat.mtimeMs, size: stat.size, blocks: blocksOf(path, covered) });
+    if (read && !read.has(path)) continue;
+    const file = fileOf(dir, path, read?.get(path));
+    if (file) out.push(file);
   }
   return out;
 }
@@ -122,13 +136,20 @@ export function inboxIndexCoverage(dir: string, saved: readonly InboxIndexFile[]
       from.set(path, 0);
       continue;
     }
-    if (!existsSync(path)) {
+    let fd: number;
+    try {
+      fd = openSync(path, "r");
+    } catch {
       if (file.covered > 0) return null;
       continue;
     }
-    const stat = statSync(path);
-    if (stat.ino !== file.ino || stat.size < file.covered || (stat.size === file.size && stat.mtimeMs !== file.mtimeMs)) return null;
-    if (blocksOf(path, file.covered) !== file.blocks) return null;
+    try {
+      const stat = fstatSync(fd);
+      if (stat.ino !== file.ino || stat.size < file.covered || (stat.size === file.size && stat.mtimeMs !== file.mtimeMs)) return null;
+      if (blocksOf(fd, file.covered) !== file.blocks) return null;
+    } finally {
+      closeSync(fd);
+    }
     from.set(path, file.covered);
   }
   for (const file of covered.values()) if (file.covered > 0) return null;
@@ -236,10 +257,13 @@ export function deserializeInboxIndex(payload: Uint8Array, classes: readonly obj
   return state;
 }
 
-export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" | "hash">, payload: Buffer): void {
+/** Write the index; `zstd` is the compression level (0: none). Returns the bytes written. */
+export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" | "hash" | "zstd">, state: Buffer, zstd = INBOX_INDEX_ZSTD): number {
   const path = inboxIndexPath(dir);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const head = Buffer.from(JSON.stringify({ ...meta, bytes: payload.length, hash: hashOf(payload) }));
+  for (const name of readdirSync(dirname(path))) if (name.endsWith(".tmp")) rmSync(join(dirname(path), name), { force: true });
+  const payload = zstd > 0 ? Bun.zstdCompressSync(state, { level: zstd }) : state;
+  const head = Buffer.from(JSON.stringify({ ...meta, bytes: payload.length, hash: hashOf(payload), zstd: zstd > 0 }));
   const size = Buffer.alloc(4);
   size.writeUInt32LE(head.length);
   const temp = `${path}.${process.pid}.tmp`;
@@ -256,6 +280,7 @@ export function writeInboxIndex(dir: string, meta: Omit<InboxIndexMeta, "bytes" 
   }
   closeSync(fd);
   renameSync(temp, path);
+  return MAGIC.length + size.length + head.length + payload.length;
 }
 
 /** The index as written, or null when there is none, it is torn or damaged, or another build or version wrote it. */
@@ -279,7 +304,15 @@ export function readInboxIndex(dir: string, build: string): { meta: InboxIndexMe
   if (meta.version !== INBOX_INDEX_VERSION || meta.build !== build) return null;
   const payload = bytes.subarray(headEnd);
   if (payload.length !== meta.bytes || hashOf(payload) !== meta.hash) return null;
-  return { meta, payload };
+  try {
+    return { meta, payload: meta.zstd ? Bun.zstdDecompressSync(payload) : payload };
+  } catch {
+    return null;
+  }
+}
+
+export function inboxIndexBytes(dir: string): number {
+  return statSync(inboxIndexPath(dir), { throwIfNoEntry: false })?.size ?? 0;
 }
 
 export function removeInboxIndex(dir: string): void {

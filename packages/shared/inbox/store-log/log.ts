@@ -45,6 +45,8 @@ export interface InboxLog {
    * offset reads only its lines after it. A log without files keeps no saved index.
    */
   files?(): string[];
+  /** What the last replay read of each file: to its size then, and which file it was. */
+  replayedTo?(): ReadonlyMap<string, { size: number; ino: number }>;
   /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects). Throws when not written. */
   append(line: InboxLine, project: InboxProject | null): InboxLinePlace | void;
   /** Whether a new project may not take this folder key: something is already stored under it. */
