@@ -234,7 +234,8 @@ export class InboxThreadCache {
     if (this.holding > 0) return;
     const within = () => (this.replay ? this.bytes <= this.limits.maxBytes * REPLAY_WINDOW : this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes);
     if (within()) return;
-    for (const [threadId, slot] of [...this.slots]) {
+    // The live map, not a copy: copying every slot on each trim made a replay with a wide window quadratic.
+    for (const [threadId, slot] of this.slots) {
       if (within()) return;
       if (threadId !== keep) this.evict(threadId, slot);
     }
