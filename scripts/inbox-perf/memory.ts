@@ -26,7 +26,7 @@
  * after emptying the cache, with how many threads each read from disk. Each prints one JSON line.
  */
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapStats } from "bun:jsc";
@@ -180,11 +180,11 @@ async function live(dataDir: string, port: number): Promise<void> {
   console.log(JSON.stringify(out));
 }
 
-function store(dataDir: string): void {
+function store(dataDir: string, savedIndex: boolean): void {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
-  const store = InboxStore.open(dataDir);
-  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), afterOpen: procStatus("self") };
+  const store = InboxStore.open(dataDir, { savedIndex });
+  const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus().restored, afterOpen: procStatus("self") };
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
   let t = performance.now();
@@ -515,14 +515,31 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
   console.log(JSON.stringify(out));
 }
 
+/** Open the store from its files and write its saved index: how long the write takes and how large it is. */
+function saveIndex(dataDir: string): void {
+  refuseRealDataDir(dataDir, "memory save-index");
+  const t0 = performance.now();
+  const store = InboxStore.open(dataDir);
+  const openMs = Math.round(performance.now() - t0);
+  const t = performance.now();
+  const saved = store.saveIndex();
+  const saveMs = Math.round(performance.now() - t);
+  let bytes = 0;
+  try {
+    bytes = statSync(join(dataDir, "inbox", "index", "state.bin")).size;
+  } catch {}
+  console.log(JSON.stringify({ openMs, saved, saveMs, indexMb: Math.round(bytes / 1048576), error: store.indexStatus().error }));
+}
+
 if (mode === "scale") await scale(args[0]!, args[1]!, Number(args[2]), Number(args[3] ?? 0));
 else if (mode === "catchup") await catchup(args[0]!);
 else if (mode === "live") await live(args[0]!, Number(args[1]));
-else if (mode === "store") store(args[0]!);
+else if (mode === "store") store(args[0]!, args.includes("index"));
+else if (mode === "save-index") saveIndex(args[0]!);
 else if (mode === "server-loops") await serverLoops(args[0]!, args.includes("keep"), args.includes("gc"));
 else if (mode === "loops") loops(args[0]!);
 else if (mode === "walks") await walks(args[0]!, args.includes("keep"), args.includes("gc"), args.find((arg) => arg.startsWith("skip="))?.slice(5).split(",") ?? []);
 else {
-  console.error("usage: memory.ts scale|catchup|live|store|server-loops|loops|walks …");
+  console.error("usage: memory.ts scale|catchup|live|store [index]|save-index|server-loops|loops|walks …");
   process.exit(2);
 }

@@ -1732,7 +1732,7 @@ export class InboxStore {
   /** The classes a new store's state holds: what a saved index gives back (`saved-index.ts`). */
   private static indexClasses: object[] | null = null;
   /** When the saved index was last written or read, and whether this start read it. */
-  private indexSaved = { changes: 0, seq: 0, restored: false };
+  private indexSaved = { seq: 0, restored: false, written: false };
   /** Why the last `saveIndex` wrote nothing. */
   private indexError: string | null = null;
 
@@ -1822,7 +1822,7 @@ export class InboxStore {
     } finally {
       this.cache.replaying(false);
     }
-    this.indexSaved = { changes: this.changes, seq: this.seq, restored: true };
+    this.indexSaved = { seq: saved.meta.seq, restored: true, written: true };
     return true;
   }
 
@@ -1862,13 +1862,16 @@ export class InboxStore {
     }
     const files = inboxIndexFiles(this.dir, this.log.files());
     writeInboxIndex(this.dir, { version: INBOX_INDEX_VERSION, build: inboxIndexBuild(), seq: this.seq, files, savedAt: this.now().toISOString() }, payload);
-    this.indexSaved = { changes: this.changes, seq: this.seq, restored: this.indexSaved.restored };
+    this.indexSaved = { seq: this.seq, restored: this.indexSaved.restored, written: true };
     return true;
   }
 
-  /** Whether this start read the saved index, and how many seqs were written since it was last saved. */
-  indexStatus(): { restored: boolean; seqsSince: number; error: string | null } {
-    return { restored: this.indexSaved.restored, seqsSince: this.seq - this.indexSaved.seq, error: this.indexError };
+  /**
+   * Whether this start read the saved index, whether one was read or written since it started (`written`), how many
+   * seqs came after it, and why the last write wrote nothing.
+   */
+  indexStatus(): { restored: boolean; written: boolean; seqsSince: number; error: string | null } {
+    return { restored: this.indexSaved.restored, written: this.indexSaved.written, seqsSince: this.seq - this.indexSaved.seq, error: this.indexError };
   }
 
   private beginLoad(): void {
