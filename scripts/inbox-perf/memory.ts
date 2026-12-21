@@ -237,6 +237,12 @@ function catchup(dataDir: string): void {
   }
   out.firstLineMs = ms(first);
   out.eachMs = Math.round(performance.now() - t);
+  // What a newly paired phone or a tab's once=1 costs end to end on this side: every line read and written as JSON.
+  t = performance.now();
+  let chars = 0;
+  for (const line of store.eachChangeSince(0)) chars += JSON.stringify(line).length;
+  out.eachSerializedMs = Math.round(performance.now() - t);
+  out.serializedChars = chars;
   const files = readdirSync(join(dataDir, "inbox", "projects")).flatMap((p) =>
     readdirSync(join(dataDir, "inbox", "projects", p)).filter((f) => f.endsWith(".jsonl")).map((f) => join(dataDir, "inbox", "projects", p, f)),
   );
