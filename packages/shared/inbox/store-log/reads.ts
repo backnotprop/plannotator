@@ -201,6 +201,11 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield ["threadTags", { tags: store.allThreadTags(), marks: store.threadTagMarkList() }];
   yield ["snoozes", store.snoozes()];
   yield ["artifactPins", store.artifactPins()];
+  yield [
+    "threadMarks",
+    threads.map((id) => [id, store.threadMayHoldArtifacts(id), store.threadMayHoldLooks(id, false), store.threadMayHoldLooks(id, true), store.threadMayHoldReview(id), store.threadHasImages(id), store.threadLastAt(id), store.threadFirstAgentAt(id)]),
+  ];
+  yield ["agentHosts", { lastAt: store.agentHostsLastAt(), roots: store.rootAgentHosts().sort() }];
   yield ["blobs", store.usedBlobs()];
   // Its messages as a list in log order (the walk's order is not promised), without `byId`, the store's own lookup.
   const { byId: _byId, messages, ...decisionData } = store.decisionDataInput();
