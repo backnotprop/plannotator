@@ -36,7 +36,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
-import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
@@ -51,7 +50,7 @@ import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { postTurnWords } from "./inbox-turn-words";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -662,7 +661,7 @@ export function createCodexLaunchHost(
     }
   };
   /** This Inbox's data dir for an app-server it starts; null when it is the default (the MCP entry finds it alone). */
-  const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
+  const dataDirArg = launchDataDirArg(ctx);
 
   /** The running (or last) process of each thread, by thread id. */
   const procs = new Map<string, CodexProcess>();

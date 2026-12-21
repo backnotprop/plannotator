@@ -53,7 +53,6 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { dirname, join, resolve } from "node:path";
 import type { InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
-import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
@@ -64,7 +63,7 @@ import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
-import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -541,7 +540,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   /** Its own folder (Pi: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`). */
   const agentDir = () => flavor.agentDir(envOf, ctx.homeDir);
   /** This Inbox's data dir for a Pi it starts or a terminal runs; null when it is the default (Pi finds it alone). */
-  const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
+  const dataDirArg = launchDataDirArg(ctx);
 
   /** The running (or last) process of each session, by session id. */
   const procs = new Map<string, PiProcess>();
