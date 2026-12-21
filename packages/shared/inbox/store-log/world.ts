@@ -85,6 +85,8 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   /** Threads the person started, with the session each went to. */
   const personRoots: { id: string; to: Agent }[] = [];
   const agentMessages: string[] = [];
+  /** Agents' messages that show a picture. */
+  const shown: string[] = [];
   let n = 0;
 
   const words = (count: number) => Array.from({ length: count }, () => pick(WORDS)).join(" ");
@@ -129,6 +131,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     });
     if (!roots.includes(sent.message.thread_id)) roots.push(sent.message.thread_id);
     agentMessages.push(sent.message.id);
+    if (picture || sent.message.attachments?.some((a) => a.kind === "image")) shown.push(sent.message.id);
   };
 
   const personPicks = () => {
@@ -257,9 +260,17 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [1, () => store.renameProject(pick(projects).id, chance(0.7) ? `${pick(WORDS)} app` : null)],
   ];
   const moreOps: (() => void)[] = [
-    () => store.markUnread(morePick(roots), more() < 0.8),
-    () => store.tellSetAside(morePick(roots), 0),
-    () => store.markLook(morePick(agentMessages), more() < 0.7),
+    () => {
+      // Mark read, the agent told, Mark unread, the agent told again.
+      const root = morePick(roots);
+      store.markRead(root, true);
+      if (more() < 0.7) store.tellSetAside(root, 0);
+      if (more() < 0.7) store.markUnread(root, more() < 0.8);
+      if (more() < 0.5) store.tellSetAside(root, 0);
+    },
+    () => store.markLook(morePick(shown.length > 0 ? shown : agentMessages), more() < 0.7),
+    () => store.ackMessage(morePick(shown.length > 0 ? shown : agentMessages), true),
+    () => store.sendReply(morePick(shown.length > 0 ? shown : agentMessages), { words: morePick(WORDS), questions: [], idempotency_key: `rs-${n++}` }),
     () => store.linkApproval(morePick(agentMessages), "", { told: more() < 0.8 ? { at: now().toISOString(), quote: morePick(WORDS) } : null }),
     () => {
       const to = morePick(AGENTS);
@@ -294,7 +305,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     }
     try {
       op();
-      if (more() < 0.12) morePick(moreOps)();
+      if (more() < 0.3) morePick(moreOps)();
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;
     }

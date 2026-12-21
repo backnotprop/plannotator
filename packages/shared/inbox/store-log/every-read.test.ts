@@ -27,11 +27,17 @@ afterAll(() => {
 
 const SESSIONS = ["ses_world_a", "ses_world_b", "ses_world_c"];
 
+/** The reference reads every thread where a read looks at a few (Decide's queue, the set-aside check, approvals, Tidy), as they did. */
+function scanningEveryThread(store: InboxStore): InboxStore {
+  store.kept().scanEveryThread(true);
+  return store;
+}
+
 const LOGS = [...LOGS_UNDER_TEST, { name: "jsonl read 97 bytes at a time", log: (dir: string) => jsonlInboxLog(dir, { readBytes: 97 }) }];
 
 describe.each(LOGS)("every read through the $name log", ({ name, log }) => {
   test(
-    "a generated Inbox reads the same while written and after a restart",
+    "a generated Inbox reads the same while written, after a restart, and as a scan of every thread",
     () => {
       fc.assert(
         fc.property(fc.integer({ min: 1, max: 2 ** 31 - 1 }), (seed) => {
@@ -39,7 +45,7 @@ describe.each(LOGS)("every read through the $name log", ({ name, log }) => {
           roots.push(dataDir);
           const world = writeInboxWorld({ dataDir, seed, steps: 220, log });
           const live = everyRead(world.store, { sessions: SESSIONS, bytes: true });
-          const reference = everyRead(InboxStore.open(dataDir, { now: world.now, log }), { sessions: SESSIONS, bytes: true });
+          const reference = everyRead(scanningEveryThread(InboxStore.open(dataDir, { now: world.now, log })), { sessions: SESSIONS, bytes: true });
           // The world wrote something worth comparing: threads, questions, a Send, the Board.
           expect((reference.threads as unknown[]).length).toBeGreaterThan(10);
           expect(live).toEqual(reference);
@@ -70,7 +76,7 @@ test(
             store.subscribe(() => store.kept().cache.evictAll());
           },
         });
-        const reference = everyRead(InboxStore.open(dataDir, { now: world.now }), { sessions: SESSIONS, bytes: true });
+        const reference = everyRead(scanningEveryThread(InboxStore.open(dataDir, { now: world.now })), { sessions: SESSIONS, bytes: true });
         expect((reference.threads as unknown[]).length).toBeGreaterThan(10);
         world.store.kept().cache.evictAll();
         expect(everyRead(world.store, { sessions: SESSIONS, bytes: true })).toEqual(reference);

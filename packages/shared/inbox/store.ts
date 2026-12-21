@@ -1158,6 +1158,8 @@ export class InboxStore {
   private readonly actionsWaiting = new Set<string>();
   /** Questions that may wait on the person, by their record alone (`openDecisions`, `waitingQuestionIds`). */
   private readonly questionsWaiting = new Set<string>();
+  /** Test-only (`kept().scanEveryThread`): the reads that look at a few threads look at every one, as they did. */
+  private scanEveryThread = false;
   /** Each thread's summary (`threadFacts`) as last worked out: any line that changes what it reads drops it. */
   private readonly keptFacts = new Map<string, InboxThreadFacts>();
   private readonly projectsById = new Map<string, InboxProject>();
@@ -2672,6 +2674,10 @@ export class InboxStore {
     return true;
   }
 
+  private everyThreadOrNull(): Set<string> | null {
+    return this.scanEveryThread ? new Set(this.threadMembers.keys()) : null;
+  }
+
   /** The threads of these questions' messages, from the record directory. */
   private threadsOfQuestions(ids: Iterable<string>): Set<string> {
     const out = new Set<string>();
@@ -2714,6 +2720,8 @@ export class InboxStore {
    * with files an agent's Looks good or 👍, the person's answer, or a card answered. No message is read.
    */
   approvalThreads(): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
     const { approvalsTold, goodMarks, personReplied, files } = this.messageIndexes;
     const out = new Set<string>();
     const add = (id: string) => {
@@ -2735,6 +2743,8 @@ export class InboxStore {
    * (`to`). No message is read.
    */
   sessionThreads(keep: (session: string) => boolean): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
     const out = new Set<string>();
     for (const [key, threads] of this.messageIndexes.agentThreads) if (keep(key.slice(key.indexOf("\0") + 1))) for (const id of threads) out.add(id);
     for (const [session, threads] of this.messageIndexes.personTo) if (keep(session)) for (const id of threads.keys()) out.add(id);
@@ -3358,6 +3368,9 @@ export class InboxStore {
       indexes: this.messageIndexes,
       cache: this.cache,
       questionsWaiting: this.questionsWaiting as ReadonlySet<string>,
+      scanEveryThread: (on: boolean) => {
+        this.scanEveryThread = on;
+      },
 
       summary: (threadId: string): InboxThreadFacts | null => this.summaryOf(threadId),
       row: (threadId: string, facts: InboxThreadFacts) => this.decoratedRow(threadId, facts),
@@ -4045,7 +4058,7 @@ export class InboxStore {
    */
   openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
-    const asking = this.threadsOfQuestions(this.questionsWaiting);
+    const asking = this.everyThreadOrNull() ?? this.threadsOfQuestions(this.questionsWaiting);
     for (const [threadId] of this.threadMembers) {
       if (!asking.has(threadId)) continue;
       const root = this.messages.get(threadId);
@@ -4805,7 +4818,7 @@ export class InboxStore {
   /** The open threads with a set-aside note due (a question a Mark read closed at least `afterMs` ago, not yet named). */
   setAsideDue(afterMs: number): string[] {
     const out: string[] = [];
-    const owed = this.setAsideOwedThreads();
+    const owed = this.everyThreadOrNull() ?? this.setAsideOwedThreads();
     for (const threadId of this.threadMembers.keys()) {
       if (!owed.has(threadId)) continue;
       const root = this.messages.get(threadId);
@@ -11321,6 +11334,8 @@ export class InboxStore {
   /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */
   /** The threads holding a steps list (not a subagent's) that `keep` takes, from the steps alone: no message is read. */
   threadsWithSteps(keep: (record: InboxSteps) => boolean): Set<string> {
+    const all = this.everyThreadOrNull();
+    if (all) return all;
     const out = new Set<string>();
     for (const record of this.stepsById.values()) if (record.steps.length > 0 && !record.agent.subagent && keep(record)) out.add(record.thread_id);
     return out;
