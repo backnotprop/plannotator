@@ -1490,6 +1490,8 @@ export class InboxStore {
   private scanEveryThread = false;
   /** Each thread's summary (`threadFacts`) as last worked out: any line that changes what it reads drops it. */
   private readonly keptFacts = new Map<string, InboxThreadFacts>();
+  private readonly keptHolder = new Map<string, { message_id: string; host: string | null; session: string } | null>();
+  private readonly keptFarSessions = new Map<string, Map<string, { machine: string; host: string | null }>>();
   /** One object for each distinct author and owner the summaries hold (never written to): summaries share them. */
   private readonly summaryPool = new Map<string, object>();
   private readonly projectsById = new Map<string, InboxProject>();
@@ -2247,7 +2249,10 @@ export class InboxStore {
   }
 
   private factsChanged(threadId: string | null | undefined): void {
-    if (threadId) this.keptFacts.delete(threadId);
+    if (!threadId) return;
+    this.keptFacts.delete(threadId);
+    this.keptHolder.delete(threadId);
+    this.keptFarSessions.delete(threadId);
   }
 
   /**
@@ -5271,9 +5276,8 @@ export class InboxStore {
   /** From the summaries alone: no message is read for a thread whose summary is kept. */
   private buildRowsOnce(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     const out: InboxListRow[] = [];
-    const wroteIn = filter.session ? this.threadsSessionWroteIn(filter.session) : null;
-    for (const threadId of this.records.threadsWithMessages()) {
-      if (wroteIn && !wroteIn.has(threadId)) continue;
+    const candidates = filter.session ? this.threadsSessionWroteIn(filter.session) : this.records.threadsWithMessages();
+    for (const threadId of candidates) {
       if (filter.projectId) {
         const facts = this.summaryOf(threadId);
         if (!facts || !this.sameProject(facts.root.project_id, filter.projectId)) continue;
@@ -5285,10 +5289,21 @@ export class InboxStore {
   }
 
   /** Every thread an agent session (on any host) wrote a message in, taken back or not. */
-  private threadsSessionWroteIn(session: string): Set<string> {
-    const out = new Set<string>();
-    const suffix = `\0${session}`;
-    for (const [key, threads] of this.messageIndexes.agentThreads) if (key.endsWith(suffix)) for (const id of threads) out.add(id);
+  private threadsSessionWroteIn(session: string): ReadonlySet<string> {
+    return this.messageIndexes.agentThreadsBySession.get(session) ?? EMPTY_IDS;
+  }
+
+  /**
+   * Lightweight summary dates for every thread `session` wrote in, for `createSharedSessions` (`inbox-shared-session.ts`):
+   * avoids building full decorated rows (delivery, launch checks, sorting) or scanning unrelated threads.
+   */
+  sessionThreadDates(session: string): { thread_id: string; resolved_at: string | null; last_at: string }[] {
+    const out: { thread_id: string; resolved_at: string | null; last_at: string }[] = [];
+    for (const threadId of this.threadsSessionWroteIn(session)) {
+      const facts = this.summaryOf(threadId);
+      if (!facts || !this.projectsById.has(this.canonicalProjectId(facts.root.project_id))) continue;
+      out.push({ thread_id: threadId, resolved_at: facts.row.resolved_at, last_at: facts.row.last_at });
+    }
     return out;
   }
 
@@ -6753,22 +6768,33 @@ export class InboxStore {
    * removed has it no more. `upTo`: as the thread stood at that message. Null when no agent is left that had it.
    */
   threadHolder(threadId: string, upTo?: string): { message_id: string; host: string | null; session: string } | null {
+    if (upTo === undefined && this.keptHolder.has(threadId)) return this.keptHolder.get(threadId) ?? null;
     const all = this.threadMessages(threadId);
     const messages = upTo === undefined ? all : all.slice(0, all.findIndex((message) => message.id === upTo) + 1);
     const removed = inboxRemovedNow(all);
     const held = (message: InboxMessage, host: string | null | undefined, session: string) => (removed.has(session) ? null : { message_id: message.id, host: host ?? null, session });
+    let result: { message_id: string; host: string | null; session: string } | null = null;
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]!;
       const to = handoffActive(message) ? inboxHandoffOwner(message) : message.took_over ? message.to : null;
       const holder = to ? held(message, to.host, to.session) : null;
-      if (holder) return holder;
+      if (holder) {
+        result = holder;
+        break;
+      }
     }
-    for (const message of messages) {
-      const session = isInboxNote(message) ? null : inboxHolderOf(message);
-      const holder = session ? held(message, message.author.kind === "agent" ? message.author.host : message.to?.host, session) : null;
-      if (holder) return holder;
+    if (!result) {
+      for (const message of messages) {
+        const session = isInboxNote(message) ? null : inboxHolderOf(message);
+        const holder = session ? held(message, message.author.kind === "agent" ? message.author.host : message.to?.host, session) : null;
+        if (holder) {
+          result = holder;
+          break;
+        }
+      }
     }
-    return null;
+    if (upTo === undefined) this.keptHolder.set(threadId, result);
+    return result;
   }
 
   /** The sessions out of a thread now (approval "inbox-remove-agent-from-thread"), each with the removal that stands. */
@@ -6857,6 +6883,8 @@ export class InboxStore {
    * thread names from two computers is left out (no computer may answer for another's session).
    */
   farSessions(threadId: string): Map<string, { machine: string; host: string | null }> {
+    const kept = this.keptFarSessions.get(threadId);
+    if (kept) return kept;
     const out = new Map<string, { machine: string; host: string | null }>();
     const clash = new Set<string>();
     const add = (session: string | null | undefined, machine: string | undefined, host: string | null | undefined) => {
@@ -6876,6 +6904,7 @@ export class InboxStore {
       }
     }
     for (const session of clash) out.delete(session);
+    this.keptFarSessions.set(threadId, out);
     return out;
   }
 
@@ -10896,6 +10925,8 @@ export class InboxStore {
     this.actionsWaiting.clear();
     this.questionsWaiting.clear();
     this.keptFacts.clear();
+    this.keptHolder.clear();
+    this.keptFarSessions.clear();
     this.projectsById.clear();
     this.projectsByRoot.clear();
     this.projectLabels = null;

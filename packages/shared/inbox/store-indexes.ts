@@ -298,6 +298,8 @@ export class InboxMessageIndexes {
   readonly sessionMachines = new Map<string, Map<string, string>>();
   /** Per `host\0session` of an agent, every thread it wrote in, taken back or not (only added to). */
   readonly agentThreads = new Map<string, Set<string>>();
+  /** Per session (any host), every thread it wrote in, taken back or not (only added to). */
+  readonly agentThreadsBySession = new Map<string, Set<string>>();
   /** Per live review key (`review_live.key`), the messages that ever carried it (only added to; `reviewLiveThread`). */
   readonly reviewLive = new Map<string, Set<string>>();
   /** Each message with files or a guided review: its project, thread, blobs and attachment ids (Storage, a deletion's clean-up). */
@@ -374,6 +376,9 @@ export class InboxMessageIndexes {
       const threads = this.agentThreads.get(key);
       if (threads) threads.add(next.thread_id);
       else this.agentThreads.set(key, new Set([next.thread_id]));
+      const bySession = this.agentThreadsBySession.get(next.author.session);
+      if (bySession) bySession.add(next.thread_id);
+      else this.agentThreadsBySession.set(next.author.session, new Set([next.thread_id]));
     }
     if (next.review_live?.key) {
       const ids = this.reviewLive.get(next.review_live.key);
