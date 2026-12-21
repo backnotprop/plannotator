@@ -19,6 +19,11 @@ export function macMemoryOf(stdout: string): Pick<ComputerLoad, "memory_free_per
   };
 }
 
+/** `sysctl -n` of `names` by its full path (a PATH without /usr/sbin finds no `sysctl`); "" when it can't be read. */
+export function macSysctl(names: string[]): Promise<string> {
+  return new Promise((resolve) => execFile("/usr/sbin/sysctl", ["-n", ...names], { timeout: SYSCTL_MS, windowsHide: true }, (error, out) => resolve(error ? "" : String(out))));
+}
+
 const gigabytes = (megabytes: number) => Math.round((megabytes / 1024) * 10) / 10;
 const kb = (meminfo: string, name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(meminfo)?.[1] ?? Number.NaN);
 
@@ -57,9 +62,7 @@ async function readLoad(): Promise<ComputerLoad> {
   // Windows has no load average: Node answers 0 there.
   const processor = process.platform === "win32" || cores === 0 ? null : { load: Math.round(loadavg()[0]! * 10) / 10, cores };
   if (process.platform === "darwin") {
-    const stdout = await new Promise<string>((resolve) =>
-      execFile("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage"], { timeout: SYSCTL_MS, windowsHide: true }, (error, out) => resolve(error ? "" : String(out))),
-    );
+    const stdout = await macSysctl(["kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage"]);
     return { ...macMemoryOf(stdout), swap_used_gb: macSwapOf(stdout.split("\n")[2]), processor };
   }
   if (process.platform === "linux") {
