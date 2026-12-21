@@ -1445,7 +1445,6 @@ export class InboxStore {
         pinned: (threadId) => this.replyDrafts.has(threadId) || (this.unsentAnnotations.get(threadId) ?? 0) > 0,
       },
       limits,
-      () => this.now().getTime(),
     );
     this.messages = this.cache.messages;
   }

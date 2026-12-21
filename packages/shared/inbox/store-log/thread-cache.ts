@@ -168,6 +168,7 @@ export class InboxThreadCache {
 
   /** @internal A view's miss: read the message's thread. False when the store has no such message, or it is not in its thread. */
   read(id: string): boolean {
+    if (typeof id !== "string") return false;
     const threadId = this.source.threadOf(id);
     if (threadId == null) return false;
     const slot = this.slots.get(threadId);
