@@ -207,7 +207,6 @@ const menu = () => $('[data-list-filter-menu]');
 const bar = () => $('[data-view-switch]');
 const rowIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
 const bands = () => [...host!.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
-const bandCount = (id: string) => host!.querySelector(`[data-section-id="${id}"] .ib-n`)?.textContent ?? null;
 /** Every menu row's words and count, top to bottom ("Today 3"; a row with no count, its words alone). */
 const menuRows = () => [...menu()!.querySelectorAll('.ib-pmi')].map((n) => [n.querySelector('.ib-pmi-l')?.textContent, n.querySelector('.ib-pmi-n')?.textContent].filter(Boolean).join(' '));
 
@@ -235,10 +234,9 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     expect(bar()!.querySelector('[data-view-switch-to="recent"]')?.getAttribute('aria-pressed')).toBe('true');
     expect($('[data-view-switch-done]')).toBeNull();
-    // One list, newest act first; the Snoozed band folded under it with its own count (its row was never acted in).
+    // One list, newest act first; no Snoozed band under it (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
-    expect(bands()).toEqual(['snoozed']);
-    expect(bandCount('snoozed')).toBe('1');
+    expect(bands()).toEqual([]);
     // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle,
     // and its name says the view is on.
     expect(badge()).toBeNull();
