@@ -61,7 +61,7 @@ const MIN_READ = 64 * 1024;
 const MAX_READ = 4 * 1024 * 1024;
 
 /** Files compaction may rewrite (`compact.ts`); every other file keeps every line. */
-export const COMPACTED_FILES: readonly string[] = [MESSAGES_FILE, QUESTIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE];
+export const COMPACTED_FILES = [MESSAGES_FILE, QUESTIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE] as const;
 /** Beside a compacted file until the next start: the file as it was. */
 export const PRE_COMPACT_SUFFIX = ".pre-compact";
 /** A compacted copy being made, beside its file: `<file>.compact-<pid>.tmp`. */

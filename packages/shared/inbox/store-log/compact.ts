@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { INBOX_RECORD_VERSION, type InboxLine } from "@plannotator/core/inbox-types";
 import { MESSAGES_FILE, parseInboxLine, PULLS_FILE, QUESTIONS_FILE, STEPS_FILE, SWARM_FILE } from "../schema";
 import { InboxStore } from "../store";
-import { compactTempPath, FileLines, FileWriter, jsonlInboxLog } from "./jsonl-log";
+import { COMPACTED_FILES, compactTempPath, FileLines, FileWriter, jsonlInboxLog } from "./jsonl-log";
 import type { InboxCompactionSnapshot } from "./log";
 import { everyReadDigest, storeSessions, threadSessions } from "./reads";
 
@@ -33,7 +33,7 @@ import { everyReadDigest, storeSessions, threadSessions } from "./reads";
  *   `answered_in_reply` and `action_result` are read in order: the person's last act, the Send before a take-back);
  * - steps: the list itself; PRs: the forge state the reader writes; swarm: everything but where it belongs.
  */
-const FILES: Record<string, { kind: InboxLine["kind"]; latestOnly: ReadonlySet<string> }> = {
+const FILES: Record<(typeof COMPACTED_FILES)[number], { kind: InboxLine["kind"]; latestOnly: ReadonlySet<string> }> = {
   [MESSAGES_FILE]: { kind: "message", latestOnly: new Set(["person_seen_seq", "person_seen_before_read", "person_read_at", "person_read_seq", "agent_checked_at", "agent_checked_seq"]) },
   [QUESTIONS_FILE]: { kind: "question", latestOnly: new Set(["answer", "revision", "set_aside"]) },
   [STEPS_FILE]: { kind: "steps", latestOnly: new Set(["steps", "updated_at", "corrections"]) },
@@ -52,7 +52,7 @@ export type CompactPlan =
 
 /** The lines of a file's first `bytes` the keep rule keeps (indexes of its lines, ascending), or why it is left as it is. */
 export function planCompaction(path: string, bytes: number): CompactPlan {
-  const file = FILES[basename(path)];
+  const file = (FILES as Record<string, (typeof FILES)[keyof typeof FILES] | undefined>)[basename(path)];
   if (!file) return { ok: false, why: "not a compacted file" };
   const reader = FileLines.open(path, READ_BYTES, bytes);
   if (!reader) return { ok: false, why: "not there" };
