@@ -2052,7 +2052,8 @@ export class InboxStore {
       } catch {
         return false;
       }
-      if (!fresh || !Bun.deepEquals({ ...kept.row }, { ...fresh.row }) || !Bun.deepEquals(kept.decide, fresh.decide) || !Bun.deepEquals(kept.owner, fresh.owner)) return false;
+      // `threadSubject` reads the kept row: the subject is worked out from the lines here.
+      if (!fresh || !Bun.deepEquals({ ...kept.row }, { ...fresh.row, subject: displayInboxSubject(this.storedThreadSubject(threadId)) }) || !Bun.deepEquals(kept.decide, fresh.decide) || !Bun.deepEquals(kept.owner, fresh.owner)) return false;
     }
     return true;
   }

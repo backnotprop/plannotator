@@ -255,3 +255,12 @@ test("a build that knows no shape reads and writes no index, and starts from the
   expect(InboxStore.saveIndexFromFiles(dataDir, unknown, { now }).written).toBe(false);
   sameAsRebuilt(dataDir, now, true);
 }, 120_000);
+
+test("an index whose kept subjects are wrong, with a valid checksum, is not used", () => {
+  const { dataDir, now } = world(27);
+  saves(dataDir, now);
+  rewriteState(dataDir, (saved) => {
+    for (const kept of (saved.state.keptFacts as Map<string, { row: { subject: string | null } }>).values()) kept.row.subject = "Not this thread's subject";
+  });
+  sameAsRebuilt(dataDir, now, false);
+}, 120_000);
