@@ -237,7 +237,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(done).toBe(1);
   });
 
-  test('the button shows the PR in play, no figure (its name has the count); its card lists the stack base first, then the others with no heading, with states', async () => {
+  test('the button shows the PR in play with the count on its icon and in its name; its card lists the stack base first, then the others with no heading, with states', async () => {
     const base = pull('northwind/billing-svc#430', 'merged', 'main', 'model');
     const related = pull('northwind/web-app#1309', 'closed', 'main', 'flag');
     const top = pull('northwind/billing-svc#431', 'open', 'model', 'schedule', { checks: 'failing', review: 'review_required' });
@@ -247,8 +247,9 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(reads).toEqual([`/api/inbox/threads/${THREAD}/pulls`]);
     const button = host!.querySelector('[data-pr-button]')!;
     expect(button.getAttribute('data-pr-button')).toBe('open');
-    // The bar's icons carry no number (the owner, 2026-12-19): no figure after the icon, no badge cut into it, phone or not.
-    expect(button.querySelector('.ib-artbtn-n, .ib-cnt, .ib-cnt-host')).toBeNull();
+    // Several PRs: the count rides the icon as a number after it; its name has it too. No CountBadge cut into the glyph in the bar.
+    expect(button.querySelector('.ib-artbtn-n')!.textContent).toBe('3');
+    expect(button.querySelector('.ib-cnt, .ib-cnt-host')).toBeNull();
     expect(button.getAttribute('aria-label')).toBe('3 pull requests, #431 open');
     await click(button);
     const card = popover()!;
