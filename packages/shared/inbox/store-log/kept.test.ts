@@ -62,7 +62,11 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
       refused(() => store.saveMessageAnnotation(last, { id: `more-c-${round}-${i}`, type: "COMMENT", originalText: "more", text: `a note ${i}` }));
       refused(() => store.sendReply(last, { questions: [], idempotency_key: `more-comments-${round}-${i}` }));
     }
-    if (i % 3 === 1) refused(() => store.ackMessage(last, true));
+    if (i % 3 === 1) {
+      // A 👍 needs nothing waiting on the person: a new thread with no question.
+      const plain = store.sendMessage({ project_id: root.project_id, author: agent, subject: `plain ${round}.${i}`, body: "done" });
+      store.ackMessage(plain.message.id, true);
+    }
   }
   expect(store.acksPending()).toBeGreaterThan(0);
   expect(store.settleAcks(0).length).toBeGreaterThan(0);
