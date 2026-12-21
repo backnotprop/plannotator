@@ -86,5 +86,8 @@ export function grillMeTipTexts(message: GrillMeTipMessage): (string | null | un
 
 /** The message says the person already runs grill-me: a skill its skills block names, or one of its texts. */
 export function grillMeShown(message: GrillMeTipMessage): boolean {
-  return grillMeTipSkills(message).some(isGrillMeSkill) || grillMeTipTexts(message).some((text) => !!text && GRILL_ME_TEXT.test(text));
+  const body: unknown = message.body;
+  if (message.author.kind === "person" && typeof body === "string" && body.includes("**Skills referenced**") && grillMeTipSkills(message).some(isGrillMeSkill)) return true;
+  if (message.id === message.thread_id && ((!!message.subject && GRILL_ME_TEXT.test(message.subject)) || (!!message.thread_name && GRILL_ME_TEXT.test(message.thread_name)))) return true;
+  return message.author.kind === "agent" && !!body && GRILL_ME_TEXT.test(body as string);
 }
