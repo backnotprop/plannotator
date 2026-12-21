@@ -1342,6 +1342,12 @@ export class InboxStore {
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
+  /** Each delivery candidate's owner by reply (the session of the agent message it answers), read once: a poll reads no thread. */
+  private readonly candidateAsked = new Map<string, string | null>();
+  /** Messages taken back (the start's check of sent answers reads only these). */
+  private readonly takenBackIds = new Set<string>();
+  /** `launchedRoots` and `scheduledRunLaunches` as of `launchesSeq`: each row's wake checks read them. */
+  private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[] } | null = null;
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -1702,14 +1708,13 @@ export class InboxStore {
   private repairUnsentAnswers(): void {
     for (const record of this.questions.values()) {
       if (record.sent_reply_id === null) continue;
-      const reply = this.messages.get(record.sent_reply_id);
       // A take-back writes the reply's line first, then its answers unsent: a start between the two reads them unsent.
-      if (reply?.taken_back_at) this.restoreQuestion(this.unsentByTakeBack(record));
-      else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
+      if (this.takenBackIds.has(record.sent_reply_id)) this.restoreQuestion(this.unsentByTakeBack(record));
+      else if (this.records.find("message", record.sent_reply_id) < 0) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
     // Annotations a Send marked before its reply line landed wait again.
     for (const record of this.annotations.values()) {
-      if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id)) continue;
+      if (record.sent_reply_id === null || this.records.find("message", record.sent_reply_id) >= 0) continue;
       this.restoreAnnotation({ ...record, sent_reply_id: null });
     }
   }
@@ -1929,11 +1934,14 @@ export class InboxStore {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.cache.set(kept.thread, record.id, record, kept.bytes);
     // Tags settle independently, including an agent's words in a ghost thread.
+    this.candidateAsked.delete(record.id);
     if ((isPersonAuthor(record.author) && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
       this.deliveryCandidates.set(record.id, record);
     } else if (!first) {
       this.deliveryCandidates.delete(record.id);
     }
+    if (record.taken_back_at) this.takenBackIds.add(record.id);
+    else if (!first) this.takenBackIds.delete(record.id);
     if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
     else if (!first) this.tidyWakes.delete(record.id);
     if (isPersonAuthor(record.author) && !this.ghostParents.has(record.thread_id)) this.indexPersonTags(record);
@@ -6600,7 +6608,7 @@ export class InboxStore {
       bytes += onDisk;
       total += onDisk;
       const threads = [...perThread.entries()]
-        .map(([threadId, threadBytes]) => ({ thread_id: threadId, subject: this.threadSubject(threadId), bytes: threadBytes }))
+        .map(([threadId, threadBytes]) => ({ thread_id: threadId, subject: this.keptFacts.get(threadId)?.row.subject ?? this.threadSubject(threadId), bytes: threadBytes }))
         .sort((a, b) => b.bytes - a.bytes || a.thread_id.localeCompare(b.thread_id));
       // The ones a Delete leaves on their own: a project deeper in the chain stays in the one it went into.
       const combined = this.combinedInto(project.id).flatMap((member) => (member.merged_into === project.id ? [member.name] : []));
@@ -9965,6 +9973,9 @@ export class InboxStore {
     this.annotations.clear();
     this.questions.clear();
     this.deliveryCandidates.clear();
+    this.candidateAsked.clear();
+    this.takenBackIds.clear();
+    this.launchesRead = null;
     this.launchedRootIds.clear();
     this.launchesSeq++;
     this.switchNotes.clear();
@@ -10092,8 +10103,8 @@ export class InboxStore {
       const candidates: string[] = [];
       if (message.to) candidates.push(message.to.session);
       else {
-        const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
-        if (asked?.author.kind === "agent" && asked.author.session) candidates.push(asked.author.session);
+        const asked = this.askedSession(message);
+        if (asked) candidates.push(asked);
       }
       for (const tag of message.tags ?? []) candidates.push(tag.session);
       for (const session of new Set(candidates)) {
@@ -10386,8 +10397,17 @@ export class InboxStore {
   /** Whether `session` owns a person's message: the session it goes to without any tag. */
   isOwner(message: InboxMessage, session: string): boolean {
     if (message.to) return message.to.session === session;
+    return this.askedSession(message) === session;
+  }
+
+  /** The session of the agent message `message` replies to, or null. A candidate's is kept once its asked message is found. */
+  private askedSession(message: InboxMessage): string | null {
+    const known = this.candidateAsked.get(message.id);
+    if (known !== undefined) return known;
     const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
-    return asked?.author.kind === "agent" && asked.author.session === session;
+    const session = asked?.author.kind === "agent" ? (asked.author.session ?? null) : null;
+    if (asked && this.deliveryCandidates.has(message.id)) this.candidateAsked.set(message.id, session);
+    return session;
   }
 
   /**
@@ -11364,19 +11384,27 @@ export class InboxStore {
 
   /** The launched messages, in log order (any project, archived included): threads' roots, and replies that started a new session. */
   launchedRoots(): InboxMessage[] {
-    return [...this.launchedRootIds].flatMap((id) => {
+    return [...this.launches().roots];
+  }
+
+  private launches(): { roots: InboxMessage[]; runs: InboxMessage[] } {
+    if (this.launchesRead?.seq === this.launchesSeq) return this.launchesRead;
+    const roots = [...this.launchedRootIds].flatMap((id) => {
       const message = this.messages.get(id);
       // A saved reply's Resume a move or a take-back dropped (inboxSavedResume): no launch any more.
       return message?.launch ? [message] : [];
     });
+    const runs = [...this.scheduledRunByThread.values()].flatMap((id) => {
+      const message = this.messages.get(id);
+      return message ? [message] : [];
+    });
+    this.launchesRead = { seq: this.launchesSeq, roots, runs };
+    return this.launchesRead;
   }
 
   /** Each routine's newest run that carries a launch, other than its root: the launcher's runs beside its roots. Earlier runs have ended. */
   scheduledRunLaunches(): InboxMessage[] {
-    return [...this.scheduledRunByThread.values()].flatMap((id) => {
-      const message = this.messages.get(id);
-      return message ? [message] : [];
-    });
+    return [...this.launches().runs];
   }
 
   /** A thread's newest scheduled run that carries a launch, other than its root, or null. */
