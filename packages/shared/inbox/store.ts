@@ -1962,7 +1962,7 @@ export class InboxStore {
   /** Every thread's root id, in the order the threads began. */
   threadIds(): string[] {
     const out: string[] = [];
-    for (const [threadId] of this.threadMembers) if (this.messages.get(threadId)?.thread_id === threadId) out.push(threadId);
+    for (const [threadId] of this.threadMembers) if (this.messageThread(threadId) === threadId) out.push(threadId);
     return out;
   }
 
