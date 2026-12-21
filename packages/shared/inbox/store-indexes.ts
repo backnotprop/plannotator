@@ -216,7 +216,6 @@ function samePlaces(a: string[] | null, b: string[] | null): boolean {
 }
 
 const isImage = (file: { kind: string }) => file.kind === "image";
-const holdsArtifact = (m: InboxMessage) => hasFiles(m) || !!m.guide || (m.author.kind === "agent" && typeof m.body === "string" && mayHoldInboxHtmlBlock(m.body));
 const holdsReview = (m: InboxMessage) => m.author.kind === "agent" && !!m.guide?.review;
 const holdsImage = (m: InboxMessage) => !!m.attachments?.some(isImage) || !!m.inline_images?.some(isImage);
 const rootAgentHost = (m: InboxMessage) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host) || null;
@@ -287,6 +286,10 @@ export class InboxMessageIndexes {
   /** Per agent host, its newest message's `created_at` (Feedback's agent names); only grows, so false once a later line changed one. */
   readonly agentHostsLastAt = new Map<string, string>();
   agentHostsLastAtExact = true;
+  /** Agent messages whose text may hold an html block (the Wall's artifacts). */
+  readonly htmlMessages = new Set<string>();
+  /** Messages with something for Review to show (`lookMarksOf`): 1 shows, 2 may be an item without the merge. */
+  readonly lookMessages = new Map<string, number>();
   /** Each root's `person_seen_seq`, when it is a number. */
   readonly rootSeen = new Map<string, number>();
   /** Per thread, the latest `created_at` (ms) of its agent messages, taken back or not. */
@@ -363,19 +366,31 @@ export class InboxMessageIndexes {
       if (hostBefore) this.rootAgentHosts.change(hostBefore, -1);
       if (host) this.rootAgentHosts.change(host, 1);
     }
-    if (prev && prev.author.kind === "agent" && (!agent || prev.author.host !== (author as { host?: string | null }).host || prev.created_at !== next.created_at)) this.agentHostsLastAtExact = false;
-    if (agent && author.host && typeof next.created_at === "string") {
-      const at = this.agentHostsLastAt.get(author.host);
-      if (at === undefined || next.created_at > at) this.agentHostsLastAt.set(author.host, next.created_at);
-    }
+    if (!prev) {
+      if (agent && author.host && typeof next.created_at === "string") {
+        const at = this.agentHostsLastAt.get(author.host);
+        if (at === undefined || next.created_at > at) this.agentHostsLastAt.set(author.host, next.created_at);
+      }
+    } else if ((prev.author.kind === "agent") !== agent || (agent && ((prev.author as { host?: string | null }).host !== author.host || prev.created_at !== next.created_at))) this.agentHostsLastAtExact = false;
 
-    const artifacts = step(!!prev && holdsArtifact(prev), holdsArtifact(next));
+    // What a message's earlier line gave is kept by id, so its record (most likely out of the processor's caches) is not read again.
+    const id = next.id;
+    const html = agent && typeof next.body === "string" && mayHoldInboxHtmlBlock(next.body);
+    const hadHtml = !!prev && this.htmlMessages.size > 0 && this.htmlMessages.has(id);
+    if (html !== hadHtml) setWhile(this.htmlMessages, id, html);
+    const artifacts = step(!!prev && (hasFiles(prev) || !!prev.guide || hadHtml), hasFiles(next) || !!next.guide || html);
     const reviews = step(!!prev && holdsReview(prev), holdsReview(next));
     const image = holdsImage(next);
     const images = step(!!prev && holdsImage(prev), image);
-    const look = hasFiles(next) || (prev && hasFiles(prev)) ? [prev ? lookMarksOf(prev) : null, lookMarksOf(next)] as const : null;
-    const shows = look ? step(!!look[0]?.shows, look[1].shows) : 0;
-    const counts = look ? step(!!look[0]?.counts, look[1].counts) : 0;
+    const lookBefore = (prev && this.lookMessages.get(id)) || 0;
+    const looked = hasFiles(next) ? lookMarksOf(next) : null;
+    const lookAfter = looked ? (looked.shows ? 1 : 0) | (looked.counts ? 2 : 0) : 0;
+    if (lookAfter !== lookBefore) {
+      if (lookAfter) this.lookMessages.set(id, lookAfter);
+      else this.lookMessages.delete(id);
+    }
+    const shows = step(!!(lookBefore & 1), !!(lookAfter & 1));
+    const counts = step(!!(lookBefore & 2), !!(lookAfter & 2));
     const moved = !!prev && prev.created_at !== next.created_at;
     const turned = !!prev && (prev.author.kind === "agent") !== agent;
     // Most later lines change none of it: the thread's marks are not looked up.

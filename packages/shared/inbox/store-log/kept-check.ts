@@ -149,6 +149,8 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     }),
     agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
     rootAgentHosts: [...indexes.rootAgentHosts.keys()].sort(),
+    htmlMessages: [...indexes.htmlMessages].sort(),
+    lookMessages: [...indexes.lookMessages].sort(([a], [b]) => a.localeCompare(b)),
     threadFacts: {
       rootSeen: Object.fromEntries([...indexes.rootSeen].sort(([a], [b]) => a.localeCompare(b))),
       seenOf: threads.map((id) => store.rootSeenSeq(id)),
@@ -185,6 +187,13 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     marks: threads.map((id) => scanMarks(id, store.threadMessageIds(id).map((m) => store.message(m)!))),
     agentHosts: scanAgentHosts(threads.flatMap((id) => store.threadMessageIds(id).map((m) => store.message(m)!))),
     rootAgentHosts: [...new Set(messages.flatMap((m) => (m.id === m.thread_id && m.author.kind === "agent" && m.author.host ? [m.author.host] : [])))].sort(),
+    htmlMessages: messages.filter((m) => m.author.kind === "agent" && mayHoldInboxHtmlBlock(m.body)).map((m) => m.id).sort(),
+    lookMessages: messages
+      .flatMap((m) => {
+        const { shows, counts } = lookMarksOf(m);
+        return shows || counts ? [[m.id, (shows ? 1 : 0) | (counts ? 2 : 0)] as const] : [];
+      })
+      .sort(([a], [b]) => a.localeCompare(b)),
     threadFacts: scanThreadFacts(messages, threads),
     rows: todayRows,
     readBack: heldRecords,
