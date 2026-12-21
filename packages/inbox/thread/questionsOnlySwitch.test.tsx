@@ -38,7 +38,7 @@ test.skipIf(!hasDom)('every question answered: no switch; one opens: the switch,
   expect(switchOf(el)!.getAttribute('aria-pressed')).toBe('false');
 });
 
-test.skipIf(!hasDom)('no question and no action item: no switch; an action item alone opens: the switch, no figure, and the view lists it', async () => {
+test.skipIf(!hasDom)('no question and no action item: no switch; an action item alone opens: the switch with its count, and the view lists it', async () => {
   const plain: InboxThread = { ...thread(), messages: [msg(M1, PROSE, '2026-12-08T07:00:00.000Z')] };
   const el = await render(plain);
   expect(switchOf(el)).toBeNull();
@@ -47,7 +47,7 @@ test.skipIf(!hasDom)('no question and no action item: no switch; an action item 
   const item = { key: parsed.key, position: 0, kind: 'action', prompt: parsed.prompt, context: parsed.why, choices: [], stopped: parsed.stopped, holds_up: parsed.holds_up, state: 'open', answer: null, revision: 0, sent_revision: 0, message_id: M4, action: parsed.action, action_result: null } as unknown as InboxQuestion;
   await rerender({ ...plain, messages: [...plain.messages, { ...msg(M4, ACTION, '2026-12-08T07:30:00.000Z'), actions: [item] }] });
   expect(switchOf(el)!.getAttribute('aria-label')).toBe('Only questions, 1 open');
-  expect(switchOf(el)!.textContent).toBe('');
+  expect(switchOf(el)!.querySelector('.ib-artbtn-n')!.textContent).toBe('1');
   await toggle(el);
   expect(view(el)!.querySelector(`[data-qo-message="${M4}"] [data-action-card="${parsed.key}"]`)).not.toBeNull();
 });

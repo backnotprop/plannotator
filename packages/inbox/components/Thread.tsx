@@ -4547,6 +4547,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   data-artifacts-button=""
                 >
                   <Icon name="artifacts" size={17} />
+                  {(linksOnly ? linkList.count : artifactCount) > 0 && (
+                    <span className="ib-artbtn-n" aria-hidden="true">
+                      {linksOnly ? linkList.count : artifactCount}
+                    </span>
+                  )}
                 </button>
               </Tip>
             )}

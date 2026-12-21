@@ -388,9 +388,16 @@
 [data-co-chat] .ib-phead > .ib-pback + .ib-vsep { order: -3; }
 [data-co-chat] .ib-phead > [data-phone-back] { width: 44px; padding: 0; justify-content: center; }
 [data-co-chat] [data-phone-back] .ib-pback-l, .ib-co-worker [data-phone-back] { display: none; }
-/* A phone's bar is one row of 44 px icon buttons (the person, 2026-12-14), with no number on any (the owner, 2026-12-19). */
+.pn-inbox .ib-phead .ib-co-show > .ib-artbtn-n.ib-co-needed { color: var(--ib-st-amber, var(--warning)); font-weight: 700; }
+/* A phone's bar is one row of 44 px icon buttons (the person, 2026-12-14): the chat's own counts (Review, Threads) ride
+   their icon's corner, inside the button, as off a phone (inbox.css "Number on the corner"), so every button is as wide
+   as the next. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  [data-co-chat] .ib-phead { --ib-cnt-ground: var(--card); }
   .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn:has(> .ib-artbtn-n) { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox [data-co-chat] .ib-phead .ib-artbtn > .ib-artbtn-n { display: block; flex: none; align-self: flex-start; margin: 9px 0 0 -3.5px; font-size: var(--ib-fs-11, 11px); line-height: 12px; font-weight: 700; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
 }
 .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: 52px; border-bottom: 1px solid var(--ib-hair); }
 .ib-co-paneltoggle { height: 52px; }

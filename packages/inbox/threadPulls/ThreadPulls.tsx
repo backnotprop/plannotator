@@ -8,7 +8,7 @@
  *   a pointer's hover only; keyboard users hear the state in the row's name,
  *   and reach the card from the thread's button.
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
- *   the same icon, no count (its name has it), at the shapes icon's size. Hover or a click
+ *   the same icon, the count of PRs after it (several only), at the shapes icon's size. Hover or a click
  *   opens the card; a click keeps it open.
  * - The card (`PullsCard`): one PR is the existing hover card (RefCardView) as a
  *   recap, its comment count in its numbers; several are a list in the same
@@ -43,6 +43,7 @@ import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
+import { formatCount } from '../format';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
@@ -57,7 +58,7 @@ const GAP = 6;
 
 const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button: its name says how many). */
+/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button carries the count as a number after it). */
 export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
   const counted = badge && summary.count > 1;
   return (
@@ -823,8 +824,8 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
 }
 
 /**
- * The thread's button, left of the artifacts icon: the state icon only, no number (its name and card say how many).
- * Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
+ * The thread's button, left of the artifacts icon: the state icon with the count after it (several PRs only; its name
+ * and card say how many too). Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
  * menu asked to add a PR, so the button shows with none and its card opens on the Add field. `review` (Code review
  * on): each open PR's "Open review thread"; following one closes the card.
  */
@@ -874,6 +875,11 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
         }}
       >
         {shown ? <PullsMarkIcon summary={shown} size={17} badge={false} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown && shown.count > 1 && (
+          <span className="ib-artbtn-n" aria-hidden="true">
+            {formatCount(shown.count)}
+          </span>
+        )}
       </button>
       {open && (
         <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover}>
