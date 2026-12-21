@@ -173,7 +173,7 @@ import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import type { InboxLineBy, InboxQuestionSummary, InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -1090,6 +1090,15 @@ const ROW_MESSAGE_FIELDS = [
 ] as const satisfies readonly (keyof InboxMessage)[];
 export type InboxRowMessage = Pick<InboxMessage, (typeof ROW_MESSAGE_FIELDS)[number]>;
 
+const NO_DRAFT_MARKS = Object.freeze({ done: 0, cant: 0, skipped: 0 });
+const QUIET_QUESTIONS: InboxQuestionSummary = Object.freeze({ open: 0, picked: 0, stopped: false, holds_up: Object.freeze([]) as unknown as string[], prompt: null, actions: 0 });
+
+/** Most threads hold nothing that waits: their rows share one summary of no questions. */
+function quietQuestions(summary: InboxQuestionSummary): InboxQuestionSummary {
+  return JSON.stringify(summary) === QUIET_JSON ? QUIET_QUESTIONS : summary;
+}
+const QUIET_JSON = JSON.stringify(QUIET_QUESTIONS);
+
 function summaryOfRow(row: InboxRowFacts): InboxThreadSummary {
   const { thread_id, project_id, subject, author, created_at, last_at, last_author, message_count, resolved_at, questions, waiting_on_person } = row;
   return { thread_id, project_id, subject, author, created_at, last_at, last_author, message_count, resolved_at, questions, waiting_on_person };
@@ -1101,26 +1110,23 @@ function rowMessage(message: InboxMessage): InboxRowMessage {
   return out as InboxRowMessage;
 }
 
-function askHead(message: InboxMessage): InboxAskHead {
-  return {
+/** A permission's head keeps its body for the command line; any other keeps only its excerpt (a body is about 2 KB, an excerpt 0.3 KB). */
+function askHead(message: InboxMessage, author: InboxAuthor = message.author): InboxAskHead {
+  const head: InboxAskHead = {
     id: message.id,
     created_at: message.created_at,
-    author: message.author as InboxAskHead["author"],
+    author: author as InboxAskHead["author"],
     wakes: message.wakes === true,
     inline_images: message.inline_images,
     attachments: message.attachments,
-    body: message.body,
   };
-}
-
-function askExcerpt(head: InboxAskHead): string | null {
-  if (head.excerpt === undefined) {
-    const excerpt = inboxDecisionExcerpt(head.body ?? "");
-    // Copied: a cut string keeps the whole text it was cut from alive (about 2 KB a card where 0.3 KB is kept).
+  if (isInboxPermissionSession((author as InboxAskHead["author"]).session)) head.body = message.body;
+  else {
+    const excerpt = inboxDecisionExcerpt(message.body ?? "");
+    // Copied: a cut string keeps the whole text it was cut from alive.
     head.excerpt = excerpt === null ? null : (JSON.parse(JSON.stringify(excerpt)) as string);
-    head.body = undefined;
   }
-  return head.excerpt;
+  return head;
 }
 
 /** A thread's summary: its row facts, and the messages (their row fields) and counts the read-time decoration reads (`decoratedRow`). */
@@ -1166,8 +1172,7 @@ export interface InboxThreadFacts {
 
 /**
  * The agent messages of a thread holding a question that may wait (`questionsWaiting`, not closed by an archive), and its Re-ask notes that
- * still wait, so Decide's queue reads no message. A message's body stays until its excerpt is worked out; a
- * permission's has no excerpt and keeps it for its command line.
+ * still wait, so Decide's queue reads no message.
  */
 export interface InboxDecideFacts {
   asks: InboxAskHead[];
@@ -1318,6 +1323,7 @@ const INDEX_SKIP = new Set([
   "deliveryAlerts",
   "usageRefs",
   "rowsMemo",
+  "summaryPool",
   "rowCommentWords",
   "previewLines",
   "askThreads",
@@ -1418,6 +1424,8 @@ export class InboxStore {
   private scanEveryThread = false;
   /** Each thread's summary (`threadFacts`) as last worked out: any line that changes what it reads drops it. */
   private readonly keptFacts = new Map<string, InboxThreadFacts>();
+  /** One object for each distinct author and owner the summaries hold (never written to): summaries share them. */
+  private readonly summaryPool = new Map<string, object>();
   private readonly projectsById = new Map<string, InboxProject>();
   private readonly projectsByRoot = new Map<string, InboxProject>();
   /** Each project's display name (`inboxProjectLabels`), worked out again when the projects change. */
@@ -4095,6 +4103,17 @@ export class InboxStore {
     return facts ? this.decoratedRow(threadId, facts) : null;
   }
 
+  /** The pool's object equal to `value`: the same keys in the same order (an undefined one too), the same values. */
+  private pooled<T extends object | null>(value: T): T {
+    if (value === null) return value;
+    const key = `${Object.keys(value).join(",")}\0${JSON.stringify(value)}`;
+    const hit = this.summaryPool.get(key);
+    if (hit) return hit as T;
+    if (this.summaryPool.size >= 10_000) this.summaryPool.clear();
+    this.summaryPool.set(key, value);
+    return value;
+  }
+
   /** A thread's summary (`threadFacts`), worked out on first ask and kept until a line changes what it reads (`factsChanged`). */
   private summaryOf(threadId: string): InboxThreadFacts | null {
     const kept = this.keptFacts.get(threadId);
@@ -4294,6 +4313,8 @@ export class InboxStore {
     const reached = asking ?? (lastAgentReal ? (inboxWordsDefault(messages.slice(0, messages.indexOf(lastAgentReal) + 1), answersItself) ?? lastAgentReal) : null);
     const row = {
       ...summary,
+      author: this.pooled(summary.author),
+      questions: quietQuestions(summary.questions),
       ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
       unsent: null,
       delivery: null,
@@ -4332,7 +4353,10 @@ export class InboxStore {
     const head = (message: InboxMessage | null | undefined): InboxRowMessage | null => {
       if (!message) return null;
       let copy = heads.get(message);
-      if (!copy) heads.set(message, (copy = rowMessage(message)));
+      if (!copy) {
+        heads.set(message, (copy = rowMessage(message)));
+        copy.author = this.pooled(copy.author);
+      }
       return copy;
     };
     return {
@@ -4347,10 +4371,10 @@ export class InboxStore {
       recipients,
       superMeta,
       superEventCount,
-      draftMarks: { done: draftDone, cant: draftCant, skipped: draftSkipped },
+      draftMarks: draftDone + draftCant + draftSkipped === 0 ? NO_DRAFT_MARKS : { done: draftDone, cant: draftCant, skipped: draftSkipped },
       guideUnanswered,
       decide: this.decideFactsIn(all),
-      owner: this.ownerOf(all),
+      owner: this.pooled(this.ownerOf(all)),
       lastSent: undefined,
       nudge: undefined,
       codex: undefined,
@@ -4364,7 +4388,7 @@ export class InboxStore {
       if (!isAgentAuthor(message.author) || message.alert_held_until || this.closedByArchive(message)) continue;
       let waits = false;
       for (const id of this.questionIdsOf(message.id)) if (this.questionsWaiting.has(id)) waits = true;
-      if (waits) asks.push(askHead(message));
+      if (waits) asks.push(askHead(message, this.pooled(message.author)));
     }
     return asks.length > 0 ? { asks, reask: this.reaskNotesIn(messages) } : null;
   }
@@ -4905,7 +4929,7 @@ export class InboxStore {
             id: `${message.id}/${question.key}`,
             question,
             ...(command ? { command_preview: command } : {}),
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : askExcerpt(message) },
+            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : (message.excerpt ?? null) },
             pictures: {
               inline: images.map((image) => ({
                 attachment_id: image.id,
@@ -11996,6 +12020,7 @@ export class InboxStore {
     const facts = this.factsFor(threadId);
     if (facts?.nudge !== undefined) return facts.nudge ?? undefined;
     const value = gridNudgeOfThread(this, threadId);
+    if (value?.agent) value.agent = this.pooled(value.agent);
     if (facts) facts.nudge = value ?? null;
     return value;
   }
