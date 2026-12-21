@@ -8,7 +8,8 @@
  * Test-only.
  */
 import { closeSync, openSync, readSync } from "node:fs";
-import type { InboxLine, InboxListRow, InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxQuestionState } from "@plannotator/core/inbox-questions";
+import { isPersonAuthor, type InboxAnnotationRecord, type InboxLine, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "../store";
 
 /** The row's keys `decoratedRow` adds at read time. */
@@ -39,7 +40,7 @@ function lineAt(place: { file: string; offset: number; length: number } | null):
 const HOSTS = ["claude-code", "codex", "pi"];
 
 export function keptAgainstToday(store: InboxStore): { kept: Record<string, unknown>; today: Record<string, unknown> } {
-  const { directory, indexes, summary, row } = store.kept();
+  const { directory, indexes, summary, row, latestLines, annotations } = store.kept();
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const messages = [...store.everyMessage()];
@@ -109,7 +110,10 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     }),
   );
 
+  const scans = scansAgainstStore(store, messages, latestLines(), annotations(), cursors);
+
   const kept = {
+    scans: scans.kept,
     records: keptRecords,
     size: directory.size(),
     threads: Object.fromEntries(threads.map((id) => [id, directory.threadEntries(id).filter((e) => directory.kindOf(e) === "message").map(messageId)])),
@@ -127,21 +131,159 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     rows: keptRows,
   };
   const today = {
+    scans: scans.today,
     records: todayRecords,
     size: lines.length,
     threads: Object.fromEntries(threads.map((id) => [id, [...store.threadMessageIds(id)]])),
-    changed: cursors.map((c) => store.changesSince(c).map((line) => `${line.kind}:${line.id}`)),
+    changed: cursors.map((c) => latestLines().filter((line) => line.seq > c).map((line) => `${line.kind}:${line.id}`)),
     keys: Object.fromEntries([...byKey].map(([key, list]) => [key, sortedIds(list)])),
-    acks: store.acksPending(),
-    looks: store.looksPending(),
-    handoffs: store.handoffsPending(),
-    heldAlerts: ids(store.heldAlerts()),
-    tidy: ids(store.tidyNotes()),
-    routines: Object.fromEntries([...routines].map((id) => [id, ids(store.scheduledChangeLines(id))])),
-    hosts: HOSTS.map((host) => ({ agents: [...store.agentSessionsOfHost(host)].sort(), woke: [...store.sessionsThatWoke(host)].sort(), waking: [...store.wakingSessionsOfHost(host)].sort() })),
-    blobs: [...store.usedBlobs()].sort(),
-    attachments: Object.fromEntries([...attachmentIds].map((id) => [id, store.attachment(id)?.message.id ?? null])),
+    acks: messages.filter((m) => m.ack && m.ack.settled_seq == null).length,
+    looks: messages.some((m) => m.looked?.ship && !m.looked.note_id),
+    handoffs: messages.filter((m) => !!m.handoff && !m.handoff.settled_at && !m.handoff.undone_at).length,
+    heldAlerts: ids(messages.filter((m) => m.alert_held_until !== undefined)),
+    tidy: ids(messages.filter((m) => m.tidy)),
+    routines: Object.fromEntries([...routines].map((id) => [id, ids(messages.filter((m) => m.scheduled_change?.scheduled_id === id))])),
+    hosts: HOSTS.map((host) => ({ agents: [...scanAgentSessions(messages, host, false)].sort(), woke: [...scanAgentSessions(messages, host, true)].sort(), waking: [...scanWakingSessions(store, messages, host)].sort() })),
+    blobs: [...scanBlobs(messages)].sort(),
+    attachments: Object.fromEntries([...attachmentIds].map((id) => [id, messages.find((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].some((a) => a.id === id))?.id ?? null])),
     rows: todayRows,
   };
   return { kept, today };
+}
+
+function scanAgentSessions(messages: readonly InboxMessage[], host: string, woke: boolean): Set<string> {
+  const out = new Set<string>();
+  for (const m of messages) if (m.author.kind === "agent" && (!woke || m.wakes === true) && m.author.host === host && m.author.session) out.add(m.author.session);
+  return out;
+}
+
+function scanWakingSessions(store: InboxStore, messages: readonly InboxMessage[], host: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of messages) {
+    if (m.author.kind === "agent" && !store.isGhostSay(m)) {
+      if (m.wakes === true && m.author.host === host && m.author.session) out.add(m.author.session);
+      continue;
+    }
+    if (m.to?.host === host) out.add(m.to.session);
+    for (const tag of m.tags ?? []) if (tag.host === host && tag.wakes) out.add(tag.session);
+  }
+  return out;
+}
+
+function scanBlobs(messages: readonly InboxMessage[]): Set<string> {
+  const used = new Set<string>();
+  for (const m of messages) {
+    for (const a of m.attachments ?? []) used.add(a.sent_sha256);
+    for (const image of m.inline_images ?? []) used.add(image.sent_sha256);
+    if (m.guide) used.add(m.guide.sha256);
+  }
+  return used;
+}
+
+function scanSessionMachine(messages: readonly InboxMessage[], session: string, rootsHere: boolean): string | null {
+  let found: string | null = null;
+  for (const m of messages) {
+    if (m.author.kind === "agent") {
+      if (m.author.session === session) {
+        if (!m.author.machine) return "here";
+        found ??= m.author.machine;
+      }
+      continue;
+    }
+    if (rootsHere && m.id === m.thread_id && ((m.to?.session === session && !m.to.machine) || m.tags?.some((t) => t.session === session && !t.machine))) return "here";
+    for (const tag of m.tags ?? []) if (tag.session === session && tag.machine) found ??= tag.machine;
+    if (m.to?.session === session && m.to.machine) found ??= m.to.machine;
+  }
+  return found;
+}
+
+/**
+ * What the store answers from its indexes (`kept`) beside the walk of every record each answer replaced (`today`):
+ * sessions' machines and owed threads, each project's threads, the idempotency keys' look-ups, live reviews, a
+ * reply's answers and comments, action items waiting, and what changed after a seq.
+ */
+function scansAgainstStore(
+  store: InboxStore,
+  messages: readonly InboxMessage[],
+  latest: readonly InboxLine[],
+  annotations: readonly InboxAnnotationRecord[],
+  cursors: readonly number[],
+): { kept: Record<string, unknown>; today: Record<string, unknown> } {
+  // The sessions any index still names too, so a place a line should have taken out is checked.
+  const { indexes } = store.kept();
+  const sessions = new Set<string>([...indexes.sessionsHere.keys(), ...indexes.sessionsRootHere.keys(), ...indexes.sessionMachines.keys()]);
+  for (const m of messages) {
+    if (m.author.kind === "agent" && m.author.session) sessions.add(m.author.session);
+    if (m.to?.session) sessions.add(m.to.session);
+    for (const tag of m.tags ?? []) sessions.add(tag.session);
+  }
+  const projects = [...new Set(messages.map((m) => m.project_id))].sort();
+  const keys = [...new Set(messages.flatMap((m) => (m.idempotency_key ? [m.idempotency_key] : [])))].sort();
+  const liveKeys = [...new Set(messages.flatMap((m) => (m.review_live?.key ? [m.review_live.key] : [])))].sort();
+  const threads = store.threadIds();
+  const questions = [...store.allQuestionRecords()];
+  const idOf = (m: InboxMessage | null | undefined) => m?.id ?? null;
+  const threadsOfToday = (projectId: string) =>
+    messages
+      .filter((m) => m.thread_id === m.id && !store.ghostParentOf(m.id) && store.sameProject(m.project_id, projectId))
+      .flatMap((m) => store.threadSummary(m.id) ?? [])
+      .sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
+  const annotationLists = (threadId: string) => {
+    const pending: InboxAnnotationRecord[] = [];
+    const earlier: InboxAnnotationRecord[] = [];
+    const onMessages: InboxAnnotationRecord[] = [];
+    for (const r of annotations) {
+      if (r.thread_id !== threadId || r.removed_at !== null) continue;
+      if (r.sent_reply_id === null) pending.push(r);
+      else if (!r.guide && store.message(r.sent_reply_id)?.author.kind === "person") (r.message ? onMessages : earlier).push(r);
+    }
+    const byTime = (a: InboxAnnotationRecord, b: InboxAnnotationRecord) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+    return { pending: pending.sort(byTime), earlier: earlier.sort(byTime), onMessages: onMessages.sort(byTime) };
+  };
+  const sentAnnotations = (threadId: string) =>
+    Object.fromEntries(
+      (store.windowThread(threadId)?.messages ?? []).filter((m) => isPersonAuthor(m.author)).map((m) => [m.id, annotations.filter((r) => r.thread_id === threadId && r.removed_at === null && r.sent_reply_id === m.id).length]),
+    );
+  const keptSent = (threadId: string) =>
+    Object.fromEntries((store.windowThread(threadId)?.messages ?? []).filter((m) => isPersonAuthor(m.author)).map((m) => [m.id, (m as { sent_annotations?: number }).sent_annotations ?? null]));
+  const waitingAction = (q: (typeof questions)[number]) => q.kind === "action" && q.action_result?.by === "person" && !q.action_result.staged && inboxQuestionState(q, false) === "picked";
+
+  return {
+    kept: {
+      changes: cursors.map((c) => store.changesSince(c).map((line) => `${line.kind}:${line.id}@${line.seq}`)),
+      machines: [...sessions].map((s) => [s, store.sessionMachine(s), store.sessionMachine(s, { rootsHere: true })]),
+      tagged: [...sessions].map((s) => [s, store.taggedThreadsOf(s), store.addressedThreadsOf(s)]),
+      threadsOf: projects.map((p) => store.threadsOf(p)),
+      agentByKey: projects.map((p) => keys.map((k) => idOf(store.agentMessageByKey(p, k)))),
+      personByKey: keys.map((k) => idOf(store.personThreadByKey(k))),
+      assistantByKey: keys.map((k) => idOf(store.assistantNoteByKey(k))),
+      replyByKey: messages.filter((m) => m.idempotency_key && m.reply_to).map((m) => idOf(store.replyByKey(m.reply_to!, m.idempotency_key!))),
+      reviewLive: projects.map((p) => liveKeys.map((k) => idOf(store.reviewLiveThread(p, k)))),
+      carriesAnswers: messages.map((m) => store.carriesAnswers(m.id)),
+      actionsPending: store.actionsPending(),
+      annotations: threads.map((t) => [store.threadAnnotationLists(t), [...store.repliesWithComments(t)].sort(), keptSent(t)]),
+      inOrder: [store.heldAlerts(), store.tidyNotes(), ...[...indexes.scheduledChanges.keys()].map((id) => store.scheduledChangeLines(id))].map((list) => list.map((m) => m.id)),
+    },
+    today: {
+      changes: cursors.map((c) => latest.filter((line) => line.seq > c).map((line) => `${line.kind}:${line.id}@${line.seq}`)),
+      machines: [...sessions].map((s) => [s, scanSessionMachine(messages, s, false), scanSessionMachine(messages, s, true)]),
+      tagged: [...sessions].map((s) => [
+        s,
+        [...new Set(messages.filter((m) => isPersonAuthor(m.author) && !store.isOwner(m, s) && m.tags?.some((t) => t.session === s && !t.delivery && !t.read_at && !t.handed_away)).map((m) => m.thread_id))],
+        [...new Set(messages.filter((m) => isPersonAuthor(m.author) && m.to?.session === s && store.owedTo(m, s)).map((m) => m.thread_id))],
+      ]),
+      threadsOf: projects.map(threadsOfToday),
+      agentByKey: projects.map((p) => keys.map((k) => idOf(messages.find((m) => m.project_id === p && m.idempotency_key === k && m.author.kind === "agent")))),
+      personByKey: keys.map((k) => idOf(messages.find((m) => m.started_by_person && m.idempotency_key === k))),
+      assistantByKey: keys.map((k) => idOf(messages.find((m) => m.idempotency_key === k && m.coordinator_note?.kind === "assistant"))),
+      replyByKey: messages.filter((m) => m.idempotency_key && m.reply_to).map((m) => idOf(messages.find((r) => r.reply_to === m.reply_to && isPersonAuthor(r.author) && r.idempotency_key === m.idempotency_key))),
+      reviewLive: projects.map((p) =>
+        liveKeys.map((k) => idOf(messages.filter((m) => m.project_id === p && m.thread_id === m.id && m.review_live?.key === k && !m.resolved_at).reduce<InboxMessage | null>((found, m) => (!found || m.created_at > found.created_at ? m : found), null))),
+      ),
+      carriesAnswers: messages.map((m) => questions.some((q) => q.sent_reply_id === m.id)),
+      actionsPending: questions.filter(waitingAction).length,
+      annotations: threads.map((t) => [annotationLists(t), [...new Set(annotations.filter((r) => r.thread_id === t && r.removed_at === null && r.sent_reply_id !== null).map((r) => r.sent_reply_id!))].sort(), sentAnnotations(t)]),
+      inOrder: [messages.filter((m) => m.alert_held_until !== undefined), messages.filter((m) => m.tidy), ...[...indexes.scheduledChanges.keys()].map((id) => messages.filter((m) => m.scheduled_change?.scheduled_id === id))].map((list) => list.map((m) => m.id)),
+    },
+  };
 }

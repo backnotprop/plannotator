@@ -1,8 +1,8 @@
 /**
- * The small indexes over every message that the store's whole-store scans can read instead (idempotency keys, what
- * waits to settle, sessions by host, blobs and attachments), kept as each message line is applied: what the
- * previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
- * of the latest records would. Kept beside the store's maps by `InboxStore.apply`; nothing reads them yet.
+ * The small indexes over every message that the store reads instead of scanning every message (idempotency keys, what
+ * waits to settle, sessions by host and machine, blobs and attachments), kept as each message line is applied: what
+ * the previous record put in is taken out and what the new one puts in is added, so an index always says what a scan
+ * of the latest records would. Kept by `InboxStore.apply`; `store-log/kept.test.ts` holds each to that scan.
  */
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 
@@ -128,6 +128,10 @@ export class Counted {
     return this.counts.has(key);
   }
 
+  count(key: string): number {
+    return this.counts.get(key) ?? 0;
+  }
+
   keys(): IterableIterator<string> {
     return this.counts.keys();
   }
@@ -175,6 +179,37 @@ function sameCounted(prev: InboxMessage, next: InboxMessage, prevGhostSay: boole
   return files.length === nextFiles.length && files.every((sha, i) => sha === nextFiles[i]);
 }
 
+/**
+ * Where a message puts its sessions for `sessionMachine`: `h` an agent's own session written here (no machine), `r` a
+ * person's root naming a session with no machine, `m` a session and the linked machine the message names it on (its
+ * tags before its `to`, the first that names one).
+ */
+function placesOf(message: InboxMessage): string[] | null {
+  const author = message.author;
+  if (author.kind === "agent") {
+    if (!author.session) return null;
+    return [author.machine ? `m\0${author.session}\0${author.machine}` : `h\0${author.session}`];
+  }
+  if (!message.to && !message.tags?.length) return null;
+  const out: string[] = [];
+  if (message.id === message.thread_id) {
+    const here = new Set<string>();
+    if (message.to && !message.to.machine) here.add(message.to.session);
+    for (const tag of message.tags ?? []) if (!tag.machine) here.add(tag.session);
+    for (const session of here) out.push(`r\0${session}`);
+  }
+  const named = new Map<string, string>();
+  for (const tag of message.tags ?? []) if (tag.machine && !named.has(tag.session)) named.set(tag.session, tag.machine);
+  if (message.to?.machine && !named.has(message.to.session)) named.set(message.to.session, message.to.machine);
+  for (const [session, machine] of named) out.push(`m\0${session}\0${machine}`);
+  return out.length > 0 ? out : null;
+}
+
+function samePlaces(a: string[] | null, b: string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((place, i) => place === b[i]);
+}
+
 export class InboxMessageIndexes {
   readonly keys = new InboxKeyIndex();
   /** 👍s inside their Undo window (`acksPending`, `settleAcks`). */
@@ -199,6 +234,16 @@ export class InboxMessageIndexes {
   readonly blobs = new Counted();
   /** Attachment and inline image ids to the messages that carry them (`attachment`), nearly always one. */
   readonly attachments = new Map<string, string[]>();
+  /** Sessions an agent wrote as here, with no machine (`sessionMachine`). */
+  readonly sessionsHere = new Counted();
+  /** Sessions a person's root names with no machine (`sessionMachine`'s `rootsHere`). */
+  readonly sessionsRootHere = new Counted();
+  /** Per session, the messages naming it on a linked machine, and that machine (`sessionMachine`). */
+  readonly sessionMachines = new Map<string, Map<string, string>>();
+  /** Per `host\0session` of an agent, every thread it wrote in, taken back or not (only added to). */
+  readonly agentThreads = new Map<string, Set<string>>();
+  /** Per live review key (`review_live.key`), the messages that ever carried it (only added to; `reviewLiveThread`). */
+  readonly reviewLive = new Map<string, Set<string>>();
 
   /** A message line applied: `entry` is its directory entry; `ghostSay`: an agent's words in a ghost thread. */
   message(prev: InboxMessage | undefined, next: InboxMessage, entry: number, ghostSay: boolean, prevGhostSay: boolean): void {
@@ -222,6 +267,23 @@ export class InboxMessageIndexes {
       this.counted(prev, -1, prevGhostSay);
       this.counted(next, 1, ghostSay);
     }
+    const placesBefore = prev ? placesOf(prev) : null;
+    const places = placesOf(next);
+    if (!samePlaces(placesBefore, places)) {
+      if (placesBefore) for (const place of placesBefore) this.place(place, id, -1);
+      if (places) for (const place of places) this.place(place, id, 1);
+    }
+    if (next.author.kind === "agent" && next.author.session) {
+      const key = hostSession(next.author.host, next.author.session);
+      const threads = this.agentThreads.get(key);
+      if (threads) threads.add(next.thread_id);
+      else this.agentThreads.set(key, new Set([next.thread_id]));
+    }
+    if (next.review_live?.key) {
+      const ids = this.reviewLive.get(next.review_live.key);
+      if (ids) ids.add(id);
+      else this.reviewLive.set(next.review_live.key, new Set([id]));
+    }
     if (!hasFiles(next) && !(prev && hasFiles(prev))) return;
     const had = new Set(prev ? attachmentIdsOf(prev) : []);
     const has = new Set(attachmentIdsOf(next));
@@ -232,6 +294,20 @@ export class InboxMessageIndexes {
       else this.attachments.delete(attachment);
     }
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
+  }
+
+  private place(place: string, id: string, by: 1 | -1): void {
+    const [kind, session, machine] = place.split("\0") as [string, string, string | undefined];
+    if (kind === "h") return this.sessionsHere.change(session, by);
+    if (kind === "r") return this.sessionsRootHere.change(session, by);
+    const named = this.sessionMachines.get(session);
+    if (by === 1) {
+      if (named) named.set(id, machine!);
+      else this.sessionMachines.set(session, new Map([[id, machine!]]));
+    } else if (named) {
+      named.delete(id);
+      if (named.size === 0) this.sessionMachines.delete(session);
+    }
   }
 
   private counted(message: InboxMessage | undefined, by: 1 | -1, ghostSay: boolean): void {

@@ -68,11 +68,31 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
       store.ackMessage(plain.message.id, true);
     }
   }
+  // A session on a linked computer: one writes from there, another is tagged there, and a third is also here.
+  const far = `ibx_${String(round).padStart(26, "0")}`;
+  const farRoot = store.message(threads[(round + 3) % threads.length]!)!;
+  refused(() => store.sendMessage({ project_id: farRoot.project_id, author: { kind: "agent", host: "claude-code", session: `ses_far_${round}`, name: null, machine: far }, body: "from far", reply_to: farRoot.id }));
+  const farLast = store.threadMessageIds(farRoot.id).at(-1)!;
+  refused(() => store.sendReply(farLast, { words: "both of you", questions: [], tags: [{ host: "pi", session: `ses_tagged_far_${round}`, wakes: true, machine: far }, { host: "pi", session: "ses_world_c", wakes: true, machine: far }], idempotency_key: `more-far-${round}` }));
   // A swarm line, with no message line beside it, still changes its thread's row.
   const swarmed = store.message(threads[round % threads.length]!)!;
   store.writeSwarm({ id: swarmed.id, thread_id: swarmed.id, project_id: swarmed.project_id, on: true, ghost_id: null, members: [] });
+  // A 👍 taken back and given again comes after a later one in the pending set: the sweep still goes in log order.
+  const project = store.message(threads[0]!)!.project_id;
+  const first = store.sendMessage({ project_id: project, author: world.agents[0]!, subject: `order ${round}`, body: "done" }).message.id;
+  const second = store.sendMessage({ project_id: project, author: world.agents[0]!, subject: `order ${round}b`, body: "done" }).message.id;
+  store.ackMessage(first, true);
+  store.ackMessage(second, true);
+  store.ackMessage(first, false);
+  store.ackMessage(first, true);
   expect(store.acksPending()).toBeGreaterThan(0);
-  expect(store.settleAcks(0).length).toBeGreaterThan(0);
+  const settled = store.settleAcks(0).map((m) => m.id);
+  expect(settled.indexOf(first)).toBeLessThan(settled.indexOf(second));
+  expect(settled).toEqual([...settled].sort((a, b) => (store.messageCursor(a) ?? 0) - (store.messageCursor(b) ?? 0)));
+  // An action item marked, then sent on the timer: it no longer waits.
+  const asked = threads.flatMap((t) => store.threadMessageIds(t)).map((id) => ({ id, q: store.questionsOf(id).find((q) => q.kind === "action" && q.state === "open") })).find((x) => x.q);
+  if (asked) refused(() => store.markAction(asked.id, asked.q!.key, { outcome: "done", note: "more" }));
+  refused(() => store.settleActions(0));
   const started = store.startPersonThread({ project_id: store.message(threads[0]!)!.project_id, body: "for a one-off session", to: { host: "codex", session: `ses_more_${round}` }, idempotency_key: `more-start-${round}` });
   expect(store.wakingSessionsOfHost("codex").has(`ses_more_${round}`)).toBe(true);
   store.readdressMessage(started.message.id, { host: "pi", session: "ses_world_c" }, { askerEnded: true });
