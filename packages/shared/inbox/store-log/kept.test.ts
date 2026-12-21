@@ -42,8 +42,8 @@ function refused(run: () => unknown): void {
 }
 
 /**
- * Replies with questions, picks, Sends (one with comments only), looks, archives, 👍s that settle, and a thread
- * started for a one-off session then sent to another: each line with every summary worked out before it.
+ * Replies with questions, picks, Sends (one with comments only), looks, archives, 👍s that settle, a swarm, and a
+ * thread started for a one-off session then sent to another: each line with every summary worked out before it.
  */
 function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
   const off = store.subscribe(() => summarize(store));
@@ -68,6 +68,9 @@ function writeMore(store: InboxStore, world: InboxWorld, round: number): void {
       store.ackMessage(plain.message.id, true);
     }
   }
+  // A swarm line, with no message line beside it, still changes its thread's row.
+  const swarmed = store.message(threads[round % threads.length]!)!;
+  store.writeSwarm({ id: swarmed.id, thread_id: swarmed.id, project_id: swarmed.project_id, on: true, ghost_id: null, members: [] });
   expect(store.acksPending()).toBeGreaterThan(0);
   expect(store.settleAcks(0).length).toBeGreaterThan(0);
   const started = store.startPersonThread({ project_id: store.message(threads[0]!)!.project_id, body: "for a one-off session", to: { host: "codex", session: `ses_more_${round}` }, idempotency_key: `more-start-${round}` });
