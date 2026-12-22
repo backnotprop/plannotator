@@ -104,6 +104,8 @@ export interface ThreadPaneProps {
   questionsExtra?: QuestionsExtra | null;
   /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not read yet (no button until it is). */
   coordinatorArtifacts?: { count: number | null; view: (heading: Ref<HTMLHeadingElement>) => ReactNode } | null;
+  /** Deleted elsewhere while on screen: nothing can be sent or taken back; typed words stay to read. */
+  gone?: boolean;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */

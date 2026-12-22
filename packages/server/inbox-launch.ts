@@ -97,7 +97,7 @@ import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
 import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
-import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
+import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_SILENT_AFTER_MS, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
@@ -854,6 +854,8 @@ export function createInboxLaunch(options: {
   /** Every launch: each launched root and reply that started a new session, and each scheduled run's divider (one launch per run, many in that one thread). */
   // Read again only once a launched message changed: a delivery, a list read and a sweep each ask, per agent.
   let rootsRead: { at: number; all: readonly InboxMessage[] } | null = null;
+  /** Every session a launched message is addressed to. */
+  let rootSessionsRead: { at: number; sessions: ReadonlySet<string> } | null = null;
   let sessionIndexRead: {
     at: number;
     sessions: Map<string, InboxLaunchedSession>;
@@ -865,6 +867,28 @@ export function createInboxLaunch(options: {
     const at = store.launchesVersion();
     if (rootsRead?.at !== at) rootsRead = { at, all: [...store.launchedRoots(), ...store.scheduledRunLaunches()] };
     return rootsRead.all;
+  };
+  const rootSessions = (): ReadonlySet<string> => {
+    const at = store.launchesVersion();
+    if (rootSessionsRead?.at !== at) rootSessionsRead = { at, sessions: new Set(roots().flatMap((root) => (root.to ? [root.to.session] : []))) };
+    return rootSessionsRead.sessions;
+  };
+  /** The launches not deleted with a host here, whole and by that host, as of the same change. */
+  let hostedRead: { at: number; all: InboxMessage[]; byHost: Map<LaunchHost, InboxMessage[]> } | null = null;
+  const hosted = () => {
+    const at = store.launchesVersion();
+    if (hostedRead?.at === at) return hostedRead;
+    const all: InboxMessage[] = [];
+    const byHost = new Map<LaunchHost, InboxMessage[]>();
+    for (const root of roots()) {
+      const host = root.launch!.deleted_at ? null : hostOf(root.launch!);
+      if (!host) continue;
+      all.push(root);
+      const mine = byHost.get(host);
+      if (mine) mine.push(root);
+      else byHost.set(host, [root]);
+    }
+    return (hostedRead = { at, all, byHost });
   };
   const sessionIndex = () => {
     const at = store.launchesVersion();
@@ -998,7 +1022,7 @@ export function createInboxLaunch(options: {
         store,
         launchDir,
         rootOf: (launchId) => sessionIndex().byLaunch.get(launchId)?.find(mine) ?? null,
-        roots: () => roots().filter(mine),
+        roots: () => hosted().byHost.get(host) ?? [],
         displayFolder: options.displayFolder,
         host: { stateOf: (ref) => sessionIn(host, ref), readAt: () => stateOf(host).view?.at ?? 0 },
         sessionIdle: (launchId) => {
@@ -1149,9 +1173,9 @@ export function createInboxLaunch(options: {
   };
 
   /** A busy session's last output and open call from the host's `output` (Claude Code's transcript), when its `live` can't tell them; none found: still can't tell. */
-  const withOutput = (host: LaunchHost, launch: InboxLaunchRecord, session: string, state: LaunchLive | null): LaunchLive | null => {
+  const withOutput = (host: LaunchHost, root: InboxMessage, state: LaunchLive | null, at: number): LaunchLive | null => {
     if (state?.busy !== true || state.lastOutputAt !== undefined || !host.output) return state;
-    const out = host.output(launch, session);
+    const out = host.output(root.launch!, root.to!.session, at - INBOX_RUN_SILENT_AFTER_MS);
     return out === null ? state : { ...state, lastOutputAt: out.at, callOpen: out.callOpen };
   };
 
@@ -1159,7 +1183,7 @@ export function createInboxLaunch(options: {
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
-    const state = withOutput(host, root.launch!, session, host.live(session, root.launch!));
+    const state = host.live(session, root.launch!);
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
@@ -1189,10 +1213,10 @@ export function createInboxLaunch(options: {
   type Pending = (session: string) => InboxMessage[];
   const pendingEach: Pending = (session) => store.pendingReplies(session, { tags: true });
   const pendingOnePass = (): Pending => {
-    let found: { sessions: Set<string>; bySession: Map<string, InboxMessage[]> } | null = null;
+    let found: { sessions: ReadonlySet<string>; bySession: Map<string, InboxMessage[]> } | null = null;
     return (session) => {
       if (!found) {
-        const sessions = new Set(roots().flatMap((root) => (root.to ? [root.to.session] : [])));
+        const sessions = rootSessions();
         found = { sessions, bySession: store.pendingRepliesFor(sessions, { tags: true }) };
       }
       return found.sessions.has(session) ? (found.bySession.get(session) ?? []) : pendingEach(session);
@@ -1391,15 +1415,16 @@ export function createInboxLaunch(options: {
         if (current?.launch?.id === launch.id && !current.launch.session_ref && !current.launch.error && !current.launch.deleted_at && !starting.has(launch.id)) void run(current, host, true);
       });
     }
+    const at = now();
     return inboxRunOf({
       launch: cut ? { ...launch, error: cut } : launch,
       project,
-      now: now(),
+      now: at,
       startedAt: startedFor(launch, memo),
       again: memo.again,
       // On boat the agent's CLI is the machine's: whether it is installed here says nothing of it.
       cliAvailable: launch.boat || last === null ? null : !(last.ok === false && last.missing),
-      live,
+      live: withOutput(host, root, live, at),
       turnWaiting: turnWaitingOf(root, memo),
       seenLive: heard ?? !!root.delivery,
       host: hostState,
@@ -1589,7 +1614,7 @@ export function createInboxLaunch(options: {
     // A window watches: New message's checks start ahead, once.
     if (watched) warmOffers();
     // The switch off governs new starts only: an agent already started keeps its line, its questions and its respawn.
-    const all = roots().filter((root) => !root.launch!.deleted_at && hostOf(root.launch!));
+    const { all, byHost } = hosted();
     if (all.length === 0) return;
     inOnePass(() => {
       for (const root of all) maybeRespawn(root);
@@ -1599,8 +1624,8 @@ export function createInboxLaunch(options: {
     for (const host of hostList) stateOf(host).permissions.sweep();
     if (!watched) return;
     for (const host of hostList) {
-      const mine = all.filter((root) => hostOf(root.launch!) === host);
-      if (mine.length === 0) continue;
+      const mine = byHost.get(host);
+      if (!mine) continue;
       const state = stateOf(host);
       if (state.lastAvailable === null || (state.availability && now() - state.availability.at > AVAILABLE_TTL_MS)) refreshAvailable(host);
       if (hostStale(host) && mine.some((root) => needsHost(host, root))) void refreshHost(host);
@@ -2235,15 +2260,19 @@ ${result.text}`);
    */
   const ownPaneOf = (launch: InboxLaunchRecord): InboxPlace | null =>
     launch.rex?.session && launch.rex.block ? { kind: "rex", session: launch.rex.session, block: launch.rex.block } : null;
+  let rexPanesRead: { at: number; panes: ReadonlyMap<string, InboxPlace | null> } | null = null;
   /** Each session the Inbox started in Rex, with its own pane (`ownPaneOf`); null with launch off. */
-  const rexPanesNow = (): Map<string, InboxPlace | null> | null => {
+  const rexPanesNow = (): ReadonlyMap<string, InboxPlace | null> | null => {
     if (!enabled()) return null;
+    const at = store.launchesVersion();
+    if (rexPanesRead?.at === at) return rexPanesRead.panes;
     const out = new Map<string, InboxPlace | null>();
     for (const root of roots()) {
       const launch = root.launch!;
       const session = inboxLaunchedSession(root);
       if (!launch.deleted_at && session && inboxLaunchInRex(launch)) out.set(session, ownPaneOf(launch));
     }
+    rexPanesRead = { at, panes: out };
     return out;
   };
   /**

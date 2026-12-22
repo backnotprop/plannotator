@@ -792,6 +792,9 @@ export function createInboxRex(options: InboxRexOptions) {
       return out;
     },
 
+    /** Whether the last read found any status for the session (`statuses` says nothing of it otherwise). */
+    hasStatus: (session: string): boolean => !!confirmed.get(session)?.status,
+
     /** Like `statuses`, but only those read in the last INBOX_REX_MARK_STALE_MS (an icon's mark is never stale). */
     freshStatuses(hints: ReadonlyMap<string, InboxPlace>): Map<string, InboxRexStatus> {
       const out = new Map<string, InboxRexStatus>();

@@ -1314,6 +1314,7 @@ packages/inbox/heldCommentDurable.test.tsx
 packages/inbox/heldFileComment.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
+packages/inbox/threadGoneTyped.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
 packages/inbox/heldControls.test.tsx
 packages/inbox/heldTakeBack.test.tsx
