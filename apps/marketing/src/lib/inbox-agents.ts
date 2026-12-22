@@ -1088,7 +1088,7 @@ export const AGENTS: Agent[] = [
         fix: 'Use the same `PLANNOTATOR_DATA_DIR` for the sign-in and the Inbox and the hook.',
         src: 'packages/t3-code/README.md (data directory)',
       },
-      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command, or Windows)' },
+      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command)' },
       {
         symptom: 'Your reply says `Waiting for T3 Code`',
         fix: 'In a Claude thread, T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
