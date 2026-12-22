@@ -1268,17 +1268,6 @@ interface InboxReaskNote {
   ids: readonly string[];
 }
 
-/**
- * Whether `next` is the same message with only the person's read position moved (`markSeen`), which only its own
- * thread's row reads. Values are compared by identity: anything rebuilt, even to equal content, counts as an edit.
- */
-function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): boolean {
-  if (!prev || prev.person_seen_seq === next.person_seen_seq) return false;
-  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof InboxMessage>;
-  for (const key of keys) if (key !== "person_seen_seq" && prev[key] !== next[key]) return false;
-  return true;
-}
-
 /** Where `apply` puts a message in the thread cache: its thread, and its line's length (null: not readable back alone). */
 type InboxKept = { thread: string; bytes: number | null };
 
