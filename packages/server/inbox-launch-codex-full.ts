@@ -22,8 +22,16 @@ type Rpc = Record<string, any>;
 /** The thread config key that makes every tool of the Inbox's MCP server run without asking. */
 export const CODEX_INBOX_TOOLS_APPROVAL_KEY = `mcp_servers.${INBOX_MCP_SERVER_NAME}.default_tools_approval_mode`;
 
-/** The config overrides every launched thread gets for its own Inbox tools. */
-export const codexInboxToolsConfig = (): Rpc => ({ [CODEX_INBOX_TOOLS_APPROVAL_KEY]: "approve" });
+/**
+ * The config overrides every launched thread gets for its own Inbox tools. `required`: Codex gives any other MCP server
+ * one second and then runs the turn without its tools, so on a busy computer the agent could not answer. It gives up
+ * before the Inbox stops waiting for the thread, which leaves time to start again without these.
+ */
+export const codexInboxToolsConfig = (): Rpc => ({
+  [CODEX_INBOX_TOOLS_APPROVAL_KEY]: "approve",
+  [`mcp_servers.${INBOX_MCP_SERVER_NAME}.required`]: true,
+  [`mcp_servers.${INBOX_MCP_SERVER_NAME}.startup_timeout_sec`]: 20,
+});
 
 /** `thread/start` and `thread/resume` params for a launch with full permissions: never ask, no sandbox. */
 export function codexFullParams(launch: { full_permissions?: true }): Rpc {
