@@ -56,9 +56,10 @@ export function lazyPart<P extends object>(load: () => Promise<Loaded<P>>) {
     Lazy = lazy(preload);
   };
   function Part(props: P) {
-    const Ready = loaded;
-    const Pending = Lazy;
-    return Ready ? <Ready {...props} /> : <Pending {...props} />;
+    // One component for the life of a mount: switching from the lazy one to the loaded one would mount it again and
+    // lose its state (an open menu closing by itself).
+    const [Use] = useState<ComponentType<P>>(() => loaded ?? Lazy);
+    return <Use {...props} />;
   }
   return { Part, preload, retry, isLoaded: () => loaded !== null };
 }

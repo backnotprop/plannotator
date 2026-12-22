@@ -15,13 +15,16 @@
  *   nothing said about it.
  * - The Inbox that comes back runs on a copy of the data folder (what a
  *   restore from a backup, or another Inbox taking the port, looks like): the
- *   page's reply is refused with today's words, as before.
+ *   page writes nothing into it. With nothing unsaved it reloads onto the copy
+ *   by itself (sessionAdopt.ts `storeReplaced`), and only that new page writes
+ *   there. With words the copy never had, it stays, its reply is refused with
+ *   today's words and the words stay in the box.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-writes-after-restart.spec.ts`.
  */
 
-import { expect, test, type Page } from './inbox-test';
+import { expect, test, type Page, type Request } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -133,23 +136,78 @@ test('the same Inbox restarts under an open page: the look, a draft and a reply 
   expect(loads).toBe(0);
 });
 
-test('the Inbox that comes back runs on a copy of the data folder: the page\'s reply is refused, as before', async ({ page }) => {
-  test.setTimeout(120_000);
-  const threadId = await agentStarts('Pager rota for the rollout');
-  await openThread(page, threadId, 'Pager rota for the rollout');
-
-  await stopScratchInbox(world.dataDir);
-  // The same files in another folder at the same path: what a restore from a backup leaves.
+/** Start the stopped Inbox on a copy of its data folder: the same files in another folder at the same path, what a restore from a backup leaves. */
+function startOnACopy(): void {
   const folder = join(world.dataDir, 'inbox');
   cpSync(folder, `${folder}.copy`, { recursive: true });
   rmSync(folder, { recursive: true, force: true });
   renameSync(`${folder}.copy`, folder);
   expect(start(['inbox', '--background'])).toBe(world.inbox);
+}
+
+/** What a window says about itself as its stream reconnects, kept in the Inbox's memory only (inbox-windows.ts, inbox-machine-run-steps.ts): no record. */
+const PRESENCE = new Set(['/api/inbox/window', '/api/inbox/machines/steps-watch']);
+
+/** Every write this page made that an Inbox took, until it navigates (a reload's new page is another page). */
+function writesTaken(page: Page): { list: string[]; reloaded: Promise<boolean> } {
+  const list: string[] = [];
+  const sent = new Set<Request>();
+  let gone = false;
+  page.on('request', (req) => {
+    if (!gone && req.method() !== 'GET' && !PRESENCE.has(new URL(req.url()).pathname)) sent.add(req);
+  });
+  page.on('response', (res) => {
+    if (sent.has(res.request()) && res.ok()) list.push(`${res.request().method()} ${new URL(res.url()).pathname} ${res.status()}`);
+  });
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) gone = true;
+  });
+  const reloaded = new Promise<boolean>((resolve) => {
+    page.once('load', () => resolve(true));
+    setTimeout(() => resolve(false), 30_000);
+  });
+  return { list, reloaded };
+}
+
+test('the Inbox that comes back runs on a copy of the data folder: the page writes nothing into it and reloads onto it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const threadId = await agentStarts('Pager rota for the rollout');
+  await openThread(page, threadId, 'Pager rota for the rollout');
+  const writes = writesTaken(page);
+
+  await stopScratchInbox(world.dataDir);
+  startOnACopy();
+
+  expect(await writes.reloaded, 'the page reloads onto the copy by itself').toBe(true);
+  expect(writes.list, 'what the old page wrote into the copy').toEqual([]);
+  await expect(pane(page).locator('h2.ib-subject')).toContainText('Pager rota for the rollout');
+  // The page now read the copy, as one opened on it would: its reply goes there.
+  const send = posted(page, /\/reply$/, 200);
+  const words = `Hold the rollout (${Date.now()}).`;
+  await reply(page, words);
+  await send;
+  await expect(pane(page).locator('[data-message-id]').getByText(words)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(REFUSED)).toHaveCount(0);
+});
+
+test('the Inbox that comes back runs on a copy of the data folder, with words typed while it was away: the page stays, its reply is refused, as before, and the words stay', async ({ page }) => {
+  test.setTimeout(120_000);
+  const threadId = await agentStarts('Freeze window for the rollout');
+  await openThread(page, threadId, 'Freeze window for the rollout');
+  const writes = writesTaken(page);
+
+  await stopScratchInbox(world.dataDir);
+  const words = `Hold the rollout (${Date.now()}).`;
+  await page.locator('[data-reply-button]').click();
+  await page.keyboard.type(words);
+  startOnACopy();
 
   // The page hears the new run (its stream is back) and is not taken for one of its pages.
   const refused = posted(page, /\/reply$/, 409);
   await page.waitForTimeout(5_000);
-  await reply(page, `Hold the rollout (${Date.now()}).`);
+  await page.locator('[data-reply-send]').last().click();
   await refused;
   await expect(page.getByText(REFUSED).first()).toBeVisible({ timeout: 10_000 });
+  expect(await page.evaluate((w) => [...document.querySelectorAll('textarea')].some((box) => box.value.includes(w)), words), 'the words are still in the reply box').toBe(true);
+  expect(writes.list, 'what the old page wrote into the copy').toEqual([]);
 });

@@ -1,26 +1,42 @@
-.ib-review-window { min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--ib-ground, var(--background)); }
+/* Header, card, result, strip and wall share Decide's one centred column. */
+.ib-review-window { --ib-review-column: 1440px; min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--card); }
 .ib-review-window[hidden] { display: none; }
-.ib-review-window > header { display: flex; align-items: center; gap: 12px; padding: env(safe-area-inset-top) 14px 0; min-height: calc(52px + env(safe-area-inset-top)); border-bottom: 1px solid var(--ib-hair); background: var(--card); }
+.ib-review-window > header { display: flex; align-items: center; gap: 12px; width: min(100% - 24px, var(--ib-review-column) + 8px); margin: 0 auto; padding-top: env(safe-area-inset-top); min-height: calc(52px + env(safe-area-inset-top)); background: var(--card); }
+.ib-review-window > :is(.ib-look, .ib-review-strip) { width: min(100% - 32px, var(--ib-review-column) + 8px); margin-inline: auto; }
+/* Each item, a result or a question, sits on the question card's own surface (the owner, 2026-12-20). */
+.pn-inbox .ib-review-window > .ib-look, .pn-inbox .ib-review-window .ib-dm-card {
+  background: var(--ib-qc-bg-s, color-mix(in oklab, var(--background) 35%, var(--card)));
+  border: 1px solid var(--ib-qc-border-s, color-mix(in oklab, var(--border) 85%, transparent));
+  border-radius: var(--ib-qc-r-s, 10px);
+}
+.ib-review-window .ib-look:not([data-zoom]) .ib-look-body { padding: var(--ib-qc-pad); }
+.ib-review-window .ib-review-wall .ib-co-rows { width: min(100%, var(--ib-review-column) + 8px); margin-inline: auto; }
 .ib-review-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .ib-review-tools button[aria-pressed=true] { color: var(--primary); }
 
 .ib-review-done { margin: auto; font-weight: 600; font-size: var(--ib-fs-20, 20px); }
 @media(max-width: 760px) {
-  .ib-review-window > header { gap: 4px; padding-inline: 6px; }
+  .ib-review-window > header { width: 100%; gap: 4px; padding-inline: 6px; }
   .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
 }
+/* No panel of its own: the card sits on the chat's background, in one wide column (20 px at least at each side; the
+   4 px are room for focus outlines). */
 .ib-review-window > dialog.ib-dm[open] {
   position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
   container: look / inline-size;
-  width: min(100%, clamp(820px, var(--ib-dm-picture, 0px) + 68px, 1240px));
-  margin: clamp(10px, 1.5vw, 22px) auto;
-  max-width: calc(100% - 20px);
-  background: var(--card);
-  border-radius: 14px;
+  width: min(100% - 32px, var(--ib-review-column) + 8px);
+  margin: 0 auto;
+  background: transparent;
+  border-radius: 0;
 }
-.ib-review-window .ib-dm-deck { margin: 0; }
+/* The wall's tiles keep their own face on that background. */
+.ib-review-window .ib-review-row button:not(:hover) { background: color-mix(in oklch, var(--foreground) 4%, var(--card)); }
+.ib-review-window .ib-dm-deck { margin: 0; padding-inline: 0; }
 .ib-review-window .ib-dm-card { box-shadow: none; }
-.ib-review-window .ib-dm-main { justify-content: flex-start; padding: 14px 20px 8px; }
+.ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: var(--ib-qc-pad); }
+.ib-review-window > dialog .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
+/* The column is wide for pictures and choices; lines of text stay short enough to read. */
+.pn-inbox .ib-review-window .ib-dm-main .ib-body :is(p, li) { max-width: 92ch; }
 .pn-inbox .ib-review-window .ib-dm-qcard .ib-body fieldset.question-block {
   padding: 0; border: 0; background: transparent; box-shadow: none;
 }
@@ -34,7 +50,7 @@
   }
 }
 @container look (max-width: 560px) {
-  .ib-review-window .ib-dm-main { padding: 12px 10px 6px; }
+  .ib-review-window .ib-dm-main { padding: 12px 12px 6px; }
 }
 /* Review moves the choice card’s Other field, note and recommendation into its single footer. */
 .ib-review-window .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border),

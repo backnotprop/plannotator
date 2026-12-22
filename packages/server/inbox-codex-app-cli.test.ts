@@ -14,6 +14,8 @@ import { connectInboxAgents, createAgentEnvironmentFor, readCodexEntry, type Age
 import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const DAY = 24 * 60 * 60_000;
 

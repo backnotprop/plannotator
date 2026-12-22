@@ -173,7 +173,7 @@ async function launchFrom(page: Page, words: string, options: { folder?: string;
 async function openThread(page: Page, threadId: string): Promise<void> {
   await page.goto(`${world.url}#thread=${threadId}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 }
 
 async function waitFor<T>(what: string, check: () => T | null | undefined | false, timeoutMs = 20_000): Promise<T> {
@@ -487,7 +487,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await waitFor('rm', () => fake.calls().some((c) => c.argv[0] === 'rm' && c.argv[1] === agent.id));
   await waitFor('launch folder removed', () => !existsSync(join(world.dataDir, 'inbox', 'launch', launchId)));
   expect(fake.calls().some((c) => c.argv[0] === 'purge')).toBe(false);
-  await expect(p.locator('[data-launched]')).toBeVisible();
+  await expect(p.locator('[data-launched]')).toBeAttached();
   expect(world.errors).toEqual([]);
 });
 

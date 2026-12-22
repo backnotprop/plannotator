@@ -30,14 +30,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { PHONE_QUERY } from './phone';
+import { failedReadLine } from './components/ThreadWait';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; stopped: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -49,6 +49,11 @@ let dir: string | null = null;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
+/** The Inbox's health fails too: the Inbox is gone, not busy. */
+let healthDown = false;
+/** A Send's answer waits for this (a slow Inbox). */
+let holdReply: Promise<void> | null = null;
+let replyBodies: string[] = [];
 let savedEventSource: unknown;
 let savedMatchMedia: typeof window.matchMedia;
 /** How each read of the thread fails, first to last; past the list it is answered by the server. */
@@ -99,7 +104,7 @@ async function agentSends(body: string, reply_to: string): Promise<string> {
 /** The stand-in stream's `record` frame, as a store line would send it. */
 let pokeStream: (() => void) | null = null;
 
-const TESTS = 7;
+const TESTS = 11;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -136,6 +141,9 @@ beforeEach(() => {
   threadReads = [];
   readAt = [];
   hold = null;
+  healthDown = false;
+  holdReply = null;
+  replyBodies = [];
   posted = [];
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -143,6 +151,15 @@ beforeEach(() => {
     const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
     if (method === 'POST') posted.push(path);
+    if (healthDown && pathname === '/api/inbox/health') throw new TypeError('Failed to fetch');
+    if (method === 'POST' && pathname.endsWith('/reply')) {
+      replyBodies.push(String(init?.body ?? ''));
+      if (holdReply) {
+        const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
+        await holdReply;
+        return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
     if (method === 'GET' && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
       threadReads.push(pathname);
       readAt.push(performance.now());
@@ -234,25 +251,42 @@ function renderAt(hash: string): HTMLElement {
 
 const pane = (el: HTMLElement, id: string) => el.querySelector(`section.ib-pane[data-thread-id="${id}"]`);
 const waiting = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-thread-wait]');
+const replyButton = (el: HTMLElement) => [...el.querySelectorAll('button')].find((b) => b.textContent?.replace(/\s+/g, ' ').trim() === 'Reply');
+async function openReplyBox(el: HTMLElement): Promise<HTMLTextAreaElement> {
+  const box = () => el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+  await until(() => box() !== null || replyButton(el) !== undefined, 'the Reply button');
+  if (!box()) act(() => replyButton(el)!.click());
+  await until(() => box() !== null, 'the reply box');
+  return box()!;
+}
+
+test("the failed line says a server's reason as its own sentence and never repeats its try again", () => {
+  expect(failedReadLine('The Inbox did not answer. Try again in a moment.')).toBe("The Inbox isn't answering. Trying again…");
+  expect(failedReadLine('MacBook did not answer in time. Try again.')).toBe("Couldn't load this thread. MacBook did not answer in time. Trying again…");
+  expect(failedReadLine('MacBook cannot be reached now. Nothing was done there: try again once it is back, or use another computer.')).toBe("Couldn't load this thread. MacBook cannot be reached now. Trying again…");
+  expect(failedReadLine('It could not be started again; try again in a moment.')).toBe("Couldn't load this thread. Trying again…");
+});
 
 for (const kind of ['reset', 500] as const) {
-  test(`a first read that fails (${kind === 'reset' ? 'a dropped connection' : 'a 500'}) is read again by itself, with no event-stream re-read`, async () => {
+  test(`a first read that fails (${kind === 'reset' ? 'a dropped connection, the Inbox gone' : 'a 500'}) is read again by itself, with no event-stream re-read`, async () => {
     if (!hasDom) return;
     failures = [kind];
+    healthDown = kind === 'reset';
     // The retry's read is answered only once the failed line was seen (see `hold`).
     let answer!: () => void;
     hold = new Promise<void>((done) => (answer = done));
     const el = renderAt(`#thread=${world.waiting}`);
     // While the read is failing, the thread's place says so (it used to be blank).
     await until(() => waiting(el)?.getAttribute('data-thread-wait') === 'failed', 'the failed line');
-    expect(waiting(el)!.textContent).toContain("Couldn't load this thread");
-    expect(el.querySelector('[data-thread-wait-retry]')).not.toBeNull();
+    expect(waiting(el)!.querySelector('[data-thread-wait-said]')!.textContent).toBe(kind === 'reset' ? "The Inbox isn't answering. Trying again…" : "Couldn't load this thread. Internal error. Trying again…");
+    expect(el.querySelector('[data-thread-wait-retry]')!.textContent).toBe('Try again');
     // Read again by itself, after the first wait and no later: no store line, no event, no click.
     await until(() => threadReads.length === 2, 'the retry', 3000);
     expect(readAt[1]! - readAt[0]!).toBeGreaterThanOrEqual(THREAD_READ_RETRY_MS[0] - 20);
     expect(readAt[1]! - readAt[0]!).toBeLessThan(THREAD_READ_RETRY_MS[0] + 2500);
     // Still the failed line while that read is out; answered, the thread takes its place.
     expect(waiting(el)?.getAttribute('data-thread-wait')).toBe('failed');
+    healthDown = false;
     answer();
     await until(() => pane(el, world.waiting) !== null, 'the thread', 3000);
     expect(threadReads.length).toBe(2);
@@ -264,7 +298,7 @@ for (const kind of ['reset', 500] as const) {
 
 test('Try again reads at once; a read that keeps failing keeps being tried', async () => {
   if (!hasDom) return;
-  failures = ['reset', 'reset', 500, 500, 500, 500];
+  failures = [500, 500, 500, 500, 500, 500];
   const el = renderAt(`#thread=${world.stopped}`);
   await until(() => waiting(el)?.getAttribute('data-thread-wait') === 'failed', 'the failed line');
   // The first retry fails too (THREAD_READ_RETRY_MS[0]), then the window waits longer.
@@ -298,6 +332,98 @@ test('a read with no answer fails after THREAD_READ_TIMEOUT_MS and is read again
   expect(threadReads.length).toBe(2);
 }, THREAD_READ_TIMEOUT_MS + TEST_MS);
 
+for (const kind of ['reset', 'hang'] as const) {
+  test(`a busy Inbox (${kind === 'reset' ? 'a dropped read' : 'no answer in time'}, its health answering): the opening line stays, no failure, no Try again, until the thread lands`, async () => {
+    if (!hasDom) return;
+    failures = kind === 'hang' ? [kind] : [kind, kind];
+    const el = renderAt(`#thread=${world.waiting}`);
+    const seen = new Set<string | null>();
+    const deadline = performance.now() + (kind === 'hang' ? THREAD_READ_TIMEOUT_MS + 4000 : 4000);
+    while (pane(el, world.waiting) === null && performance.now() < deadline) {
+      seen.add(waiting(el)?.getAttribute('data-thread-wait') ?? null);
+      expect(el.querySelector('[data-thread-wait-retry]')).toBeNull();
+      await wait(50);
+    }
+    expect(pane(el, world.waiting)).not.toBeNull();
+    expect(seen.has('failed')).toBe(false);
+    expect(seen.has('loading')).toBe(true);
+    expect(threadReads.length).toBe(kind === 'hang' ? 2 : 3);
+  }, THREAD_READ_TIMEOUT_MS + TEST_MS);
+}
+
+test('a reply in progress (typed words, an attached file, a comment on the message) survives re-reads that fail (busy, then gone) and the recovery; nothing sent', async () => {
+  if (!hasDom) return;
+  const draftUrl = `/api/inbox/threads/${world.waiting}/draft`;
+  const commentsUrl = `/api/inbox/threads/${world.waiting}/attachments`;
+  const file = (JSON.parse((await loopback('/api/inbox/uploads?name=canary-notes.txt', 'POST', 'canary at 50%, errors flat')).text) as { upload: { upload_id: string } }).upload;
+  expect((await loopback(draftUrl, 'POST', JSON.stringify({ body: 'Draft.', base: null, files_add: [{ upload_id: file.upload_id }], files_remove: [], files_place: [] }))).status).toBe(200);
+  const comment = { id: `ann-busy-${Date.now()}`, blockId: 'block-0', startOffset: 0, endOffset: 4, type: 'COMMENT', text: 'Check the canary first.', originalText: 'Wait', createdA: 1 };
+  expect((await loopback(`/api/inbox/messages/${world.waiting}/annotations`, 'POST', JSON.stringify({ annotation: comment }))).status).toBe(200);
+  const kept = async () => ({
+    files: ((JSON.parse((await loopback(draftUrl)).text) as { draft: { files?: { upload_id: string }[] } | null }).draft?.files ?? []).map((f) => f.upload_id),
+    comments: (JSON.parse((await loopback(commentsUrl)).text) as { annotations: { id: string }[] }).annotations.map((a) => a.id),
+  });
+  const el = renderAt(`#thread=${world.waiting}`);
+  await until(() => pane(el, world.waiting) !== null && pokeStream !== null, 'the thread');
+  const box = await openReplyBox(el);
+  const shown = () => ({
+    file: el.querySelector('.ib-rbox [data-reply-files]')?.textContent?.includes('canary-notes.txt') === true,
+    comments: el.querySelector('.ib-rbox [data-annotations-chip]')?.textContent ?? null,
+  });
+  await until(() => shown().file && shown().comments === '1 comment', 'the draft file and the comment chip');
+  const words = `Hold the rollout until the canary clears (${Date.now()}).`;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  act(() => {
+    box.focus();
+    setter.call(box, words);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const body = `Canary at 50% (${Date.now()}).`;
+  await agentSends(body, world.waiting);
+  const sentBefore = posted.filter((p) => p.endsWith('/reply')).length;
+  // Busy first (health answers), then gone (health fails too), then back.
+  failures = ['reset', 'reset', 'reset', 'reset'];
+  act(() => pokeStream!());
+  await wait(THREAD_READ_RETRY_MS[0] + 200);
+  healthDown = true;
+  await wait(THREAD_READ_RETRY_MS[1] + THREAD_READ_RETRY_MS[2] + 400);
+  expect(waiting(el)).toBeNull();
+  healthDown = false;
+  await until(() => pane(el, world.waiting)?.textContent?.includes(body) === true, "the agent's message after the recovery", THREAD_READ_RETRY_MS[3] + THREAD_READ_RETRY_MS[4] + 3000);
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value).toBe(words);
+  expect(shown()).toEqual({ file: true, comments: '1 comment' });
+  expect(await kept()).toEqual({ files: [file.upload_id], comments: [comment.id] });
+  expect(posted.filter((p) => p.endsWith('/reply')).length).toBe(sentBefore);
+}, TEST_MS + 15_000);
+
+test('a Send whose answer is slow, pressed again meanwhile, lands once', async () => {
+  if (!hasDom) return;
+  const el = renderAt(`#thread=${world.waiting}`);
+  await until(() => pane(el, world.waiting) !== null, 'the thread');
+  const box = await openReplyBox(el);
+  const words = `Ship it after the canary (${Date.now()}).`;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  act(() => {
+    box.focus();
+    setter.call(box, words);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  let release!: () => void;
+  holdReply = new Promise<void>((done) => (release = done));
+  for (let i = 0; i < 3; i++) {
+    act(() => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')?.click());
+    await wait(300);
+  }
+  await wait(2000);
+  release();
+  await until(() => pane(el, world.waiting)?.textContent?.includes(words) === true, 'the reply on screen', 5000);
+  await wait(500);
+  const keys = new Set(replyBodies.map((b) => (JSON.parse(b) as { idempotency_key?: string }).idempotency_key));
+  expect(keys.size).toBe(1);
+  const stored = await loopback(`/api/inbox/threads/${world.waiting}`, 'GET');
+  expect((JSON.parse(stored.text) as { thread: { messages: { body?: string }[] } }).thread.messages.filter((m) => m.body?.includes(words)).length).toBe(1);
+}, TEST_MS);
+
 test('opening another thread, or closing, stops the retries', async () => {
   if (!hasDom) return;
   failures = Array.from({ length: 50 }, () => 'reset' as const);
@@ -314,8 +440,9 @@ test('opening another thread, or closing, stops the retries', async () => {
   const before = firstReads();
   await wait(THREAD_READ_RETRY_MS[1] + THREAD_READ_RETRY_MS[2] + 300);
   expect(firstReads()).toBe(before);
-  // A failing thread, then closed: no read after the close.
+  // A failing thread (the Inbox gone: its health fails too), then closed: no read after the close.
   failures = Array.from({ length: 50 }, () => 'reset' as const);
+  healthDown = true;
   act(() => {
     window.location.hash = `#thread=${world.waiting}`;
     window.dispatchEvent(new HashChangeEvent('hashchange'));

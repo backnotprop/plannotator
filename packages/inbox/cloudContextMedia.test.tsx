@@ -91,6 +91,7 @@ const card = (decision: InboxDecision) => (
     onOpenMessage={() => {}}
     onOpenFileRef={() => {}}
     onImage={() => {}}
+    onPicture={() => {}}
     onOptionSet={() => {}}
     onTryPrototype={() => {}}
     fieldOpenRef={{ current: null }}

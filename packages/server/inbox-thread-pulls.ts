@@ -280,7 +280,7 @@ export function createThreadPullStates(options: {
 
   const tellWindows = (key: string) => {
     if (!options.onLiveChange) return;
-    const threads = [...new Set(store.allThreadPulls().filter((pull) => pull.pull === key).map((pull) => pull.thread_id))];
+    const threads = [...new Set(store.threadPullsOfKey(key).map((pull) => pull.thread_id))];
     if (threads.length > 0) options.onLiveChange(threads);
   };
 
@@ -319,8 +319,7 @@ export function createThreadPullStates(options: {
       return;
     }
     if ((before?.checks ?? null) !== read.checks || (before?.review ?? null) !== read.review || problemBefore !== null) tellWindows(key);
-    for (const pull of store.allThreadPulls()) {
-      if (pull.pull !== key) continue;
+    for (const pull of store.threadPullsOfKey(key)) {
       try {
         store.setThreadPullState(pull.thread_id, key, read);
       } catch {

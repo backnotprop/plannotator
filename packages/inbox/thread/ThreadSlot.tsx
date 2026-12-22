@@ -180,7 +180,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           snoozeBack={host.snoozeBack?.until ?? null}
           run={held && held.run !== undefined ? held.run : undefined}
           attachCommand={held && held.run !== undefined ? (held.attach_command ?? null) : null}
-          onRunChanged={() => void host.refreshThread(thread.thread_id)}
+          loadHistory={() => host.refreshThread(thread.thread_id, undefined, 'history')} onRunChanged={() => void host.refreshThread(thread.thread_id)}
           openedWith={open.openedWith?.threadId === thread.thread_id ? open.openedWith.ids : null}
           drawn={drawnSection(host.shown, thread.thread_id)}
           onMarkRead={(read) => void host.markRead(thread.thread_id, read)}
@@ -209,7 +209,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMachineUpdate={pageOffersUpdates(settings) ? (id) => host.setMachineUpdateOpen({ id, snooze: false }) : undefined}
           outbox={threadOutbox(host.outbox, thread)}
           outboxAll={host.outbox}
-          onDismissOutbox={host.dismissOutbox}
+          onDismissOutbox={host.dismissOutbox} gone={!!load?.gone}
           replyRequest={host.replyFor}
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
@@ -224,7 +224,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onQuestions={host.patchQuestions}
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
           onChanged={host.afterWrite}
-          onTakenBack={(draft) => openTakenBack(draft, host.openCompose, host.afterWrite)}
+          onTakenBack={(draft) => (onClose(), openTakenBack(draft, host.openCompose, host.afterWrite))}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);

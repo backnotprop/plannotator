@@ -21,6 +21,8 @@ import { createInboxLaunch } from "./inbox-launch";
 import { findMuse, museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -112,7 +114,7 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     const t = setup();
     expect((await t.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("muse");
     expect(t.launch.offers("muse")).toBe(true);
-    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse", project_id }');
+    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid", project_id }');
     // Listing it never runs muse (no --version, no probe): its version and ACP are read at start.
     expect(t.fake.execs()).toHaveLength(0);
   });

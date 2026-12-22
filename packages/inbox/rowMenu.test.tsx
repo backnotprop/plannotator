@@ -19,10 +19,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -34,8 +35,6 @@ setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;

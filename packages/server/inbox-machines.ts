@@ -534,7 +534,9 @@ const FILE_READ_ROUTE = /^open-in\//;
  * The reads of a far file only this Inbox's window makes: a file a message names, a Markdown file's pictures, a
  * document next to a file, a guided review's pictures, whole files and package changes.
  */
-const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
+/** A coordinator's Context file there (inbox-coordinator-files.ts), for this window's Context tab. */
+const COORDINATOR_FILE_ROUTE = /^coordinators\/coo_[0-9A-HJKMNP-TV-Z]{26}\/files\/att_[0-9A-HJKMNP-TV-Z]{26}$/;
+const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, COORDINATOR_FILE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
 /** How long telling a machine which of its launches the windows show may take; a failed tell is made again on reconnect. */
 const RUN_STEPS_TELL_MS = 10_000;
 /** The reads a linked machine's window makes of this mark (`linked-reads`): steps, a review's files, a hover, a file check. */
@@ -563,7 +565,7 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
 /** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
-const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
+const LAUNCH_ROUTE = /^(launch\/settings|launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
@@ -1267,7 +1269,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
     // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
-    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators" && !COORDINATOR_FILE_ROUTE.test(route)) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // Which launches its stream sends here is this Inbox's to say (`runStepWatch`, from every window's report): through
     // the forward an agent here, or a page's plain GET, would replace that set and stop the person's live steps.
     if (safeDecode(route) === "launch/steps-watch") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
@@ -1791,7 +1793,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
-  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+  const closeAgent = async (machine: string, session: string, waiting: string | null = null): Promise<InboxAgentClosed> => {
     const name = links.get(machine)?.name ?? "the linked computer";
     const peer = peers.get(machine);
     if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
@@ -1805,7 +1807,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let status: number;
     let body: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...(waiting ? { waiting } : {}) }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, 64 * 1024);
       body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
@@ -1933,7 +1935,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const owner = owners[0]?.peer.id;
       if (!owner) return null;
       // The door sees the same read as for a known owner. Only this Inbox can set the header (after passAnswer).
-      const answer = await forward(req, new URL(path, url), owner, `threads/${id}`, via);
+      const door = new URL(path, url);
+      if (url.searchParams.get("newest") === "24") door.searchParams.set("newest", "24");
+      const answer = await forward(req, door, owner, `threads/${id}`, via);
       answer.headers.set("X-Plannotator-Thread-Owner", owner);
       return answer;
     }
@@ -2195,7 +2199,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Each one's pins as its list last said (an asleep machine's from memory). */
     pinLists: () => artifactPeers().map((peer) => ({ machine: peer.id, pins: peer.list!.artifact_pins })),
     /** Each one's Wall page for its own part of the ask, read now while it is online. */
-    walls: (searchOf: (machine: string) => string) => Promise.all(artifactPeers().map((peer) => readFarWall(peer, searchOf(peer.id)))),
+    walls: (searchOf: (machine: string) => string, mark?: string) => Promise.all(artifactPeers().filter((peer) => !mark || peer.list!.marks.includes(mark)).map((peer) => readFarWall(peer, searchOf(peer.id)))),
   };
   /** Each linked machine's "Show archived" switch as its list last said: a save here goes past the newest. */
   const showArchivedCopies = (): InboxShowArchived[] => [...peers.values()].flatMap((peer) => (peer.list?.show_archived ? [peer.list.show_archived] : []));
@@ -2264,7 +2268,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesChanged,
     rows,
     /** The Drafts page's rows of linked machines' threads holding unsent work (mark `reply-drafts`), each with its first words. */
-    replyDraftRows: () => drafts.rowsFor([...peers.values()], rows()),
+    replyDraftRows: () => drafts.rowsForPeers([...peers.values()]),
     projects,
     agents,
     sessionNames,

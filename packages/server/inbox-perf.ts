@@ -49,6 +49,16 @@ let slowest: { name: string; ms: number; route: string | null } | null = null;
 let slowestHandler: { ms: number; route: string } | null = null;
 /** The section entered last, whatever its length. */
 let lastSection: { name: string; route: string | null } | null = null;
+/** Since the last tick: the time inside any named section, a nested one counted once (`timed_ms`). */
+let timedMs = 0;
+let timedDepth = 0;
+/** The process's page-ins and preemptions as of the last tick (`machineWaits`). */
+let waitsAt = { faults: 0, preempted: 0 };
+
+const machineWaits = (): { faults: number; preempted: number } => {
+  const used = process.resourceUsage();
+  return { faults: used.majorPageFault, preempted: used.involuntaryContextSwitches };
+};
 
 const noteSection = (name: string, ms: number, route: string | null): void => {
   lastSection = { name, route };
@@ -115,10 +125,13 @@ export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
  */
 export function syncSection<T>(name: string, fn: () => T): T {
   const started = performance.now();
+  timedDepth += 1;
   try {
     return fn();
   } finally {
     const ms = performance.now() - started;
+    timedDepth -= 1;
+    if (timedDepth === 0) timedMs += ms;
     countSection(name, ms, Date.now());
     if (loopWatches > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
   }
@@ -127,15 +140,27 @@ export function syncSection<T>(name: string, fn: () => T): T {
 /**
  * What the loop watch names for a stall: `in`, the named section that ran longest since the last tick (`in_ms`),
  * and `route`, the request it ran for; `handler_ms` and `handler_route`, the longest synchronous part of a request
- * handler; `last`, when no section ran, the one entered last.
+ * handler; `last`, when no section ran, the one entered last; `cpu_ms`, the process's CPU time over the late tick
+ * (`ms` + `INBOX_LOOP_TICK_MS` of wall time): close to it, the Inbox's own work held the loop (GC included); far below
+ * it, the machine did not give the Inbox the CPU. It counts every thread of the process, so it can exceed the wall time.
+ * `heap_mb` and `rss_mb`: the process's memory at the stall (a large heap makes collections long).
+ * `timed_ms`: the time inside every named section since the last tick; far below the stall, `in` is not its cause.
+ * `faults`: pages read back from disk (memory was short); `preempted`: times the CPU was taken away. A low `cpu_ms`
+ * with few of either is a call that waited, usually on the disk.
  */
 export interface StallCause {
   in: string | null;
   in_ms?: number;
+  timed_ms?: number;
+  faults?: number;
+  preempted?: number;
   route?: string | null;
   handler_ms?: number;
   handler_route?: string;
   last?: string | null;
+  cpu_ms?: number;
+  heap_mb?: number;
+  rss_mb?: number;
 }
 
 function takeStallCause(): StallCause {
@@ -143,7 +168,12 @@ function takeStallCause(): StallCause {
   const handler = slowestHandler;
   slowest = null;
   slowestHandler = null;
+  const waits = machineWaits();
+  const about = { timed_ms: Math.round(timedMs), faults: waits.faults - waitsAt.faults, preempted: waits.preempted - waitsAt.preempted };
+  timedMs = 0;
+  waitsAt = waits;
   const cause: StallCause = top ? { in: top.name, in_ms: Math.round(top.ms), route: top.route } : { in: null, last: lastSection?.name ?? null, route: lastSection?.route ?? null };
+  Object.assign(cause, about);
   if (handler) {
     cause.handler_ms = Math.round(handler.ms);
     cause.handler_route = handler.route;
@@ -171,10 +201,13 @@ export function perfPhase<T>(name: string, fn: () => T): T {
   const timed = phases.getStore();
   if (!timed) return fn();
   const started = performance.now();
+  timedDepth += 1;
   try {
     return fn();
   } finally {
     const dur = performance.now() - started;
+    timedDepth -= 1;
+    if (timedDepth === 0) timedMs += dur;
     timed.list.push({ name, dur });
     if (loopWatches > 0) noteSection(name, dur, timed.route);
   }
@@ -269,15 +302,23 @@ export function runningLoopWatches(): number {
 export function watchLoopStalls(onStall: (ms: number, cause: StallCause) => void): () => void {
   loopWatches++;
   let stopped = false;
+  if (loopWatches === 1) {
+    timedMs = 0;
+    waitsAt = machineWaits();
+  }
   let expected = performance.now() + INBOX_LOOP_TICK_MS;
+  let cpuAt = process.cpuUsage();
   const timer = setInterval(() => {
     const now = performance.now();
     const late = now - expected;
     expected = now + INBOX_LOOP_TICK_MS;
     const cause = takeStallCause();
+    const cpu = process.cpuUsage(cpuAt);
+    cpuAt = process.cpuUsage();
     if (late >= INBOX_LOOP_STALL_MS) {
       try {
-        onStall(Math.round(late), cause);
+        const memory = process.memoryUsage();
+        onStall(Math.round(late), { ...cause, cpu_ms: Math.round((cpu.user + cpu.system) / 1000), heap_mb: Math.round(memory.heapUsed / 1048576), rss_mb: Math.round(memory.rss / 1048576) });
       } catch {
         // Never in the way.
       }

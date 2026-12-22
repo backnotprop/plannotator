@@ -2250,6 +2250,43 @@ $checkoutFailed = $false
 $skillsTmp = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-skills-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $skillsTmp | Out-Null
 
+# An update leaves files that did not change as they are: agent apps watch
+# their skill, command and config files, and a rewrite of the same bytes
+# still makes each running session reload them.
+function Test-SameFile([string]$Source, [string]$Dest) {
+    $s = Get-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
+    $d = Get-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+    if (-not $s -or -not $d -or $s.PSIsContainer -or $d.PSIsContainer -or $s.Length -ne $d.Length) { return $false }
+    try {
+        return [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($s.FullName)) -ceq [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($d.FullName))
+    } catch { return $false }
+}
+
+function Copy-FileIfChanged([string]$Source, [string]$Dest) {
+    if (-not (Test-SameFile $Source $Dest)) { Copy-Item -LiteralPath $Source -Destination $Dest -Force }
+}
+
+# A link, or anything it cannot read, counts as changed.
+function Test-SameTree([string]$Source, [string]$Dest) {
+    $d = Get-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+    if (-not $d -or -not $d.PSIsContainer -or ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $false }
+    try {
+        $s = (Get-Item -LiteralPath $Source -Force).FullName
+        $list = {
+            param($root)
+            @(Get-ChildItem -LiteralPath $root -Recurse -Force | ForEach-Object {
+                $_.FullName.Substring($root.Length) + $(if ($_.PSIsContainer) { "\" } else { "" })
+            } | Sort-Object -CaseSensitive)
+        }
+        $sItems = & $list $s
+        if (($sItems -join "`n") -cne ((& $list $d.FullName) -join "`n")) { return $false }
+        foreach ($rel in $sItems) {
+            if (-not $rel.EndsWith("\") -and -not (Test-SameFile ($s + $rel) ($d.FullName + $rel))) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
 # Preserve an existing personal /diagram or a link created by another skills installer.
 function Install-DiagramSkill([string]$TargetDir) {
     $source = "apps\skills\core\diagram"
@@ -2258,8 +2295,9 @@ function Install-DiagramSkill([string]$TargetDir) {
     $entry = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
     if ($entry -and (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not (Test-Path "$dest\.plannotator-installed"))) { return }
     New-Item -ItemType Directory -Force -Path "$dest\agents" | Out-Null
-    Copy-Item -LiteralPath "$source\agents\openai.yaml" -Destination "$dest\agents" -Force
-    Copy-Item -LiteralPath "$source\.plannotator-installed", "$source\SKILL.md" -Destination $dest -Force
+    Copy-FileIfChanged "$source\agents\openai.yaml" "$dest\agents\openai.yaml"
+    Copy-FileIfChanged "$source\.plannotator-installed" "$dest\.plannotator-installed"
+    Copy-FileIfChanged "$source\SKILL.md" "$dest\SKILL.md"
 }
 
 function Copy-SkillIfPresent {
@@ -2274,6 +2312,7 @@ function Copy-SkillIfPresent {
         # dir copies the source INSIDE it (dest\skill\skill); mirror
         # install.sh's `rm -rf` guard so upgrades stay clean.
         $dest = Join-Path $TargetDir (Split-Path $SourceDir -Leaf)
+        if (Test-SameTree $SourceDir $dest) { return }
         $existing = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
         if ($existing -and ($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
             # A link (the `skills` CLI links ~/.qwen/skills/<name> into
@@ -2597,7 +2636,7 @@ try {
                 $opencodeCmds = Get-ChildItem "apps\opencode-plugin\commands\*.md" -ErrorAction SilentlyContinue
                 if ($opencodeCmds) {
                     New-Item -ItemType Directory -Force -Path $opencodeCommandsDir | Out-Null
-                    Copy-Item -Force "apps\opencode-plugin\commands\*.md" $opencodeCommandsDir
+                    foreach ($cmd in $opencodeCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $opencodeCommandsDir $cmd.Name) }
                     Write-Host "Installed OpenCode commands to $opencodeCommandsDir\"
                 }
             }
@@ -2610,7 +2649,7 @@ try {
                 $geminiCmds = Get-ChildItem "apps\gemini\commands\*.toml" -ErrorAction SilentlyContinue
                 if ($geminiCmds) {
                     New-Item -ItemType Directory -Force -Path $geminiCommandsDir | Out-Null
-                    Copy-Item -Force "apps\gemini\commands\*.toml" $geminiCommandsDir
+                    foreach ($cmd in $geminiCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $geminiCommandsDir $cmd.Name) }
                     Write-Host "Installed Gemini slash commands to $geminiCommandsDir\"
                 }
             }
@@ -2978,6 +3017,7 @@ if ($geminiAvailable -and $skipGeminiResolved) {
     # Install policy file
     $geminiPoliciesDir = "$geminiDir\policies"
     New-Item -ItemType Directory -Force -Path $geminiPoliciesDir | Out-Null
+    $geminiPolicyTmp = [System.IO.Path]::GetTempFileName()
     @'
 # Plannotator policy for Gemini CLI
 # Allows exit_plan_mode without TUI confirmation so the browser UI is the sole gate.
@@ -2985,7 +3025,9 @@ if ($geminiAvailable -and $skipGeminiResolved) {
 toolName = "exit_plan_mode"
 decision = "allow"
 priority = 100
-'@ | Set-Content -Path "$geminiPoliciesDir\plannotator.toml"
+'@ | Set-Content -LiteralPath $geminiPolicyTmp
+    Copy-FileIfChanged $geminiPolicyTmp "$geminiPoliciesDir\plannotator.toml"
+    Remove-Item -Force -LiteralPath $geminiPolicyTmp -ErrorAction SilentlyContinue
     Write-Host "Installed Gemini policy to $geminiPoliciesDir\plannotator.toml"
 
     # Configure hook in settings.json
@@ -3289,24 +3331,52 @@ if ((-not $skipSkillsResolved) -and ($extrasChoice -ne "yes")) {
     Write-Host "  npx skills add backnotprop/plannotator/apps/skills/extra --global"
 }
 
-# Warn if plannotator is configured in both settings.json hooks AND the plugin (causes double execution)
-# Only warn when the plugin is installed - manual-only users won't have overlap
+# True when Claude Code settings file $File has its own plan-review hook: a
+# PermissionRequest entry whose matcher covers ExitPlanMode with a command whose
+# program is plannotator (any folder, any arguments). A command that only names
+# plannotator in a path or argument is someone else's hook. Missing, unreadable
+# or malformed settings never match. install.sh (manual_plan_hook_present) and
+# install.cmd apply the same rule.
+function Test-ManualPlanHook {
+    param([string]$File)
+    $object = [System.Management.Automation.PSCustomObject]
+    try {
+        $settings = Get-Content -LiteralPath $File -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($settings -isnot $object -or $settings.hooks -isnot $object) { return $false }
+        foreach ($entry in @($settings.hooks.PermissionRequest)) {
+            if ($entry -isnot $object) { continue }
+            $matcher = [string]$entry.matcher
+            if ($matcher -eq '' -or $matcher -eq '*') { $covers = $true }
+            elseif ($matcher -cmatch '^[A-Za-z0-9_|]+$') { $covers = @($matcher -split '\|') -ccontains 'ExitPlanMode' }
+            else { try { $covers = 'ExitPlanMode' -cmatch $matcher } catch { $covers = $false } }
+            if (-not $covers) { continue }
+            foreach ($hook in @($entry.hooks)) {
+                if ($hook -isnot $object -or $hook.command -isnot [string]) { continue }
+                $command = $hook.command -replace '^\s*([A-Za-z_][A-Za-z0-9_]*=[^\s"'']*\s+)*', ''
+                if ($command -match '^(["''])(.*?)\1') { $program = $Matches[2] } else { $program = ($command -split '[\s;&|<>]', 2)[0] }
+                $program = ($program -split '[\\/]')[-1]
+                if ($program -in @('plannotator', 'plannotator.exe')) { return $true }
+            }
+        }
+        return $false
+    } catch { return $false }
+}
+
+# Warn when the plugin's plan-review hook and a manual one in settings.json
+# would both run on each plan review. Manual-only users have no overlap.
 $claudeSettings = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\settings.json" } else { "$env:USERPROFILE\.claude\settings.json" }
-if ((Test-Path $pluginHooks) -and (Test-Path $claudeSettings)) {
-    $settingsContent = Get-Content -Path $claudeSettings -Raw -ErrorAction SilentlyContinue
-    if ($settingsContent -match '"command".*plannotator') {
-        Write-Host ""
-        Write-Host "!!! WARNING: DUPLICATE HOOK DETECTED !!!"
-        Write-Host ""
-        Write-Host "  plannotator was found in your settings.json hooks:"
-        Write-Host "  $claudeSettings"
-        Write-Host ""
-        Write-Host "  This will cause plannotator to run TWICE on each plan review."
-        Write-Host "  Remove the plannotator hook from settings.json and rely on the"
-        Write-Host "  plugin instead (installed automatically via marketplace)."
-        Write-Host ""
-        Write-Host "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
-    }
+if ((Test-Path $pluginHooks) -and (Test-ManualPlanHook $claudeSettings)) {
+    Write-Host ""
+    Write-Host "!!! WARNING: DUPLICATE HOOK DETECTED !!!"
+    Write-Host ""
+    Write-Host "  plannotator was found in your settings.json hooks:"
+    Write-Host "  $claudeSettings"
+    Write-Host ""
+    Write-Host "  This will cause plannotator to run TWICE on each plan review."
+    Write-Host "  Remove the plannotator hook from settings.json and rely on the"
+    Write-Host "  plugin instead (installed automatically via marketplace)."
+    Write-Host ""
+    Write-Host "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
 }
 
 # The full install completed: remember its command-line switches for auto-update.

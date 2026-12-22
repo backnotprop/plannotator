@@ -31,6 +31,8 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { doorRouteNames } from "./inbox-devices";
 import { DOOR_WRITES, doorWriteKind } from "./inbox-outbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

@@ -25,12 +25,12 @@ import { permissionThreadForReader } from "@plannotator/shared/inbox/permission-
 import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
 import { lookUnchosen, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
-import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, stuckReadingOf, threadName, threadOf, workStateOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
@@ -43,7 +43,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { createGoalWriter, type GoalGiven } from "./inbox-coordinator-goal";
 import { coordinatorNoteName, COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { checklistText, type CoordinatorChecklist, type CoordinatorSteps } from "./inbox-coordinator-steps";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
@@ -628,7 +628,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session, former: (deps.formerAgents?.(c.thread_id) ?? []).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] };
     const managedEntry = (threadId: string) => {
       const entry = liveEntry(c, threadId);
-      if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+      if (!entry) throw new InboxError("thread_not_managed", notOnListWords(c, threadId));
       return entry;
     };
     if (ask.verb === "review") {
@@ -793,7 +793,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       // Permission answers live only on the permission card. They have no message of their own to jump to.
       const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
         m.questions?.some((question) => question.sent_reply_id === messageId));
-      if (!source || source.author.kind !== "person" || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+      if (!source || !isPersonAuthor(source.author) || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       const state = ask.state ?? existing?.state;
@@ -1223,7 +1223,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "coordinators" && named.machine) return { text: `On ${named.machine.name}: ${typeof result.text === "string" ? result.text : ""}`, json: { ...(result.json as object), computer: named.machine.name } };
     if (mine || there || ask.verb === "coordinators") return result;
-    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
+    const head = `Coordinator ${shellQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
     // A page names the command for the next one; what it names must be one this reader can run.
     const words = (typeof result.text === "string" ? result.text : "").replace(acts ? /(plannotator inbox coordinator )(?!--of )/g : /( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
     return { ...result, text: `${head}\n${words}` };
@@ -1233,7 +1233,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const callerName = (ask: Ask): string => {
     const agent = deps.list().agents.find((one) => one.session === ask.session || one.continues?.includes(ask.session));
     const title = cleanLine(agent?.label ?? agent?.title ?? agent?.first_thread?.name, 48);
-    return `${ask.caller}${title ? `, ${ghostQuoted(title)}` : ""}`;
+    return `${ask.caller}${title ? `, ${shellQuoted(title)}` : ""}`;
   };
   /** Whether another agent may run this on a coordinator that is not it. */
   const mayAct = (ask: Ask) => {
@@ -1286,7 +1286,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const machines = deps.machines?.() ?? [];
     const wanted = computer?.trim().toLowerCase();
     const found = wanted !== undefined ? machines.filter((m) => m.id === computer!.trim() || m.name.toLowerCase() === wanted) : at ? machines.filter((m) => m.id === at) : [];
-    if (wanted !== undefined && found.length !== 1) throw new InboxError("computer_not_found", `${found.length ? "More than one linked computer is" : "No linked computer is"} named ${ghostQuoted(computer!)}. Linked: ${machines.map((m) => `${m.name} (${m.id})`).join(", ") || "none"}.`);
+    if (wanted !== undefined && found.length !== 1) throw new InboxError("computer_not_found", `${found.length ? "More than one linked computer is" : "No linked computer is"} named ${shellQuoted(computer!)}. Linked: ${machines.map((m) => `${m.name} (${m.id})`).join(", ") || "none"}.`);
     if (found[0]) {
       if (there) throw bad("computer", "ask that computer itself.");
       const result = await deps.far!.ask(found[0].id, { op: "command", ask: rest, acts: true, by: { session, name: caller, host: caller_host } });
@@ -1413,7 +1413,7 @@ function personText(p: ReturnType<typeof personOf> & { passed_up: readonly Passe
 const runsWords = (a: { runs_in: string | null; machine: string | null }) => `${a.runs_in ? `in ${a.runs_in}` : "where it runs not known"}${a.machine ? ` on ${a.machine}` : ""}`;
 
 const cloudText = (cloud: ReturnType<typeof showOf>["cloud"], now = Date.now()): string[] =>
-  cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${ghostQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
+  cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${shellQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
 
 /** A thread's state in `list` and `show`: "waiting (corrected by you: why)" while a correction of the coordinator's places it. */
 const stateWords = (t: { state: string; corrected?: { as: string; why: string | null } }): string => (t.corrected && t.state === "working" ? correctedWords({ as: t.corrected.as as CoordinatorCorrectionAs, why: t.corrected.why ?? undefined }) : t.state);
@@ -1421,9 +1421,9 @@ const stateWords = (t: { state: string; corrected?: { as: string; why: string | 
 function showText(s: ReturnType<typeof showOf> & { checklists?: CoordinatorChecklist[]; steps_unavailable?: boolean; agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
   return [
     `${s.id} · ${s.name} · ${stateWords(s)}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
-    `agent: ${s.agent.name ? `${ghostQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
+    `agent: ${s.agent.name ? `${shellQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
     ...cloudText(s.cloud),
-    s.others.length ? `also in it: ${s.others.map(ghostQuoted).join(", ")} (tell --to)` : null,
+    s.others.length ? `also in it: ${s.others.map(shellQuoted).join(", ")} (tell --to)` : null,
     s.project ? `project: ${s.project}` : null,
     s.checklists?.length ? checklistText(s.checklists) : s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : s.steps_unavailable ? "steps: unavailable" : "steps: none",
     ...s.prs.map((p) => `pr ${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}${p.review ? `, review ${p.review}` : ""}${p.merged_at ? `, merged ${p.merged_at}` : ""}, release: none known`),

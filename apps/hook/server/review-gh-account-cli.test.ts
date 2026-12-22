@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { FAKE_PATCH, makeFakeGh, type FakeGh } from "../../../tests/helpers/fake-gh";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cliEntry = join(import.meta.dir, "index.ts");
 const URL = "https://github.com/acme/widgets/pull/7";

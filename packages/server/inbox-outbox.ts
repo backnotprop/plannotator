@@ -355,6 +355,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pulls": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
+  // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
+  // names its keys, so a copy empties what it named and nothing trashed after.
+  "POST artifact-marks": "set",
+  "POST trash/empty": "set",
   // A thread's canvas lives on the thread's machine (mark `canvas`). A save names only what the person changed
   // (`partial`), each element under its version, and the higher version wins there: a copy puts the same state again.
   // An Undo names the revision it takes back; a second one is answered `already` and changes nothing. A window holds
@@ -448,6 +452,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/delete": "set",
   // Opens Terminal there at the press; held for later it would open when nobody asked.
   "POST launch/:id/open": "now",
+  // Full permissions from a linked computer's coordinator card: held for days it would change how agents start with nobody looking.
+  "POST launch/settings": "now",
   // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
   "POST threads/:id/subagents/stop": "now",
   // Another agent's words by command (inbox-agent-command.ts): sent now or refused, never held for an agent to read hours later.
@@ -484,9 +490,6 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/swarm/add": "append",
   // Make this a swarm: the swarm and its one message to the agents, written once under its key, as Add an agent's.
   "POST threads/:id/swarm/start": "append",
-  // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
-  // person's words to the agents, or "looked at", as Swarm's pane.
-  "POST threads/:id/ghost": "now",
   // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
   "POST threads/:id/ship-it": "now",
   // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or
@@ -532,6 +535,7 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/files": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "now",

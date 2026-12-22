@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { scriptedTailscale } from "../../tests/helpers/scripted-tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 const saved = process.env.PLANNOTATOR_EXPERIMENTAL;

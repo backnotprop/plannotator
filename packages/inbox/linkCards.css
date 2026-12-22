@@ -1,0 +1,25 @@
+/* Link cards in message bodies (linkCards.tsx): a soft surface, no border; one size in every state. */
+.pn-inbox .ib-lcard { position: relative; width: 100%; max-width: 560px; height: 76px; border-radius: 14px; background: color-mix(in oklch, var(--foreground) 5%, transparent); overflow: hidden; transition: background-color 150ms ease; }
+.pn-inbox .ib-lcard:hover { background: color-mix(in oklch, var(--foreground) 7.5%, transparent); }
+.pn-inbox .ib-body .ib-lcard a.ib-lcard-go, .pn-inbox .ib-lcard a.ib-lcard-go { display: flex; align-items: center; gap: 16px; height: 100%; padding: 0 44px 0 12px; color: var(--foreground); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.pn-inbox .ib-lcard a.ib-lcard-go:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 14px; }
+.pn-inbox .ib-lcard-pic { flex: none; align-self: flex-end; position: relative; width: 128px; height: 64px; border-radius: 8px 8px 0 0; overflow: hidden; background: color-mix(in oklch, var(--foreground) 6%, transparent); display: grid; place-items: center; }
+.pn-inbox .ib-lcard .ib-lcard-pic > img.ib-lcard-img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; object-fit: cover; object-position: top center; opacity: 0; transition: opacity 180ms ease; }
+.pn-inbox .ib-lcard .ib-lcard-pic[data-shown] > img.ib-lcard-img { opacity: 1; }
+.pn-inbox .ib-lcard-pic img.ib-lcard-icon { width: 24px; height: 24px; margin: 0; border-radius: 5px; object-fit: contain; }
+.pn-inbox .ib-lcard-letter { font-size: 18px; font-weight: 600; color: var(--muted-foreground); }
+.pn-inbox .ib-lcard-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pn-inbox .ib-lcard-title, .pn-inbox .ib-lcard-host { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-lcard-title { font-size: var(--ib-fs-14, 14px); font-weight: 500; line-height: 1.35; }
+.pn-inbox .ib-lcard-host { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.35; color: var(--muted-foreground); }
+.pn-inbox .ib-lcard-expand { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: color-mix(in oklch, var(--muted-foreground) 75%, transparent); cursor: pointer; }
+.pn-inbox .ib-lcard-expand:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.pn-inbox .ib-lcard-expand .ib-ic { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-lcard-pic[data-tile="loading"] { animation: ib-lcard-wait 1.6s ease-in-out infinite; }
+}
+@keyframes ib-lcard-wait { 50% { opacity: 0.55; } }
+@media (max-width: 640px) {
+  .pn-inbox .ib-lcard-pic { width: 96px; }
+  .pn-inbox .ib-body .ib-lcard a.ib-lcard-go, .pn-inbox .ib-lcard a.ib-lcard-go { gap: 12px; }
+}

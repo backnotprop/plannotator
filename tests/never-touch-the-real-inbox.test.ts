@@ -36,6 +36,8 @@ import { join, relative, resolve } from "node:path";
 import { inboxPidsUnder, provenInbox, signalProvenInbox, stopInboxesUnder } from "./helpers/inbox-process";
 import { accountHome as accountHomeOf, isRealDataDir, isScratchDataDir, realDataDirs, refuseRealDataDir } from "./helpers/real-data-dir";
 import { agentConnectFindings, agentHomeFindings, homePathFindings, inboxServerFindings, OWN_CHILD_MARK, signalFindings, unsweptInboxFindings } from "./helpers/real-inbox-scan";
+import { realProcessTimeout } from "./helpers/real-process-timeout";
+realProcessTimeout();
 
 const repoRoot = resolve(import.meta.dir, "..");
 
@@ -91,7 +93,9 @@ const isStandaloneScript = (rel: string) => !/\.(?:test|spec)\.(?:ts|tsx|mts|js|
 
 describe("the source scan", () => {
   const files = sources();
-  const read = (file: string) => readFileSync(join(repoRoot, file), "utf8");
+  // Read once for every check below: each read of every source again took the scan past 5 s on a busy lane.
+  const texts = new Map<string, string>();
+  const read = (file: string) => texts.get(file) ?? texts.set(file, readFileSync(join(repoRoot, file), "utf8")).get(file)!;
   const collect = (allowed: Set<string>, scan: (text: string, file: string) => string[]) =>
     files.filter((file) => !allowed.has(file)).flatMap((file) => scan(read(file), file).map((finding) => `${file}:${finding}`));
 

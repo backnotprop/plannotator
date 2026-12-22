@@ -318,6 +318,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await mine.locator('.ib-body').hover();
   await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
   await expect(mine.locator('[data-message-reply]')).toBeVisible();
+  // A reply its agent has says so under the bubble, as in any thread.
+  await expect(pane.locator('article[data-author="person"] .ib-delivered[data-delivery="delivered"]').first()).toBeVisible();
   await expect(mine.locator('[data-message-more]')).toBeVisible();
 
   const scrollTo = (p: Page, end: boolean) => p.evaluate((toEnd) => {
@@ -468,6 +470,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
+  await backToCoordinator(phone, undefined, true);
   await backThroughWall(page, seeded.thread_id);
   await coldCoordinator(page, chat, first.id);
   expect(errors).toEqual([]);

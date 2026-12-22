@@ -46,6 +46,7 @@ import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NA
 import { INBOX_CALL_ACTIONS, INBOX_COMMAND_USAGE } from "./cli";
 import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
+import { INBOX_PRIORITY_COMMAND_LINE, INBOX_PRIORITY_ITEM_DESCRIPTION, INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
 import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
 import { commandTree } from "./inbox-cli/help";
@@ -127,22 +128,24 @@ export const INBOX_REPLACES_EXAMPLE = [
  */
 export const INBOX_HELP_CODE_EXAMPLES = ["run.sh", "build.mjs", "app.ts", "main.py", "View.swift", "Makefile"] as const;
 
+const PRIORITY_HELP_LINE = `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`;
+
 /** One block per MCP tool, in INBOX_MCP_TOOLS order. */
 export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   send_message: {
-    args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "answered_in_reply", "attachments", "approval", "pulls", "priority", "idempotency_key"],
+    args: ["body", "subject", "thread", "reply_to", "supersedes", "reason", "done", "answered_in_reply", "attachments", "approval", "pulls", "priority", "key", "archive", "idempotency_key"],
     lines: [
       "Post a markdown message to the person. `body` is required; question blocks in it render as answerable cards (see \"Asking the reviewer questions\").",
       "- `subject`: used when the message starts a thread; one line of plain text (a line break or leaked tool-call text such as `</subject>` is refused with `validation_error`). Default: the first question's prompt, else the first line.",
       `- \`thread\`, \`reply_to\`: where it lands (see "Threads"). \`thread\` is a name: a message id there (\`msg_…\`) is refused with \`validation_error\`. To write in an existing thread, pass its id as \`reply_to\`; beside \`reply_to\`, leave \`thread\` out unless you are naming a thread the person started. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
       "- Name a thread the person started: on your reply into it (`reply_to`), pass `thread` with a few words saying what it is about. The first name you give sets it, once; later ones are ignored. Only the session the thread is addressed to may name it (or, once the person sent it to another session, also the first agent that replied). Until then read_thread says `name_this_thread: true`, and a reply without a name says so in its result. The result's `named_thread` is the name set, or null while the thread stays unnamed. A name another open thread of the project already has is refused (`naming_refused: \"thread_name_taken\"`, an invalid one `\"invalid_thread_name\"`): pick another name and reply again with it.",
-      "- `supersedes`: earlier questions of the thread this message lands in that no longer apply, so the person can no longer answer them: `\"<message id>/<key>\"` for one question (read_thread gives each question's `key`) or `\"<message id>\"` for every open question of that message. With exactly one question in this message, it replaces them; otherwise they read \"No longer applies\". To name the replacement exactly, write a `Replaces:` line in the new block instead (see \"Only in the Inbox\"). A question the person has picked on is not replaced by a plain id: the whole send is refused with `invalid_supersedes`, saying what they picked and that it may still be sent, so reply instead; only when your work changed the question so their pick no longer fits, use the `\"<message id>/<key>@<n>\"` the refusal gives. A pick on a replaced question is never sent. An id that names no question of the thread refuses the whole send with `invalid_supersedes: …`, which lists the thread's open questions. One that names a question no longer open is left as it is: the message is sent and the result says so. The result's `superseded` lists what it superseded. Withdraw your own questions that are still open (read_thread state `open` or `picked`; a sent, skipped or closed one is left as it is, and the result says so) this way as the thread moves on, so they stop keeping the thread at the top of the person's list. " + INBOX_MOVED_TO_RULE,
+      "- `supersedes`: earlier questions of the thread this message lands in that no longer apply, so the person can no longer answer them: `\"<message id>/<key>\"` for one question (read_thread gives each question's `key`) or `\"<message id>\"` for every open question of that message. With exactly one question in this message, it replaces them; otherwise they read \"No longer applies\". To name the replacement exactly, write a `Replaces:` line in the new block instead (see \"Only in the Inbox\"). A question the person has picked on is not replaced by a plain id: the whole send is refused with `invalid_supersedes`, saying what they picked and that it may still be sent, so reply instead; only when your work changed the question so their pick no longer fits, use the `\"<message id>/<key>@<n>\"` the refusal gives. A pick on a replaced question is never sent. An id that names no question of the thread refuses the whole send with `invalid_supersedes: …`, which lists the thread's open questions. One that names a question no longer open is left as it is: the message is sent and the result says so. The result's `superseded` lists what it superseded. `reason`: a few words on why you took it back (one line); the person sees it on the closed card. Withdraw your own questions that are still open (read_thread state `open` or `picked`; a sent, skipped or closed one is left as it is, and the result says so) this way as the thread moves on, so they stop keeping the thread at the top of the person's list. " + INBOX_MOVED_TO_RULE,
       "- `done`: your own action items (`:::action` blocks, see \"Action items only the person can do\") in the thread this message lands in that you saw done yourself, e.g. the deployment you were watching is Ready: `\"<message id>/<key>\"` (the key starts with `a-`; read_thread gives it) or `\"<message id>\"` for every open action item of that message. The card then says you saw it done; nothing is sent to the person. An id that names no open action item of the thread refuses the whole send with `invalid_done: …`, which lists the thread's open action items. The result's `done` lists what it marked. Never mark done what you did not see happen.",
       "- `answered_in_reply`: your own open questions the person answered in their reply's words instead of on the card: `[{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]`; give `\"quote\"` or `\"reply\"` (a message id) when more than one of their replies reached you since you asked. The card shows their words, never yours; they can reopen it, and a note tells you.",
       `- \`attachments\`: files to show the person beside your message, e.g. \`["docs/plan.md", "proto/admin.html", "/tmp/demo.mp4"]\`: absolute (anywhere you can read) or relative to \`project_path\`. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, of any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time, \`At 1:42 (102.4 s of 7:41)\`, and the path of the paused frame, which you can read); source code, scripts (${INBOX_HELP_CODE_EXAMPLES.map(code).join(", ")} and the like) and any other text open as code with line comments (text over 16 MB is offered as a download); PDFs and every other file are offered as a download. The kind is read from the bytes, so an image, video or PDF needs no particular name. Folders and \`.env\` files are refused, and one refused file refuses the whole send. The Inbox keeps the version you sent and shows the file as it is now; the person's annotations, including comments on images and code lines, come back in their reply. Each attachment in the result has a \`kind\` (\`markdown\`, \`text\`, \`html\`, \`mermaid\`, \`graphviz\`, \`code\`, \`image\`, \`video\`, \`pdf\`, \`file\`); treat a kind you do not know as \`file\`.`,
       `- \`approval\`: ${INBOX_APPROVAL_FIELD_DESCRIPTION} A path not in \`attachments\` is added to it; a refused path refuses the send.`,
       `- \`pulls\`: ${INBOX_PULLS_FIELD_DESCRIPTION}`,
-      `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`,
+      PRIORITY_HELP_LINE,
       "- `idempotency_key`: any unique string. Sending again with the same key returns the first message instead of posting twice; the same key with another body, thread, `reply_to`, `supersedes`, `done` or `answered_in_reply` is refused.",
       `- ${INBOX_SHOWING_RULE}`,
       `- Pictures: ${INBOX_PICTURES_RULE}`,
@@ -218,7 +221,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   submit_guide: {
     args: ["guide", "patch", "snapshot", "body"],
     lines: [
-      "Send the person a guided review of a code change: `guide` (the shape get_guide_brief gives) plus `patch` (the exact unified diff it describes), or a complete `snapshot` instead of both. `body` is your note above the card (default: the guide's intent). It takes send_message's routing fields (`subject`, `thread`, `reply_to`, `supersedes`, `done`, `idempotency_key`). A guide that does not match its patch is refused with `invalid_guide: …` naming the file. Code diffs only.",
+      "Send the person a guided review of a code change: `guide` (the shape get_guide_brief gives) plus `patch` (the exact unified diff it describes), or a complete `snapshot` instead of both. `body` is your note above the card (default: the guide's intent). It takes send_message's routing fields (`subject`, `thread`, `reply_to`, `supersedes`, `reason`, `done`, `idempotency_key`). A guide that does not match its patch is refused with `invalid_guide: …` naming the file. Code diffs only.",
     ],
   },
   card: {
@@ -243,7 +246,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       `steps: ${INBOX_STEPS_LEAD}`,
       "- `thread_id`: the thread (or a message id in it), from send_message's result. `steps`: the whole list, `[{ \"step\": \"Replay the failures in staging\", \"status\": \"doing\", \"note\": \"38 of 40 recovered\" }, ...]`; `[]` clears it. At most 12 steps, 80 characters per step and per note, one line each; past that nothing is written (`validation_error` naming the step).",
       "- The list is your session's own in that thread; another session's list there is its own. send_message takes the same `steps`, so a message and its list go together.",
-      "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
+      "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Once the list has open steps and nobody changed it for a day, the line names those steps instead: send the whole list with each as it stands now (the same list again says it still holds), or clear it. Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
       `- No list of yours in a thread yet: a reply that answers your questions there wakes you with one line, "${INBOX_STEPS_START_WAKE_LINE}"`,
     ],
   },
@@ -341,6 +344,8 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
+  /** Agents rank Priority (experimental `priority-ranking`). Off (the default), the guide says nothing of it. */
+  ranking?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
   /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
@@ -353,8 +358,9 @@ export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform):
   return platform === "win32" ? "windows" : platform === "darwin" ? "mac" : "linux";
 }
 
-function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, looks = false): string[] {
+function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, looks = false, ranking = false): string[] {
   const guide = TOOL_GUIDE[name];
+  const withList = ranking && name === "read_thread";
   // send_message's `steps` field exists whenever the steps action does (not while code review only).
   const withSteps = steps && name === "send_message";
   // submit_guide's `review` and `walkthrough` fields exist only while code review is on (the tool's own words, as served).
@@ -362,10 +368,11 @@ function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, br
   // send_message's `branch` field exists only while Branch reviews is on (and Code review).
   const withBranch = branchReviews && codeReview && name === "send_message";
   const withLook = looks && name === "send_message";
-  const extra = [...(withLook ? ["look", "look_name"] : []), ...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : [])];
+  const extra = [...(withLook ? ["look", "look_name"] : []), ...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : []), ...(withList ? ["priority_list"] : [])];
   const args = guide.args.length > 0 ? [`Arguments: ${[...guide.args, ...extra].map(code).join(", ")}.`, ""] : [];
   const lines = [
-    ...guide.lines,
+    ...guide.lines.map((line) => (ranking && line === PRIORITY_HELP_LINE ? `- \`priority\`: ${INBOX_PRIORITY_ITEM_DESCRIPTION} ${INBOX_PRIORITY_COMMAND_LINE}` : line)),
+    ...(withList ? [`- \`priority_list\`: ${INBOX_PRIORITY_LIST_DESCRIPTION}`] : []),
     ...(withLook ? [`- \`look\`: ${INBOX_LOOK_DESCRIPTION}`, `- \`look_name\`: ${INBOX_LOOK_NAME_DESCRIPTION}`] : []),
     ...(withSteps ? ["- `steps`: your steps in the thread this message lands in, sent with it (see steps)."] : []),
     ...(withBranch ? [`- \`branch\`: ${INBOX_BRANCH_FIELD_DESCRIPTION}`] : []),
@@ -481,6 +488,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     `- **Cline** with Plannotator's plugin (\`cline plugin install npm:@plannotator/cline\` if it is missing; the person runs it): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "cline": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. The tool appears only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. It applies to Cline sessions started after that, never to a running one. Cline sends the tool with every request too. The plugin works in the Cline CLI, Kanban, the desktop app and the VS Code extension's new version; the extension's Legacy version loads no plugins, so there register the stdio server.`,
     `- **Hermes Agent** with Plannotator's plugin (\`${HERMES_PLUGIN_INSTALL}\` if \`hermes plugins list\` does not show \`plannotator\`): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "hermes": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. For the person's replies to come back into the session that asked, Hermes must let the plugin start a turn: \`${HERMES_WAKE_GRANT_LINE}\`. The tool appears in new Hermes sessions, never in a running one, and only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. Hermes sends the tool with every request too. It works only in the person's own sessions: the terminal, the TUI, the Desktop app and their own direct messages to the bot; in any other chat the tool refuses.`,
     `- **OpenClaw** with Plannotator's plugin (\`openclaw plugins install npm:@plannotator/openclaw\` if it is missing; the person runs it): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "openclaw": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. The tool appears only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. It applies from the next message in each OpenClaw chat. Only the person's own chats get it: OpenClaw on this computer and their own direct messages, never a group, a channel or someone else's chat. OpenClaw sends the tool with every request too, so tell the person before you turn it on.`,
+    `- **Amp** with Plannotator's plugin (\`plannotator.ts\` in \`~/.config/amp/plugins\`; if it is missing or has no Inbox tool, the person adds it as https://github.com/backnotprop/plannotator/blob/main/apps/amp-plugin/README.md says): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "amp": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. The tool appears only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. It applies from the next message in each Amp thread.`,
     "- **T3 Code** (Claude in a T3 thread: `T3CODE_THREAD_ID` is set in your shell): run `plannotator t3 --help` and follow its setup. The person approves T3's sign-in page. Codex in a T3 thread needs no T3 setup: connect as Codex does.",
     "- **Anything else**: register the stdio server; \"Connecting other agents\" below has the line for your host.",
     "",
@@ -494,7 +502,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
     // `steps` for every agent but one while code review only.
-    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, options.coordinators === true)),
+    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, options.coordinators === true, options.ranking === true)),
     "## Threads",
     "",
     "Where send_message (and submit_guide) puts a message; the first rule that applies wins:",
@@ -507,7 +515,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "## Where replies go",
     "",
-    `- With the \`${INBOX_TOOL_NAME}\` tool in Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw or Hermes Agent, the person's reply arrives in your session by itself as a new message once the session is idle, starting with the line \`Plannotator Inbox: <title> (<reply id>)\`. The title is the thread's short name, or \`a reply\` when it has none; what is not a plain reply in a thread you already have (a new thread, a tag, a hand-off, a reaction, a Re-ask) shows the thread's subject. End your turn instead of waiting. When the person presses Send now while you work (not in Cline or Hermes Agent, where it waits for idle), it arrives in the turn you are in, at your next step: answer it before you go on. To answer, send_message with \`reply_to\` set to that id. The person can also write to a live session first; it arrives the same way. Its \`[Thread <thread id>…]\` line names the thread. Every such message ends with one closing line, \`[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]\` (a reaction ends with \`[thread <thread id>]\` alone): read_thread with that \`thread_id\` shows the whole thread.`,
+    `- With the \`${INBOX_TOOL_NAME}\` tool in Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw, Hermes Agent or Amp, the person's reply arrives in your session by itself as a new message once the session is idle, starting with the line \`Plannotator Inbox: <title> (<reply id>)\`. The title is the thread's short name, or \`a reply\` when it has none; what is not a plain reply in a thread you already have (a new thread, a tag, a hand-off, a reaction, a Re-ask) shows the thread's subject. End your turn instead of waiting. When the person presses Send now while you work (not in Cline, Hermes Agent or Amp, where it waits for idle), it arrives in the turn you are in, at your next step: answer it before you go on. To answer, send_message with \`reply_to\` set to that id. The person can also write to a live session first; it arrives the same way. Its \`[Thread <thread id>…]\` line names the thread. Every such message ends with one closing line, \`[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]\` (a reaction ends with \`[thread <thread id>]\` alone): read_thread with that \`thread_id\` shows the whole thread.`,
     "- The person can start a new thread with your session from the Inbox: an idea or a request of their own, not an answer to anything you asked, and it may have nothing to do with your current work. It arrives the same way, and its second line says so. Say how you will handle it before you start, and answer with `reply_to` set to the id on its first line, so your answer lands in that thread; name this thread on that reply with `thread` (a few words). Files they attached are listed under their words as `Attached: <name> (<path>)`; open them by path.",
     `- Replies come back to the session that sent the message: send with your \`${INBOX_TOOL_NAME}\` tool; inside Claude Code or Pi, a command your session runs also carries the session's identity.`,
     `- In Codex ${INBOX_CODEX_QUEUE_MIN_VERSION.replace(/\.0$/, "")} or later (the TUI, the Codex app, the IDE extension), through the stdio server, the person's reply arrives in your thread by itself too: the Inbox puts it into your thread with \`codex queue\`, and it starts a new turn once the turn you are in ends (at once when the thread is idle; a closed thread gets it when it is resumed). It starts with the same \`Plannotator Inbox: <title> (<reply id>)\` line and names your tools as you see them (send_message, read_thread). When send_message says the reply arrives by itself, end your turn instead of waiting. It never arrives in the middle of a turn (no Send now). A \`codex exec\` run is not woken (it ends after its turn): there, read the thread later with read_thread.`,
@@ -702,8 +710,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     // No line for a thread's canvas: an agent hears of it only from a reply sent from the canvas, whose last line
     // names `plannotator inbox canvas --help` (the owner, 2026-11-29).
     // Routines from a shell: one line whatever the setting, so an agent asked for one finds the command (its help says
-    // they must be on). Not on Windows, where there are no routines.
-    ...(ctx.platform !== "windows" ? ["", INBOX_ROUTINE_COMMAND_LINE] : []),
+    // they must be on).
+    "", INBOX_ROUTINE_COMMAND_LINE,
     "```",
     "",
     "`--tailscale` is the person's choice: never add it to a start you run. The MCP server and the agent tools answer only on this computer.",

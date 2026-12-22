@@ -1,5 +1,5 @@
 import { useCallback, useState, type SetStateAction } from 'react';
-import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft } from '@plannotator/core/inbox-types';
+import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
 import { deliveredRefusal } from './machines';
@@ -34,7 +34,7 @@ export function takeBackRefusal(refusal: unknown, name: string): string {
  */
 export function takeBackOffered(message: InboxMessageWire, only: boolean): boolean {
   // A saved reply's Resume not taken yet (starting, or failed) leaves it the saved reply it was: it can be taken back.
-  if (message.author.kind !== 'person' || message.delivery || message.taken_back_at || message.read_by_agent || (message.launch && !inboxSavedResume(message.launch)) || message.handoff || message.review_verdict || message.plan_result) return false;
+  if (!isPersonAuthor(message.author) || message.delivery || message.taken_back_at || message.read_by_agent || (message.launch && !inboxSavedResume(message.launch)) || message.handoff || message.review_verdict || message.plan_result) return false;
   if (message.ack_of || message.tidy || (message.set_aside?.length ?? 0) > 0 || (message.reopened?.length ?? 0) > 0 || (message.reask?.length ?? 0) > 0) return false;
   if (message.tags?.some((tag) => tag.delivery || tag.read_at)) return false;
   if ((message.sent_annotations ?? 0) > 0) return false;

@@ -45,7 +45,9 @@
 .ib-cwpop section + section { margin-top: 22px; }
 .ib-cwpop h4 { margin-bottom: 6px; font-size: var(--ib-fs-13, 13px); line-height: 20px; font-weight: 500; color: var(--cw-quiet); }
 .ib-cwpop strong { display: block; font-weight: 550; }
-.ib-cw-said { font-size: var(--ib-fs-15, 15px); line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+/* The newest five lines: the panel does not grow with each piece of words, and the whole message lands in the chat. */
+.ib-cw-said { max-height: 120px; overflow: hidden; font-size: var(--ib-fs-15, 15px); line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ib-cw-said[data-cw-cut] { mask-image: linear-gradient(to bottom, transparent, #000 24px); }
 .ib-cw-said + ul { margin-top: 8px; }
 .ib-cw-row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .pn-inbox button.ib-cw-row { width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
@@ -61,6 +63,9 @@
 .ib-cw-ask { color: var(--primary); }
 .ib-cw-done > svg:first-child { flex: none; margin: 0 1px; }
 .ib-cw-note { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13, 13px); color: var(--cw-quiet); }
+.ib-cw-item[data-step-status="doing"] { flex-wrap: wrap; row-gap: 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-words { flex: 1 1 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-note { flex: 1 0 100%; max-width: none; padding-inline-start: 26px; white-space: normal; overflow-wrap: anywhere; }
 .pn-inbox .ib-cw-wait { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--primary); }
 .pn-inbox button.ib-cw-wait { cursor: pointer; }
 @media (hover: hover) {

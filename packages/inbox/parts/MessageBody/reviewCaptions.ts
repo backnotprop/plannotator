@@ -8,7 +8,8 @@ export function syncReviewCaptions(body: HTMLElement, labels: ReadonlyMap<string
   for (const img of body.querySelectorAll<HTMLImageElement>('img:not([data-question-picture]):not([data-ib-broken])')) {
     const image = imageOf(img.getAttribute('src'));
     const label = image && labels.get(image.id);
-    if (!label || img.hidden) continue;
+    // A question card's pictures are the card's: no caption squeezed in beside them.
+    if (!label || img.hidden || img.closest('.question-block')) continue;
     const after = img.nextElementSibling?.hasAttribute('data-ib-imgmore') ? img.nextElementSibling : img;
     let caption = after.nextElementSibling;
     if (!caption?.hasAttribute('data-review-caption')) {

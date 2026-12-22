@@ -179,6 +179,8 @@ export function createInboxCodexAccount(options: {
   ready?: () => Promise<{ ok: true } | { ok: false; code?: string }> | null;
   dataDir: string;
   extraClis?: readonly string[];
+  /** Use the launcher's argv resolver when this read is a launch prerequisite. */
+  launchArgv?: (path: string, args: string[]) => string[];
   now?: () => number;
   /** Tests: the wait for the limits (`LIMITS_MS`). */
   limitsMs?: number;
@@ -221,7 +223,7 @@ export function createInboxCodexAccount(options: {
     const codexEnv = { ...environment.env, CODEX_HOME: codexHome(environment) };
     const path = codexCliCandidates(environment, options.extraClis)[0];
     if (!path) return { state: "missing" };
-    const codex = new CodexAppServerProcess(LINE_MAX);
+    const codex = new CodexAppServerProcess(LINE_MAX, options.launchArgv);
     running.add(codex);
     const end = () => {
       running.delete(codex);

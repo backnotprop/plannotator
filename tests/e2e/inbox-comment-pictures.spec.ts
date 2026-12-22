@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -125,5 +125,26 @@ test('a picture added to a comment shows in the comment box, and Send carries it
   const attachments = (answer.attachments ?? []) as { name: string; kind: string }[];
   expect(attachments.map((a) => [a.name, a.kind])).toEqual([['legend.png', 'image']]);
   await expect(page.locator('article[data-author="person"]')).toContainText('legend.png');
+  expect(world.errors).toEqual([]);
+});
+
+test('a picture in a comment on a file that waits for approval goes with Send Feedback', async () => {
+  const { page, claude, project } = world;
+  writeFileSync(join(project, 'mock.png'), await page.screenshot({ type: 'png' }));
+  const sent = await claude.send({ project_path: project, subject: 'Mock', thread: 'mock', body: 'The mock is ready.', approval: 'mock.png' });
+  const model = (await (await fetch(new URL(`/api/inbox/threads/${sent.thread_id}/attachments`, world.url))).json()) as { attachments: { id: string }[] };
+  await page.goto(`${world.url}#thread=${sent.thread_id}&file=${model.attachments[0]!.id}&view=full`);
+  const card = page.locator('[data-image-composer]:visible');
+  await expect(card.locator('label:has(input[data-comment-attach])')).toBeVisible();
+  await expect(page.locator('[data-image-size]').first()).toContainText('×');
+  await card.locator('input[data-comment-attach]').setInputFiles({ name: 'wanted.png', mimeType: 'image/png', buffer: await page.screenshot({ type: 'png' }) });
+  await expect(page.locator('[data-comment-files] [data-compose-file="done"]')).toHaveCount(1);
+  await card.getByRole('textbox').first().fill('Make it look like this.');
+  await card.locator('[data-image-comment-save]').click();
+  await page.locator('[data-decision-primary]:visible').click();
+  const answer = await claude.nextReply(sent.thread_id as string, 10);
+  expect(answer.body).toContain('Make it look like this.');
+  const attachments = (answer.attachments ?? []) as { name: string; kind: string }[];
+  expect(attachments.map((a) => [a.name, a.kind])).toEqual([['wanted.png', 'image']]);
   expect(world.errors).toEqual([]);
 });

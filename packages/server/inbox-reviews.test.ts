@@ -38,7 +38,10 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxPullLinks, INBOX_PULL_LINKS_FILE } from "./inbox-pull-links";
 import { createInboxPullStates, createInboxReviewIndex, type InboxReviewIndexStore } from "./inbox-reviews";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 import type { RefRunner } from "./ref-cards";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -816,6 +819,7 @@ describe("the index", () => {
       cursor: () => 1,
       reloadCount: () => 0,
       threadIds: () => ["msg_root"],
+      threadMayHoldReview: () => true,
       threadMessageIds: () => ["msg_root", "msg_review"],
       message: (id) => messages.get(id) ?? null,
       threadSubject: () => "Retry worker cleanup",
@@ -1080,4 +1084,17 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     const kept = (await (await fetch(`${w.base}/api/inbox/reviews/local?keep=${encodeURIComponent(`${id}:no/such-branch`)}`, { headers: sameOrigin })).json()) as { kept: unknown[] };
     expect(kept.kept).toEqual([]);
   });
+});
+
+test("the review index reads only the threads with a review card, and lists what reading every thread listed", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = createInboxReviewIndex(unindexed(w.store)).threads();
+    expect(before.map((thread) => thread.round)).toEqual([2, 2, 2]);
+    expect(createInboxReviewIndex(w.store).threads()).toEqual(before);
+    const evicted = w.evicted();
+    expect(withReads(evicted, () => createInboxReviewIndex(evicted).threads())).toEqual({ value: before, reads: 3 });
+  } finally {
+    w.remove();
+  }
 });

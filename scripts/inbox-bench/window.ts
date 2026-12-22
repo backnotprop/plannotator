@@ -8,6 +8,10 @@ const phone = size === "phone";
 const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
 const cpu = Number(process.env.BENCH_CPU || 1);
 if (cpu > 1) await page.call("Emulation.setCPUThrottlingRate", { rate: cpu });
+// BENCH_LAYOUT=all: an engine that lays out every list row, as one without content-visibility.
+if (process.env.BENCH_LAYOUT === "all") {
+  await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `addEventListener("DOMContentLoaded", () => document.head.append(Object.assign(document.createElement("style"), { textContent: ".ib-lbody .ib-rw, .ib-lbody .ib-mrow { content-visibility: visible !important; }" })))` });
+}
 const metrics: Record<string, number> = {};
 const row = '.ib-lbody [data-thread-id="' + probe + '"]';
 const pane = 'section.ib-pane[data-thread-id="' + probe + '"]';
@@ -56,9 +60,18 @@ async function measure(key: string, action: () => Promise<void>) {
   console.log(size, key, metrics[key]);
 }
 
-async function tasks() {
+async function tasks(name = "TaskDuration") {
   const { metrics } = await page.call("Performance.getMetrics");
-  return metrics.find((m: { name: string }) => m.name === "TaskDuration").value * 1000;
+  return metrics.find((m: { name: string }) => m.name === name).value * 1000;
+}
+
+// The browser's own work during an action: script, style and layout ms.
+async function work(key: string, action: () => Promise<void>) {
+  const names = ["ScriptDuration", "RecalcStyleDuration", "LayoutDuration"];
+  const before = await Promise.all(names.map((name) => tasks(name)));
+  await action();
+  const after = await Promise.all(names.map((name) => tasks(name)));
+  ["Script", "Style", "Layout"].forEach((part, i) => metrics[key + part + "Ms"] = Math.round(after[i]! - before[i]!));
 }
 
 async function advance(id: string, session: string) {
@@ -80,10 +93,10 @@ async function benchmark() {
     await shown(row);
   });
   await sleep(600);
-  await measure("threadMs", async () => {
+  await work("thread", () => measure("threadMs", async () => {
     await click(row);
     await shown(pane + " .ib-body[data-message-id]");
-  });
+  }));
   const progress = pane + " [data-steps-button]";
   await shown(progress, 'el.textContent.includes("Review layout")');
   await sleep(500);
@@ -111,10 +124,10 @@ async function benchmark() {
   metrics.typeP50Ms = Math.round(times[9]!);
   metrics.typeP95Ms = Math.round(times[18]!);
   await sleep(1000);
-  await measure("backMs", async () => {
+  await work("back", () => measure("backMs", async () => {
     await page.evaluate("history.back()");
     await shown(row, '!location.hash.includes("thread=") && !document.querySelector(' + JSON.stringify(pane) + ')');
-  });
+  }));
   await sleep(500);
   if (chat) await coordinator();
   else {

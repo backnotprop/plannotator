@@ -224,7 +224,7 @@ describe("each agent session's latest message", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);
     const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
-    const plain = (s: InboxStore) => [...s.latestAgentMessages()].map(([session, message]) => [session, message.id, message.body]);
+    const plain = (s: InboxStore) => [...s.latestAgentMessages()].map(([session, head]) => [session, head.id, s.message(head.id)?.body]);
     const threads = (s: InboxStore) => [...s.lastThreadsBySession()];
     const a1 = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "a1", thread: "x" });
     store.sendMessage({ project_id: project.id, author: agent("ses_b"), body: "b1", thread: "y" });

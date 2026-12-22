@@ -1,3 +1,4 @@
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import { createContext, useContext } from 'react';
 import type { InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -51,7 +52,7 @@ export function questionSource(host: Pick<Host, 'coordinator' | 'rows'>, questio
 
 export function ChatQuestionSource({ message, question }: { message: InboxMessageWire; question: InboxQuestion }) {
   const host = useContext(ChatSources);
-  if (!host || message.thread_id !== host.coordinator.thread_id || message.author.kind !== 'agent') return null;
+  if (!host || message.thread_id !== host.coordinator.thread_id || !isAgentAuthor(message.author)) return null;
   const source = questionSource(host, question, message.body);
   // Chat already draws explicit links in the message. Review shows only its plain excerpt.
   if (source && (!question.stand_in || message.body.includes('#thread=' + source.id))) return null;

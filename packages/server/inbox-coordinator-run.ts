@@ -23,13 +23,14 @@
  */
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { coordinatorFilesLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { addRefusal, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
@@ -84,6 +85,14 @@ const startsFrom = (says: unknown): string => {
   return line ? ` It starts from ${line}.` : "";
 };
 
+export type TellHeldUp = { by: "held" } | { by: "inbox_off" } | { by: "not_taking"; since: number };
+
+const heldUpWords = (held: TellHeldUp): string => {
+  if (held.by === "inbox_off") return "the person turned the Inbox off in its session: it gets this once they turn it back on there";
+  if (held.by === "held") return "its session takes nothing until the person types there: it gets this after that";
+  return `its session has not taken an earlier message since ${new Date(held.since).toISOString()} (a used-up usage limit does this): it gets this once it takes messages again`;
+};
+
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
   /** A thread's root on this computer (`store.message(threadId)` when it is a root), or null. */
@@ -113,6 +122,8 @@ export interface CoordinatorRunDeps {
   launchOn?: () => boolean;
   /** Whether words for this agent may go: off, not to a stopped one this Inbox launched, which they would start again. Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
+  /** Why words wait at a session that is there, as its connection last said; null: it takes them. Absent: never known. */
+  heldUp?: (session: string) => TellHeldUp | null;
   /** The linked computer's coordinator that started this thread here and looks after it still, or may while it is away (`away`). Absent: none. */
   linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
@@ -163,6 +174,10 @@ export interface CoordinatorRunDeps {
   now: () => number;
 }
 
+/** The one refusal for a folder the person has not trusted: it says not to get around it. */
+export const folderUntrusted = (folder: string, why = "") =>
+  new InboxError("folder_untrusted", `${folder} is not a trusted folder, and only the person can trust one.${why ? ` ${why}` : ""} Do not start another agent or use another folder instead. Ask the person in your chat, in one line that names ${folder}, to start one thread there from New message.`);
+
 /**
  * The name on a coordinator's messages (`coordinator_note.name`, drawn in place of "You"): only the name the person
  * gave it from the window, never anything its agent can set (the chat's thread name is the agent's), and never a
@@ -188,7 +203,7 @@ const bad = (field: string, words: string) => new InboxError("validation_error",
 /** A live entry of this coordinator's for the thread: else `thread_not_managed`. */
 function ownLive(c: InboxCoordinator, threadId: string): InboxCoordinatorThread {
   const entry = c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
-  if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+  if (!entry) throw new InboxError("thread_not_managed", notOnListWords(c, threadId));
   return entry;
 }
 
@@ -408,7 +423,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const instructions = (c: InboxCoordinator) => {
     const text = c.instructions?.text ?? null;
-    return { text: text ?? "The person wrote no instructions for you.", json: { instructions: text, at: c.instructions?.at ?? null } };
+    const files = (c.files ?? []).map(({ name, path, size }) => ({ name, path, size }));
+    return { text: [text ?? "The person wrote no instructions for you.", coordinatorFilesLines(files)].filter(Boolean).join("\n\n"), json: { instructions: text, at: c.instructions?.at ?? null, files } };
   };
 
   const who = (c: InboxCoordinator) => ({ id: c.id, name: c.name ?? null, host: deps.threadOwner(c.thread_id)?.host ?? null });
@@ -418,7 +434,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const found = all.filter((m) => m.id === named.trim() || m.name.toLowerCase() === wanted);
     if (found.length === 1) return found[0]!;
     const names = all.map((m) => (all.filter((o) => o.name === m.name).length > 1 ? `${m.name} (${m.id})` : m.name)).join(", ");
-    throw new InboxError("computer_not_found", found.length ? `More than one linked computer is named ${ghostQuoted(named)}. Give its id: ${found.map((m) => m.id).join(", ")}.` : `No linked computer is named ${ghostQuoted(named)}. ${names ? `Linked: ${names}.` : "No computer is linked to this one."}`);
+    throw new InboxError("computer_not_found", found.length ? `More than one linked computer is named ${shellQuoted(named)}. Give its id: ${found.map((m) => m.id).join(", ")}.` : `No linked computer is named ${shellQuoted(named)}. ${names ? `Linked: ${names}.` : "No computer is linked to this one."}`);
   };
 
   /** A start on a linked computer: its own Inbox checks and starts it there; this one holds the thread. */
@@ -477,7 +493,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
           const list = said.projects;
           const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
           const agents = kindsReadyThere(said).filter((k) => workerAllowed(c, m.id, k));
-          const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
+          const head = agents.length ? `On ${m.name} (start there with --computer ${shellQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {
           const why = error instanceof InboxError && error.code === "machine_needs_update" ? error.message : `${m.name} is away now, so its projects are not listed.`;
@@ -558,9 +574,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
     // Only the person trusts a folder (New message's Trust and start): a start there is refused, and nothing is written.
     // On boat it works in its machine's own copy: nothing on this computer to trust.
-    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
+    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw folderUntrusted(folder);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
-      throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Use one that \`projects\` lists, or ask the person to start one thread there from New message once.`);
+      throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
@@ -572,11 +588,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** Whom a tell is for: the agent the thread belongs to, or the one `to` names there. Never the coordinator itself. */
   const toldAgent = (threadId: string, to: string | undefined, me: string): ThreadAgent => {
     const others = deps.agents.others(threadId, me);
-    const names = others.length ? ` Agents there: ${others.map((one) => ghostQuoted(one.name)).join(", ")}.` : "";
+    const names = others.length ? ` Agents there: ${others.map((one) => shellQuoted(one.name)).join(", ")}.` : "";
     if (to !== undefined) {
       const named = to.trim();
       const one = others.find((agent) => agent.session === named) ?? others.find((agent) => agent.name.toLowerCase() === named.toLowerCase());
-      if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${ghostQuoted(named)}. Nothing was sent.${names}`);
+      if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${shellQuoted(named)}. Nothing was sent.${names}`);
       return one;
     }
     const agent = deps.agents.now(threadId);
@@ -605,6 +621,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
     const json = { thread: threadId, to: { name, session: agent.session }, delivered: "queued", message: note.id };
     if (deps.agents.ended(threadId, agent.session)) return { text: `Left for ${name} in ${threadId}, but its session has ended: it reads this only if that session is opened again.`, json: { ...json, ended: true } };
+    const held = deps.heldUp?.(agent.session) ?? null;
+    if (held) return { text: `Left for ${name} in ${threadId}, but ${heldUpWords(held)}.`, json: { ...json, held_up: held.by } };
     return { text: `Told ${name} in ${threadId}. It gets it as its next turn.`, json };
   };
 
@@ -625,11 +643,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       if (code !== "thread_held") throw new InboxError(code, message, details);
       const holder = deps.coordinators.get(details.coordinator_id!);
       const name = holder && (holder.name ?? deps.root(holder.thread_id)?.thread_name);
-      throw heldError(name ? `The coordinator ${ghostQuoted(name)}` : "Another coordinator", details);
+      throw heldError(name ? `The coordinator ${shellQuoted(name)}` : "Another coordinator", details);
     }
     const far = await deps.linkedHolder?.(root);
     if (far?.away) throw new InboxError("thread_held", `A coordinator on ${far.computer} started that thread, and ${far.computer} is away now, so whether it still looks after it is not known. Try again once that computer is back.`);
-    if (far) throw heldError(`${far.name ? `The coordinator ${ghostQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
+    if (far) throw heldError(`${far.name ? `The coordinator ${shellQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
     const at = new Date(deps.now());
     deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);

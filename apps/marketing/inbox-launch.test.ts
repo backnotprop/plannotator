@@ -82,15 +82,17 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(68);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
-    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
-    expect(home).toHaveLength(3);
-    expect([home[0], home[2]]).toEqual(['Inbox', 'Inbox']);
+    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), the
+    // Inbox section (src/components/landing/InboxSection.astro), Footer.
+    expect(home).toHaveLength(4);
+    expect([home[0], home[3]]).toEqual(['Inbox', 'Inbox']);
     expect(home[1]).toContain('See the Inbox');
+    expect(home[2]).toContain('See the Inbox');
     const inbox = await read(dist.on, 'inbox/index.html');
     expect(inboxLinks(inbox)[0]).toContain('text-foreground font-medium');
-    expect(inbox).toContain('<title>Plannotator Inbox</title>');
+    expect(inbox).toContain('<title>Plannotator Inbox: a decision inbox for your coding agents</title>');
     const og = '<meta property="og:image" content="https://plannotator.ai/assets/inbox/inbox-og.jpg">';
     expect(inbox).toContain(og);
     expect(await read(dist.on, postPath)).toContain(og);
@@ -297,11 +299,24 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
-  // Devin's D is the path the Inbox draws for host cloud-devin, never the initial.
-  test('the Devin mark is the Inbox app\'s and its pages show it', async () => {
-    const { DEVIN_D_PATH } = await import('../../packages/ui/components/icons/AgentIcons');
-    for (const page of [agentsPath, 'inbox/agents/devin/index.html']) {
-      expect(await read(dist.on, page), page).toContain(`d="${DEVIN_D_PATH}"`);
+  // Codex, Devin, Devin Desktop, DeepSeek Harness and Grok Build: the makers' marks the Inbox draws, never an initial.
+  test('the Codex, Devin, DeepSeek Harness and Grok Build marks are the Inbox app\'s and their pages show them', async () => {
+    const marks = await import('../../packages/ui/components/icons/AgentIcons');
+    const { GROK_BUILD_MASK } = await import('../../packages/ui/components/icons/grokBuildMark');
+    const want: [string, string][] = [
+      ['codex', `d="${marks.OPENAI_KNOT_PATH}"`],
+      ['devin', `d="${marks.DEVIN_MARK_PATH}"`],
+      ['devin-desktop', `d="${marks.DEVIN_MARK_PATH}"`],
+      ['deepseek-harness', `d="${marks.DEEPSEEK_WHALE_PATH}"`],
+      ['grok-build', GROK_BUILD_MASK],
+    ];
+    const overview = await read(dist.on, agentsPath);
+    for (const [slug, mark] of want) {
+      expect(overview, slug).toContain(mark);
+      expect(await read(dist.on, `inbox/agents/${slug}/index.html`), slug).toContain(mark);
+    }
+    for (const file of ['icon-codex-dark.svg', 'icon-codex-light.svg']) {
+      expect(await readFile(join(marketingRoot, 'public/assets', file), 'utf8'), file).toContain(`d="${marks.OPENAI_KNOT_PATH}"`);
     }
   });
 

@@ -356,7 +356,7 @@ async function nameFont(page: Page, rowClass: string, id: string): Promise<{ siz
 
 test('smaller thread names: unread names at the read size, still bold; read, Sent and wide rows the same; off is today\'s', async ({ browser }) => {
   const shapes = [
-    { name: 'beside a thread', rowClass: 'ib-nrow', ctx: () => desktop(browser), go: `#thread=${threads.opened}`, big: '15px', small: '13.5px' },
+    { name: 'beside a thread', rowClass: 'ib-nrow', ctx: () => desktop(browser), go: `#thread=${threads.opened}`, big: '15px', small: '14px' },
     { name: 'a phone', rowClass: 'ib-mrow', ctx: () => browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' }), go: '', big: '16px', small: '14px' },
   ];
   for (const shape of shapes) {

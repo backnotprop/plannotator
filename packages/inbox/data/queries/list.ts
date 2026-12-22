@@ -29,17 +29,18 @@ export interface ListCursor {
 /** The cursor a read that was taken leaves. */
 export const listCursorOf = (list: ListModel): ListCursor => ({ session: list.serverSession, cursor: list.cursor, read: listReadOrder(list) });
 
-export function takeListRead(held: ListModel | null, next: ListModel, cursor: ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; again?: boolean }): 'older' | 'again' | 'same' | 'new' {
+export function takeListRead(held: ListModel | null, next: ListModel, cursor: ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; pressed?: boolean; again?: boolean }): 'older' | 'again' | 'same' | 'new' {
   const newest = held && cursor?.session === held.serverSession ? Math.max(cursor.cursor, held.cursor) : held?.cursor;
   // A pin, a tag or a deletion moves no cursor: of two answers at one cursor, the read that started first is the older.
   const newestRead = Math.max(listReadOrder(held), held && cursor?.session === held.serverSession ? (cursor.read ?? 0) : 0);
   const late = next.cursor === newest && listReadOrder(next) > 0 && listReadOrder(next) < newestRead;
   if (held && next.serverSession === held.serverSession && (next.cursor < newest! || late)) return options.adopt && !options.again ? 'again' : 'older';
-  if (!options.adopt && held && options.firstDone && sameListModel(held, next, { cursor: options.settings })) return 'same';
+  if ((!options.adopt || options.pressed) && held && options.firstDone && sameListModel(held, next, { cursor: options.settings })) return 'same';
   return 'new';
 }
 
-export async function readListTaking(client: QueryClient, held: () => ListModel | null, cursor: () => ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean }): Promise<{ next: ListModel; held: ListModel | null; taken: 'older' | 'same' | 'new' }> {
+/** `pressed`: a refresh whose press drew the list held already, so a read with nothing new is `same` though it adopts. */
+export async function readListTaking(client: QueryClient, held: () => ListModel | null, cursor: () => ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; pressed?: boolean }): Promise<{ next: ListModel; held: ListModel | null; taken: 'older' | 'same' | 'new' }> {
   for (let again = false; ; again = true) {
     const next = await throughDraftChanges(client, readList, applyDraftList);
     // The page's first rows come with the settings drawn (firstRows.ts).

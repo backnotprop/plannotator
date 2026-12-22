@@ -1,6 +1,8 @@
 /**
- * The rolling lines of a Claude Code session the Inbox did not start (docs/agent-guides/inbox-launch.md, "The rolling
- * lines"): opened by hand in Rex or any terminal, in T3 Code, or given a coordinator's chat later.
+ * The rolling lines of a Claude Code, Pi or OpenCode session the Inbox did not start (docs/agent-guides/inbox-launch.md,
+ * "The rolling lines"): opened by hand in Rex or any terminal, in T3 Code, or given a coordinator's chat later. Each
+ * sends its steps as its host says them, read by the feed a launched one of that host has (inbox-run-steps-feed.ts). An Antigravity conversation's come from its hooks in the Claude
+ * shape (inbox-antigravity-steps.ts), which also say its turn.
  *
  * Its connection sends its steps only while the Inbox says so on a poll's answer (`steps_wanted`), and the Inbox says so
  * only while a window, here or on a linked machine, shows a thread that is its agent's now. So a session nobody looks at
@@ -9,6 +11,9 @@
  *
  * The turn's start comes from the session's own `busy`, so a window opened in the middle of one has its time; the steps
  * before that are not known. Its end comes from its steps, or from the session going idle or away without one.
+ *
+ * A Codex session has no connection: its turns and steps are read from its own rollout file instead, under the same
+ * rule (inbox-codex-rollout.ts), and its turn's start is that file's.
  */
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import type { RunSteps } from "./inbox-run-steps";
@@ -25,7 +30,7 @@ export interface OutsideState {
 
 export interface OutsideStepsDeps {
   steps: RunSteps;
-  feeds: Pick<RunStepFeeds, "claude">;
+  feeds: Pick<RunStepFeeds, OutsideFeed | "turnEnd">;
   /** The threads some window shows now, here or on a linked machine. */
   watched(): Iterable<string>;
   /** The Claude Code session that is the thread's agent now and that the Inbox did not start; null: none. */
@@ -37,7 +42,24 @@ export interface OutsideStepsDeps {
   /** The session works in other open threads too (inbox-shared-session.ts): its steps are no one thread's. */
   quiet(session: string, thread: string): boolean;
   now(): number;
+  /** The windows show other threads (a follower of a session's own record looks again: inbox-codex-rollout.ts). */
+  onWatch?(): void;
+  /** A shown thread's turn ended well, with its agent's last words (Codex: `task_complete`'s `last_agent_message`). */
+  onTurnEnd?(thread: string, session: string, words: string): void;
 }
+
+export type OutsideFeed = "claude" | "pi" | "opencode" | "codex";
+
+type Raw = Record<string, unknown> | null | undefined;
+const OPENCODE_ENDS = new Set<unknown>(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
+/** Where its turn starts and ends in its events. "resume": a start that continues a turn still open (a Pi retry). */
+const EDGES: Record<OutsideFeed, (event: Raw) => "start" | "resume" | "end" | null> = {
+  claude: (e) => (e?.kind === "turn_start" ? "start" : e?.kind === "turn_end" ? "end" : null),
+  /** inbox-codex-rollout.ts: `{ kind: "turn_start", at }`, `{ kind: "turn_end", words? }`, `{ kind: "codex", method, params }`. */
+  codex: (e) => (e?.kind === "turn_start" ? "start" : e?.kind === "turn_end" ? "end" : null),
+  pi: (e) => (e?.type === "agent_start" ? "resume" : e?.type === "agent_settled" || (e?.type === "agent_end" && e.willRetry !== true) ? "end" : null),
+  opencode: (e) => (e?.type === "session.execution.started" ? "start" : OPENCODE_ENDS.has(e?.type) ? "end" : null),
+};
 
 interface Track {
   session: string;
@@ -63,7 +85,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
 
   const drop = (thread: string, track: Track): void => {
     // Ended before it goes: a window that shows it hears that.
-    if (track.open) deps.steps.turnEnd(thread);
+    if (track.open) deps.feeds.turnEnd(thread);
     deps.steps.forget(thread);
     tracks.delete(thread);
   };
@@ -73,7 +95,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
   };
   /** Closed for quiet, not ended: no `endedAt`, so its own busy run can open it again. */
   const close = (thread: string, track: Track): void => {
-    deps.steps.turnEnd(thread);
+    deps.feeds.turnEnd(thread);
     track.open = false;
   };
   const end = (thread: string, track: Track): void => {
@@ -129,9 +151,19 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     },
     /** The windows show other threads: a session not told yet is told now, its held poll answered. */
     watchChanged(): void {
+      deps.onWatch?.();
       this.sync();
       const sessions = new Set([...deps.watched()].map((thread) => deps.agentOf(thread)));
       for (const session of sessions) if (session && !told.has(session) && wanted(session)) for (const listener of listeners) listener(session);
+    },
+    /** Every session some shown thread wants steps from now (an Antigravity conversation is told by a file: inbox-antigravity-steps.ts). */
+    wantedSessions(): Set<string> {
+      const sessions = new Set<string>();
+      for (const thread of deps.watched()) {
+        const session = deps.agentOf(thread);
+        if (session && !deps.quiet(session, thread)) sessions.add(session);
+      }
+      return sessions;
     },
     /** Hears each session that is to be told at once. */
     onWanted(listener: (session: string) => void): () => void {
@@ -151,21 +183,32 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       if (told.delete(session)) for (const [thread, track] of tracks) if (track.session === session && !track.quiet) drop(thread, track);
       return false;
     },
-    /** The session's steps, as its connection sends a launched one's. */
-    take(session: string, events: unknown): void {
+    /** Whether a shown thread wants the session's steps now. */
+    wants: (session: string): boolean => wanted(session),
+    /** The session's steps, as its connection sends a launched one's, in its host's own words (`feed`). */
+    take(session: string, events: unknown, feed: OutsideFeed = "claude"): void {
       const list = Array.isArray(events) ? events : [];
+      for (const thread of threadsOf(session)) if (!tracks.has(thread)) settle(thread);
       for (const [thread, known] of [...tracks]) {
         if (known.session !== session) continue;
         for (const event of list) {
-          const kind = (event as { kind?: unknown } | null)?.kind;
+          const edge = EDGES[feed](event as Raw);
           const track = settle(thread);
           if (!track || track.session !== session || track.quiet) break;
-          if (kind === "turn_start") {
-            if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, deps.now());
+          if (edge === "start" || (edge === "resume" && !track.open)) {
+            const at = (event as Raw)?.at;
+            if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, typeof at === "number" ? at : deps.now());
             else if (track.open) end(thread, track);
-          } else if (kind === "turn_end") {
-            if (track.open) end(thread, track);
-          } else if (track.open) deps.feeds.claude(thread, [event]);
+          } else if (edge === "end") {
+            if (!track.open) continue;
+            end(thread, track);
+            const words = (event as Raw)?.words;
+            if (typeof words === "string" && words) deps.onTurnEnd?.(thread, session, words);
+          } else if (edge === null && track.open) {
+            if (feed === "claude") deps.feeds.claude(thread, [event]);
+            else if (feed === "codex") deps.feeds.codex(thread, String((event as Raw)?.method), (event as Raw)?.params);
+            else deps.feeds[feed](thread, event);
+          }
         }
       }
     },

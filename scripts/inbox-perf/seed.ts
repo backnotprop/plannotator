@@ -5,7 +5,7 @@
  * (scripts/inbox-perf/README.md): the store benchmark and the live baseline
  * read it.
  *
- *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1]
+ *   bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/medium [--seed 1] [--pulls 0.4] [--launched 0]
  *
  * `--out` must be a NEW folder inside the OS temp dir or /tmp. It gets:
  *   data/          the data dir (PLANNOTATOR_DATA_DIR): data/inbox/...
@@ -17,7 +17,10 @@
  * replies delivered and pending, tags, hand-offs, attachments, images named by
  * path (some missing), launched-agent threads, Board cards, initiatives (tags),
  * routines (all off), snoozes, pins, archived threads, several projects (some
- * with folders that do not exist on this machine), and one 400-message thread.
+ * with folders that do not exist on this machine), one 400-message thread, and
+ * PRs coupled to threads and agents' checklists (`--pulls`: the share of
+ * threads with PRs, default 0.4 as a real Inbox of 1,722 threads with 1,908 PR
+ * links on 696 of them; 2.7 PRs a thread, one in ten on a second thread too).
  * Made-up plain content only. Deterministic shape for a seed (ids are random).
  * The Inbox must not be running on it.
  */
@@ -25,10 +28,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { inboxId, type InboxAttachment, type InboxAuthor, type InboxLaunchRecord, type InboxMessage } from "../../packages/core/inbox-types";
+import { inboxId, parseInboxThreadPullRefs, type InboxAttachment, type InboxAuthor, type InboxLaunchRecord, type InboxMessage, type InboxThreadPullState } from "../../packages/core/inbox-types";
 import { recordInboxAttachments } from "../../packages/shared/inbox/attachments";
 import { captureInboxInlineImages } from "../../packages/shared/inbox/inline-images";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { joinSwarm, saySwarm, startSwarm } from "../../packages/shared/inbox/swarm";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 export interface PerfPreset {
@@ -36,13 +40,17 @@ export interface PerfPreset {
   messages: number;
   agents: number;
   projects: number;
+  /** Lopsided, as months of use leave it: three threads in four in one project, a few very long threads, answers typed a few keys at a time, and messages nobody took. */
+  lopsided?: { longest: number; ghost: number; typed: number };
 }
 
 export const PERF_PRESETS = {
   small: { threads: 200, messages: 2_000, agents: 5, projects: 4 },
   medium: { threads: 1_000, messages: 10_000, agents: 40, projects: 8 },
   large: { threads: 2_000, messages: 20_000, agents: 150, projects: 12 },
+  busy: { threads: 2_000, messages: 20_000, agents: 120, projects: 12 },
   huge: { threads: 5_000, messages: 60_000, agents: 400, projects: 20 },
+  lopsided: { threads: 1_750, messages: 48_000, agents: 550, projects: 80, lopsided: { longest: 2_000, ghost: 810, typed: 24 } },
 } as const satisfies Record<string, PerfPreset>;
 
 export type PerfPresetName = keyof typeof PERF_PRESETS;
@@ -70,7 +78,7 @@ export interface PerfManifest {
   shape: PerfPreset;
   dataDir: string;
   src: string;
-  counts: { threads: number; messages: number; personMessages: number; agentMessages: number; questions: number; answered: number; answerRefused: number; pending: number; tags: number; handoffs: number; attachments: number; images: number; missingImages: number; launched: number; cards: number; routines: number; initiatives: number; archived: number };
+  counts: { threads: number; messages: number; personMessages: number; agentMessages: number; questions: number; answered: number; answerRefused: number; pending: number; tags: number; handoffs: number; attachments: number; images: number; missingImages: number; launched: number; cards: number; routines: number; initiatives: number; archived: number; pullThreads: number; pulls: number; pullsInPlay: number; stepLists: number };
   longThread: string;
   /** A few ordinary threads (the live baseline reads one cold, one warm). */
   sampleThreads: string[];
@@ -110,7 +118,10 @@ function dirBytes(dir: string): number {
   return total;
 }
 
-export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; log?: (line: string) => void }): Promise<PerfManifest> {
+/** The share of threads with PRs coupled (the real Inbox's 696 of 1,722). */
+export const PULL_THREAD_SHARE = 0.4;
+
+export async function seedPerfInbox(options: { out: string; preset: PerfPresetName; seed?: number; pulls?: number; launched?: number; log?: (line: string) => void }): Promise<PerfManifest> {
   const started = performance.now();
   const shape: PerfPreset = PERF_PRESETS[options.preset];
   if (!shape) throw new Error(`unknown preset ${options.preset}: one of ${Object.keys(PERF_PRESETS).join(", ")}`);
@@ -197,7 +208,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
   // A session in a project of another machine loaded its plugin there too (a folder this machine lacks).
   const sessions: (PerfSession & { project: (typeof projects)[number] })[] = Array.from({ length: shape.agents }, (_, i) => {
     const host = HOSTS[i % HOSTS.length]!;
-    const project = projects[i % projects.length]!;
+    const project = shape.lopsided && i % 4 !== 3 ? projects[0]! : projects[i % projects.length]!;
     const live = i % 3 === 0;
     const away = project.root.startsWith("/home/") ? "/home/ada-novak" : "/Users/bob-tully-elsewhere";
     const plugin = host !== "claude-code" ? null : project.exists ? { version: "0.28.60", root: pluginFolder("0.28.60") } : { version: "0.28.60", root: join(away, ".claude", "plugins", "cache", "plannotator", "plannotator", "0.28.60") };
@@ -211,7 +222,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     store.createInitiative({ name: `${pick(["Q4", "Launch", "Cleanup", "Perf", "Billing", "Mobile"])} ${pick(TECH)} ${i + 1}`, by: { kind: "person" } }),
   );
 
-  const counts: PerfManifest["counts"] = { threads: 0, messages: 0, personMessages: 0, agentMessages: 0, questions: 0, answered: 0, answerRefused: 0, pending: 0, tags: 0, handoffs: 0, attachments: 0, images: 0, missingImages: 0, launched: 0, cards: 0, routines: 0, initiatives: initiatives.length, archived: 0 };
+  const counts: PerfManifest["counts"] = { threads: 0, messages: 0, personMessages: 0, agentMessages: 0, questions: 0, answered: 0, answerRefused: 0, pending: 0, tags: 0, handoffs: 0, attachments: 0, images: 0, missingImages: 0, launched: 0, cards: 0, routines: 0, initiatives: initiatives.length, archived: 0, pullThreads: 0, pulls: 0, pullsInPlay: 0, stepLists: 0 };
   let fileSerial = 0;
   let keySerial = 0;
   const key = (what: string) => `${what}-${++keySerial}`;
@@ -268,6 +279,15 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
   const personReply = (to: { id: string }, owner: (typeof sessions)[number], recent: boolean) => {
     tick();
     const open = store.questionsOf(to.id).filter((q) => q.state === "open");
+    // The note typed a few keys at a time: each save is a line in the log.
+    for (const q of shape.lopsided && open.length > 0 ? open : []) {
+      const note = sentence(30);
+      for (let i = 1; i <= shape.lopsided!.typed; i++) {
+        const [saved] = store.savePicks(to.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [q.choices[0]!.label], note: note.slice(0, i * 6) } }]);
+        if (!saved) break;
+        q.revision = saved.revision;
+      }
+    }
     const questions = open.length > 0 && chance(0.7) ? open.map((q) => ({ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [q.choices[Math.floor(random() * q.choices.length)]?.label ?? ""] } })) : undefined;
     const other = pick(sessions);
     const tags = other.session !== owner.session && !other.launched && chance(0.05) ? [{ host: other.host, session: other.session, wakes: wakes(other.host) }] : undefined;
@@ -287,31 +307,34 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     if (handoff) counts.handoffs += 1;
     const deliveredTo = handoff ? other : owner;
     // Sessions were live when the person wrote: most replies went, even to sessions that ended since.
-    if (owner.launched || (!recent && !handoff && !chance(0.05))) {
+    if (owner.launched || (shape.lopsided ? owner.live || !chance(0.08) : !recent && !handoff && !chance(0.05))) {
       store.recordDelivery(reply.id, { host: deliveredTo.host, session: deliveredTo.session });
-      if (tags && chance(0.6)) store.recordDelivery(store.deliveryIdOf(reply, tags[0]!.session), { host: tags[0]!.host, session: tags[0]!.session });
+      if (tags && (chance(0.6) || (shape.lopsided && other.live))) store.recordDelivery(store.deliveryIdOf(reply, tags[0]!.session), { host: tags[0]!.host, session: tags[0]!.session });
     } else counts.pending += 1;
     return reply;
   };
 
   // Message counts per thread: one long thread, the rest spread around the mean (1 to about 3x).
-  const rest = shape.messages - LONG_THREAD_MESSAGES;
+  const longest = shape.lopsided?.longest ?? LONG_THREAD_MESSAGES;
+  const rest = shape.messages - longest;
   const mean = rest / (shape.threads - 1);
-  const sizes = Array.from({ length: shape.threads - 1 }, () => Math.max(1, Math.round(mean * (0.25 + random() * 1.5))));
+  const sizes = Array.from({ length: shape.threads - 1 }, () => Math.max(1, Math.round(shape.lopsided ? Math.min(900, 9 * Math.exp(1.39 * Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random()))) : mean * (0.25 + random() * 1.5))));
   let total = sizes.reduce((a, b) => a + b, 0);
   for (let i = 0; total !== rest; i = (i + 1) % sizes.length) {
     if (total > rest && sizes[i]! > 1) (sizes[i]! -= 1), (total -= 1);
     else if (total < rest) (sizes[i]! += 1), (total += 1);
   }
   const longAt = Math.floor(sizes.length * 0.9);
-  sizes.splice(longAt, 0, LONG_THREAD_MESSAGES);
+  sizes.splice(longAt, 0, longest);
 
   const threadIds: string[] = [];
   let longThread = "";
   const launchedBy = new Map<string, string>();
   for (let t = 0; t < sizes.length; t++) {
     const count = sizes[t]!;
-    const owner = sessions[t % sessions.length]!;
+    const worker = sessions[t % sessions.length]!;
+    // `--launched`: threads whose agent the Inbox started for that thread alone, and which has ended since.
+    const owner = options.launched && chance(options.launched) ? { ...worker, session: `${worker.session}_t${t}`, live: false, launched: true } : worker;
     const recentThread = t > sizes.length * 0.97;
     let root: InboxMessage;
     let last: InboxMessage;
@@ -349,7 +372,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     }
     threadIds.push(root.id);
     counts.threads += 1;
-    if (count === LONG_THREAD_MESSAGES) longThread = root.id;
+    if (count === longest) longThread = root.id;
     // Read state, archive, snoozes, pins, tags.
     if (!recentThread && chance(0.8)) store.markSeen(root.id);
     if (!recentThread && chance(0.35)) {
@@ -359,6 +382,21 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     if (chance(0.01)) store.setPinned(root.id, true);
     if (chance(0.12)) store.setThreadTag(root.id, pick(initiatives).id, true);
     if (t % 500 === 499) log(`  ${t + 1} threads, ${counts.messages} messages`);
+  }
+  if (shape.lopsided) {
+    const open = threadIds.filter((id) => id !== longThread && store.message(id)!.resolved_at === null);
+    // Swarms whose members ended: their words in the ghost threads tag sessions that never take them.
+    const gone = sessions.filter((s) => !s.live).slice(0, 27);
+    for (let g = 0; g < 3; g++) {
+      const parent = open[open.length - 1 - g]!;
+      startSwarm(store, parent);
+      const members = gone.slice(g * 9, g * 9 + 9).map((s) => ({ session: s.session, host: s.host, name: null }));
+      for (const member of members) joinSwarm(store, parent, member);
+      for (let i = 0; i < shape.lopsided.ghost / 3; i++) {
+        tick();
+        saySwarm(store, parent, members[i % 9]!, sentence(9));
+      }
+    }
   }
   // Hand-offs past their Undo window settle, as the Inbox's sweep does.
   store.settleHandoffs(0);
@@ -388,6 +426,46 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     } catch (error) {
       log(`  card skipped: ${(error as Error).message}`);
     }
+  }
+
+  // PRs on threads, as agents couple them: a few repositories per project, most PRs merged or closed long ago (final,
+  // never read), the rest open, a draft or never read; about one thread in four also holds a PR of another thread.
+  const pullShare = options.pulls ?? PULL_THREAD_SHARE;
+  const coupled = new Map<string, string[]>();
+  let pullSerial = 0;
+  for (let t = 0; t < threadIds.length; t++) {
+    if (!chance(pullShare)) continue;
+    const threadId = threadIds[t]!;
+    const root = store.message(threadId)!;
+    const project = projects.find((p) => p.id === root.project_id)!;
+    const refs = Array.from({ length: 1 + Math.floor(random() * 3.4) }, () => `acme/${project.name}-${Math.floor(random() * 3)}#${++pullSerial}`);
+    const earlier = coupled.get(project.id) ?? [];
+    if (earlier.length > 0 && chance(0.25)) refs.push(earlier[earlier.length - 1 - Math.floor(random() * Math.min(4, earlier.length))]!);
+    const parsed = parseInboxThreadPullRefs([...new Set(refs)], "add");
+    if ("error" in parsed) throw new Error(parsed.error);
+    const owner = sessions[t % sessions.length]!;
+    tick();
+    store.changeThreadPulls({ thread_id: threadId, add: parsed.refs, by: { kind: "agent", host: owner.host, session: owner.session, name: null } });
+    for (const ref of parsed.refs) {
+      const r = random();
+      const state: InboxThreadPullState | null = r < 0.62 ? "merged" : r < 0.75 ? "closed" : r < 0.9 ? "open" : r < 0.94 ? "draft" : null;
+      if (state) store.setThreadPullState(threadId, ref.key, { state, title: sentence(5).slice(0, -1), base: "main", head: `${pick(TECH)}-${pullSerial}` });
+      counts.pulls += 1;
+      if (state !== "merged" && state !== "closed") counts.pullsInPlay += 1;
+    }
+    coupled.set(project.id, [...earlier, ...refs]);
+    counts.pullThreads += 1;
+  }
+
+  // Agents' checklists (thread steps): about one thread in six, the thread's agent's list.
+  for (let t = 0; t < threadIds.length; t++) {
+    if (!chance(0.16)) continue;
+    const owner = sessions[t % sessions.length]!;
+    const n = 3 + Math.floor(random() * 6);
+    const steps = Array.from({ length: n }, (_, i) => ({ step: `${sentence(4).slice(0, -1)} ${i + 1}`, status: i < n / 2 ? "done" : pick(["todo", "doing", "waiting", "done"]) }));
+    tick();
+    store.setThreadSteps({ thread_id: threadIds[t]!, agent: agentOf(owner), steps });
+    counts.stepLists += 1;
   }
 
   // Routines: all off (the clock never starts a run), never approved.
@@ -441,7 +519,9 @@ async function main(): Promise<void> {
   };
   const preset = (flag("--preset") ?? "small") as PerfPresetName;
   const out = flag("--out") ?? join(tmpdir(), `inbox-perf-${preset}-${Date.now()}`);
-  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), log: (line) => process.stderr.write(`${line}\n`) });
+  const pulls = flag("--pulls");
+  const launched = flag("--launched");
+  const manifest = await seedPerfInbox({ out, preset, seed: Number(flag("--seed") ?? 1), ...(pulls !== undefined ? { pulls: Number(pulls) } : {}), ...(launched !== undefined ? { launched: Number(launched) } : {}), log: (line) => process.stderr.write(`${line}\n`) });
   process.stdout.write(`${JSON.stringify({ out, seedMs: manifest.seedMs, dataBytes: manifest.dataBytes, counts: manifest.counts, longThread: manifest.longThread }, null, 2)}\n`);
 }
 

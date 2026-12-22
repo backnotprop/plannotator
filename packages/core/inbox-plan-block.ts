@@ -28,6 +28,7 @@
  * Pure: no I/O, no clock. Never throws on any input.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import { findDirectiveBlocks } from "./question-block";
 import { cutText } from "./text-cut";
 import { readInboxPlanPreamble, type InboxPlanDecisionChange, type InboxPlanPreamble } from "./inbox-plan-decisions";
@@ -325,7 +326,7 @@ export function inboxPlanStates(
   const versions = new Map<string, number>();
   const plans: { message: InboxPlanMessageLike; index: number }[] = [];
   messages.forEach((message, index) => {
-    if (message.author.kind !== "agent" || !parseInboxPlanBlock(message.body)) return;
+    if (!isAgentAuthor(message.author) || !parseInboxPlanBlock(message.body)) return;
     const session = sessionOf(message);
     const version = (versions.get(session) ?? 0) + 1;
     versions.set(session, version);
@@ -335,12 +336,12 @@ export function inboxPlanStates(
   for (const { message, index } of plans) {
     const state = out.get(message.id)!;
     const later = messages.slice(index + 1);
-    const result = later.find((m) => m.author.kind === "person" && m.plan_result?.message_id === message.id)?.plan_result ?? null;
+    const result = later.find((m) => isPersonAuthor(m.author) && m.plan_result?.message_id === message.id)?.plan_result ?? null;
     const newer = plans.some((p) => p.index > index && sessionOf(p.message) === sessionOf(message));
     state.result = result;
     // The person's own reply since answers it in words; their coordinator's answer to a question does not (its plan
     // press is the result above).
-    state.replied = later.some((m) => m.author.kind === "person" && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
+    state.replied = later.some((m) => isPersonAuthor(m.author) && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
     state.state = result ? (result.outcome === "send_back" ? "sent_back" : "started") : newer ? "superseded" : "open";
   }
   return out;

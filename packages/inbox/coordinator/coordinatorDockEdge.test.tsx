@@ -52,6 +52,8 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  client?.clear();
+  client = undefined;
   resetStorageBackend();
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   if (clientWidthOf) Object.defineProperty(Element.prototype, 'clientWidth', clientWidthOf);
@@ -62,9 +64,12 @@ const coordinator: InboxCoordinator = { id: 'coo_01KBZ0000000000000000000AB', th
 const chat = { thread_id: 'msg_chat', messages: [] } as unknown as InboxThread;
 const lines: CoordinatorLines = { lines: [], byId: new Map(), groups: [] };
 
+let client: import('@tanstack/react-query').QueryClient | undefined;
 type Over = { compact?: boolean; wide?: boolean; file?: boolean; worker?: string };
 async function render(over: Over = {}) {
   const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  client ??= new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: string[] = [];
   if (!root) {
     host = document.createElement('div');
@@ -75,11 +80,11 @@ async function render(over: Over = {}) {
   const chatFile = over.file ? { tab: { name: 'notes.md' }, open: true, show: () => {}, remove: () => {} } as unknown as ChatFileTabs : undefined;
   await act(async () =>
     root!.render(
-      <main className="ib-main">
+      <QueryClientProvider client={client!}><main className="ib-main">
         <CoordinatorTabs coordinator={coordinator} thread={chat} lines={lines} phone={false} compact={over.compact ?? false} wide={over.wide ?? false} visible
           target={over.worker ? { id: over.worker } : null} show={() => calls.push('show')} onBack={() => calls.push('back')} onWide={() => calls.push('wide')} onCompact={() => {}}
           onWorkerFocus={() => {}} workerFocus={false} openOutside={() => calls.push('outside')} chatFile={chatFile} />
-      </main>,
+      </main></QueryClientProvider>,
     ),
   );
   return calls;

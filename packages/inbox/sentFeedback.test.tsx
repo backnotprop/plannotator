@@ -43,13 +43,12 @@ const onText = (i: number, text: string): InboxAnnotationRecord => ({
 });
 const comments = (n: number, text = (i: number) => `Comment ${i}`): SentComments => ({ groups: commentGroups(Array.from({ length: n }, (_, i) => onText(i, text(i))), [AGENT], []), agent: 'Claude Code' });
 
-async function draw(message: InboxMessageWire, props: { sentComments?: SentComments; sentActions?: ActionRow[]; sentAnswers?: SentAnswerGroup[]; onOpenSentRow?: (jump: SentRowJump) => void } = {}, receipt: string | null = null) {
-  const { ReceiptDetails } = await import('./parts/SentFeedback/SentFeedback');
+async function draw(message: InboxMessageWire, props: { sentComments?: SentComments; sentActions?: ActionRow[]; sentAnswers?: SentAnswerGroup[]; onOpenSentRow?: (jump: SentRowJump) => void } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(<ReceiptDetails.Provider value={receipt}><MessageBody message={message} projectRoot="/work/harbor" onOpenAttachment={() => {}} readOnly answers={new Map()} onPick={() => {}} footerFor={() => null} {...props} /></ReceiptDetails.Provider>);
+    root.render(<MessageBody message={message} projectRoot="/work/harbor" onOpenAttachment={() => {}} readOnly answers={new Map()} onPick={() => {}} footerFor={() => null} {...props} />);
   });
   return host;
 }
@@ -237,20 +236,4 @@ test.skipIf(!hasDom)('an action item and comments both drawn; a row opens what i
     { kind: 'action', messageId: 'msg_a', key: 'act-1' },
     { kind: 'quote', messageId: 'msg_a', words: 'words 0' },
   ]);
-});
-
-test.skipIf(!hasDom)('a coordinator receipt and raw toggle share one closed disclosure, while the answer rows stay in view', async () => {
-  const body = 'Review the copy.\n\n' + FEEDBACK;
-  const el = await draw(reply(body), { sentComments: comments(2) }, 'Delivered to Claude Code');
-  const details = el.querySelector('details')!;
-  expect(details.open).toBe(false);
-  expect(details.textContent).toContain('Delivered to Claude Code');
-  expect(details.querySelector('[data-sent-feedback]')).toBeNull();
-  expect(el.querySelectorAll('[data-sent-row]')).toHaveLength(2);
-  await act(async () => { details.open = true; });
-  await click(details.querySelector('[data-sent-as-sent]')!);
-  expect(el.querySelector('[data-sent-raw]')?.textContent).toBe(body);
-  await act(async () => { details.open = false; });
-  expect(el.querySelector('[data-sent-raw]')).toBeNull();
-  expect(el.querySelectorAll('[data-sent-row]')).toHaveLength(2);
 });

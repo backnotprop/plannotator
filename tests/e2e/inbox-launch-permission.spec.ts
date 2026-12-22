@@ -233,7 +233,7 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toHaveCount(0);
   await page.goto(`${world.url}#thread=${body.thread_id}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
   return { threadId: body.thread_id, launchId: body.launch.id };
 }
 
@@ -338,7 +338,9 @@ test('allow once: the question in the launch thread, the waiting line and the fo
   await c.locator('[data-perm-command]').click();
   await expect(c.locator('[data-perm-detail]')).toHaveCount(0);
   await expect(c.locator('.pc-row button')).toHaveText(['Approve', SESSION_CHOICE, 'Deny', 'Deny with a reason']);
-  await expect(c.locator('.pc-modes').first()).toContainText('Or allow this and switch the session to');
+  // One quiet line keeps this command in the person's rules for this repo; nothing else on the card changed.
+  await expect(c.locator('[data-perm="always"]')).toHaveText(/^Always allow bun run --cwd apps\/inbox build in \S+$/);
+  await expect(c.locator('.pc-modes', { hasText: 'Or allow this and switch the session to' })).toHaveCount(1);
   // The header is the run line while the session waits (no second line under the card), and the foot and the row.
   // Under a minute: no "· 1 min" yet.
   await expect(c.locator('[data-run="waiting_answer"]')).toContainText(/Claude Code is waiting for your permission(?! · \d)/, { timeout: 15_000 });
@@ -416,6 +418,36 @@ test('allow for this session: allow with the update for this session (never the 
     behavior: 'allow',
     updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'bun run:*' }], behavior: 'allow', destination: 'session' }],
   });
+});
+
+test('always allow: one upload to a bucket, kept in the person\'s rules for this repo; the next one to that bucket runs with no card, another bucket asks', async () => {
+  const { page, fake } = world;
+  const upload = (file: string, bucket = 'acme-install') => ({ tool_name: 'Bash', tool_input: { command: `aws s3 cp ./${file} s3://${bucket}/scripts/${file}` } });
+  const before = fake.permissions().length;
+  fake.configure({ prompts: [upload('install.sh')] });
+  await launch(page, 'Upload the install script.');
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  await armed(page);
+  const always = card(page).locator('[data-perm="always"]');
+  await expect(always).toHaveText(/^Always allow aws s3 cp on s3:\/\/acme-install in \S+$/);
+  await always.click();
+  expect((await waitFor('the prompt decided', () => fake.permissions()[before])).output?.hookSpecificOutput?.decision).toEqual({ behavior: 'allow' });
+  await expect(record(page, 'always')).toContainText(/allowed from now on aws s3 cp on s3:\/\/\S+ in \S+/);
+  const rules = String((JSON.parse(readFileSync(join(world.dataDir, 'config.json'), 'utf8')) as { prompts?: { inbox?: { rules?: string } } }).prompts?.inbox?.rules ?? '');
+  expect(rules).toMatch(/^In \S+, agents may run `aws s3 cp` on `s3:\/\/acme-install` without asking\.$/m);
+  // The next upload to that bucket: allowed by the hook with no card in its thread.
+  fake.configure({ prompts: [upload('uninstall.sh')] });
+  const next = await launch(page, 'Upload the uninstall script.');
+  expect((await waitFor('the second prompt decided', () => fake.permissions()[before + 1])).output?.hookSpecificOutput?.decision).toEqual({ behavior: 'allow' });
+  const read = await readThread(page, next.threadId);
+  expect(read.thread.messages.filter((m) => m.author.session?.startsWith('perm:'))).toHaveLength(0);
+  // Another bucket is asked.
+  fake.configure({ prompts: [upload('install.sh', 'other-bucket')] });
+  await launch(page, 'Upload it to the other bucket too.');
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  await answer(page, { choice: 'Deny' });
+  // Landed before the next test counts the prompts.
+  expect((await waitFor('the other bucket denied', () => fake.permissions()[before + 2])).outcome).toBe('denied');
 });
 
 test('deny with a reason: deny, the reason carried, and the agent goes on without the tool', async () => {

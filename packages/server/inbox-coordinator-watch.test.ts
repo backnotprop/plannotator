@@ -71,6 +71,8 @@ interface Shape {
   subagents?: { name: string; at: number; report?: string }[];
   /** Its row's `plan_limit`. */
   limit?: InboxListRow["plan_limit"];
+  /** The Inbox started its agent, so a reply starts it again. */
+  launched?: boolean;
 }
 
 /** The run lines that carry no time (`inboxRunLine`): a stop that is not the person's, a clone that failed, a CLI gone, a restart that failed. */
@@ -78,7 +80,7 @@ const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true, working: false, work: [] as ({ at: number; file: string } | { at: number; waited: number })[], manages: true };
+  const state = { on: true, now: T0, checklist: null as string | null, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true, working: false, work: [] as ({ at: number; file: string } | { at: number; waited: number })[], manages: true };
   const notes: string[] = [];
   const logs: string[] = [];
   /** What the watch read of the chat: the whole of it (`chat`), the person's words in a window and the messages that took, an ask's message. */
@@ -141,7 +143,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       ...(s.limit ? { plan_limit: s.limit } : {}),
       ...(pull ? { pulls: { headline: { key: pull.key, state: pull.state }, items: pulls } } : {}),
     } as unknown as InboxListRow;
-    const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
+    const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null, ...(s.launched ? { launch: { id: `lch_${id}`, thread_id: id, run: null } } : {}) } as unknown as InboxAgent;
     return { entry, thread, row, owner: { host: "codex", session: `ses_${id}` }, agent, agentHere: true, steps: null, stopped: s.run?.state === "stopped", ...(s.old ? { old_plugin: true } : {}) };
   };
   /** What the threads linked to goals came to; null: the goals are not checked (an older wiring). */
@@ -154,6 +156,8 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       items,
       look: () => void (state.looks += 1),
       threads: (c) => c.managed.filter(isLiveEntry).map(threadIn),
+      // As inbox.ts: a done thread is read only while its agent still runs.
+      done: (c) => c.managed.filter((m) => !!m.done_at && !m.released_at && state.shapes.get(m.thread_id)?.agent !== "ended").map(threadIn),
       followed: (c) => items.prefs(c.id).followed.map((f) => threadIn({ thread_id: f.thread, how: "adopted", from_message_id: null, added_at: iso(f.at) })),
       run: runOf,
       ownStop: (id) => state.shapes.get(id)?.run?.byCoordinator === true,
@@ -178,6 +182,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
         return recent.filter((m) => Date.parse(m.created_at) <= to && isCoordinatorPersonWords(m, answered)).map((m) => m.id);
       },
       personWaits: (_c, from, to) => chatWire().filter((m) => m.author.kind === "person" && Date.parse(m.created_at) > from && Date.parse(m.created_at) <= to).map((m) => ({ id: m.id, at: Date.parse(m.created_at), answered_at: Date.parse(chatWire().find((a) => a.author.kind === "agent" && a.created_at > m.created_at)?.created_at ?? "") || null })),
+      staleChecklist: () => state.checklist,
       ownWork: () => state.work,
       manages: () => state.manages,
       messageAt: (_c, id) => {
@@ -230,6 +235,45 @@ function setup(threads: string[] = ["msg_fern", "msg_quill"]) {
 const shape = (w: ReturnType<typeof setup>, id: string, s: Partial<Shape>) => w.state.shapes.set(id, { ...w.state.shapes.get(id)!, ...s });
 const later = (w: ReturnType<typeof setup>, ms: number) => (w.state.now += ms);
 const liveTimers = (w: ReturnType<typeof setup>) => w.timers.filter((t) => t.live);
+
+describe("an agent left running with nothing to do", () => {
+  test("30 minutes after its thread is done, or while an agent the Inbox started only waits on the person's answer, it is an idle item, once; it settles when the agent ends or moves", () => {
+    const w = setup(["msg_fern", "msg_quill", "msg_moss", "msg_fern2"]);
+    shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now });
+    w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");
+    const asks = (id: string) => [{ id, prompt: "Which Node?", at: w.state.now }];
+    shape(w, "msg_quill", { agent: "idle", agentAt: w.state.now, questions: asks("msg_q"), launched: true });
+    // Started by hand: the person's reply would not start it again, so `close` would not take it. A permission prompt
+    // waits mid-turn.
+    shape(w, "msg_moss", { agent: "idle", agentAt: w.state.now, questions: asks("msg_q2") });
+    shape(w, "msg_fern2", { agent: "idle", agentAt: w.state.now, questions: [{ id: "msg_p", prompt: "Run ls?", at: w.state.now, permission: true }], launched: true });
+    const idle = () => w.items.find(w.id, { kind: "idle" });
+    later(w, 29 * MIN);
+    w.watch.check();
+    expect(idle()).toEqual([]);
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(idle().map((i) => [i.thread, i.state, i.detail]).sort()).toEqual([
+      ["msg_fern", "new", "nothing to do for 31 min, finished"],
+      ["msg_quill", "new", "nothing to do for 31 min, waits on the person's answer"],
+    ]);
+    later(w, COORDINATOR_BATCH_GAP_MS);
+    w.watch.check();
+    // One line a thread: the question leads its own.
+    expect(w.notes.at(-1)).toContain("1 question, 1 idle agent.");
+    expect(w.notes.at(-1)).toContain(`idle, 6 min ago: "Thread msg_fern" (Codex, ledger) nothing to do for 31 min, finished.`);
+    const notes = w.notes.length;
+    later(w, 30 * MIN);
+    w.watch.check();
+    expect([idle().length, w.notes.length]).toEqual([2, notes]);
+    // Closed, or answered and at work again: handled.
+    shape(w, "msg_fern", { agent: "ended" });
+    shape(w, "msg_quill", { agent: "working", agentAt: w.state.now, questions: [] });
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(idle().map((i) => i.state)).toEqual(["handled", "handled"]);
+  });
+});
 
 describe("what wakes it, and how often", () => {
   test("an agent on an old Plannotator never wakes it; the next note names it, once", () => {
@@ -564,6 +608,32 @@ describe("third-party words, failures and the switch", () => {
     } finally {
       w.coordinators.setTold = save;
     }
+  });
+});
+
+describe("its own stale checklist, in the notes that go anyway", () => {
+  const LINE = "Your checklist here is out of date: Boat for everyone";
+  const askThere = (w: ReturnType<typeof setup>, n: number) => {
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: `msg_q${n}`, prompt: `Question ${n}?`, at: w.state.now }] });
+    later(w, 6 * MIN);
+    return w.watch.check();
+  };
+
+  test("told in one note, not in the next ones nor after an Inbox restart, again a day later; it never makes a note go", () => {
+    const w = setup();
+    w.state.checklist = LINE;
+    for (let i = 0; i < 5; i++) {
+      later(w, 6 * MIN);
+      w.watch.check();
+    }
+    expect(w.notes).toEqual([]);
+    expect(askThere(w, 1)).toBe(1);
+    expect(askThere(w, 2)).toBe(1);
+    const again = { ...w, watch: w.make() };
+    expect(askThere(again, 3)).toBe(1);
+    later(w, 24 * H);
+    expect(askThere(again, 4)).toBe(1);
+    expect(w.notes.map((note) => note.split("\n").includes(LINE))).toEqual([true, false, false, true]);
   });
 });
 
@@ -2662,5 +2732,69 @@ describe("goals to check (2026-12-16: coordinators keep the person's goals true 
       w.watch.check();
     }
     expect(w.notes.filter((n) => n.includes("Goals to check"))).toEqual([]);
+  });
+
+  test("goalFacts reuses the pass's look and check runs inside onePass", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"));
+    dirs.push(dir);
+    const coordinators = createInboxCoordinators(dir);
+    const items = createCoordinatorItems(dir, () => {}, () => T0);
+    const c = coordinators.make({ thread_id: "msg_chat", name: "Release desk" }, new Date(T0 - 2 * H));
+    coordinators.add(c.id, { thread_id: "msg_quill", how: "started", from_message_id: null }, new Date(T0 - H));
+    coordinators.setAsk(c.id, { key: "tabs", message_id: "msg_ask", name: "Back never reopens a closed tab", state: "in-progress", threads: ["msg_quill"] });
+    let clock = T0;
+    let passes = 0;
+    let inPassDepth = 0;
+    const looks: { seq: number }[] = [];
+    const goalLooks: ({ seq: number } | undefined)[] = [];
+    let end: GoalThreadFact["end"] = null;
+    const watch = createCoordinatorWatch<{ seq: number }>({
+      on: () => true,
+      coordinators,
+      items,
+      onePass: (fn) => {
+        passes += 1;
+        inPassDepth += 1;
+        try {
+          return fn();
+        } finally {
+          inPassDepth -= 1;
+        }
+      },
+      look: () => {
+        expect(inPassDepth).toBe(1);
+        const token = { seq: looks.length + 1 };
+        looks.push(token);
+        return token;
+      },
+      goalFacts: (_c, look) => {
+        expect(inPassDepth).toBe(1);
+        goalLooks.push(look);
+        return (id) => (id === "msg_quill" ? { id, end, prs: end === "merged" ? ["#5531"] : [], moved: end ? null : clock } : null);
+      },
+      threads: () => [],
+      run: () => null,
+      takenOver: () => false,
+      owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
+      chatLive: () => true,
+      chat: () => ({ thread: { thread_id: "msg_chat", messages: [] } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
+      note: () => true,
+      log: () => {},
+      now: () => clock,
+      setTimer: () => ({}),
+      clearTimer: () => {},
+    });
+    expect(watch.check()).toBe(0);
+    expect(passes).toBe(1);
+    expect(looks).toHaveLength(1);
+    expect(goalLooks).toEqual([looks[0]]);
+    // Goal settles past GOAL_LOOK_MS: goalsDue and batch both reuse the single look built for this check().
+    end = "merged";
+    clock += 11 * MIN;
+    expect(watch.check()).toBe(1);
+    expect(passes).toBe(2);
+    expect(looks).toHaveLength(2);
+    expect(goalLooks).toEqual([looks[0], looks[1], looks[1]]);
+    watch.close();
   });
 });

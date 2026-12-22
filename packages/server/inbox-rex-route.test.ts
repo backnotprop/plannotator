@@ -25,6 +25,8 @@ import { startFakeRex, type FakeRex, type FakeRexFarApp } from "../../tests/help
 import { startInboxServer, type InboxServer } from "./inbox";
 import { parseLinkOffer } from "./inbox-links";
 import { createInboxRex } from "./inbox-rex";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_BROWSER", "HOME", "PLANNOTATOR_TEST_SANDBOX"] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));

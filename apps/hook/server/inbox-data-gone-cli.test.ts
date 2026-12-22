@@ -14,6 +14,8 @@ import { INBOX_DATA_CHECK_MS } from "@plannotator/server/inbox";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { createInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, worldEnv, type InboxWorld } from "../../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const worlds: InboxWorld[] = [];
 /** Each Inbox started, with its world: killed after only when still provably that Inbox (its data folder may be gone). */

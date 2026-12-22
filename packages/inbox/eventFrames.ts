@@ -17,6 +17,7 @@ import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import { spacesHeard } from './spaces/spaceEvents';
+import { threadFilesStale } from './data/queries/files';
 
 
 export interface MachineRecordFrame {
@@ -151,8 +152,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'grid-seen':
       gridHeard('grid-seen');
       return;
+    // Pins, and Key, archive and trash (this machine's or a linked one's): the open threads read their files' marks again.
     case 'artifact-pins':
       handlers.onArtifactPins?.();
+      threadFilesStale.emit();
       return;
     case 'tags':
       handlers.onTags?.();

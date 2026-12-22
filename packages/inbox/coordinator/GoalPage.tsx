@@ -1,6 +1,8 @@
-import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { goalNote } from '../../shared/inbox/coordinator-goal-links';
+import { useFileAway } from '../data/artifactMarks';
+import { MarkLine, RemovedLine } from '../components/FileAway';
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskDetails, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from '../../shared/inbox/coordinator-types';
 import { statusLineOf } from '../../shared/inbox/coordinator';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
@@ -53,7 +55,7 @@ function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordina
 }
 
 /** One picture at a time under its names, as Review has them. One that cannot be read is not offered. */
-function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
+export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
   const [gone, setGone] = useState<readonly string[]>([]);
   const [chosen, setChosen] = useState<string>();
   const [size, setSize] = useState<{ w: number; h: number }>();
@@ -63,6 +65,7 @@ function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPi
   const picked = there.findIndex((picture) => picture.id === chosen);
   const at = picked < 0 ? start : picked;
   const picture = there[at];
+  const away = useFileAway(picture?.id ?? '');
   if (!picture) return null;
   const lost = () => setGone([...gone, picture.id]);
   return <div className="ib-goal-show" style={{ '--names': there.length > 1 ? '44px' : '0px', ...(size ? { '--shape': size.h / size.w, '--tall': `${size.h}px` } : {}) } as CSSProperties}>
@@ -71,30 +74,43 @@ function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPi
       const { naturalWidth, naturalHeight } = event.target as HTMLImageElement;
       if (naturalWidth) setSize({ w: naturalWidth, h: naturalHeight });
     }}>
-      {picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
+      {away ? (
+        <div className="ib-away-stage" data-file-away={away.mark.removed_at ? 'removed' : 'trashed'}>
+          {away.mark.removed_at ? <RemovedLine mark={away.mark} fileId={picture.id} name={picture.name} place="stage" />
+            : <MarkLine mark={away.mark} fileId={picture.id} name={picture.name} threadId={away.threadId} />}
+        </div>
+      ) : picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
         : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} />}
     </div>
   </div>;
 }
 
+/** A note's lead word ("Decided: …", "Left: …"), set apart from what it leads. */
+const LEAD = /^(\p{Lu}\p{L}*(?: \p{L}+)?):\s+/u;
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /**
  * What the coordinator wrote of it, a statement to a line, each ending in the messages it comes from (the person,
- * 2026-12-16: "generate a summary of the conversation and link to it, with citations if it's multiple messages").
+ * 2026-12-16: "generate a summary of the conversation and link to it, with citations if it's multiple messages"). Its
+ * first line is left out when it comes from their message alone and their words are shown above: it says them again.
  */
-function Talk({ note, there, open }: { note: InboxCoordinatorAskDetails; there: (source: InboxCoordinatorAskSource) => boolean; open: (source: InboxCoordinatorAskSource) => void }) {
+function Talk({ note, there, open, quoted }: { note: InboxCoordinatorAskDetails; there: (source: InboxCoordinatorAskSource) => boolean; open: (source: InboxCoordinatorAskSource) => void; quoted?: string }) {
   const from = new Map((note.from ?? []).filter(there).map((source) => [source.message_id, source]));
-  return <section className="ib-goal-talk"><h3>The conversation, in short</h3><ul>{goalNote(note.text).map(({ words, from: ids }, i) => <li key={i}>
-    <span dir="auto">{words}</span>{ids.flatMap((id) => from.get(id) ?? []).map((source) =>
-      <button key={source.message_id} type="button" data-goal-from={source.message_id} onClick={() => open(source)}><span className="ib-sr">Show the message: </span>{source.who ?? 'You'}, {whenTime(source.at)} <Icon name="arrowUpRight" size={12} /></button>)}
-  </li>)}</ul></section>;
+  const said = goalNote(note.text).filter(({ from: ids }, i) => !(i === 0 && quoted && ids.length > 0 && ids.every((id) => id === quoted)));
+  return said.map(({ words, from: ids }, i) => {
+    const lead = LEAD.exec(words);
+    // One link a name and time: the newest message of those.
+    const cites = new Map(ids.flatMap((id) => from.get(id) ?? []).map((source) => [`${source.who ?? 'You'}, ${whenTime(source.at)}`, source]));
+    return <p key={i} className="ib-goal-line">
+      {lead && <span className="ib-goal-lead">{lead[1]}</span>}<span dir="auto">{lead ? upper(words.slice(lead[0].length)) : words}</span>
+      {[...cites].map(([label, source]) =>
+        <button key={source.message_id} type="button" className="ib-goal-cite" data-goal-from={source.message_id} onClick={() => open(source)}><span className="ib-sr">Show the message: </span>{label} <Icon name="arrowUpRight" size={12} /></button>)}
+    </p>;
+  });
 }
 
 /** "Codex · Done": the agent of a thread and where that thread is, as the panel has it. */
 const threadWord = (line: CoordinatorLine | undefined) => line && [agentAppWords(line.thread.agent), GROUP_WORDS[panelGroupOf(line)]].filter(Boolean).join(' · ');
-
-function Group({ one, many = one + 's', after, children }: { one: string; many?: string; after?: string; children: ReactNode[] }) {
-  return children.length ? <section><h3>{children.length > 1 ? many : one}{after}</h3>{children}</section> : null;
-}
 
 /** "Open", "Merged", or the release a merged one is in. */
 const pullWord = (pull: GoalPull) => (pull.state === 'merged' && pull.release ? `In ${pull.release.replace(/^v/, '')}` : pull.state && pullStateWord(pull.state));
@@ -112,7 +128,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const goals = coordinator.asks ?? [];
   const pulls = useGoalPulls(goal, goals, rows, held, active);
   const asked = chat.messages.find((m) => m.id === goal.message_id);
-  const words = goal.quote ?? (asked && goalWords(asked));
+  const words = (goal.quote ?? (asked && goalWords(asked)))?.replace(/^["“]+|["”]+$/g, '');
   const done = goal.state === 'complete';
   const note = useGoalNote(coordinator.id, goal);
   const pictures = useMemo(() => picturesOf(goal, chat), [goal, chat]);
@@ -132,18 +148,8 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const links = (goal.links ?? []).filter((link) => link.kind === 'pull' || link.kind === 'url' || there(link));
   const files = links.filter((link): link is Extract<InboxCoordinatorAskLink, { kind: 'file' | 'url' }> => link.kind === 'file' || link.kind === 'url');
   const messages = links.filter((link) => link.kind === 'message');
-  const same = pulls.length > 1 && new Set(pulls.map((pull) => `${pull.state} ${pull.release}`)).size === 1 && pulls[0]!.state;
-
-  const pages = <Group key="pages" one="Page">{files.map((link) => (link.kind === 'url'
-    ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>
-    : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'current', focus: null }, fileName: link.name })}>
-      <SpaceFileIcon path={link.name} kind={link.page ? 'html' : fileKindOf(link.name)} size={16} /><span dir="auto">{link.name}</span></button>))}</Group>;
-  const work = <Group key="threads" one="Thread">{[
-    ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span><em>{threadWord(lines.byId.get(row.thread_id))}</em></button>),
-    ...messages.map((link) => <button key={link.message_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id })}>
-      <Mark line={lines.byId.get(link.thread_id)} /><span dir="auto">{link.name}</span></button>),
-  ]}</Group>;
-  const left = [files.length ? pages : null, threads.length + messages.length ? work : null].filter(Boolean);
+  const toSource = (at: InboxCoordinatorAskSource) => (at.thread_id === chat.thread_id ? jump(at.message_id) : open({ id: at.thread_id, messageId: at.message_id }));
+  const hasNews = !!(stands || paused || release || answer || (!done && !goal.threads?.length));
 
   return <article className="ib-goal" data-goal={goal.key} aria-label={goal.name}>
     <div className="ib-goal-page">
@@ -153,32 +159,35 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
         const isHidden = coordinator.hidden.some((h) => h.kind === 'ask' && h.id === goal.key);
         return <button type="button" className="ib-goal-hide" onClick={() => hide('ask', goal.key, !isHidden)}><Icon name={isHidden ? 'eye' : 'eyeOff'} size={14} />{isHidden ? 'Unhide' : 'Hide'}</button>;
       })()}
-      <div className="ib-goal-said">
+      {(words || note) && <section className="ib-goal-talk">
         {words && (asked
           ? <button type="button" className="ib-goal-asked" data-goal-source={asked.id} onClick={() => jump(asked.id)}>
-            <small>You asked, {whenTime(asked.created_at)} <Icon name="arrowUpRight" size={13} /><span className="ib-sr">, show it in the chat</span></small>
-            <p dir="auto">{words}</p>
+            <p><span dir="auto">“{words}”</span> <small>You, {whenTime(asked.created_at)} <Icon name="arrowUpRight" size={12} /></small><span className="ib-sr">, show it in the chat</span></p>
           </button>
-          : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
-        {(stands || paused || release || answer || (!done && !goal.threads?.length)) && <section>
-          <small>{!done ? 'Where it stands' : answer && !goal.threads?.length ? 'The answer' : 'What was done'}</small>
-          {paused && <p dir="auto">Paused: {paused}</p>}
-          {stands && <p dir="auto">{stands}</p>}
-          {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
-          {answer && <button type="button" className="ib-goal-answer" data-goal-answer={answer.message_id} onClick={() => (answer.thread_id === chat.thread_id ? jump(answer.message_id) : open({ id: answer.thread_id, messageId: answer.message_id }))}>
-            See the answer <Icon name="arrowUpRight" size={13} /></button>}
-          {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
-        </section>}
-      </div>
+          : <div className="ib-goal-asked"><p><span dir="auto">“{words}”</span></p></div>)}
+        {note && <Talk note={note} there={there} open={toSource} quoted={words ? asked?.id : undefined} />}
+      </section>}
+      {hasNews && <section className="ib-goal-news">
+        {paused && <p className="ib-goal-line"><span className="ib-goal-lead">Paused</span><span dir="auto">{paused}</span></p>}
+        {stands && <p className="ib-goal-line"><span className="ib-goal-lead">{!done ? 'Now' : answer && !goal.threads?.length ? 'Answer' : 'Done'}</span><span dir="auto">{stands}</span></p>}
+        {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
+        {answer && <button type="button" className="ib-goal-answer" data-goal-answer={answer.message_id} onClick={() => (answer.thread_id === chat.thread_id ? jump(answer.message_id) : open({ id: answer.thread_id, messageId: answer.message_id }))}>
+          See the answer <Icon name="arrowUpRight" size={13} /></button>}
+        {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
+      </section>}
       <Pictures key={goal.key} pictures={pictures} done={done} />
-      {note && <Talk note={note} there={there} open={(at) => (at.thread_id === chat.thread_id ? jump(at.message_id) : open({ id: at.thread_id, messageId: at.message_id }))} />}
-      {(left.length > 0 || pulls.length > 0) && <div className="ib-goal-links">
-        {pulls.length ? <><div>{left}</div><div>
-          <Group one="Pull request" after={same ? `, all ${pullStateWord(same).toLowerCase()}` : undefined}>{pulls.map((pull) =>
-            <a key={pull.key} className="ib-goal-link" href={pull.url} target="_blank" rel="noreferrer" data-pull-state={pull.state ?? undefined}>
-              <RefMarkIcon kind="pr" state={pull.state ?? 'unknown'} size={16} /><span dir="auto" title={pull.title ?? undefined}><i>{pull.label}</i>{pull.title && ` ${pull.title}`}</span>{!same && pull.state && <em>{pullWord(pull)}</em>}</a>)}</Group>
-        </div></> : left.map((group, i) => <div key={i}>{group}</div>)}
-      </div>}
+      {files.length + pulls.length + threads.length + messages.length > 0 && <nav className="ib-goal-links" aria-label="Links">
+        {files.map((link) => (link.kind === 'url'
+          ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>
+          : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'current', focus: null }, fileName: link.name })}>
+            <SpaceFileIcon path={link.name} kind={link.page ? 'html' : fileKindOf(link.name)} size={16} /><span dir="auto">{link.name}</span></button>))}
+        {pulls.map((pull) =>
+          <a key={pull.key} className="ib-goal-link" href={pull.url} target="_blank" rel="noreferrer" data-pull-state={pull.state ?? undefined}>
+            <RefMarkIcon kind="pr" state={pull.state ?? 'unknown'} size={16} /><span dir="auto" title={pull.title ?? undefined}><i>{pull.label}</i>{pull.title && ` ${pull.title}`}</span>{pull.state && <em>{pullWord(pull)}</em>}</a>)}
+        {threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span><em>{threadWord(lines.byId.get(row.thread_id))}</em></button>)}
+        {messages.map((link) => <button key={link.message_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id })}>
+          <Mark line={lines.byId.get(link.thread_id)} /><span dir="auto">{link.name}</span></button>)}
+      </nav>}
     </div>
   </article>;
 }

@@ -7,18 +7,20 @@ import type { InboxInlineImage } from '@plannotator/core/inbox-types';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import type { HtmlEmbedHost } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import { agentName } from '../../format';
-import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl, namedImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
-import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
-import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
+import { attachmentPictureUrl, type LightboxPicture, type LightboxPictures } from '../../choicePictures';
+import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
 import { pageFilesOf } from '../../data/actions/pageFiles';
 import type { Block } from '@plannotator/ui/types';
 import { useViewsOn } from '../../views/viewsOn';
+import { fileNowSha, useFilesNowVersion } from '../../data/artifactMarks';
 import type { OpenFileRefRef } from './useFileRefs';
 import { mediaOpenTarget, syncMediaOpen } from './mediaOpen';
+import { useChoicePictureOpeners } from './useChoicePictureOpeners';
 
 /** The body's pictures: where they load from, their boxes, and what opens one (the viewer, or the lightbox). */
 export function useBodyImages({
@@ -32,8 +34,9 @@ export function useBodyImages({
   onOpenOptionSet,
   onOpenChoiceFile,
   onOpenUncapturedImage,
+  onOpenPictures,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage' | 'onOpenPictures'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -63,26 +66,28 @@ export function useBodyImages({
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click
   // still opens the original in the viewer.
-  const widthsKey = (message.inline_images ?? []).map((image) => `${image.width ?? ''}:${image.ref}`).join('\n');
-  const widths = useMemo(() => new Map((message.inline_images ?? []).map((image) => [image.ref, image.width] as const)), [widthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const widthsKey = (message.inline_images ?? []).map((image) => `${image.width ?? ''}:${image.sent_sha256}:${image.ref}`).join('\n');
+  const widths = useMemo(() => new Map((message.inline_images ?? []).map((image) => [image.ref, image] as const)), [widthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A cloud agent's message names media it did not send: nothing is read for it, so no `<img>` asks for it.
   const sentKey = (message.inline_images ?? []).map((image) => image.ref).join('\n');
   const notSent = useMemo(() => {
     const kept = { author: message.author, coordinator_note: message.coordinator_note, inline_images: message.inline_images };
     return (src: string) => cloudMediaNotSent(kept, src);
   }, [isCloudMediaSender(message), sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filesNow = useFilesNowVersion();
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return { kind: 'src', src };
       if (notSent(src)) return CLOUD_MEDIA_NOT_SENT;
-      const url = getImageSrc(src, imageBaseDir);
       const media = inboxInlineMediaKind(src);
-      if (media) return { kind: 'src', src: url, media };
-      const width = widths.get(src);
+      if (media) return { kind: 'src', src: getImageSrc(src, imageBaseDir), media };
+      const { width, sent_sha256, id } = widths.get(src) ?? {};
+      // The bytes it draws name its address (`namedImageUrl`): the sent ones, or the file's now once a read said it changed.
+      const url = namedImageUrl(getImageSrc(src, imageBaseDir), fileNowSha(id, sent_sha256), id);
       const drawn = drawnImageUrl(url, width, MESSAGE_IMAGE_WIDTH);
       return drawn === url ? { kind: 'src', src: url } : { kind: 'src', src: drawn, width };
     },
-    [imageBaseDir, widths, notSent],
+    [imageBaseDir, widths, notSent, filesNow], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // Images the body shows open in the thread's one viewer (approval "inbox-image-viewer"): a
   // click, or Enter / Space on one (every image the window loads from the message is a button).
@@ -105,7 +110,35 @@ export function useBodyImages({
     },
     [refOf],
   );
-  /** Open one of the body's images: its captured file in the viewer, else the lightbox. False: not one of them. */
+  // A computer opens a picture in the lightbox first, over its message's pictures or its card's (the person, 2026-12-19:
+  // "nine times out of ten I just want to open in a lightbox"); each has Open in viewer. A phone keeps the viewer.
+  const phone = useIsMobile();
+  const [zoomed, setZoomed] = useState<LightboxPictures | null>(null);
+  const showRef = useRef(onOpenPictures);
+  showRef.current = onOpenPictures;
+  const show = useCallback((set: LightboxPictures) => (showRef.current ? showRef.current(set) : setZoomed(set)), []);
+  const viewOf = useCallback((image: InboxInlineImage | null) => (image && openImageRef.current ? () => openImageRef.current?.(image) : undefined), []);
+  /** The message's own pictures, outside its question cards, in reading order, on the one opened. */
+  const bodyPictures = useCallback(
+    (src: string, alt: string): LightboxPictures => {
+      const pictures: LightboxPicture[] = [];
+      let index = -1;
+      for (const img of bodyRef.current?.querySelectorAll<HTMLImageElement>('img') ?? []) {
+        const at = img.getAttribute('src');
+        if (!at || refOf(at) === null || img.hasAttribute('data-ib-broken') || img.closest('[data-question-key]')) continue;
+        const kept = imageOf(at);
+        if (kept && inboxInlineMediaKind(kept.ref)) continue;
+        if (index < 0 && at === src) index = pictures.length;
+        // The kept file, not the text's copy (a wide picture shows a smaller one there).
+        pictures.push({ name: img.alt || kept?.name || 'Picture', alt: img.alt, src: kept ? attachmentPictureUrl(kept.id) : at, open: viewOf(kept) });
+      }
+      if (index >= 0) return { pictures, index };
+      const kept = imageOf(src);
+      return { pictures: [{ name: alt || kept?.name || 'Picture', alt, src: kept ? attachmentPictureUrl(kept.id) : src, open: viewOf(kept) }], index: 0 };
+    },
+    [imageOf, refOf, viewOf],
+  );
+  /** Open one of the body's images: a computer's lightbox; a phone's viewer for a captured file. False: not one of them. */
   const openImage = useCallback(
     (src: string | null, alt: string): boolean => {
       if (!src || refOf(src) === null) return false;
@@ -117,13 +150,14 @@ export function useBodyImages({
         return true;
       }
       const image = imageOf(src);
-      if (image && openImageRef.current) openImageRef.current(image);
+      if (!phone && !(image && inboxInlineMediaKind(image.ref) && openImageRef.current)) show(bodyPictures(src, alt));
+      else if (image && openImageRef.current) openImageRef.current(image);
       // Not captured: the host's own viewer where it has one (a modal dialog's, which the page's lightbox would sit behind).
       else if (uncapturedRef.current) uncapturedRef.current(src, alt);
       else setFallback({ src, alt });
       return true;
     },
-    [imageOf, refOf],
+    [imageOf, refOf, phone, show, bodyPictures],
   );
   /** A picture choice's size, recorded when the message was sent, so its card is laid out before the picture loads. */
   const pictureSizeOf = useCallback((src: string) => {
@@ -147,9 +181,9 @@ export function useBodyImages({
       img.setAttribute('aria-label', `Open ${name}${img.alt ? `, ${img.alt}` : ''}`);
       if (image) img.setAttribute('data-inline-image', image.id);
       else img.removeAttribute('data-inline-image');
-      img.style.cursor = image && captions?.has(image.id) ? 'pointer' : 'zoom-in';
+      img.style.cursor = 'zoom-in';
     },
-    [imageOf, refOf, captions],
+    [imageOf, refOf],
   );
   // Each picture's box, from its recorded size before it loads (no jump as the thread fills in), and the
   // "Show all" of a very long one. Before paint on every render; again when a picture loads, the body's
@@ -212,29 +246,7 @@ export function useBodyImages({
   const onImageRef = useRef(onImage);
   onImageRef.current = onImage;
   const onImageClick = useCallback((src: string, alt: string) => (onImageRef.current ? onImageRef.current(src, alt) : void openImage(src, alt)), [openImage]);
-  const [zoomed, setZoomed] = useState<LightboxPictures | null>(null);
-  const openSetRef = useRef(onOpenOptionSet);
-  openSetRef.current = onOpenOptionSet;
-  const openFileRef = useRef(onOpenChoiceFile);
-  openFileRef.current = onOpenChoiceFile;
-  const messageRef = useRef(message);
-  messageRef.current = message;
-  /** A picture choice's zoom: an ordinary thread's file viewer, else the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
-  const onZoomChoice = useCallback(
-    (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
-      if (onImageRef.current) return onImageClick(src, alt);
-      if (openSetRef.current) return openSetRef.current(key, index, card);
-      if (card) return setZoomed(cardPictures(card));
-      // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.
-      const image = openFileRef.current ? imageOf(src) : null;
-      if (image) return openFileRef.current!(key, image, index);
-      const question = messageRef.current.questions?.find((q) => q.key === key);
-      const set = question && choicePictures(messageRef.current, question.choices, index);
-      if (set) setZoomed(set);
-      else onImageClick(src, alt);
-    },
-    [onImageClick, imageOf],
-  );
+  const { onZoomChoice, onViewChoice } = useChoicePictureOpeners({ message, phone, imageOf, viewOf, show, setZoomed, onImageRef, onImageClick, openImageRef, onOpenOptionSet, onOpenChoiceFile });
   useEffect(() => {
     for (const img of bodyRef.current?.querySelectorAll<HTMLImageElement>('img') ?? []) markButton(img);
   });
@@ -272,5 +284,5 @@ export function useBodyImages({
       body.removeEventListener('error', onError, true);
     };
   }, [openImage]);
-  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf };
+  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, onViewChoice: phone ? undefined : onViewChoice, pictureSizeOf, refOf };
 }

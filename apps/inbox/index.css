@@ -66,6 +66,12 @@
 @import "../../packages/inbox/inbox.css";
 /* A question's prototypes: the options' tray, its Try prototype tab, and the full window (components/PrototypeWindow.tsx). */
 @import "../../packages/inbox/prototype-window.css";
+/* Pictures on question cards and the viewer's Pick on a picture choice. */
+@import "../../packages/inbox/questionPictures.css";
+/* A question card enlarged into a dialog. */
+@import "../../packages/inbox/parts/QuestionEnlarge/enlarge.css";
+/* The image viewer's Mark up and Box tools. */
+@import "../../packages/inbox/imageBoxes.css";
 /* System: the drawing's own sheet (sys- classes, packages/system), drawn in Reviews' System pane. */
 @import "../../packages/system/src/system.css";
 /* Floating reply drafts and Ask AI in the corner. */
@@ -76,6 +82,8 @@
 @import "../../packages/inbox/board/boardSelect.css";
 /* The Board's columns as the person names them: their colours and Edit columns (packages/inbox/board/EditColumnsDialog.tsx). */
 @import "../../packages/inbox/board/boardColumns.css";
+@import "../../packages/inbox/components/artifactMarks.css";
+@import "../../packages/inbox/components/removedLine.css";
 /* A PR's thread: its line, the empty thread before its first message, "Sent with" (packages/inbox/pulls/). */
 @import "../../packages/inbox/pulls/pullThread.css";
 /* Reviews' "On this computer" +: its heading's control and picker (packages/inbox/pulls/OpenLocalPicker.tsx). */
@@ -136,6 +144,12 @@
 @import "../../packages/inbox/helpMenu.css";
 /* The sidebar's foot bar and its Usage icon and panel (components/UsageRing.tsx). */
 @import "../../packages/inbox/settingsBar.css";
+/* The Connect agent pill when it is narrower than its content. */
+@import "../../packages/inbox/connectPill.css";
+/* One icon weight and Storage's Delete at AA (before cloud.css: a phone's 44 px Delete there wins). */
+@import "../../packages/inbox/oneScale.css";
+/* The comment box under a picture or a film, on a computer. */
+@import "../../packages/inbox/components/mediaCommentBox.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
@@ -154,6 +168,9 @@
 @import "../../packages/inbox/spaces/spaces.css";
 /* The panes' heads on a computer: one height, one line, one title size (lean headers). */
 @import "../../packages/inbox/leanHeaders.css";
+/* The window strip: the sidebar button with Back and Forward at the window's top-left (shell/WindowStrip.tsx). */
+@import "../../packages/inbox/shell/windowStrip.css";
+@import "../../packages/inbox/shell/sidebarTop.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:

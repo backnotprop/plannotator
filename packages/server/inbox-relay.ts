@@ -42,7 +42,8 @@
  * stays at the URL relay.json names.
  */
 
-import { randomBytes } from "node:crypto";
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decryptWithKey, deriveRelayKeys, deriveRelaySignalToken, encryptWithKey } from "@plannotator/core/crypto";
@@ -50,12 +51,13 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { sha256Hex, type InboxDevice, type InboxDevices } from "@plannotator/shared/inbox/devices";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { InboxCatchUpError, type InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
 import { jwtClaims } from "./plannotator-account";
+import { managedOffline } from "@plannotator/shared/config";
 
 /** The header a person's relay pass travels in (relay and sign-in contract, "Tying mailboxes and phones to an account"). */
 export const RELAY_ACCOUNT_HEADER = "X-Plannotator-Account";
@@ -67,6 +69,19 @@ export const INBOX_RELAY_FILE = "relay.json";
 
 /** How long one call to the relay may take: a pairing waits on it before answering. */
 const RELAY_REQUEST_MS = 10_000;
+
+/**
+ * `encryptWithKey`'s envelope, `base64url(IV || ciphertext || tag)` under AES-256-GCM with a fresh 12-byte IV, sealed
+ * at once on this computer: a phone's catch-up seals every line.
+ */
+export function sealForRelay(plaintext: string | Uint8Array, key: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64url"), iv);
+  const body = cipher.update(typeof plaintext === "string" ? Buffer.from(plaintext) : plaintext);
+  return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString("base64url");
+}
+/** A phone's catch-up that stopped at a line it could not read tries again from the same seq after this long. */
+export const RELAY_CATCH_UP_RETRY_MS = 2_000;
 /** How long a pairing waits on the sign-in service for this computer's relay pass (a signed-in computer only). */
 const PAIRING_PASS_MS = 3_000;
 /** What `hello` from a relay that names no version means: the first relay, 1.0. */
@@ -180,13 +195,18 @@ export interface InboxRelayFile {
 }
 
 export function relayUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.PLANNOTATOR_RELAY_URL?.trim() || DEFAULT_RELAY_URL).replace(/\/+$/, "");
+  const raw = env.PLANNOTATOR_RELAY_URL?.trim();
+  // `off` (set by the managed settings): a closed loopback port, so the relay is unreachable and nothing leaves the computer.
+  if (raw?.toLowerCase() === "off") return "http://127.0.0.1:1";
+  return (raw || DEFAULT_RELAY_URL).replace(/\/+$/, "");
 }
 
 export function readRelayFile(dataDir: string): InboxRelayFile | null {
   try {
     const value = JSON.parse(readFileSync(join(inboxDir(dataDir), INBOX_RELAY_FILE), "utf8")) as InboxRelayFile;
-    return value?.v === 1 && typeof value.url === "string" && typeof value.mailbox_id === "string" && typeof value.secret === "string" ? value : null;
+    if (!(value?.v === 1 && typeof value.url === "string" && typeof value.mailbox_id === "string" && typeof value.secret === "string")) return null;
+    // Managed settings: a mailbox made at another relay earlier is not called; the managed relay (or none) is.
+    return managedOffline() ? { ...value, url: relayUrl() } : value;
   } catch {
     return null;
   }
@@ -278,6 +298,8 @@ export interface InboxRelayContext {
   devices: InboxDevices;
   /** A store line as the event stream's `record` event writes it (`eventPayload` in inbox.ts). */
   payload: (line: InboxLine) => unknown;
+  /** `JSON.stringify(payload(line))` in UTF-8 pieces, also for a message line read as stored (`inboxEventPayloadParts`): the catch-up reads those. */
+  payloadParts?: (line: InboxLine | InboxStoredMessageLine) => [string] | [string, Uint8Array, string];
   /** Apply a command as a device, in-process through the device door (inbox-devices.ts `asDevice`). */
   apply: (deviceId: string, command: { method: string; path: string; body?: unknown; app?: unknown; not_after?: unknown }) => Promise<Response>;
   /** Where a new mailbox is made. Default: `relayUrl()`. */
@@ -589,13 +611,15 @@ export function createInboxRelay(context: InboxRelayContext) {
    * (`too_large: true`), and the cursor moves past it: one oversized line
    * must not hold every later line and every command behind a reconnect loop.
    */
-  const recordFrame = async (deviceId: string, line: InboxLine, after: number, key: string): Promise<string> => {
-    const seal = async (plaintext: object) =>
-      JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: await encryptWithKey(JSON.stringify(plaintext), key) });
-    const frame = await seal({ v: 1, type: "record", after, ...(context.payload(line) as object) });
+  const recordFrame = async (deviceId: string, line: InboxLine | InboxStoredMessageLine, after: number, key: string): Promise<string> => {
+    const seal = async (plaintext: string | Uint8Array) => JSON.stringify({ type: "item", device_id: deviceId, cursor: line.seq, ciphertext: sealForRelay(plaintext, key) });
+    const [first, ...rest] = context.payloadParts ? context.payloadParts(line) : [JSON.stringify(context.payload(line as InboxLine)) ?? "{}"];
+    // `{ v, type, after, ...payload }`: the payload's own keys follow.
+    const head = `{"v":1,"type":"record","after":${after}${first === "{}" ? "}" : `,${first.slice(1)}`}`;
+    const frame = await seal(rest.length ? Buffer.concat([Buffer.from(head), ...rest.map((piece) => (typeof piece === "string" ? Buffer.from(piece) : piece))]) : head);
     if (Buffer.byteLength(frame) <= WEBSOCKET_MESSAGE_LIMIT) return frame;
     log(`record ${line.seq} too large for ${deviceId}`);
-    return seal({ v: 1, type: "record", after, seq: line.seq, kind: line.kind, id: line.id, too_large: true });
+    return seal(JSON.stringify({ v: 1, type: "record", after, seq: line.seq, kind: line.kind, id: line.id, too_large: true }));
   };
 
   /**
@@ -603,7 +627,10 @@ export function createInboxRelay(context: InboxRelayContext) {
    * under its key, until it has them all. One pass at a time per phone; a
    * line written meanwhile asks for another pass.
    */
+  /** Phones whose catch-up waits to try again (`RELAY_CATCH_UP_RETRY_MS`). */
+  const catchUpRetries = new Map<string, ReturnType<typeof setTimeout>>();
   const pump = async (deviceId: string): Promise<void> => {
+    if (stopped) return;
     if (isAgent(deviceId)) {
       sent.delete(deviceId);
       return;
@@ -622,18 +649,36 @@ export function createInboxRelay(context: InboxRelayContext) {
         pass: for (;;) {
           const from = sent.get(deviceId);
           if (from === undefined) return;
-          const lines = store.changesSince(from);
-          if (lines.length === 0) break;
           let reached = from;
-          for (const line of lines) {
-            if (!devices.get(deviceId)?.carriage) return;
-            const frame = await recordFrame(deviceId, line, reached, key);
-            // A carriage frame moved the cursor meanwhile: start again from it.
-            if (sent.get(deviceId) !== reached) continue pass;
-            if (!transmit(frame)) return;
-            reached = line.seq;
-            sent.set(deviceId, reached);
+          let any = false;
+          try {
+            for (const line of context.payloadParts ? store.eachChangeSince(from, true) : store.eachChangeSince(from)) {
+              any = true;
+              if (stopped || !devices.get(deviceId)?.carriage) return;
+              const frame = await recordFrame(deviceId, line, reached, key);
+              if (stopped) return;
+              // A carriage frame moved the cursor meanwhile: start again from it.
+              if (sent.get(deviceId) !== reached) continue pass;
+              if (!transmit(frame)) return;
+              reached = line.seq;
+              sent.set(deviceId, reached);
+            }
+          } catch (error) {
+            if (stopped) return;
+            if (!(error instanceof InboxCatchUpError)) throw error;
+            // The phone keeps its cursor before the line that could not be read; the next pass starts there.
+            log(`catch-up for ${deviceId} stopped before ${error.seq}; again in ${RELAY_CATCH_UP_RETRY_MS} ms`);
+            if (!catchUpRetries.has(deviceId)) {
+              const timer = setTimeout(() => {
+                catchUpRetries.delete(deviceId);
+                void pump(deviceId);
+              }, RELAY_CATCH_UP_RETRY_MS);
+              (timer as { unref?: () => void }).unref?.();
+              catchUpRetries.set(deviceId, timer);
+            }
+            return;
           }
+          if (!any) break;
         }
       } while (again.has(deviceId));
     } finally {
@@ -945,7 +990,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     const messages = store.thread(threadId)?.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i]!;
-      if (message.author.kind !== "agent" || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
+      if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
       void pushFor(message.id);
       return;
     }
@@ -1070,7 +1115,7 @@ export function createInboxRelay(context: InboxRelayContext) {
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
         // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
         // A held alert (do-it.ts) pushes by the line that lets it go.
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || !store.alertsOn(line)) return;
+        if (line.kind !== "message" || !isAgentAuthor(line.record.author) || !store.alertsOn(line)) return;
         const id = line.record.id;
         queueMicrotask(() => void pushFor(id));
       });
@@ -1080,6 +1125,8 @@ export function createInboxRelay(context: InboxRelayContext) {
     },
     stop(): void {
       stopped = true;
+      for (const timer of catchUpRetries.values()) clearTimeout(timer);
+      catchUpRetries.clear();
       unsubscribe?.();
       unsubscribeSnoozes?.();
       if (snoozeTimer) clearTimeout(snoozeTimer);

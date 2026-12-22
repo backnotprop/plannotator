@@ -35,7 +35,7 @@
  *
  * The recap (`recap`): under the newest of the person's own words in a coordinator's chat, its threads counted.
  */
-import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_STEPS_STALE_MS, isInboxActionReport, isInboxNote, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
@@ -51,7 +51,7 @@ import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type 
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
-import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
+import { coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
@@ -86,6 +86,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   items: CoordinatorItemStore;
   /** Read once per look (and per recap), handed to `threads` and `chatLive`. */
   look: () => L;
+  /** Runs one look, recap or restart inside a shared read pass (e.g. `launch.onePass` + per-pass thread/run memo). */
+  onePass?: <T>(fn: () => T) => T;
   /** The threads a coordinator holds live, read as its commands read them. */
   threads: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
   /** The same threads as its commands show them, for the recap's counts. Absent: `threads`. */
@@ -94,6 +96,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   looked?: (c: InboxCoordinator, look: L) => void;
   /** The threads it only follows, read the same way. Absent: none. */
   followed?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** Its threads marked done whose agent still runs: read only for `idle`, the agent it should close. Absent: none. */
+  done?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
   /** A thread's newest launch's run line (`launch.threadRun`): null when the Inbox runs none there, or it is live and idle. */
   run: (threadId: string) => InboxRun | null;
   /** The launch record says the coordinator stopped the thread's agent (`stopped_by_coordinator_at`). Absent: never. */
@@ -135,12 +139,13 @@ export interface CoordinatorWatchDeps<L = unknown> {
   personWaits?: (c: InboxCoordinator, from: number, to: number) => readonly { id: string; at: number; answered_at: number | null }[];
   /** What the chat's agent did with its own hands (`runSteps.work`), a changed file only when it is a project's. Absent, or no agent to hand work to: none. */
   ownWork?: (c: InboxCoordinator) => readonly ({ at: number; file: string } | { at: number; waited: number })[];
+  staleChecklist?: (c: InboxCoordinator, session: string, at: number) => string | null;
   /** It has agents to hand work to (its setup page's workers). Absent: it has. */
   manages?: (c: InboxCoordinator) => boolean;
   /** When a message of the chat was written, in ms, or null (store.messageWrittenAt): an open ask's age. Absent: unknown. */
   messageAt?: (c: InboxCoordinator, messageId: string) => number | null;
-  /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), one read per call. Absent: no goal is checked. */
-  goalFacts?: (c: InboxCoordinator) => (threadId: string) => GoalThreadFact | null;
+  /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), reusing `look` when given. Absent: no goal is checked. */
+  goalFacts?: (c: InboxCoordinator, look?: L) => (threadId: string) => GoalThreadFact | null;
   /** Writes the note in the chat to its agent; false when it could not. */
   note: (c: InboxCoordinator, to: { host: string; session: string }, body: string) => boolean;
   /**
@@ -266,7 +271,8 @@ interface AskWindow {
 }
 
 /** What one look of a coordinator read, for its batch or its wake. */
-interface LookParts {
+interface LookParts<L = unknown> {
+  look: L;
   threads: CoordinatorThreadIn[];
   news: News;
   due: DueReminder[];
@@ -453,7 +459,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const wroteSince = (c: InboxCoordinator) => (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > asksFrom(c);
   /** Another coordinator asked or answered it, and no note has said so yet: it is told, whatever else it holds. */
   const lettersWait = (c: InboxCoordinator) => batchCauses(deps.items.find(c.id, { kind: "coordinator", state: "new" })).some((i) => i.n > deps.items.known(c.id));
-  const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c) || lettersWait(c);
+  const watched = (c: InboxCoordinator) => c.managed.some((m) => isLiveEntry(m) || (!!m.done_at && !m.released_at)) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c) || lettersWait(c);
   const isActive = () => !closed && deps.on() && (snapshot ??= live()).some(watched);
 
   const lookIn = (ms: number) => {
@@ -521,14 +527,14 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * reading for `GOAL_LOOK_MS`; a batch about to go reads them fresh.
    */
   const goalChecks = new Map<string, { at: number; asks: string; flags: GoalFlag[] }>();
-  const goalFlagsOf = (c: InboxCoordinator, at: number, fresh: boolean): GoalFlag[] => {
+  const goalFlagsOf = (c: InboxCoordinator, at: number, fresh: boolean, look: L): GoalFlag[] => {
     if (!deps.goalFacts || !c.asks?.some((a) => a.state !== "complete")) return [];
     // A goal completed, kept, folded or named since is read again at once.
     const asks = JSON.stringify(c.asks);
     const kept = goalChecks.get(c.id);
     if (!fresh && kept && kept.asks === asks && at - kept.at >= 0 && at - kept.at < GOAL_LOOK_MS) return kept.flags;
     try {
-      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c), askedAt: (id) => deps.messageAt?.(c, id) ?? null, at });
+      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c, look), askedAt: (id) => deps.messageAt?.(c, id) ?? null, at });
       goalChecks.set(c.id, { at, asks, flags });
       return flags;
     } catch (error) {
@@ -564,6 +570,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const toldSlips = (c: InboxCoordinator, at: number) => {
     slipsTold.set(c.id, at);
     setWatched(c, { slips_to: new Date(at).toISOString() });
+  };
+  const checklistTold = new Map<string, number>();
+  const checklistLineOf = (c: InboxCoordinator, session: string, at: number): string | null => {
+    const last = checklistTold.get(c.id) ?? (Date.parse(c.watched?.checklist_at ?? "") || Number.NEGATIVE_INFINITY);
+    return at - last >= INBOX_STEPS_STALE_MS ? (deps.staleChecklist?.(c, session, at) ?? null) : null;
+  };
+  const toldChecklist = (c: InboxCoordinator, at: number) => {
+    checklistTold.set(c.id, at);
+    setWatched(c, { checklist_at: new Date(at).toISOString() });
   };
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
@@ -747,7 +762,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * that settled themselves. A thread read silently (adopted, first seen) or watched before this build has its past kept
    * as already dealt with, a question that still waits as seen.
    */
-  const keepItems = (c: InboxCoordinator, threads: readonly CoordinatorThreadIn[], at: number, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>, endAt: ReadonlyMap<string, number | undefined>) => {
+  const keepItems = (c: InboxCoordinator, threads: readonly CoordinatorThreadIn[], done: readonly CoordinatorThreadIn[], at: number, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>, endAt: ReadonlyMap<string, number | undefined>) => {
     const { items } = deps;
     const prefs = items.prefs(c.id);
     const follows = new Map(prefs.followed.map((f) => [f.thread, f.at]));
@@ -758,7 +773,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const held = new Set([...c.managed.filter(isLiveEntry).map((m) => m.thread_id), ...follows.keys()]);
     const found: CoordinatorItemInput[] = [];
     const past = new Set<string>();
-    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit" && (i.kind !== "coordinator" || (i.letter !== "question" && i.state === "seen"))).map((i) => i.n));
+    const finished = new Set(done.map((t) => t.entry.thread_id));
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([id, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit" && (i.kind !== "idle" || !finished.has(id)) && (i.kind !== "coordinator" || (i.letter !== "question" && i.state === "seen"))).map((i) => i.n));
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
@@ -767,6 +783,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (from === undefined && deps.takenOver(id)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
+    }
+    // Done, its agent still running: only whether that agent sits idle is news now.
+    for (const t of done) {
+      const id = t.entry.thread_id;
+      if (held.has(id) || deps.takenOver(id)) continue;
+      const read = readOf(t);
+      for (const item of open.get(id) ?? []) if (item.kind === "idle" && coordinatorItemSettled(item, t, read)) settled.push(item.n);
+      const idle = coordinatorIdleItem(t, at);
+      if (idle && !items.has(c.id, id, "idle", idle.key)) found.push(idle);
     }
     // Its own answer is kept for the record, already handled: it is no news to the one who gave it.
     items.add(c.id, found, (item) => (item.by === "you" || item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
@@ -847,7 +872,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       }
     }
     try {
-      keepItems(c, threads, at, readOf, endAt);
+      keepItems(c, threads, deps.done?.(c, look) ?? [], at, readOf, endAt);
     } catch (error) {
       deps.log(`[coordinator watch] what ${c.id}'s threads did could not be kept in its inbox: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -888,7 +913,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (asked && asked.unlogged.length === 0 && asked.to > asksFrom(c)) asksTold.set(c.id, asked.to);
     // Messages with no ask that no note has named yet: a reminder that carried them told them, so no batch goes for them.
     const asksOwed = () => !!asked && asked.unlogged.length > 0 && asked.to > asksFrom(c);
-    const parts: LookParts = { threads, news, due, readOf, eventsOf };
+    const parts: LookParts<L> = { look, threads, news, due, readOf, eventsOf };
     // The person's Restart: everything that waits goes now.
     if (force) return target ? wake(c, at, target, parts, true) : 0;
     if (!chatLive) {
@@ -932,7 +957,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (c.watched?.streak && at - since >= COORDINATOR_WATCH_GAP_MS) setWatched(c, { streak: null });
     if (!target) return 0;
     // Goals that look settled make a batch go when one is new, or named six hours ago and still not settled.
-    const goalsDue = () => goalsOwe(goalFlagsOf(c, at, false), (key) => c.asks?.find((a) => a.key === key)?.named, at);
+    const goalsDue = () => goalsOwe(goalFlagsOf(c, at, false, look), (key) => c.asks?.find((a) => a.key === key)?.named, at);
     const owed = news.causes.length > 0 || asksOwed() || goalsDue();
     if (due.length === 0 && !owed) return 0;
     const last = kept(c, lastWake.get(c.id), "wake_at") ?? null;
@@ -958,9 +983,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       else {
         lastSelf.set(c.id, at);
         const asks = askCheckOf(c, at);
-        const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
+        const checklist = checklistLineOf(c, target.session, at);
+        const note = reminderNote(c, due, at, [slipLineOf(c, at), checklist, asksLineOf(asks)].filter(Boolean).join("\n") || null);
         if (deps.note(c, target, note.body)) {
           note.written();
+          if (checklist) toldChecklist(c, at);
           toldAsks(c, asks);
           toldSlips(c, at);
           // A batch that is due goes once the reminder was taken.
@@ -1006,14 +1033,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
 
   /** The batch of what came in since the last note, written to `target`; false when it could not be written. */
-  const batch = (c: InboxCoordinator, at: number, target: { host: string; session: string }, { threads, news, readOf, eventsOf }: LookParts, last: number | null): boolean => {
+  const batch = (c: InboxCoordinator, at: number, target: { host: string; session: string }, { look, threads, news, readOf, eventsOf }: LookParts<L>, last: number | null): boolean => {
     const asks = askCheckOf(c, at);
-    const goals = goalFlagsOf(c, at, true);
+    const goals = goalFlagsOf(c, at, true, look);
     const waits = (item: CoordinatorItem) => waitsOf(c, item, at);
     const fresh = new Set(news.items.map((i) => i.thread));
     const prefs = deps.items.prefs(c.id);
     const away = new Set([...prefs.unfollowed, ...heldSnoozes(prefs, deps.items.find(c.id)).map((s) => s.thread)]);
     const open = itemRows(deps.items.find(c.id, { state: "open" }), {}, (item) => waits(item)?.on === "person").filter((row) => !away.has(row.thread));
+    const checklist = checklistLineOf(c, target.session, at);
     const made = coordinatorBatch({
       rows: open.filter((row) => fresh.has(row.thread)),
       events: news.items.length,
@@ -1025,6 +1053,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       asks: asksLineOf(asks),
       goals: coordinatorGoalsPart(goals),
       slip: slipLineOf(c, at),
+      checklist,
       silenced: news.silenced,
     });
     const old = oldPluginsOf(c, threads);
@@ -1036,6 +1065,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     toldAsks(c, asks);
     namedGoals(c, goals, at);
     toldSlips(c, at);
+    if (checklist) toldChecklist(c, at);
     const pace = nextBatchPace(paceOf(c), { full: made.full, urgent: news.causes.some(breaksBatchGap), since: last === null ? null : at - last, every: prefs.every });
     paces.set(c.id, pace);
     lastDigest.set(c.id, at);
@@ -1056,7 +1086,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * its session took it or ran again. `forced` (the person's Restart): a batch goes even with nothing new, so the session
    * has a note to start on.
    */
-  const wake = (c: InboxCoordinator, at: number, target: { host: string; session: string }, parts: LookParts, forced: boolean): number => {
+  const wake = (c: InboxCoordinator, at: number, target: { host: string; session: string }, parts: LookParts<L>, forced: boolean): number => {
     const { news, due } = parts;
     const last = kept(c, lastWake.get(c.id), "wake_at") ?? null;
     lastWake.set(c.id, at);
@@ -1066,9 +1096,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (due.length) {
       lastSelf.set(c.id, at);
       const asks = askCheckOf(c, at);
-      const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
+      const checklist = checklistLineOf(c, target.session, at);
+      const note = reminderNote(c, due, at, [slipLineOf(c, at), checklist, asksLineOf(asks)].filter(Boolean).join("\n") || null);
       if (deps.note(c, target, note.body)) {
         note.written();
+        if (checklist) toldChecklist(c, at);
         toldAsks(c, asks);
         toldSlips(c, at);
         written += 1;
@@ -1089,41 +1121,45 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     return written;
   };
 
+  const inPass = <T>(fn: () => T): T => (deps.onePass ? deps.onePass(fn) : fn());
+
   function check(): number {
     if (closed) return 0;
-    let written = 0;
-    try {
-      if (!deps.on()) {
-        for (const w of [...waiters]) finishWait(w, { ended: true });
-        for (const id of [...notRunningOf.keys()]) setNotRunning(id, null);
-        arm();
-        return 0;
-      }
-      const at = now();
-      const coordinators = live();
-      for (const w of [...waiters]) if (!coordinators.some((c) => c.id === w.c)) finishWait(w, { ended: true });
-      // A filter none of whose waits has been open for a while is forgotten (a loop that stopped).
-      for (const [c, mine] of places) {
-        for (const [key, p] of mine) if (p.idle !== null && at - p.idle > COORDINATOR_WAIT_KEEP_MS) mine.delete(key);
-        if (mine.size === 0) places.delete(c);
-      }
-      const watching = coordinators.filter(watched);
-      // Ended, or holding nothing and owed nothing: nothing to wake it for.
-      for (const id of [...notRunningOf.keys()]) if (!watching.some((c) => c.id === id)) setNotRunning(id, null);
-      // The Inbox's list model, read once for every coordinator of this look.
-      const look = watching.length ? lookNow(at) : (null as L);
-      for (const c of watching) {
-        try {
-          written += lookAt(c, at, look);
-          deps.looked?.(c, look);
-        } catch (error) {
-          deps.log(`[coordinator watch] a look at ${c.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    return inPass(() => {
+      let written = 0;
+      try {
+        if (!deps.on()) {
+          for (const w of [...waiters]) finishWait(w, { ended: true });
+          for (const id of [...notRunningOf.keys()]) setNotRunning(id, null);
+          arm();
+          return 0;
         }
+        const at = now();
+        const coordinators = live();
+        for (const w of [...waiters]) if (!coordinators.some((c) => c.id === w.c)) finishWait(w, { ended: true });
+        // A filter none of whose waits has been open for a while is forgotten (a loop that stopped).
+        for (const [c, mine] of places) {
+          for (const [key, p] of mine) if (p.idle !== null && at - p.idle > COORDINATOR_WAIT_KEEP_MS) mine.delete(key);
+          if (mine.size === 0) places.delete(c);
+        }
+        const watching = coordinators.filter(watched);
+        // Ended, or holding nothing and owed nothing: nothing to wake it for.
+        for (const id of [...notRunningOf.keys()]) if (!watching.some((c) => c.id === id)) setNotRunning(id, null);
+        // The Inbox's list model, read once for every coordinator of this look.
+        const look = watching.length ? lookNow(at) : (null as L);
+        for (const c of watching) {
+          try {
+            written += lookAt(c, at, look);
+            deps.looked?.(c, look);
+          } catch (error) {
+            deps.log(`[coordinator watch] a look at ${c.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      } catch (error) {
+        deps.log(`[coordinator watch] a look failed: ${error instanceof Error ? error.message : String(error)}`);
       }
-    } catch (error) {
-      deps.log(`[coordinator watch] a look failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    return written;
+      return written;
+    });
   }
 
   const unsubscribe = deps.coordinators.subscribe(() => {
@@ -1144,14 +1180,16 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (!deps.on()) return null;
       const c = coordinatorOfChat(deps.coordinators.list(), message.thread_id);
       if (!c) return null;
-      if (message.author.kind !== "person" || message.ack_of || message.coordinator_note || isInboxNote(message as Parameters<typeof isInboxNote>[0]) || isInboxActionReport(message)) return null;
+      if (!isPersonAuthor(message.author) || message.ack_of || message.coordinator_note || isInboxNote(message as Parameters<typeof isInboxNote>[0]) || isInboxActionReport(message)) return null;
       // One recap per wake: only under the newest of the person's own words in the chat.
-      const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
+      const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => isPersonAuthor(m.author) && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
-      const at = now();
-      const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c), manages: deps.manages?.(c) !== false });
-      const setup = deps.setup?.(c);
-      return setup ? `${recap}\n\n${setup}` : recap;
+      return inPass(() => {
+        const at = now();
+        const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c), manages: deps.manages?.(c) !== false });
+        const setup = deps.setup?.(c);
+        return setup ? `${recap}\n\n${setup}` : recap;
+      });
     },
     wait(coordinatorId, filter, timeoutMs, signal) {
       return new Promise((resolve) => {
@@ -1202,10 +1240,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const c = live().find((x) => x.id === coordinatorId);
       if (!c) return false;
       try {
-        const look = deps.look();
-        // Already running and nothing said (two windows, a stale one, a double press): nothing to do, and no note past the pace.
-        if (!notRunningOf.has(c.id) && (deps.chatLive(c, look) || (!!deps.chatRun && coordinatorChatWake(deps.chatRun(c)) === "running"))) return true;
-        return lookAt(c, now(), look, true) > 0;
+        return inPass(() => {
+          const look = deps.look();
+          // Already running and nothing said (two windows, a stale one, a double press): nothing to do, and no note past the pace.
+          if (!notRunningOf.has(c.id) && (deps.chatLive(c, look) || (!!deps.chatRun && coordinatorChatWake(deps.chatRun(c)) === "running"))) return true;
+          return lookAt(c, now(), look, true) > 0;
+        });
       } catch (error) {
         deps.log(`[coordinator watch] the restart of ${c.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         return false;

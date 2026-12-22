@@ -16,6 +16,7 @@ import { createAgentEnvironmentFor, windowsShimOf } from "./inbox-agents";
 import { claudeAttachCommand, claudeReadRule, claudeTrustCommand } from "./inbox-launch-claude";
 import { launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { launchPlainEnv, launchSpawnEnv } from "./inbox-launch-env";
+import { piAttachCommand } from "./inbox-launch-pi";
 import { listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
 import {
   claudeRulePathOf,
@@ -32,6 +33,8 @@ import {
   windowsOutsideHomeRefusal,
   windowsTypedUnderHome,
 } from "./inbox-launch-windows";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const WINDOWS = process.platform === "win32";
 const scratch: string[] = [];
@@ -204,6 +207,15 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     expect(existsSync(join(dir, "ran"))).toBe(false);
     expect(missing.stderr).toContain("nope");
   }, 120_000);
+
+  test("copying a Pi attach command does not change the parent shell's Inbox environment", () => {
+    const dir = join(tempDir("pi-attach"), "it's here");
+    mkdirSync(dir);
+    const attach = piAttachCommand(dir, "5e18452a-2396-4f3e-ba15-c0c58cec3e55", dir, undefined, "win32");
+    const run = ps(`$env:PLANNOTATOR_INBOX_TOOL = '0'; Remove-Item Env:PLANNOTATOR_DATA_DIR -ErrorAction SilentlyContinue; function pi { [Console]::WriteLine($env:PLANNOTATOR_INBOX_TOOL); [Console]::WriteLine($env:PLANNOTATOR_DATA_DIR); throw 'failed inside pi' }; try { ${attach} } catch {}; [Console]::WriteLine($env:PLANNOTATOR_INBOX_TOOL); [Console]::WriteLine((Test-Path Env:PLANNOTATOR_DATA_DIR))`);
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim().split(/\r?\n/)).toEqual(["1", dir, "0", "False"]);
+  });
 
   test("the permission hook line passes every argument whole and the program's exit code on", () => {
     const node = Bun.which("node");

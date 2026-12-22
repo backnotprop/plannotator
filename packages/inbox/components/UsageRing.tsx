@@ -11,10 +11,10 @@ import { Tip } from './Tip';
 export function UsageGlyph({ pct }: { pct: number | null }) {
   const fill = usageFill(pct);
   return (
-    <svg className="ib-ug" viewBox="0 0 20 20" aria-hidden="true" focusable="false" data-usage-glyph="">
+    <svg className="ib-ic ib-ug" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-usage-glyph="">
       <path className="ib-ug-track" d={USAGE_TRACK} pathLength={100} />
       {!!fill && <path className="ib-ug-fill" d={USAGE_TRACK} pathLength={100} strokeDasharray={`${fill} 100`} />}
-      {fill !== null && <circle className="ib-ug-dot" cx={10} cy={10} r={2.75} />}
+      {fill !== null && <circle className="ib-ug-dot" cx={12} cy={12} r={2.25} />}
     </svg>
   );
 }

@@ -17,9 +17,9 @@ export function getStaticPaths() {
 // Words of record: research/design/plannotator-inbox-marketing-2026-10-07
 // (LANDING-v5.md, with LANDING-v4.md sections 3 to 8). Visual spec: that
 // folder's landing/index.html. No motion on this page (owner, round 2).
-const title = 'Plannotator Inbox';
+const title = 'Plannotator Inbox: a decision inbox for your coding agents';
 const description =
-  "Your agents' questions, blockers and finished work, with what needs you first.";
+  'A decision inbox for your coding agents. Their questions, blockers and finished work arrive in one place, with what needs you first.';
 const github = 'https://github.com/backnotprop/plannotator';
 const install = 'curl -fsSL https://plannotator.ai/install.sh | bash';
 const copyIcon =
@@ -30,6 +30,18 @@ const btn =
 // ([inbox]/prompt.md.ts), inlined so the copy needs no fetch. Escaped for a
 // <script type="application/json"> body.
 const promptJson = JSON.stringify(buildInboxPrompt(installPromptSource)).replace(/</g, '\\u003c');
+const structuredData = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Plannotator Inbox',
+  description,
+  url: 'https://plannotator.ai/inbox/',
+  image: 'https://plannotator.ai/assets/inbox/inbox-og.jpg',
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'macOS, Linux, Windows',
+  sameAs: github,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+}).replace(/</g, '\\u003c');
 const systems = [
   { id: 'unix', label: 'macOS / Linux / WSL', prompt: '$', command: install },
   { id: 'win', label: 'Windows', prompt: '>', command: 'irm https://plannotator.ai/install.ps1 | iex' },
@@ -68,6 +80,7 @@ const steps = [
   description={description}
   ogImage="https://plannotator.ai/assets/inbox/inbox-og.jpg"
 >
+  <script slot="head" type="application/ld+json" is:inline set:html={structuredData} />
   <div class="min-h-screen bg-background text-foreground">
     <Nav />
 
@@ -79,7 +92,7 @@ const steps = [
              and its right edge on the frames below. -->
         <div class="ib-hero-head">
           <p class="font-display ib-wordmark"><span>Plannotator</span> <span class="ib-wordmark-muted">Inbox</span></p>
-          <h1 class="font-display ib-heading">An inbox to stay <em>on&nbsp;top&nbsp;of your&nbsp;agents</em></h1>
+          <h1 class="font-display ib-heading">A decision inbox <em>for&nbsp;your coding&nbsp;agents</em></h1>
         </div>
 
         <div class="ib-hero-inner">
@@ -262,7 +275,7 @@ const steps = [
             src="/assets/inbox-video-cover.jpg"
             width="1280"
             height="720"
-            alt="Many agents. One inbox."
+            alt="Cover of the Plannotator Inbox film: Many agents. One inbox."
           />
           <a
             class="ib-film-play"
@@ -279,8 +292,8 @@ const steps = [
         </figure>
 
         <InboxShot
-          name="1.1"
-          alt="The Inbox list with threads grouped by what each one needs"
+          name="plannotator-inbox-list"
+          alt="The Plannotator Inbox list with threads grouped by what each one needs"
           large
           eager
           class="ib-hero-shot"
@@ -322,7 +335,7 @@ const steps = [
             </Fragment>
           ))}
         </div>
-        <InboxShot name="2.6" alt="The reply box with two picks and three annotations ready to send" large class="ib-after" />
+        <InboxShot name="plannotator-inbox-reply" alt="The Plannotator Inbox reply box with two picks and three annotations ready to send" large class="ib-after" />
       </div>
 
       <!-- ── 4. What arrives during one run ── -->
@@ -378,8 +391,8 @@ const steps = [
           change in one sitting.
         </p>
         <div class="ib-pair">
-          <InboxShot name="4.1" alt="A guided review arriving in a thread from Pi" />
-          <InboxShot name="4.2" alt="The guided review open at section two of four next to its diff" />
+          <InboxShot name="plannotator-inbox-guided-review-arrives" alt="A guided review arriving in a thread from Pi" />
+          <InboxShot name="plannotator-inbox-guided-review" alt="The guided review open at section two of four next to its diff" />
         </div>
       </section>
 
@@ -467,7 +480,7 @@ const steps = [
 
       <!-- ── 8. Teams ── -->
       <p class="ib-hosted">
-        Want to see the version of this that helps your team? <a href="/workspaces/">Sign up for Workspaces</a>.
+        Want to see the version of this that helps your team? <a href="/workspaces/">Sign up for Spaces</a>.
       </p>
 
       <!-- The post, linked here because /blog redirects to the docs' Learn page. -->
