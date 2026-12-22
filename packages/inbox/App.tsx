@@ -430,6 +430,7 @@ function Inbox() {
    */
   const [listSort, setListSort] = useState<ListSort>({ epoch: 0, keep: null });
   const sortedWhole = useCallback((keep: string | null = null) => setListSort((last) => ({ epoch: last.epoch + 1, keep })), []);
+  const priorityShown = useRef(false);
   /** The threads whose opening look is on its way (sent, the list not read again since): their rows on screen and the header read them as looked at (held.ts `lookedRow`), so both offer Mark unread at once. A set: opening A then B before A's look lands keeps A read too. */
   const [looking, setLooking] = useState<ReadonlySet<string>>(() => new Set());
   const stopLooking = useCallback((threadId: string) => {
@@ -2862,7 +2863,7 @@ function Inbox() {
 
   const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
-  const { setPriority, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered });
+  const { setPriority, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority: () => priorityShown.current && sortedWhole() });
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
@@ -3464,6 +3465,7 @@ function Inbox() {
       },
     },
   });
+  priorityShown.current = !!listSortShown?.priority;
   useInboxBadges(mainSections, route.thread ?? null, latest);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));

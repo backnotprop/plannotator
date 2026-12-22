@@ -17,9 +17,11 @@ interface PriorityHost {
   routeRef: { readonly current: { thread?: string | null } };
   latestRef: { readonly current: ListModel | null };
   listCovered: () => boolean;
+  /** Priority's order, sorted whole, while that view shows; any other list keeps its rows' places. */
+  sortPriority: () => void;
 }
 
-export function priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered }: PriorityHost) {
+export function priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority }: PriorityHost) {
   const setPriority = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>, on: boolean) => {
     const threadId = row.thread_id;
     const subject = row.subject ?? '(no subject)';
@@ -32,6 +34,7 @@ export function priorityWrites({ rowOf, showError, showToast, dismissToast, afte
     }
     await afterWrite([threadId]);
     const drawnBefore = movePriorityRow(threadId);
+    sortPriority();
     if (on) {
       showToast({
         icon: 'check',
@@ -68,6 +71,7 @@ export function priorityWrites({ rowOf, showError, showToast, dismissToast, afte
       return;
     }
     await afterWrite([threadId]);
+    sortPriority();
     const now = rowOf(threadId);
     if (drawnBefore && now && !(routeRef.current.thread && listCovered()) && drawnSection(drawnBefore, threadId) !== null) {
       armSlide();
