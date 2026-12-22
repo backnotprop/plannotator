@@ -253,7 +253,7 @@ describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
     wake.noteChat(SESSION, CHAT);
     far.ids.push("msg_far_reply");
     far.listener?.(SESSION);
-    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    expect(await waitFor(() => w.fake.mail().length === 1)).toBe(true);
     expect(w.fake.mail()[0]!.body).toBe(INBOX_ORCA_DOORBELL_BODY);
     await wake.sweep();
     await Bun.sleep(100);
