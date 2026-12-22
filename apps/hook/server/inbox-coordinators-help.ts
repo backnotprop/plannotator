@@ -58,7 +58,7 @@ A thread's state is one of needs_person (a question or plan waits for the person
 
 \`--json\` prints one JSON value. A thread has the same fields in every answer (\`id, name, state, project, agent, steps, prs, questions, last_activity, line\`), and so does a goal (\`key, name, state, result, details, threads, message\`). \`computer\` is the linked computer a coordinator or thread is on; null or left out, it is this one. Long lists come a page at a time, with the command for the next page; their \`--json\` is whole.
 
-A thread's whole conversation: \`plannotator inbox call read_thread '{"thread_id":"<thread>"}'\`, on a linked computer too.
+A thread's whole conversation: ${process.platform === "win32" ? "your Inbox tool's \`read_thread\`, or \`plannotator inbox call read_thread --file args.json\` with \`{\"thread_id\":\"<thread>\"}\` in the file" : "\`plannotator inbox call read_thread '{\"thread_id\":\"<thread>\"}'\`"}, on a linked computer too.
 
 ## Acting on one
 
