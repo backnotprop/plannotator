@@ -421,7 +421,7 @@ export function createInboxCompose(options: {
     message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}), ...(message.launch.boat_from ? { starts_from: message.launch.boat_from.says } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
-  const readdress = (messageId: string, body: Record<string, unknown>): Response => {
+  const readdress = (messageId: string, body: Record<string, unknown>, pressed: boolean): Response => {
     const message = store.message(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const target = live.replyTarget(message.thread_id, body.to);
@@ -439,6 +439,7 @@ export function createInboxCompose(options: {
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
       // An earlier reply that session claimed and may still deliver stays with it (never twice).
       claimAbandoned: live.stuck,
+      pressed,
     });
     return json({ message: next, row: store.listRow(next.thread_id) });
   };
@@ -511,7 +512,7 @@ export function createInboxCompose(options: {
     if (toMatch) {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
-      return staleTab(body) ?? readdress(toMatch[1]!, body);
+      return staleTab(body) ?? readdress(toMatch[1]!, body, options.pressedNow?.(req, body) ?? false);
     }
     if (path === "/api/inbox/drafts") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);

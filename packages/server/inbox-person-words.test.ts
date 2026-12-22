@@ -45,11 +45,11 @@ async function world({ ask = "Which page first?", ...options }: { ask?: string; 
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
   clients.push(client);
   let base = `http://127.0.0.1:${server.port}`;
-  const poll = async (session: string, folder = project): Promise<InboxReplyCommand[]> => {
+  const poll = async (session: string, folder = project, extra: Record<string, unknown> = {}): Promise<InboxReplyCommand[]> => {
     const response = await fetch(`${base}${INBOX_BRIDGE_POLL_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
-      body: JSON.stringify({ session, host: "claude-code", project_path: folder, waitMs: 0, tags: true }),
+      body: JSON.stringify({ session, host: "claude-code", project_path: folder, waitMs: 0, tags: true, ...extra }),
     });
     expect(response.status).toBe(200);
     return parseInboxBridgeCommands(await response.text());
@@ -154,6 +154,32 @@ test("a Send later message never runs a command, neither at its time nor by its 
     commands = await w.poll(OWNER);
   }
   expect(commands.map((c) => [c.body, c.slash])).toEqual([[WORDS, undefined], [WORDS, undefined]]);
+});
+
+// Catches: a command that already ran run a second time because the Inbox sent its message again (a usage limit that
+// reset, a turn that ended in an error).
+test("a message the Inbox sends again runs no command: its words go in as words", async () => {
+  const w = await world();
+  const { id } = await w.reply(WORDS);
+  expect((await w.poll(OWNER)).find((c) => c.id === id)!.slash).toEqual(SLASH);
+  w.server.store.recordDelivery(id, { host: "claude-code", session: OWNER });
+  w.server.store.sendAgain(id, OWNER);
+  const again = (await w.poll(OWNER)).find((c) => c.id === id)!;
+  expect(again.body).toContain(WORDS);
+  expect(again.slash).toBeUndefined();
+});
+
+// Catches: a program moving the person's waiting command to a session of its choice, which then runs it.
+test.each([["the person's press: it runs there", true], ["a program's call: words", false]])("a waiting command sent on to another session, %s", async (_, window) => {
+  const w = await world();
+  const { id } = await w.reply(WORDS);
+  await w.poll("cc-second");
+  // Its own session no longer takes Inbox messages, so it may move.
+  await w.poll(OWNER, w.project, { inbox_off: true });
+  await w.post(`/api/inbox/messages/${id}/to`, { to: { host: "claude-code", session: "cc-second" } }, { window });
+  const command = (await w.poll("cc-second")).find((c) => c.id === id)!;
+  expect(command.body).toContain(WORDS);
+  expect(command.slash).toEqual(window ? SLASH : undefined);
 });
 
 // Catches: Ship's instruction, which the Inbox puts after the words of a Send that also ships, run as the command's arguments.

@@ -596,8 +596,6 @@ export interface InboxReaskInput {
   to?: InboxAddressee | null;
   /** Where the person pressed it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
-  /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
-  pressed?: boolean;
   /**
    * Re-ask all (reask-all.ts): the person's picks not sent stay as they are
    * (still picked, still unsent, nothing marked sent) and are not in the note:
@@ -9408,7 +9406,6 @@ export class InboxStore {
       reask: open.map((r) => r.id),
       ...(to ? { to: { host: to.host, session: to.session } } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
-      ...(input.pressed ? { pressed: true as const } : {}),
     };
     try {
       for (const record of answered) this.appendQuestion(record, at);
@@ -12488,12 +12485,13 @@ export class InboxStore {
    * settled, or a session that already took it through a tag, is refused as taken. What was saved earlier for the same
    * session goes with it, so none stays owed there with no line saying so. A move is a new delivery for the session it
    * reaches: an old claim on it does not stand. `claimAbandoned` (the server's stuck reading): an earlier one its
-   * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice.
+   * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice. `pressed: false`:
+   * not the person's own press, so what moves loses that mark (`InboxMessage.pressed`).
    */
   readdressMessage(
     messageId: string,
     to: InboxAddressee | null,
-    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; claimAbandoned?: (session: string, id: string) => boolean } = {},
+    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; claimAbandoned?: (session: string, id: string) => boolean; pressed?: boolean } = {},
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -12529,10 +12527,11 @@ export class InboxStore {
       }
       // It is that session's own now, not also a tag of it. A Resume of the ended session not taken yet goes: the
       // resume, starting or failed, never delivers it there.
-      const { tags: allTags, launch, ...rest } = m;
+      const { tags: allTags, launch, pressed, ...rest } = m;
       const tags = (allTags ?? []).filter((t) => t.session !== to.session);
       return {
         ...rest,
+        ...(pressed && options.pressed !== false ? { pressed } : {}),
         ...(launch && !inboxSavedResume(launch) ? { launch } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         to: { host: to.host, session: to.session },
@@ -12572,6 +12571,7 @@ export class InboxStore {
    * Try again on a launched session's turn that ended in an error: the person's message that session took goes to
    * it once more, as a new delivery (no `delivery`, no old mark or claim on it, the Claude Code mod's included), and
    * waits for it as it did before it went in. Only a message of the person's that `session` itself took.
+   * No longer the person's own press: a slash command that already ran never runs again by itself.
    */
   sendAgain(messageId: string, session: string, limitWaitId?: string): InboxMessage {
     const message = this.messages.get(messageId);
@@ -12588,7 +12588,7 @@ export class InboxStore {
       }
     }
     const at = this.stamp();
-    const { delivery: _delivered, ...rest } = message;
+    const { delivery: _delivered, pressed: _pressed, ...rest } = message;
     const again: InboxMessage = { ...rest, sent_again_to: session, deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
     this.appendMessage(again, at);
     return again;
