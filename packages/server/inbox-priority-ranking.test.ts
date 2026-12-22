@@ -199,24 +199,25 @@ test("a re-rank on an older linked computer sends every field, and nothing when 
     return farAgentReply(deps, { body: "Still waiting.", reply_to: thread, agent_session: "ses_a", idempotency_key: `k${sent.length}`, priority }, async () => "", undefined);
   };
   const older = ["priority", "priority-items", "tag-across"];
+  const again = { why: "Two agents wait now", urgency: "urgent" };
 
   age(true);
-  await reply(older, { urgency: "urgent" });
-  expect(item()).toMatchObject({ ...first, urgency: "urgent", by: { session: "ses_a" } });
+  await reply(older, again);
+  expect(item()).toMatchObject({ ...first, ...again, by: { session: "ses_a" } });
   now.rank(thread, first, { session: "ses_b", name: "Codex" });
   expect((await reply(older, false))!.text).toContain("another agent's, not yours");
   expect(item()).toMatchObject(first);
   away = true;
-  const unread = await reply(older, { urgency: "low" });
+  const unread = await reply(older, again);
   expect(unread!.text).toContain("could not be read");
   expect(sent.at(-1)).not.toHaveProperty("priority");
   expect(item()).toMatchObject(first);
 
   away = false;
   age(false);
-  await reply([...older, "ranking"], { urgency: "urgent" });
-  expect(sent.at(-1)!.priority).toEqual({ urgency: "urgent" });
-  expect(item()).toMatchObject({ ...first, urgency: "urgent" });
+  await reply([...older, "ranking"], again);
+  expect(sent.at(-1)!.priority).toEqual(again);
+  expect(item()).toMatchObject({ ...first, ...again });
 });
 
 test("an agent takes back only its own item, also after another re-ranked it; the person takes out any", async () => {
