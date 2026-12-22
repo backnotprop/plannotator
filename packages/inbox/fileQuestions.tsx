@@ -19,6 +19,8 @@ import { inboxFileQuestionTwin } from '@plannotator/core/inbox-file-question-twi
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionAnswer, QuestionStatus } from '@plannotator/core/question-block';
 
+export { FileQuestionEnlarge } from './parts/QuestionEnlarge/FileQuestionEnlarge';
+
 /** The open file's questions, as the thread hands them to the pane. */
 export interface FileQuestions {
   /** The file's question records (each with `attachment`) and the body's questions its cards may repeat, as the thread reads them now. */

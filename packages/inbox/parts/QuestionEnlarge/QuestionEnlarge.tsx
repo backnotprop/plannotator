@@ -5,7 +5,8 @@
  *
  * The dialog draws the thread's own card again (`draw`: parts/MessageBodyView.tsx with `only`), over the same
  * answers and through the same pick, so a pick, a note or half-typed words there are the card's, on this computer or
- * a linked one. Not in Decide (it draws MessageBody itself) and not inside the dialog.
+ * a linked one. Decide (decisions/DecisionCard.tsx) and an attached file (FileQuestionEnlarge.tsx) draw theirs the same
+ * way. Not inside the dialog.
  *
  * The dialog's code arrives while the window is idle once a card has drawn; a press before that keeps the card
  * as it is, loads it, then draws it. Never React.lazy (lazyParts.tsx says why).

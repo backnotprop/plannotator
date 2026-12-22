@@ -109,7 +109,7 @@ import { CopyFileButton } from './CopyFileButton';
 import { LinkedMarkdown } from './LinkedMarkdown';
 import { PAGE_DESKTOP_WIDTH, desktopFitScale, pageIsWide, readPageSize, shownPageSize, writePageSize, type PageSize } from '../pageSize';
 import { tapNearSizeIcon, useSizeIconFade } from '../sizeIconFade';
-import { useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
+import { FileQuestionEnlarge, useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
 import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
 import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
@@ -2617,7 +2617,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               ref={setScrollViewport}
             >
               <ScrollViewportProvider viewport={scrollViewport}>{kind === 'markdown' && <AttachmentRefCards key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`} root={scrollViewport} />}
-              <ImageResolverContext.Provider value={resolveImage}>
+              <ImageResolverContext.Provider value={resolveImage}><FileQuestionEnlarge>
               <Viewer
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
                 ref={viewerRef}
@@ -2656,7 +2656,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
               />
-              </ImageResolverContext.Provider>
+              </FileQuestionEnlarge></ImageResolverContext.Provider>
               </ScrollViewportProvider>
             </div>
           )}

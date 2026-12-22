@@ -11,7 +11,7 @@
  *
  * Keys: Escape lets go of a field first, then closes (the picture viewer and a menu over the dialog keep theirs).
  * ArrowLeft and ArrowRight step the pictures, as they do in the picture viewer, unless a field or a choice has them.
- * Focus goes to the dialog, stays in it, and comes back to the card's Enlarge.
+ * Focus goes to the dialog, stays in it, and comes back to the card's Enlarge; a card replaced meanwhile, to the new one's.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -46,6 +46,13 @@ export interface EnlargeDialogProps {
 const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const onPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches;
 
+/** A card by its question and message (`<message>/<key>`; a file's card has no message), never the dialog's own. */
+const cardOf = (id: string) =>
+  [...document.querySelectorAll<HTMLElement>('fieldset[data-question-key]')].find((el) => !el.closest('[data-question-enlarged]') && cardId(el) === id);
+const cardId = (el: HTMLElement) => `${el.closest('[data-message-id]')?.getAttribute('data-message-id') ?? ''}/${el.dataset.questionKey}`;
+/** Decide is a modal dialog, over everything outside it: from its card, the enlarged one is drawn inside it. */
+const hostOf = (from: HTMLElement) => from.closest<HTMLElement>('dialog[data-decision-mode]') ?? from.closest<HTMLElement>('.pn-inbox') ?? document.body;
+
 export function EnlargeDialog({ name, from, keyboard, onClosed, children }: EnlargeDialogProps) {
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -55,6 +62,8 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
   // The picture the card shows now comes up first.
   const at = useMemo(() => [...card().querySelectorAll('[data-question-seen-pick]')].findIndex((pick) => pick.getAttribute('aria-current') === 'true'), []);
   const [words] = useState(() => !card().querySelector('[data-question-seen-frame], [data-question-tiles]'));
+  const [asked] = useState(() => cardId(card()));
+  const [host] = useState(() => hostOf(from));
   const closing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -94,7 +103,10 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     onClosed();
   }, [onClosed]);
   const backToCard = () => {
-    if (from.isConnected) from.focus({ preventScroll: true });
+    if (from.isConnected) return from.focus({ preventScroll: true });
+    const old = cardOf(asked);
+    const now = (old?.dataset.replacedBy && cardOf(old.dataset.replacedBy)) || old;
+    (now?.querySelector<HTMLElement>('[data-question-enlarge]') ?? now)?.focus({ preventScroll: true });
   };
   const close = useCallback(() => {
     if (closing.current) return;
@@ -258,6 +270,6 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
         </button>
       </div>
     </div>,
-    from.closest<HTMLElement>('.pn-inbox') ?? document.body,
+    host,
   );
 }

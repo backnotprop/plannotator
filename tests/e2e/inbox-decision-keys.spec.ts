@@ -193,6 +193,33 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
+for (const engine of [chromium, webkit]) {
+  test(`decision mode, ${engine.name()}: Enlarge opens over Decide; its keys rest, a pick stays there, and Escape closes it alone`, async () => {
+    const { page, done } = await desk(engine);
+    const thread = await seed();
+    await openDecideByKeys(page, thread);
+    const enlarge = dialog(page).locator('[data-decision-question] [data-question-enlarge]');
+    const large = page.locator('[data-question-enlarged] [role="dialog"]');
+    await enlarge.click();
+    await expect(large).toBeVisible();
+    // Drawn over the modal, not behind it: its Close is what a press there reaches.
+    expect(await large.locator('[data-question-enlarged-close]').evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    await page.keyboard.press('2');
+    await expect(large.locator('[data-question-control]:checked')).toHaveCount(0);
+    await large.locator('label[data-question-option]').nth(1).click();
+    await expect(large.locator('[data-question-control]').nth(1)).toBeChecked();
+    await page.waitForTimeout(800);
+    await expect(large).toContainText(Q1);
+    await page.keyboard.press('Escape');
+    await expect(large).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+    await expect(prompt(page)).toHaveText(Q1);
+    await expect(choices(page).nth(1)).toBeChecked();
+    await expect(enlarge).toBeFocused();
+    await done();
+  });
+}
+
 test('decision mode on a touch phone (WebKit, 390 wide) with a hardware keyboard: 2 picks, Enter sends', async () => {
   const { page, done } = await desk(webkit, undefined, true);
   const thread = await seed();
