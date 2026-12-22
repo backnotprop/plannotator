@@ -179,15 +179,15 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: Claude Code, Pi and Codex starts are enabled, and the switch still opts out", async () => {
+  test("Windows: the agents that start there are offered, and the switch still opts out", async () => {
     const windows = setup({ enabled: null, platform: "win32" });
     expect(windows.launch.enabled()).toBe(true);
-    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["claude-code", "pi", "codex"], enabled: true });
+    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["claude-code", "pi", "codex", "oh-my-pi"], enabled: true });
     expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
     expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
     expect(windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toMatchObject({ agent: "claude-code" });
     expect((await windows.post({ enabled: false })).status).toBe(200);
-    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["claude-code", "pi", "codex"], enabled: false, full_permissions: false });
+    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["claude-code", "pi", "codex", "oh-my-pi"], enabled: false, full_permissions: false });
   });
 
   test("Windows: starts turned on by hand in config.json keep every agent, and the switch turned back on does not add the rest", async () => {

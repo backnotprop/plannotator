@@ -58,7 +58,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     const quoted = JSON.stringify;
     writeFileSync(join(home, ".profile"), `export PATH='${process.env.PATH}'\n`);
     writeFileSync(join(home, ".codex", "config.toml"), [
-      `model = "scripted"`, `model_provider = "scripted"`, `approval_policy = "untrusted"`, `sandbox_mode = "workspace-write"`,
+      `model = "scripted"`, `model_provider = "scripted"`, `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"`,
       `[model_providers.scripted]`, `name = "Scripted"`, `base_url = ${quoted(model.baseUrl)}`, `wire_api = "responses"`, `requires_openai_auth = false`,
       `[mcp_servers.plannotator-inbox]`, `command = ${quoted(binary)}`, `args = ["inbox", "mcp"]`, "",
     ].join("\n"));
@@ -247,14 +247,19 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         const effort = (row.choices?.efforts ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => one === "high");
         log(`  picks: model ${second}, effort ${effort}`);
         await post(a, "/api/inbox/launch/settings", { full_permissions: true });
-        const full = await send(a, a, agent, `MARK-full-${agent}`, { words: "RUN-A-COMMAND", launch: { ...(second ? { model: second } : {}), ...(effort ? { effort } : {}) } });
+        const full = await (async () => {
+          try {
+            return await send(a, a, agent, `MARK-full-${agent}`, { words: "RUN-A-COMMAND", launch: { ...(second ? { model: second } : {}), ...(effort ? { effort } : {}) } });
+          } finally {
+            await post(a, "/api/inbox/launch/settings", { full_permissions: false });
+          }
+        })();
         await answered(a, full, `MARK-full-${agent}`);
         expect(existsSync(join(a.project, "ran.txt"))).toBe(true);
         rmSync(join(a.project, "ran.txt"), { force: true });
         const turn = model.turns.find((one) => one.user.includes(`MARK-full-${agent}`))!;
         log(`  ran as ${turn.model}, effort ${turn.effort}`);
         if (second) expect(turn.model).toBe("second");
-        await post(a, "/api/inbox/launch/settings", { full_permissions: false });
         await post(a, `/api/inbox/launch/${(await launchOf(a, full)).id}/stop`, { idempotency_key: `stop-full-${agent}` });
       }, 240_000);
 
