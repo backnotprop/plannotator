@@ -1111,6 +1111,7 @@ export function InboxList(props: InboxListProps) {
           {props.listFilter && <QuietBand selected={props.selectedThreadId} />}
           {archived && showArchived && !infos && <ArchivedGroup host={archived} renderRow={renderRow} onRows={setArchivedRows} phone={props.phone === true} onSearch={props.onSearch} />}
           </ListRows>
+          <div className="ib-settle-end" aria-hidden="true" />
         </ThreadRowMenu>
       {pick.sheet}
       <HeldNoticeSaid words={bar.words} place={`${props.scope ?? ''}\n${props.title}`} />

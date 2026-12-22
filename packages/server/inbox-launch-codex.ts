@@ -40,7 +40,7 @@ import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-lau
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
-import { powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
+import { powerShellInFolder, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -1370,7 +1370,7 @@ export function createCodexLaunchHost(
       const before = running(thread);
       if (before?.ready && !before.turn && !before.asleep && (await Promise.race([before.proc.up?.(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])) === "over") await Bun.sleep(0);
       let opened = false;
-      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before).catch(() => false)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
@@ -1517,12 +1517,14 @@ export function createCodexLaunchHost(
       // The thread is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
       if (thread) goOn.delete(thread);
-      if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
+      if (!thread) return ctx.platform === "win32" ? powerShellInFolder(launch.folder, "codex") : `cd ${shellQuote(launch.folder)} && codex`;
       const mark = spawning.get(thread);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const p = running(thread);
-      if (!p) return codexAttachCommand(launch.folder, thread);
+      const attach = codexAttachCommand(launch.folder, thread, ctx.platform);
+      if (!p) return attach;
       void end(p, "handoff");
+      if (ctx.platform === "win32") return powerShellOnceEnded(p.proc.pid!, attach);
       return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
     },
 
@@ -1531,7 +1533,7 @@ export function createCodexLaunchHost(
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || record.goOn) return false;
       goOn.set(ref, { ...record, dir });
       return true;
     },

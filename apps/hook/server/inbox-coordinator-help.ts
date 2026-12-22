@@ -18,11 +18,18 @@ const BOAT_START_WORDS = CLOUD_ACCOUNTS
   ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other, for claude-code and codex. Use it only when the person has said when and how to use boat (their rules, or what they asked), and only for work that can succeed there: work that out before you start it. Otherwise leave `--in` out (an agent that can't start here may still start on boat, as New message shows the person). There it has the project on a branch of its own, and what the person set up in boat's own environment. That branch starts from the newest main of the repository's origin, or from the checkout's last commit while the checkout has commits main lacks; `--from <branch or commit>` names another start. The answer of `start` says the branch and the commit it starts from: read it, and start again with `--from` when that is not the code you mean. It does not have uncommitted changes, files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. What it commits comes back to the repository here as that branch after each turn; the checkout here is never touched, so several can work in one repository. Merging the branch is yours to give to an agent. It pushes only with the GitHub access the person gave boat; without it, its thread says so at the start, and an agent here pushes the branch. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, on the same terms: only when the person has said so and `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
   : "";
 
+const WINDOWS = process.platform === "win32";
+const WINDOWS_SHELL = `**On this Windows computer.** The commands are the same in PowerShell, cmd and Git Bash. Text of more than one line, or with double quotes or letters such as é in it, goes in a file: write it with your file tool, then give the command \`--file <path>\` in place of the text. Windows PowerShell 5.1 drops double quotes from an argument and changes such letters in a pipe; a file arrives as you wrote it.
+\`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --file brief.md\`
+\`plannotator inbox coordinator tell msg_01FERN --file words.md\`
+
+`;
+
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
 This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
-## What it is
+${WINDOWS ? WINDOWS_SHELL : ""}## What it is
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
@@ -94,7 +101,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - \`usage\`: how busy this computer and each linked one is now (memory, disk, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
-- To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+- To read a thread's messages: ${WINDOWS ? "your Inbox tool's \`read_thread\`, or \`plannotator inbox call read_thread --file args.json\` with \`{\"thread_id\":\"msg_01FERN\",\"limit\":5}\` in the file" : "\`plannotator inbox call read_thread '{\"thread_id\":\"msg_01FERN\",\"limit\":5}'\`"}. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
 **Your inbox**
 
@@ -176,9 +183,9 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads, its links and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --file details.md\`, with in the file: \`You want it to "work on a Mac that never had it". [msg_01FERN]\`, and on the next line \`Left: pick the macOS versions, then test.\`` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\``}
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --file details.md\`, with what is known now in the file: \`You picked macOS 15 only. [msg_01HAZEL]\`, one fact a line, each with its source` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\``}
 \`plannotator inbox coordinator ask mac-install --now "The test runs. One dialog is left." --link "msg_01QUILL/1 What a first install shows" --link "#418"\`
 \`plannotator inbox coordinator asks mac-install\`
 \`plannotator inbox coordinator ask mac-install --state complete --result "It installs on a Mac that never had it, with one dialog fewer."\`
@@ -354,7 +361,7 @@ A batch is never the whole list. Deal with what it shows, then run the command i
 
 When one thing is due soon and you need it at once, have yourself woken for that one thing, and end your turn.
 
-In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
+In Claude Code, run one \`wait\` as a background ${WINDOWS ? "shell" : "Bash"} command. You are told when it exits; read its one line then.
 
 \`\`\`sh
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
@@ -391,6 +398,8 @@ Run \`pass done\` only after the look. A pass not done within 15 minutes stops s
 \`would_wonder\` is what they would ask if they looked now. Each one becomes a status line, a message in your chat or a question passed up, until it is no longer true.
 
 ## Commands and flags
+
+Where you see \`-\` below, \`--file <path>\` works too: the text comes from that file.
 
 \`\`\`text
 plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|done|quiet] [--project <name>] [--text <words>] [--after <thread>]

@@ -518,7 +518,6 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'Ask this session doesn’t work in remote mode.', src: 'apps/pi-extension/README.md:268' },
-      { text: 'On Windows, use Copy attach command to open the session in PowerShell; Open in Terminal is unavailable.', src: 'docs/agent-guides/inbox-launch.md#windows' },
     ],
     examples: [
       'Start Pi with `--plan` and review its plan in Plannotator.',
@@ -987,7 +986,6 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'Plan review doesn’t work on Windows, because Codex hooks are off there.', src: 'scripts/install.ps1:1314-1322; INST:431' },
-      { text: 'On Windows, use Copy attach command to open the session in PowerShell; Open in Terminal is unavailable.', src: 'docs/agent-guides/inbox-launch.md#windows' },
       { text: 'In a session the Inbox started, a question Codex asks on its own is answered Cancel for now. Questions it sends to the Inbox work.', src: 'LCH:221' },
     ],
     examples: [
@@ -1132,7 +1130,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Antigravity session in a new message, on macOS or Linux. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Antigravity session in a new message. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
       },
       permissions: launchedOnly(
