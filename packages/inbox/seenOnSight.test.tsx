@@ -300,7 +300,7 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(el.querySelector('[data-message-article="msg_A2"]')!.hasAttribute('data-sighted')).toBe(true);
   });
 
-  for (const [when, extra] of [['with its record', { questions: [{ key: 'q-1', state: 'open' } as never] }], ['drawn before its record comes', {}]] as const) test(`a question that arrives is announced as one, ${when}`, async () => {
+  for (const [when, extra] of Object.entries<Partial<InboxMessageWire>>({ 'with its record': { questions: [{ key: 'q-1', state: 'open' } as never] }, 'drawn before its record comes': {} })) test(`a question that arrives is announced as one, ${when}`, async () => {
     const ask = message('msg_A2', AGENT, 6, ':::question\nRetry on 409?\n\n- [ ] Yes\n- [ ] No\n:::', extra);
     boxes = { msg_A2: { top: 400, height: 200 } };
     const el = await openThenArrive({ onSeen: () => {} }, ask);
