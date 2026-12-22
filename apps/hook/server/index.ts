@@ -1089,9 +1089,9 @@ if (isVersionInvocation(args)) {
 
 /** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
-const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
+const scheduledOnForHelp = () => loadConfig({ quiet: true }).inboxScheduledThreads === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));

@@ -179,15 +179,26 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: only native Pi and Codex starts are enabled, and the switch still opts out", async () => {
+  test("Windows: Claude Code, Pi and Codex starts are enabled, and the switch still opts out", async () => {
     const windows = setup({ enabled: null, platform: "win32" });
     expect(windows.launch.enabled()).toBe(true);
-    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["pi", "codex"], enabled: true });
+    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["claude-code", "pi", "codex"], enabled: true });
     expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
     expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
-    expect(() => windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toThrow();
+    expect(windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toMatchObject({ agent: "claude-code" });
     expect((await windows.post({ enabled: false })).status).toBe(200);
-    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["pi", "codex"], enabled: false, full_permissions: false });
+    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["claude-code", "pi", "codex"], enabled: false, full_permissions: false });
+  });
+
+  test("Windows: starts turned on by hand in config.json keep every agent, and the switch turned back on does not add the rest", async () => {
+    const windows = setup({ enabled: true, platform: "win32" });
+    for (const agent of ["claude-code", "pi", "codex", "opencode", "oh-my-pi", "mistral-vibe"]) expect(windows.launch.offers(agent)).toBe(true);
+    expect((await windows.get()).body.launch).not.toHaveProperty("supported_agents");
+    await windows.post({ enabled: false });
+    expect(windows.launch.enabled()).toBe(false);
+    await windows.post({ enabled: true });
+    expect(windows.launch.enabled()).toBe(true);
+    expect(["claude-code", "pi", "codex", "opencode"].filter((agent) => windows.launch.offers(agent))).toEqual(["claude-code", "pi", "codex"]);
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {
