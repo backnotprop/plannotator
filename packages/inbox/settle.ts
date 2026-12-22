@@ -236,7 +236,8 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
     ghost.style.left = `${was.left - before.bodyBox.left}px`;
     ghost.style.width = `${was.width}px`;
     ghost.style.height = `${was.height}px`;
-    body.appendChild(ghost);
+    // Never the list's own last child: the section before it would have every row styled again (WebKit: 0.9 s at 3,000 rows).
+    (body.querySelector(':scope > .ib-settle-end') ?? body).append(ghost);
     const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' });
     const drop = () => ghost.remove();
     fade.onfinish = drop;

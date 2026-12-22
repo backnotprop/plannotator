@@ -96,7 +96,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_ACP_TABLE_HOSTS, INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_SILENT_AFTER_MS, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -130,7 +130,7 @@ import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } f
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { clearAcpTurn } from "./inbox-launch-acp-cut";
@@ -842,7 +842,7 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex"] : null);
+  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex", INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, ...INBOX_ACP_TABLE_HOSTS] : null);
   const supportedHere = (host: AgentHost): boolean => windowsLaunchAgents()?.includes(host.agent) ?? true;
   const settingsHosts = (): AgentHost[] => hostList.filter(supportedHere);
   const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;
@@ -1627,6 +1627,7 @@ export function createInboxLaunch(options: {
     for (const root of all) watchTurnError(root);
     limits.sweep(all.filter(root => root.launch?.limit_pause && root.launch.limit_pause.phase !== "cancelled").map(root => store.message(root.id)!), all);
     for (const host of hostList) stateOf(host).permissions.sweep();
+    for (const host of hostList) if (stateOf(host).permissions.limitDue?.(stateOf(host).view?.at ?? 0)) void refreshHost(host);
     if (!watched) return;
     for (const host of hostList) {
       const mine = byHost.get(host);
@@ -2885,8 +2886,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
-      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
-      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      // The person's press in a window, here or on a linked computer (its coordinator card): an agent's bare call never turns it on.
+      if (door ? !door.window : !isWindowRequest(req, body, options.serverSession)) return json(door ? INBOX_MACHINE_WINDOW_ONLY_BODY : INBOX_FULL_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });
@@ -3371,11 +3372,12 @@ ${result.text}`);
     async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
       if (!launchId || req.method !== "POST") return null;
-      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; session?: unknown } | null;
       const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
       if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
       const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
-      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
+      const own = !!root && typeof body?.session === "string" && body.session === inboxLaunchedSession(root);
+      return Response.json({ skip_rm_prompts: own && root.launch!.full_permissions === true && root.launch!.skip_rm_prompts === true });
     },
 
     /**

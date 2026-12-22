@@ -626,21 +626,22 @@ test("the Stop hook's route: the launch's own key only; its list shows on the ro
 
 // The Claude Code mod answers a removal-check prompt itself only when the Inbox's own record says so: env values alone
 // can be set by a repo's settings or an .envrc, and the launch's settings file is the session's own to write.
-test("the skip-rm-prompts route: the launch's own key only; the switch as the launch's record has it, never its settings file", async () => {
+test("the skip-rm-prompts route: only an agent the person started with full permissions, asked by that very session with the launch's own key; the switch as the launch's record has it, never its settings file", async () => {
   const KEY = "k".repeat(64);
   const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
   const { store, project, launch } = t;
   const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
   const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
-  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: { ...prepared.launch, full_permissions: true } }).message;
   const id = prepared.launch.id;
+  const session = prepared.to.session;
   const file = (env: Record<string, string>) => {
     mkdirSync(join(store.dir, "launch", id), { recursive: true });
     writeFileSync(join(store.dir, "launch", id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY, ...env } }));
   };
   const path = `/api/inbox/launch/${id}/skip-rm-prompts`;
-  const ask = async (key: string, at = path, method = "POST", engine = launch) => {
-    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key }) } : {}) }), at);
+  const ask = async (key: string, at = path, method = "POST", engine = launch, from: unknown = session) => {
+    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key, session: from }) } : {}) }), at);
     return response ? { status: response.status, body: await response.json() } : null;
   };
   const OFF = { status: 200, body: { skip_rm_prompts: false } };
@@ -656,6 +657,8 @@ test("the skip-rm-prompts route: the launch's own key only; the switch as the la
   expect(await ask(KEY)).toEqual(ON);
   file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "0" });
   expect(await ask(KEY)).toEqual(ON);
+  // Another session that holds this launch's file and key (one the agent starts itself), or one that does not say who it is.
+  for (const from of ["ses-another", "", null]) expect(await ask(KEY, path, "POST", launch, from)).toEqual(OFF);
   // Kept over an Inbox restart, from the store.
   expect(await ask(KEY, path, "POST", t.restart())).toEqual(ON);
   expect((await ask("x".repeat(64)))!.status).toBe(403);
@@ -668,6 +671,14 @@ test("the skip-rm-prompts route: the launch's own key only; the switch as the la
   t.context().skipRmPrompts!(id, false);
   expect(store.message(root.id)!.launch!.skip_rm_prompts).toBeUndefined();
   expect(await ask(KEY)).toEqual(OFF);
+  // The same switch and the same call for an agent started without full permissions, whatever mode it is in by now.
+  const asked = await launch.prepare(target, { name: "Asks", body: "Asks.", resolveProject: async () => project });
+  store.startPersonThread({ project_id: project.id, body: "Asks.", to: asked.to, idempotency_key: "send-2", thread_name: "Asks", launch: { ...asked.launch, bypass_available: true } });
+  const plain = asked.launch.id;
+  mkdirSync(join(store.dir, "launch", plain), { recursive: true });
+  writeFileSync(join(store.dir, "launch", plain, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  t.context().skipRmPrompts!(plain, true);
+  expect(await ask(KEY, `/api/inbox/launch/${plain}/skip-rm-prompts`, "POST", launch, asked.to.session)).toEqual(OFF);
   // Another launch's id says nothing of this one's record.
   t.context().skipRmPrompts!("lch_01J00000000000000000000001", true);
   expect(await ask(KEY)).toEqual(OFF);

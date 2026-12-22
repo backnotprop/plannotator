@@ -242,6 +242,21 @@ jobs:
       - name: Run the old-process check of a turn an Inbox restart cut
         run: bun test packages/server/inbox-windows-process.test.ts
 
+      - name: Run the ACP agents' Inbox launch tests
+        run: >-
+          bun test
+          packages/server/inbox-launch-acp-windows.test.ts
+          packages/server/inbox-launch-acp-restart.test.ts
+          packages/server/inbox-launch-acp-agents.test.ts
+          packages/server/inbox-launch-acp-stdin.test.ts
+          packages/server/inbox-launch-antigravity.test.ts
+          packages/server/inbox-launch-grok.test.ts
+          packages/server/inbox-launch-muse.test.ts
+          packages/server/inbox-launch-vibe.test.ts
+          packages/server/inbox-launch-grok-linked.test.ts
+          packages/server/inbox-launch-acp-agents-linked.test.ts
+          packages/server/inbox-coordinator-harnesses.test.ts
+
       # #1893: openBrowser from inside a host's process leaves its console,
       # output and screen alone. A compiled stand-in is the browser (never a
       # real one), reached through a made-up URL scheme it registers for the

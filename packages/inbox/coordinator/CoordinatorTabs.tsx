@@ -276,6 +276,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     else tabsByCoordinator.set(coordinator.id, { tabs, workerFiles, chat: chatTab });
   }, [coordinator.id, tabs, workerFiles, chatTab]);
 
+  const askedAt = useMemo(() => new Map(thread.messages.map((m) => [m.id, m.created_at])), [thread.messages]);
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const onFile = chatOpen || !!(id && onWorkerFile);
@@ -434,7 +435,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
         <PanelSteps.Provider value={panelSteps}>
           {listReady && <CoordinatorList review={review} direct={listBeside ? (id ?? '') : undefined}
             strip={<ArtifactStrip coordinator={coordinator} lines={lines} chatAt={thread.messages.at(-1)?.created_at} visible={listShown} open={openArtifact} />} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
-            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
+            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} askedAt={askedAt} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={listShown} />} />}
         </PanelSteps.Provider>
       </div>
