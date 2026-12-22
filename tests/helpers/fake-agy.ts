@@ -16,7 +16,8 @@
  * `calls.log` with its argv and whether its token was right, never the token.
  * The real agy and App are never run.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +39,10 @@ export interface FakeAgy {
   server(address: string, server: FakeAgyServer): void;
   /** Write the App's or the IDE's hub file for a server (`pid`: a dead pid leaves a stale file). */
   hub(product: "app" | "ide", port: number, token: string, pid?: number): void;
+  /** Write the server file a running agy CLI writes (`daemon/cli_<port>.json`, agy 1.6.1). */
+  cliServer(port: number, token: string, pid: number, mode?: number): void;
+  /** Start a stand-in agy: a process named `agy` holding these conversations' presence locks open, as the real one does. */
+  startCli(open: readonly string[]): ChildProcess;
   calls(): { args: string[]; address: string | null; tokenOk: boolean }[];
   sends(): { args: string[]; address: string | null; tokenOk: boolean }[];
   transcript(product: FakeAgyProduct, conversation: string): string;
@@ -165,9 +170,23 @@ export function createFakeAgy(prefix = "plannotator-fake-agy-"): FakeAgy {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(dir, `hub_${port}.json`), JSON.stringify({ pid, httpsPort: port - 1, httpPort: port, lsVersion: "2.32.1", csrfToken: token }), { mode: 0o600 });
   };
+  const cli = join(home, ".gemini", DIRS.cli);
   return {
     root,
     home,
+    cliServer: (port, token, pid, mode = 0o600) => {
+      mkdirSync(join(cli, "daemon"), { recursive: true, mode: 0o700 });
+      const path = join(cli, "daemon", `cli_${port}.json`);
+      writeFileSync(path, JSON.stringify({ pid, httpsPort: 0, httpPort: port, lsVersion: "1.6.1", csrfToken: token, subclientType: "cli" }));
+      chmodSync(path, mode);
+    },
+    startCli: (open) => {
+      mkdirSync(join(cli, "presence"), { recursive: true });
+      const locks = open.map((id) => openSync(join(cli, "presence", `${id}.lock`), "a", 0o600));
+      const child = spawn("sleep", ["600"], { argv0: "agy", stdio: ["ignore", "ignore", "ignore", ...locks] });
+      for (const lock of locks) closeSync(lock);
+      return child;
+    },
     server: (address, server) => {
       state.servers[address] = server;
       save();
