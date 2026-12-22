@@ -327,7 +327,7 @@ function firstRead(options: PeerLinkOptions) {
 /** What a machine tells the other of: not its shared rules and reactions, nor when an agent was last heard, which every poll moves (`agentsSignature`). */
 function told(peer: PeerLink) {
   const { rules: _rules, reactions: _reactions, ...list } = held(peer);
-  for (const agent of (list.agents?.agents ?? []) as Json[]) delete agent.last_seen_at;
+  for (const agent of [...(list.agents?.agents ?? []), ...(list.agents?.past_cap ?? [])] as Json[]) delete agent.last_seen_at;
   return list;
 }
 
