@@ -2,10 +2,10 @@
  * `plannotator inbox antigravity`: an Antigravity CLI conversation hands its
  * agent API to the Inbox, so the person's replies start a turn in it.
  *
- * The agy CLI gives its agent API (the language server's address and its
- * CSRF token) only to the commands its agent runs: not to its MCP servers,
- * not to its hooks, and not in any file (the App and the IDE publish theirs
- * in a hub file the Inbox reads itself). So the agent runs this once per agy
+ * For an agy whose conversation the Inbox cannot see open by itself (packages/
+ * server/inbox-antigravity-open.ts: Windows, or an older agy). There the agent
+ * API (the language server's address and its CSRF token) is given only to the
+ * commands its agent runs, not to its MCP servers or its hooks. So the agent runs this once per agy
  * launch, in its own shell. It writes `inbox/antigravity/links/<conversation
  * id>.json` in the Plannotator data folder (folder 0700, file 0600) and exits:
  * nothing keeps running in the conversation (packages/server/

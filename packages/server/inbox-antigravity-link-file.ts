@@ -97,10 +97,11 @@ export function readAntigravityLinkFile(dir: string, name: string, options: Anti
   return typeof read === "string" ? null : read;
 }
 
-/** `readAntigravityLinkFile`, saying why when the file is not a hand-over. */
-export function checkAntigravityLinkFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { handover: AntigravityHandover; token: string } | AntigravityLinkFileRefusal {
-  const conversation = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
-  if (!isAntigravityConversationId(conversation) || conversation !== conversation.toLowerCase()) return "invalid";
+/**
+ * A JSON object in a private file of this user's, in a folder of this user's no one else can write; why not when it is
+ * not one. The one set of file checks for a hand-over and for agy's own server file.
+ */
+function readPrivateJson(dir: string, name: string, options: AntigravityLinkFileOptions): { json: Record<string, unknown>; stat: Stats } | AntigravityLinkFileRefusal {
   const platform = options.platform ?? process.platform;
   const uid = options.uid !== undefined ? options.uid : typeof process.getuid === "function" ? process.getuid() : null;
   try {
@@ -110,24 +111,49 @@ export function checkAntigravityLinkFile(dir: string, name: string, options: Ant
     const file = openPlain(join(dir, name), platform);
     if (typeof file === "string") return file;
     if (platform !== "win32" && (file.stat.uid !== uid || (file.stat.mode & 0o077) !== 0)) return "owner_mode";
-    const link = JSON.parse(file.text) as Record<string, unknown>;
-    if (!link || typeof link !== "object" || typeof link.conversation !== "string" || link.conversation.toLowerCase() !== conversation) return "invalid";
-    const address = antigravityLoopbackAddress(link.address);
-    if (!address || !isAntigravityToken(link.token)) return "invalid";
-    if (link.pid !== undefined && (typeof link.pid !== "number" || !Number.isInteger(link.pid) || link.pid <= 1)) return "invalid";
-    const at = typeof link.at === "string" ? Date.parse(link.at) : Number.NaN;
-    return {
-      handover: {
-        conversation,
-        pid: typeof link.pid === "number" ? link.pid : null,
-        address,
-        cwd: typeof link.cwd === "string" && isAbsolute(link.cwd) ? link.cwd : null,
-        place: parseInboxPlace(link.place),
-        writtenAt: Number.isFinite(at) ? Math.min(at, file.stat.mtimeMs) : file.stat.mtimeMs,
-      },
-      token: link.token,
-    };
+    const json = JSON.parse(file.text) as Record<string, unknown>;
+    return json && typeof json === "object" ? { json, stat: file.stat } : "invalid";
   } catch {
     return "invalid";
   }
+}
+
+const isPid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 1;
+
+/** `readAntigravityLinkFile`, saying why when the file is not a hand-over. */
+export function checkAntigravityLinkFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { handover: AntigravityHandover; token: string } | AntigravityLinkFileRefusal {
+  const conversation = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
+  if (!isAntigravityConversationId(conversation) || conversation !== conversation.toLowerCase()) return "invalid";
+  const file = readPrivateJson(dir, name, options);
+  if (typeof file === "string") return file;
+  const { json: link, stat } = file;
+  if (typeof link.conversation !== "string" || link.conversation.toLowerCase() !== conversation) return "invalid";
+  const address = antigravityLoopbackAddress(link.address);
+  if (!address || !isAntigravityToken(link.token)) return "invalid";
+  if (link.pid !== undefined && !isPid(link.pid)) return "invalid";
+  const at = typeof link.at === "string" ? Date.parse(link.at) : Number.NaN;
+  return {
+    handover: {
+      conversation,
+      pid: isPid(link.pid) ? link.pid : null,
+      address,
+      cwd: typeof link.cwd === "string" && isAbsolute(link.cwd) ? link.cwd : null,
+      place: parseInboxPlace(link.place),
+      writtenAt: Number.isFinite(at) ? Math.min(at, stat.mtimeMs) : stat.mtimeMs,
+    },
+    token: link.token,
+  };
+}
+
+/** The server file each running agy writes (`daemon/cli_<port>.json`; seen on agy 1.6.1). */
+export const ANTIGRAVITY_CLI_SERVER_FILE = /^cli_\d{1,5}\.json$/;
+
+/** Which agy process a server file names, where its server listens, its token and when it was written; null when a check above fails. */
+export function readAntigravityServerFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { pid: number; address: string; token: string; at: number } | null {
+  if (!ANTIGRAVITY_CLI_SERVER_FILE.test(name)) return null;
+  const file = readPrivateJson(dir, name, options);
+  if (typeof file === "string") return null;
+  const { pid, httpPort, csrfToken } = file.json;
+  const address = antigravityLoopbackAddress(`localhost:${httpPort}`);
+  return address && isPid(pid) && isAntigravityToken(csrfToken) ? { pid, address, token: csrfToken, at: file.stat.mtimeMs } : null;
 }
