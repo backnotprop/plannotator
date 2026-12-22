@@ -77,8 +77,6 @@ export function routinesIntroWaits(state: Pick<RevealState, "firstUseAt">, now: 
 
 /** What the server knows, each read lazily and in this order (the walk of the store last). */
 export interface RoutinesIntroFacts {
-  /** Routines are offered on this computer (never on Windows). */
-  supported: boolean;
   /** config.json `inboxScheduledThreads`: `true` or `false` is the person's decision; unset, never decided. */
   saved: () => boolean | undefined;
   /** A routine record exists here (deleted ones too): the person, or an agent for them, already met the feature. */
@@ -91,8 +89,8 @@ export interface RoutinesIntroFacts {
   goodDays: () => boolean;
 }
 
-/** The intro is open for this person: offered, undecided, no routine yet, launches on, and three good days. */
+/** The intro is open for this person: undecided, no routine yet, launches on, and three good days. */
 export function routinesIntroOpen(facts: RoutinesIntroFacts): boolean {
-  if (!facts.supported || facts.saved() !== undefined || facts.routineMade() || !facts.launchOn()) return false;
+  if (facts.saved() !== undefined || facts.routineMade() || !facts.launchOn()) return false;
   return facts.waits?.() === true || facts.goodDays();
 }
