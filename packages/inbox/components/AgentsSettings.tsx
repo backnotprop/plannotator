@@ -835,10 +835,8 @@ export function AgentsSettings({
     }
   };
   const restrictedLaunch = launchState?.supported_agents;
-  const launchNames = restrictedLaunch
-    ? listWords(restrictedLaunch.map(hostLabel))
+  const launchNames = restrictedLaunch ? listWords(restrictedLaunch.map(hostLabel))
     : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid';
-  // With every host supported, show Claude's own permission mode alongside the shared switch.
   const fullRow = launchState?.enabled ? (
     <Row
       k="Start new sessions with full permissions"
@@ -877,7 +875,6 @@ export function AgentsSettings({
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
   ) : null;
-  // Older Windows Inboxes reported `unsupported`; don't present a switch that they can't expose.
   const enabledRow = () => launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
