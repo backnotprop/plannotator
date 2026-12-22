@@ -892,7 +892,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
    reading order, with just the card's own border and no second inset. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(> .ib-msg :is([data-question-key], .ib-pc-slot, [data-action-group])) {
   grid-template-columns: minmax(0, 1fr);
-  & > .ib-msg, & > .ib-msg > .ib-body { width: 100%; max-width: 100%; }
+  & > .ib-msg, & > .ib-msg > :is(.ib-body, .ib-pc-slot) { width: 100%; max-width: 100%; }
   & > .ib-msg > .ib-body { padding: 0; background: var(--co-ask-fill, transparent); }
   /* Touch already puts the controls below. Keep them clear of the choices
      and any linked threads on desktop too, even in a narrow split view. */
