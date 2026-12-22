@@ -17,6 +17,7 @@ import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/c
 import { attachmentFeedback, videoCommentAnnotation, videoLocationLine } from './attachments';
 import { PLAYBACK_RATE_KEY } from './components/PlaybackSpeed';
 import { clearFileDrafts } from './fileCommentDrafts';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { INBOX_FILE_SOURCE } from './fileSource';
 import { sameRow } from './heldComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
@@ -612,7 +613,7 @@ test.skipIf(!hasDom)('a stretch that starts away from the pinned frame never car
   };
   await press('ArrowLeft');
   await press('ArrowLeft');
-  expect(document.activeElement).toBe(grip());
+  expectFocusOn(grip());
   expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:40 to 0:42');
   expect(host!.querySelector('.ib-vpen')).toBeNull();
   await press('ArrowRight');
