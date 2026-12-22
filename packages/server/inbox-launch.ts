@@ -96,7 +96,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_ACP_TABLE_HOSTS, INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun, type InboxWaitingOn, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_SILENT_AFTER_MS, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -381,6 +381,39 @@ interface HostState {
   view: { at: number; sessions: LaunchSessions | null } | null;
   fetching: Promise<void> | null;
   permissions: LaunchHostPermissions;
+}
+
+/** What a launch adds to its thread's row: see `launchedRow`. */
+export interface InboxLaunchRowWords {
+  run: InboxRun["state"] | null;
+  turn_error: boolean;
+  limit: InboxListRow["plan_limit"] | null;
+  waiting: InboxWaitingOn | null;
+  /** The launch is a routine's run. */
+  routine: boolean;
+}
+
+/** A list row with its launch's run word, and a session blocked on a prompt placed in Stopped on you. */
+export function launchedRow<T extends InboxListRow>(row: T, words: InboxLaunchRowWords | null): T {
+  if (!words) return row;
+  if (words.limit) row = { ...row, plan_limit: words.limit };
+  // A prompt in the window or Terminal, a permission question too: the session is blocked on the person (screen 09).
+  if ((words.run === "waiting_terminal" || words.run === "waiting_answer") && row.resolved_at === null) return { ...row, section: "stopped", unread: true, run: null };
+  const word = words.run === "starting" || words.run === "working" || words.run === "cloning" ? words.run : null;
+  // The person's item waits on the start, not on a session that ended: the row says "Starting", no tick.
+  // A start that failed, or an agent that is gone, uses the existing "not delivered" tick (screens 14, 15).
+  const pending = row.delivery && row.delivery.state !== "delivered" ? row.delivery : null;
+  const delivery = !pending
+    ? row.delivery
+    : word
+      ? null
+      : (words.run === "failed" && !words.turn_error) || words.run === "missing"
+        ? { ...pending, state: "undelivered" as const, reason: "undelivered" as const, send_now: false }
+        : row.delivery;
+  // A routine's run going (its newest divider's own launch): New at least until it ends (list.ts), and the window
+  // brings the row in at once (`scheduled_running`). Counts and `unread` stay the rules' own.
+  if (words.routine && word) return { ...row, run: word, delivery, section: inboxSectionWhileRoutineRuns(row), scheduled_running: true };
+  return { ...row, run: word, delivery, ...(words.waiting ? { waiting_on: words.waiting } : {}) };
 }
 
 export function createInboxLaunch(options: {
@@ -842,7 +875,7 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex"] : null);
+  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex", INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, ...INBOX_ACP_TABLE_HOSTS] : null);
   const supportedHere = (host: AgentHost): boolean => windowsLaunchAgents()?.includes(host.agent) ?? true;
   const settingsHosts = (): AgentHost[] => hostList.filter(supportedHere);
   const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;
@@ -1357,7 +1390,14 @@ export function createInboxLaunch(options: {
   /** The run line of a launched root; null for an agent with no host here. */
   /** The run lines of an agent that has ended: what a Delete that is not the person's press may remove. */
   const ENDED_RUNS: ReadonlySet<string> = new Set(["stopped", "failed", "missing", "clone_failed", "clone_cancelled"]);
+  let runsRead: Map<InboxMessage, InboxRun | null> | null = null;
   const runOfRoot = (root: InboxMessage): InboxRun | null => {
+    if (!runsRead) return runOfRootNow(root);
+    let run = runsRead.get(root);
+    if (run === undefined) runsRead.set(root, (run = runOfRootNow(root)));
+    return run;
+  };
+  const runOfRootNow = (root: InboxMessage): InboxRun | null => {
     // Read again after an await: a saved reply's Resume a move or a take-back dropped meanwhile has no launch (no line).
     const launch = root.launch;
     const host = launch ? hostOf(launch) : null;
@@ -2489,33 +2529,20 @@ ${result.text}`);
     return live && live.busy === false ? waiting : null;
   };
 
-  /** A list row with its launch's run word, and a session blocked on a prompt placed in Stopped on you. */
-  const decorate = <T extends InboxListRow>(row: T, root: InboxMessage | null): T => {
-    if (!root?.launch) return row;
+  /** What a launch adds to its thread's row now, plain values: `launchedRow` reads nothing else beside the row. */
+  const rowWordsOf = (root: InboxMessage | null): InboxLaunchRowWords | null => {
+    if (!root?.launch) return null;
     const runLine = runOfRoot(root);
-    const limit = limitRow(root.launch, now());
-    if (limit) row = { ...row, plan_limit: limit };
-    if (runLine?.state === "waiting_terminal" && row.resolved_at === null) return { ...row, section: "stopped", unread: true, run: null };
-    // A permission question waits on the person: the session is blocked on them (screen 09).
-    if (runLine?.state === "waiting_answer" && row.resolved_at === null) return { ...row, section: "stopped", unread: true, run: null };
-    const word = runLine?.state === "starting" || runLine?.state === "working" || runLine?.state === "cloning" ? runLine.state : null;
-    // The person's item waits on the start, not on a session that ended: the row says "Starting", no tick.
-    // A start that failed, or an agent that is gone, uses the existing "not delivered" tick (screens 14, 15).
-    const pending = row.delivery && row.delivery.state !== "delivered" ? row.delivery : null;
-    const delivery = !pending
-      ? row.delivery
-      : word
-        ? null
-        : (runLine?.state === "failed" && !runLine.turn_error) || runLine?.state === "missing"
-          ? { ...pending, state: "undelivered" as const, reason: "undelivered" as const, send_now: false }
-          : row.delivery;
-    // A routine's run going (its newest divider's own launch): New at least until it ends (list.ts), and the window
-    // brings the row in at once (`scheduled_running`). Counts and `unread` stay the rules' own.
-    if (root.scheduled_run && word) return { ...row, run: word, delivery, section: inboxSectionWhileRoutineRuns(row), scheduled_running: true };
-    // At rest (no line) in a session that is live, with background work it started still running: what it waits on.
-    const waiting = runLine === null ? waitingOf(root) : null;
-    return { ...row, run: word, delivery, ...(waiting ? { waiting_on: waiting } : {}) };
+    return {
+      run: runLine?.state ?? null,
+      turn_error: runLine?.turn_error === true,
+      limit: limitRow(root.launch, now()) ?? null,
+      // At rest (no line) in a session that is live, with background work it started still running: what it waits on.
+      waiting: runLine === null ? waitingOf(root) : null,
+      routine: !!root.scheduled_run,
+    };
   };
+  const decorate = <T extends InboxListRow>(row: T, root: InboxMessage | null): T => launchedRow(row, rowWordsOf(root));
 
   /** Stop: the host's stop (or Cancel during a clone). The line it leaves. */
   const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" | "command" = "person", mustEnd = false): Promise<InboxRun | null> => {
@@ -4239,6 +4266,23 @@ ${result.text}`);
 
     onePass<T>(read: () => T): T {
       return inOnePass(read);
+    },
+
+    /** Each listed thread's launch words (`InboxLaunchRowWords`), for `launchedRow`. One pass over the launches. */
+    rowWords(): (threadId: string) => InboxLaunchRowWords | null {
+      const latest = latestLaunches();
+      return (threadId) => rowWordsOf(latest.get(threadId) ?? null);
+    },
+
+    /** `onePass` for a read that writes nothing: each launch's run line is worked out once for its row, its agent and its replies. */
+    oneRead<T>(read: () => T): T {
+      if (runsRead) return read();
+      runsRead = new Map();
+      try {
+        return inOnePass(read);
+      } finally {
+        runsRead = null;
+      }
     },
 
     /**

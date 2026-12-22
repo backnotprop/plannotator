@@ -1,7 +1,6 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '../icons';
 import { holdView, restoreView, type ViewHold } from '../holdView';
-import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { countLine, type NewsLine } from '../newsWords';
 import { isTextCut, Tip } from './Tip';
 import { HeldTip, type HeldTipHost } from '../app/heldTip';
@@ -13,7 +12,6 @@ type NoticeIcon = 'inbox' | 'refresh';
 export interface ListNotice {
   count: number;
   project?: string | null;
-  lands?: readonly InboxListGroupId[];
   /** What came in this list (newsWords.ts `hereLine`); absent: "N new in <project>", the words before it said what came. */
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */

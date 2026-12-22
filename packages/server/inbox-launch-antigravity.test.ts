@@ -18,15 +18,16 @@
  * No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
-import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
+import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf } from "./inbox-launch-antigravity";
 import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -56,7 +57,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchValue?: string; login?: Record<string, string>; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   // The off switch (antigravityLaunchOn): unset unless a test sets a value, read when To asks.
   const switchBefore = process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
   if (options.switchValue === undefined) delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
@@ -79,13 +80,14 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
   const fake = installFakeAgyLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withAgy === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agy)
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
   const titles: { session: string; title: string }[] = [];
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -94,8 +96,8 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
@@ -165,7 +167,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       // Not even a not_ready entry: a linked machine's window never gets the kind.
       expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
       const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid"';
-      const others = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
+      const others = process.platform === "win32" ? /^to\.launch: (?!.*antigravity).*"kiro"/ : `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
       await expect(off.send("Hello")).rejects.toThrow(others);
       expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(others);
       expect(off.launch.availableFor("antigravity")).toBeNull();
@@ -318,8 +320,6 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("antigravity");
     expect(block.not_ready).toContainEqual({ agent: "antigravity", name: "Antigravity", code: "missing" });
-    // Never offered on Windows (no lookup there).
-    expect(findAgy("win32", { PATH: ready.fake.bin })).toBeNull();
   });
 
   test("Send runs `agy acp` in the folder, makes a session with the Inbox MCP server named for the Inbox's id, and the root is its first prompt", async () => {
@@ -366,7 +366,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }).agents;
     expect(listed.map((a) => [a.session, a.title])).toEqual([[to.session, "Tidy the release notes"]]);
     // Copy attach command, once it ended: agy's own resume, on the conversation (assumed to be the session id).
-    expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
+    expect(antigravityAttachCommand("/w/harbor", ref, "darwin")).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
 
   test("model and thinking: agy's own lists from a session it makes and never prompts; a pick is set on the session before its first prompt, and again on a load that lost it", async () => {

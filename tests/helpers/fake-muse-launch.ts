@@ -15,10 +15,11 @@
  * an `mcp` event with the env the server would get: Muse clears the env but for the entry's own (Meta's docs), and is
  * ASSUMED to add its own MUSE_SESSION_ID (the session's own id), as it does for the servers in its settings.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeMuseLaunchState {
   /** `initialize`'s `agentInfo.version` (default 1.5.0); null: none named. */
@@ -159,8 +160,7 @@ export function installFakeMuseLaunch(root: string, state: FakeMuseLaunchState =
   const set = (next: FakeMuseLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-muse-launch.cjs"), SCRIPT);
-  writeFileSync(file("muse"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-muse-launch.cjs")}" "$@"\n`);
-  chmodSync(file("muse"), 0o755);
+  writeFakeProgram(bin, "muse", "fake-muse-launch.cjs");
   const calls = (): FakeMuseLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

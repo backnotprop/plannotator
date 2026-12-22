@@ -506,11 +506,11 @@ test('S2: a morning of triage across the whole Inbox', async () => {
   await at('/ refund', { focus: inThread(), address: addr(refund), view: 'thread' });
   await backAndForward('search result', { focus: row(stopped), address: addr(stopped), view: 'thread' }, { focus: page.locator('section.ib-pane :focus, .ib-main .ib-lbody :focus'), address: addr(refund), view: 'thread' });
   await press('Escape');
-  await at('Refund closed', { focus: page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band').filter({ visible: true }), address: addr(null), view: 'list' });
+  await at('Refund closed', { focus: row(refund), address: addr(null), view: 'list' });
 
   await press('g', 'b');
   await at('G B', { focus: boardHeading(), address: /^#board$/, view: 'board' });
-  await backAndForward('Board', { focus: page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band, .ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first(), address: addr(null), view: 'list' }, { focus: boardHeading(), address: /^#board$/, view: 'board' });
+  await backAndForward('Board', { focus: page.locator('.ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first(), address: addr(null), view: 'list' }, { focus: boardHeading(), address: /^#board$/, view: 'board' });
   await tabTo(boardCard());
   const card = await boardCard().evaluate((el) => el.closest('[data-card-id]')!.getAttribute('data-card-id'));
   await press('Enter');
@@ -712,7 +712,7 @@ test('J1: triage the list and open the newest thread', async () => {
   await press('Home', 'Enter');
   await at('Stopped open', { focus: row(stopped), address: addr(stopped), view: 'thread' });
 
-  // J / K (the swap addendum): the next and previous thread in the list as it shows (folded Quiet left out),
+  // J / K (the swap addendum): the next and previous thread in the list as it shows (read ones included),
   // replacing the open one in history. From the list focus stays on the rows; from the thread it lands where N puts it.
   const order = await page.evaluate(() => {
     const ids: string[] = [];
@@ -723,7 +723,7 @@ test('J1: triage the list and open the newest thread', async () => {
     return ids;
   });
   expect(order[0]).toBe(stopped);
-  expect(order, 'folded Quiet is not in the order').not.toContain(world.threads.refund);
+  expect(order, 'a read thread is in the order').toContain(world.threads.refund);
   const entries = await page.evaluate(() => history.length);
   const live = page.locator('[data-inbox-live]');
   await press('j');
@@ -758,7 +758,7 @@ test('J1: triage the list and open the newest thread', async () => {
   await at('Back', { focus: row(order.at(-1)!), address: addr(null), view: 'list' });
 });
 
-/** The ids of the rows the list shows, top to bottom, once each (folded Quiet is not drawn). */
+/** The ids of the rows the list shows, top to bottom, once each. */
 const shownOrder = () =>
   page.evaluate(() => {
     const ids: string[] = [];
@@ -769,9 +769,7 @@ const shownOrder = () =>
     return ids;
   });
 
-test('J1b: J from a thread whose row left the list on screen steps from the slot it had', async () => {
-  // E on an opened update moves its row into folded Quiet while the thread stays open (#2265). J and K then go on
-  // from where the row was, never "not in the list".
+test('J1b: E on an opened update keeps its row, and J steps on from it', async () => {
   const { news } = world.threads;
   await load();
   await press('g', 'i');
@@ -782,16 +780,14 @@ test('J1b: J from a thread whose row left the list on screen steps from the slot
   await arrowTo(news);
   await press('Enter');
   await at('the update open', { focus: row(news), address: addr(news), view: 'thread' });
-  // The look lands (the server has the update in Quiet; the window holds its row in place), then E.
+  // The look lands (the server has the update as quiet; the window holds its row in place), then E.
   const sectionOf = async (id: string) => {
     const list = (await (await fetch(new URL('/api/inbox/threads?archived=exclude', world.url))).json()) as { sections: { id: string; threads: { thread_id: string }[] }[] };
     return list.sections.find((section) => section.threads.some((t) => t.thread_id === id))?.id ?? null;
   };
   await expect.poll(() => sectionOf(news), { timeout: 5000 }).toBe('quiet');
   await press('e');
-  // Mark read on a seen update held in New (#2265) moves its row into folded Quiet now, the thread still open:
-  // the row has left the rows on screen, so J / K must step from its slot.
-  await expect.poll(shownOrder, 'E took the row out of the rows on screen').not.toContain(news);
+  expect(await shownOrder(), 'E moved no row').toEqual(order);
   await expect.poll(hash).toMatch(addr(news));
   await press(key);
   await at('J after E', { focus: row(expected), address: addr(expected), view: 'thread' });
@@ -906,17 +902,16 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
 
 test('J4: search with / and open a result', async () => {
   const { refund } = world.threads;
-  const quiet = () => page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band').filter({ visible: true });
   await load();
   await searchOpen('refund');
   await at('result open', { focus: inThread(), address: addr(refund), view: 'thread' });
   await press('Escape');
-  await at('closed: the Quiet band holds Refund', { focus: quiet(), address: addr(null), view: 'list' });
+  await at('closed: on its row', { focus: row(refund), address: addr(null), view: 'list' });
   await page.goBack();
   await expect.poll(hash).toMatch(addr(refund));
   await focusHeld();
   await press('Escape');
-  await at('closed again', { focus: quiet(), address: addr(null), view: 'list' });
+  await at('closed again', { focus: row(refund), address: addr(null), view: 'list' });
 });
 
 test('J5: jump with G, and come back', async () => {

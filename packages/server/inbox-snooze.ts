@@ -3,7 +3,7 @@
  * .product/approved/inbox-snooze/). The window's route, same origin for every
  * POST and with the page's `serverSession`, like every window write:
  *
- *   POST /api/inbox/threads/:id/snooze   `{ until: iso, at? }`: snooze it, or move its snooze; `{ until: null }`: Unsnooze. `{ snoozed }`
+ *   POST /api/inbox/threads/:id/snooze   `{ until: iso, at? }`: snooze it, or move its snooze; `{ until: null, undo? }`: Unsnooze. `{ snoozed }`
  *
  * `at` keeps an earlier snooze's own time (Undo). The door allows the route
  * and `DOOR_WRITES` classes it as a set, so a snooze lives on the thread's home
@@ -48,7 +48,7 @@ export function createInboxSnoozes(options: {
       // Unsnooze names a thread like a snooze does: no such thread is a 404, never a quiet 200.
       const root = store.message(match[1]!);
       if (!root || root.thread_id !== match[1]) throw new InboxError("thread_not_found", `No thread ${match[1]}.`);
-      store.clearSnooze(match[1]!);
+      store.clearSnooze(match[1]!, body.undo === true);
       return json({ snoozed: null });
     }
     if (url.searchParams.has(INBOX_SNOOZE_HELD)) return json({ snoozed: wire(store.setHeldSnooze(match[1]!, body.until, body.at)) });

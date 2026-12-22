@@ -124,8 +124,47 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "Pull/merge requests this thread is responsible for: added to the thread, so the person sees their live state on its row. You own your thread's list. Full refs, any repo: `owner/repo#123` (GitHub), `group/sub/project!45` (GitLab), or the URL (Bitbucket: the URL only). Pass it when you open or take on one for this work, not on later messages. Merged ones stay. To remove one that is no longer part of the work, or add without a message: action thread_pulls."
         },
         "priority": {
-          "type": "boolean",
-          "description": "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "why": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "urgency": {
+                  "type": "string",
+                  "enum": [
+                    "urgent",
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "blocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "blocked_by": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "why",
+                "urgency"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Priority is one ranked list of what waits on the person, across every thread, and the agents keep it together. When what waits in this thread holds up other work, another agent's above all, read the list first (read_thread with `priority_list`): it shows every agent's reasons. Judge where yours sits beside the others from those reasons and what you know about the person, then write it: `why` it matters, how urgent you judge it, what it `blocks` (name each agent it holds up; threads and decisions too, by id or name) and what it is `blocked_by`. When another agent's item now sits wrong, re-rank it too: keep their reasons and add yours. Most messages need none. It leaves by itself once the person answers; send `false` if it stops holding anything up before that. What the person put there themselves comes first and stays theirs."
         },
         "steps": {
           "maxItems": 12,
@@ -239,6 +278,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "enum": [
             "full"
           ]
+        },
+        "priority_list": {
+          "description": "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: what the person put there, then what agents did, by urgency, how much it blocks, and how long it has waited.",
+          "type": "boolean"
         },
         "agent_session": {
           "description": "Your session id. The `plannotator inbox mcp` shim fills it. read_thread's asked_by \"me\" matches on it.",

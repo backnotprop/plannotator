@@ -61,6 +61,8 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
   const kinds = new Map<string, Kind>();
   // Windows that ask together share one model, each with its own base: what it holds is stringified and hashed once.
   const read = new WeakMap<object, { texts: Map<unknown, string>; hashes: Map<unknown, number | bigint> }>();
+  // A finished row is frozen and kept between reads (inbox-kept-rows.ts): hashed once for as long as it stands.
+  const frozen = new WeakMap<object, number | bigint>();
   let kindIds = 0;
   let version = 0;
 
@@ -105,8 +107,13 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       return text;
     };
     const hashOf = (value: unknown) => {
-      let h = hashes.get(value);
-      if (h === undefined) hashes.set(value, (h = hash(texts.get(value) ?? JSON.stringify(value))));
+      const kept = typeof value === "object" && value !== null && Object.isFrozen(value) ? value : null;
+      let h = (kept && frozen.get(kept)) ?? hashes.get(value);
+      if (h === undefined) {
+        h = hash(texts.get(value) ?? JSON.stringify(value));
+        if (kept) frozen.set(kept, h);
+        else hashes.set(value, h);
+      }
       return h;
     };
     const rows = inboxListRowsById(model, (a, b) => textOf(a) === textOf(b));

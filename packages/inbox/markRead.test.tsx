@@ -194,7 +194,7 @@ function button(el: ParentNode, text: string): HTMLButtonElement {
 }
 
 const sectionOfRow = (el: HTMLElement, threadId: string) =>
-  el.querySelector(`.ib-listcol [data-row="${threadId}"]`)?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+  el.querySelector(`.ib-listcol [data-row="${threadId}"] [data-section]`)?.getAttribute('data-section') ?? null;
 
 const press = (key: string, target: EventTarget = document.body) =>
   act(() => {
@@ -237,7 +237,7 @@ function type(el: HTMLElement, words: string) {
   });
 }
 
-test.skipIf(!hasDom)('the reply box says what a Send does with the questions; after Skip them, a words-only Send skips them, and the row moves only after the thread is left', async () => {
+test.skipIf(!hasDom)('the reply box says what a Send does with the questions; after Skip them, a words-only Send skips them', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
   act(() => button(el, 'Reply').click());
   await settle();
@@ -263,13 +263,8 @@ test.skipIf(!hasDom)('the reply box says what a Send does with the questions; af
   expect(questions.map((q) => q.state)).toEqual(['sent', 'sent']);
   expect(questions.every((q) => q.answer?.skipped && q.answer.by_reply)).toBe(true);
   expect(await serverSection(ids.stopped)).toBe('sent');
-  // While the thread stays open the row keeps its place; it moves when the person leaves.
-  expect(sectionOfRow(el, ids.stopped)).toBe('stopped');
   act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => sectionOfRow(el, ids.stopped) === 'sent', 'the row in Sent');
-  // Sent sits below New since you looked, just above Quiet.
-  const order = [...el.querySelectorAll('[data-section-id]')].map((g) => g.getAttribute('data-section-id'));
-  expect(order.indexOf('sent')).toBeGreaterThan(order.indexOf('waiting'));
 });
 
 test.skipIf(!hasDom)('words only: Keep open by default; the Send leaves the questions open and tells the agent so', async () => {
@@ -330,8 +325,6 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
   expect(toast.getAttribute('role')).toBeNull();
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['closed', 'closed']);
   expect(await serverSection(ids.stopped)).toBe('quiet');
-  // The row keeps its place while the thread is open.
-  expect(sectionOfRow(el, ids.stopped)).toBe('stopped');
 
   act(() => button(el, 'Reply').click());
   await settle();
@@ -421,7 +414,7 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
   expect(await serverSection(ids.stopped)).toBe('quiet');
 });
 
-test.skipIf(!hasDom)('the row hover action marks read without opening the thread, in place; after a tidy the Quiet row says Read', async () => {
+test.skipIf(!hasDom)('the row hover action marks read without opening the thread, in place', async () => {
   const el = await renderApp(`#project=${ids.project}`);
   // The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`).
   hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
@@ -431,23 +424,18 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
   act(() => action.click());
   await until(() => document.querySelector('[data-inbox-toast]') !== null, 'the toast');
   expect(window.location.hash).toBe(`#project=${ids.project}`);
-  // The list holds still (approval "inbox-list-view", R7): the row stays in Waiting, not bold, Quiet as it was.
+  // The list holds still (approval "inbox-list-view", R7): the row reads in place, not bold.
   await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-unread]`) !== null || el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]:not(.ib-u)`) !== null, 'the row read in place');
-  expect(sectionOfRow(el, ids.waiting)).toBe('waiting');
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!.classList.contains('ib-u')).toBe(false);
-  expect(el.querySelector('[data-section-id="quiet"]')).toBeNull();
   // A plain toast that names the row, which has not moved: no warning, no Reply.
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
   expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
   expect(toast.textContent).toContain(subject);
   expect(toast.textContent).not.toContain('Moved to Quiet');
   expect(toast.querySelector('[data-toast-reply]')).toBeNull();
-  // The tidy (the list's title refreshes it): the row takes its place in folded Quiet.
+  // The tidy (the list's title refreshes it): the row simply looks read: no words, no action of its own.
   act(() => (el.querySelector('[data-list-refresh]') as HTMLButtonElement).click());
-  await until(() => el.querySelector('[data-section-id="quiet"] .ib-n')?.textContent === '1', 'the row in Quiet');
-  expect(sectionOfRow(el, ids.waiting)).toBeNull();
-  // Quiet is folded: open it, and the row simply looks read: no words, no action of its own.
-  act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
+  await until(() => sectionOfRow(el, ids.waiting) === 'quiet', 'the row read');
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-count-words]`)).toBeNull();
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)).toBeNull();
 });

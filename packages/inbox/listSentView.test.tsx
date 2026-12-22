@@ -252,7 +252,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
 
   test('one list, newest send first, only threads the person sent in; each row shows their last message and when they sent it', async () => {
     draw();
-    expect(bands()).toEqual(['waiting', 'sent']);
+    expect(bands()).toEqual([]);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
     await turnOn();
     expect(bands()).toEqual([]);
@@ -278,13 +278,13 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     expect(timeIn('t-ledger')).toContain(shortTime(hoursAgo(3)));
   });
 
-  test('its button again leaves it: the groups, every thread and their own previews come back', async () => {
+  test('its button again leaves it: every thread and their own previews come back', async () => {
     draw();
     await turnOn();
     await act(async () => done().click());
     expect(sentBar()).toBeNull();
-    expect(bands()).toEqual(['waiting', 'sent']);
-    expect(rowIds()).toEqual(['t-harbor', 't-fern', 't-ledger', 't-quill']);
+    expect(bands()).toEqual([]);
+    expect(rowIds()).toEqual(['t-harbor', 't-ledger', 't-fern', 't-quill']);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
   });
 
@@ -365,7 +365,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
       draw(route);
       await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
       expect(sentBar()).toBeNull();
-      expect(bands()).toEqual(['waiting', 'sent']);
+      expect(bands()).toEqual([]);
     } finally {
       window.removeEventListener('keydown', rung);
     }

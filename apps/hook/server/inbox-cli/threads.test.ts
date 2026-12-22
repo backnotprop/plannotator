@@ -26,7 +26,7 @@ interface T {
 /** What the linked computer's side answers a write: held while away, a delete refused while away, gone there, or older there. */
 type Far = "away" | "gone" | "older";
 
-function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> } = {}) {
+function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> | null } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const row = (t: T) => ({ thread_id: t.thread_id, subject: t.subject, thread_name: t.thread_name ?? null, project: { id: "prj_1", name: "api" }, section: t.section ?? "quiet", unread: false, resolved_at: t.resolved_at ?? null, pinned_at: t.pinned_at ?? null, read_at: t.read_at ?? null, ...(t.priority ? { priority: { kind: "person", at: "2026-12-15T09:00:00.000Z" } } : {}), tags: t.tags ?? [], questions: { open: 0 }, message_count: 2, last_at: "2026-12-15T10:00:00.000Z", machine: t.machine });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
@@ -56,7 +56,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
       json,
       self: "plannotator",
       route: async () => route,
-      caller: () => ({ ok: true, by: options.by ?? { host: "codex", session: "s-1", name: "Codex" } }),
+      caller: () => ({ ok: true, by: options.by === undefined ? { host: "codex", session: "s-1", name: "Codex" } : options.by }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -165,9 +165,11 @@ describe("threads by command", () => {
       ];
       const w = world(threads);
       for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        const r = await w.run(argv, true);
+        // With a name, `priority` writes an item of the ranking; the mark that can be there already is the person's.
+        const at = argv[0] === "priority" ? world(threads, { by: null }) : w;
+        const r = await at.run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
-        expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
+        expect((await at.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
       expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
     }
@@ -227,9 +229,29 @@ test("with the Priority ranking on, an agent's priority is sent as its item, and
     const ctx = { self: "plannotator", again: "again", by: { host: "codex" }, post: async (_ref: unknown, body: unknown) => (sent.push(body), {}) };
     return command.run({ refs: [ref], words: [word], flags: new Map([["--urgency", "high"], ["--blocks", "docs; deploy"]]) } as never, ctx as never);
   };
-  await run("on", ["priority-items"]);
-  await run("off", ["priority-items"]);
-  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"], blocked_by: [] } }, { item: true, priority: false }]);
+  await run("on", ["priority-items", "ranking"]);
+  await run("off", ["priority-items", "ranking"]);
+  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"] } }, { item: true, priority: false }]);
   await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
   expect(sent).toHaveLength(2);
+});
+
+test("a re-rank by command on an older linked computer sends every field, and nothing when its item cannot be read", async () => {
+  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const sent: any[] = [];
+  const was = { thread_id: "msg_far1", why: "Codex waits", urgency: "high", blocks: ["docs"], blocked_by: ["the audit"], by: { session: "ses_b" } };
+  const run = (word: string, marks: string[], list: () => Record<string, unknown>, flags: [string, string][] = [["--urgency", "urgent"]]) => {
+    const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks, version: "0.29.51" } };
+    const ctx = { self: "plannotator", again: "again", by: { host: "codex", session: "ses_a" }, tool: async () => list(), post: async (_ref: unknown, body: any) => (sent.push(body.priority), {}) };
+    return command.run({ refs: [ref], words: [word], flags: new Map(flags) } as never, ctx as never);
+  };
+  const older = ["priority", "priority-items"];
+  await run("on", older, () => ({ priority: [was] }));
+  await run("on", older, () => ({ priority: [], not_read: ["ibx_other"] }));
+  await run("on", [...older, "ranking"], () => ({ priority: [was] }));
+  expect(sent).toEqual([{ why: "Codex waits", urgency: "urgent", blocks: ["docs"], blocked_by: ["the audit"] }, { urgency: "urgent" }, { urgency: "urgent" }]);
+
+  for (const unread of [() => ({ priority: [], not_read: [FAR] }), () => { throw new Error("asleep"); }]) await expect(run("on", older, unread)).rejects.toMatchObject({ refusal: { code: "update_needed" } });
+  await expect(run("off", older, () => ({ priority: [was] }))).rejects.toMatchObject({ refusal: { code: "priority_not_yours" } });
+  expect(sent).toHaveLength(3);
 });
