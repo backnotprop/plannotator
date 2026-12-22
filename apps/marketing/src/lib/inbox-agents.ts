@@ -1133,7 +1133,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Antigravity session in a new message, on macOS or Linux. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Antigravity session in a new message. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
       },
       permissions: launchedOnly(
