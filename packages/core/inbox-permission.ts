@@ -47,6 +47,8 @@ export interface InboxPermissionEvent {
   permission_suggestions: Record<string, unknown>[];
   /** The session's permission mode as Claude Code's common hook input says (`default`, `bypassPermissions`, …), or null. */
   permission_mode: string | null;
+  /** The subagent that asks, as Claude Code's hook input names it; absent for the session itself. */
+  agent_id?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -54,7 +56,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** The event from a hook's stdin JSON (or the route's body), or null when it is not one. */
 export function readInboxPermissionEvent(value: unknown): InboxPermissionEvent | null {
   if (!isRecord(value)) return null;
-  const { session_id, tool_name, tool_input, cwd, permission_suggestions, permission_mode } = value;
+  const { session_id, tool_name, tool_input, cwd, permission_suggestions, permission_mode, agent_id } = value;
   if (typeof session_id !== "string" || session_id === "" || typeof tool_name !== "string" || tool_name === "") return null;
   return {
     session_id,
@@ -63,6 +65,7 @@ export function readInboxPermissionEvent(value: unknown): InboxPermissionEvent |
     cwd: typeof cwd === "string" && cwd !== "" ? cwd : null,
     permission_suggestions: Array.isArray(permission_suggestions) ? permission_suggestions.filter(isRecord) : [],
     permission_mode: typeof permission_mode === "string" && permission_mode !== "" ? permission_mode : null,
+    ...(typeof agent_id === "string" && agent_id !== "" ? { agent_id } : {}),
   };
 }
 

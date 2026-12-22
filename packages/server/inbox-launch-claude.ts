@@ -809,7 +809,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const path = join(ctx.launchDir(launch.id), "settings.json");
     try {
       const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
-      if (!settings.env?.PLANNOTATOR_LAUNCH || settings.env[LAUNCH_DATA_DIR_ENV]) return;
+      if (!settings.env?.PLANNOTATOR_LAUNCH || settings.env[LAUNCH_DATA_DIR_ENV] === resolve(ctx.dataDir)) return;
       writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) } }, null, 2)}\n`, { mode: 0o600 });
     } catch (error) {
       ctx.log(`Inbox launch ${launch.id}: its data dir was not named: ${error instanceof Error ? error.message : String(error)}`);

@@ -634,54 +634,78 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
     expect((await t.call({ key: KEY, request_id: "req-00000043", event: BYPASS, message_id: next.body.message_id })).body).toMatchObject({ status: "decided", choice: "deny" });
   });
 
-  test("Allow once on a safety check reaches the hook, and is never kept as a rule for the repo", async () => {
-    const t = setup({ full: true });
-    const asked = await t.call({ key: KEY, request_id: "req-00000051", event: BYPASS });
+  test("Allow once on a safety check reaches the hook; a rule the person keeps for the repo never answers one", async () => {
+    const event = { ...BYPASS, tool_input: { command: "aws s3 cp ./a.sh s3://acme-install/scripts/a.sh" }, permission_suggestions: [] };
+    const t = setup({ full: true, rules: ["In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking."] });
+    const asked = await t.call({ key: KEY, request_id: "req-00000051", event });
+    expect(asked.body.status).toBe("waiting");
+    expect(labels(t, asked.body.message_id!)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
     t.answer(asked.body.message_id!, { selected: ["Allow once"] });
-    expect((await t.call({ key: KEY, request_id: "req-00000051", event: BYPASS, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "once" });
+    expect((await t.call({ key: KEY, request_id: "req-00000051", event, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "once" });
   });
 
-  test("Claude Code refused it by itself after 2 minutes: the card closes and says so, the hook still held; not before, not while the session waits", async () => {
-    const t = setup({ full: true });
-    const { body } = await t.call({ key: KEY, request_id: "req-00000044", event: BYPASS });
-    const state = () => t.store.questionsOf(body.message_id!)[0]!.state;
-    const poll = () => t.call({ key: KEY, request_id: "req-00000044", event: BYPASS, message_id: body.message_id });
-    const wentOn = { status: "busy", state: "running", waitingFor: null };
-    t.clock.now += 100_000;
-    await poll();
-    t.host.state = wentOn;
-    t.host.readAt = t.clock.now;
-    t.permissions.sweep();
-    expect(state()).toBe("open");
-    expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
-    t.clock.now += 25_000;
-    await poll();
-    t.permissions.sweep();
-    expect(state()).toBe("open");
-    expect(t.permissions.limitDue(t.host.readAt)).toBe(true);
-    t.host.state = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
-    t.host.readAt = t.clock.now;
-    t.permissions.sweep();
-    expect(state()).toBe("open");
-    expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
-    t.host.state = wentOn;
-    t.permissions.sweep();
-    expect(state()).toBe("superseded");
-    expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
-    expect((await poll()).body.status).toBe("withdrawn");
-  });
+  describe("Claude Code refuses it by itself after 2 minutes, the hook left running", () => {
+    const WENT_ON = { status: "busy", state: "running", waitingFor: null };
+    const ON_DIALOG = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
+    const asked = async (secondsAgo: number, event: object = BYPASS) => {
+      const t = setup({ full: true, holdMs: 1_000, startMs: Date.now() - secondsAgo * 1_000 });
+      const ask = (id: string, from: object = event) => {
+        const held = t.call({ key: KEY, request_id: id, event: from });
+        return Bun.sleep(100).then(() => ({ id: t.store.threadMessageIds(t.root.id).at(-1)!, held }));
+      };
+      const first = await ask("req-00000044");
+      const look = (state: InboxRunHostState) => {
+        t.host.state = state;
+        t.host.readAt = Date.now();
+        t.permissions.sweep();
+      };
+      return { t, ask, first, look, stateOf: (id: string) => t.store.questionsOf(id)[0]!.state };
+    };
 
-  test("an agent refused by itself asks again: the first card closes though the session waits, the new one stays", async () => {
-    const t = setup({ full: true });
-    const first = (await t.call({ key: KEY, request_id: "req-00000052", event: BYPASS })).body.message_id!;
-    t.clock.now += 125_000;
-    await t.call({ key: KEY, request_id: "req-00000052", event: BYPASS, message_id: first });
-    const second = (await t.call({ key: KEY, request_id: "req-00000053", event: BYPASS })).body.message_id!;
-    t.host.state = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
-    t.host.readAt = t.clock.now;
-    t.permissions.sweep();
-    expect(t.store.questionsOf(first)[0]!.state).toBe("superseded");
-    expect(t.store.questionsOf(second)[0]!.state).toBe("open");
+    test("the session went on: the card closes and says so, and the hook hears it", async () => {
+      const { t, first, look, stateOf } = await asked(123);
+      expect(t.permissions.limitDue(Date.now() - 5_000)).toBe(true);
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("superseded");
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
+      expect((await first.held).body.status).toBe("withdrawn");
+    });
+
+    test("before the 2 minutes it stays, whatever the host says", async () => {
+      const { t, first, look, stateOf } = await asked(100);
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("open");
+      expect(t.permissions.limitDue(0)).toBe(false);
+      await first.held;
+    });
+
+    test("a subagent's card stays while the rest of the session works or another agent asks, and closes once that subagent asks again", async () => {
+      const { t, ask, first, look, stateOf } = await asked(125, { ...BYPASS, agent_id: "agent-a" });
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("open");
+      t.clock.now = Date.now();
+      const other = await ask("req-00000053", { ...BYPASS, agent_id: "agent-b" });
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      const again = await ask("req-00000054", { ...BYPASS, agent_id: "agent-a" });
+      look(ON_DIALOG);
+      expect([first, other, again].map(({ id }) => stateOf(id))).toEqual(["superseded", "open", "open"]);
+      await Promise.all([first.held, other.held, again.held]);
+    });
+
+    test("answered in Terminal after the 2 minutes (the hook ended): never recorded as refused", async () => {
+      const t = setup({ full: true });
+      const { body } = await t.call({ key: KEY, request_id: "req-00000055", event: BYPASS });
+      t.clock.now += 130_000;
+      t.host.state = WENT_ON;
+      t.host.readAt = t.clock.now;
+      t.permissions.sweep();
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Answered in Terminal.");
+      expect(t.store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+    });
   });
 
   test("a held hook left polling after the prompt resolved: an idle session withdraws the stale card and the thread stops needing the person", async () => {

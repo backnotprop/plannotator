@@ -137,7 +137,7 @@ interface Lease {
   /** When the last held call ended (or an Inbox restart adopted the question): a live hook calls again within 5 s. */
   lastHeldAt?: number;
   askedAt: number;
-  safety?: boolean;
+  safety?: { agent: string | null };
 }
 
 export function createLaunchPermissions(options: LaunchPermissionContext & { holdMs?: number; leaseMs?: number }) {
@@ -198,6 +198,13 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
 
   const json = (body: unknown, status = 200) => Response.json(body, { status });
 
+  const refusedByItself = (lease: Lease, session: string | null, t: number): boolean => {
+    const safety = lease.safety;
+    if (!safety || lease.holding === 0 || t < limitOf(lease)) return false;
+    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety?.agent === safety.agent && next.askedAt >= lease.askedAt + CLAUDE_SAFETY_LIMIT_MS);
+    return askedAgain || (safety.agent === null && options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(session)));
+  };
+
   return {
     /** Whether `given` is this launch's key (its settings file's). */
     keyMatches,
@@ -242,7 +249,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       if (done) return answered(done);
       const lease: Lease = leases.get(messageId) ?? { launchId, expires: 0, holding: 0, askedAt: Date.parse(store.message(messageId)!.created_at) };
       leases.set(messageId, lease);
-      lease.safety = claudeInBypass(root.launch!, event);
+      if (claudeInBypass(root.launch!, event)) lease.safety = { agent: event.agent_id ?? null };
       lease.holding += 1;
       const deadline = now() + holdMs;
       try {
@@ -285,8 +292,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
           leases.delete(messageId);
           continue;
         }
-        const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.askedAt >= limitOf(lease));
-        if (lease.safety && t >= limitOf(lease) && (askedAgain || (options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(root.launch!.session_ref))))) {
+        if (refusedByItself(lease, root.launch!.session_ref, t)) {
           questions.withdraw(messageId, INBOX_PERMISSION_TIMED_OUT);
           continue;
         }
@@ -316,7 +322,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
 
     limitDue(readAt: number): boolean {
       const t = now();
-      return [...leases.values()].some((lease) => lease.safety && t >= limitOf(lease) && (readAt < limitOf(lease) || t - readAt >= SAFETY_REREAD_MS));
+      return [...leases.values()].some((lease) => lease.safety?.agent === null && t >= limitOf(lease) && (readAt < limitOf(lease) || t - readAt >= SAFETY_REREAD_MS));
     },
 
     /** Whether a lease is held for a launch now (the host's view is worth reading). */
