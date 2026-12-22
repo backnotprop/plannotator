@@ -57,8 +57,8 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { syncSection } from "./inbox-perf";
+import { COMBINES_FILE, setUnreadFileAside } from "./inbox-unread-files";
 
-const COMBINES_FILE = "combines.json";
 const COMBINES_KEPT = 50;
 /** A settled Combine is shown (its toast, once per window) for this long. */
 const SHOWN_MS = 24 * 60 * 60_000;
@@ -124,8 +124,10 @@ export function createInboxCombine(deps: InboxCombineDeps) {
   const read = (): Stored[] => {
     try {
       const value = JSON.parse(readFileSync(path(), "utf8")) as { combines?: unknown };
-      return Array.isArray(value.combines) ? (value.combines as Stored[]).filter((c) => c && isInboxId("cmb", c.id)) : [];
-    } catch {
+      if (!Array.isArray(value.combines)) throw new Error("not a list");
+      return (value.combines as Stored[]).filter((c) => c && isInboxId("cmb", c.id));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") process.stderr.write(`Inbox Combine: ${setUnreadFileAside(path())}\n`);
       return [];
     }
   };

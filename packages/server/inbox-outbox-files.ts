@@ -25,12 +25,12 @@
  * box uploads straight to that computer) is left as it is.
  */
 
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { inboxAttachmentNameRefusal, INBOX_UPLOAD_MAX_BYTES, type InboxAttachment } from "@plannotator/core/inbox-types";
-import { JsonLines } from "@plannotator/shared/inbox/devices";
+import { FolderFiles } from "@plannotator/shared/inbox/folder-files";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
-import { inboxUploadFromAttachment, inboxUploadNameRefusal, readInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { inboxUploadFromAttachment, inboxUploadIdsIn, inboxUploadNameRefusal, readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { classifyAnswer, INBOX_OUTBOX_DIR, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 
 /** One held file: this Inbox's pending upload and the name it goes under. */
@@ -98,21 +98,28 @@ export function outboxHeldUploads(entries: Iterable<OutboxEntry>): string[] {
  * this, so a held file is kept from the Inbox's first sweep at start, before its linked machines are made.
  */
 export function outboxHeldUploadsOnDisk(dataDir: string): string[] {
-  const dir = join(inboxDir(dataDir), INBOX_OUTBOX_DIR);
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return [];
-  }
-  const entries = new Map<string, OutboxEntry>();
-  for (const name of names) {
-    if (!name.endsWith(".jsonl")) continue;
-    for (const line of new JsonLines<OutboxEntry>(join(dir, name)).read()) {
-      if (line && typeof line === "object" && typeof line.key === "string" && typeof line.state === "string") entries.set(line.key, line);
+  const files = outboxHeldUploadFiles(dataDir);
+  files.level();
+  return [...files.entries()].flatMap(([, uploads]) => uploads);
+}
+
+/** The held uploads by outbox file, each file read again only when it changed. */
+export function outboxHeldUploadFiles(dataDir: string): FolderFiles<string[]> {
+  return new FolderFiles(join(inboxDir(dataDir), INBOX_OUTBOX_DIR), (name) => name.endsWith(".jsonl"), (text) => {
+    const entries = new Map<string, OutboxEntry>();
+    // A line that does not parse is an entry nobody can read: the uploads it names stay.
+    const unread: string[] = [];
+    for (const raw of text.split("\n")) {
+      if (!raw.trim()) continue;
+      try {
+        const line = JSON.parse(raw) as OutboxEntry | null;
+        if (line && typeof line === "object" && typeof line.key === "string" && typeof line.state === "string") entries.set(line.key, line);
+      } catch {
+        unread.push(...inboxUploadIdsIn(raw));
+      }
     }
-  }
-  return outboxHeldUploads(entries.values());
+    return [...outboxHeldUploads(entries.values()), ...unread];
+  });
 }
 
 /** The window's writes whose `uploads` names the person's files: a new message (a launch too) and a reply. */

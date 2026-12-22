@@ -1116,6 +1116,7 @@ export function InboxList(props: InboxListProps) {
           {props.listFilter && <QuietBand selected={props.selectedThreadId} />}
           {archived && showArchived && !infos && <ArchivedGroup host={archived} renderRow={renderRow} onRows={setArchivedRows} phone={props.phone === true} onSearch={props.onSearch} />}
           </ListRows>
+          <div className="ib-settle-end" aria-hidden="true" />
         </ThreadRowMenu>
       {pick.sheet}
       <HeldNoticeSaid words={bar.words} place={`${props.scope ?? ''}\n${props.title}`} />
@@ -1126,8 +1127,8 @@ export function InboxList(props: InboxListProps) {
 }
 
 const DesktopListRow = memo(function DesktopListRow(props: ListRowProps & { skipped?: boolean }) {
-  const { buttonRef, drawn } = useDesktopRowLayout(props);
-  return <ListRow {...props} buttonRef={buttonRef} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
+  const { buttonRef, drawn, pinColumn } = useDesktopRowLayout(props);
+  return <ListRow {...props} buttonRef={buttonRef} pinColumn={pinColumn} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
 }, sameListRow);
 
 export const ListRow = memo(

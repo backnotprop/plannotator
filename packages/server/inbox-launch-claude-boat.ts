@@ -39,6 +39,7 @@ import {
 import { launchChoiceArgs } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild } from "./child-input";
+import { powerShellLiteral } from "./inbox-launch-windows";
 import type { BoatSeat } from "./inbox-launch-boat";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
 import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchPermissionContext, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
@@ -323,7 +324,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     };
     if (!root || !launch || !questions || !event.tool_name) return respond(p, requestId, { behavior: "deny", message: "The Plannotator Inbox could not ask the person." });
     // No Terminal reaches its machine, and an allow from here always counts there: the choices without Terminal's.
-    const terms = { ...claudePermissionTerms(launch, event), allowHere: true, terminal: false, note: null, handoff: null };
+    const terms = { ...claudePermissionTerms(launch, event), allowHere: true, onceOnly: false, terminal: false, note: null, handoff: null };
     const options: InboxPermissionOptions = { shownPath: ctx.displayFolder, fullPermissions: launch.bypass_available === true && !terms.full, ...terms };
     // ExitPlanMode and AskUserQuestion: the hook leaves them to Claude Code's own dialog here. No one can open it there.
     if (isPassThroughTool(event)) {
@@ -839,7 +840,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     /** No Claude Code on this computer has the session: no command for a terminal (as Codex on boat). */
     attach: () => null,
     takeUpAgain: () => again(),
-    terminal: (launch: InboxLaunchRecord) => `cd '${launch.folder.replace(/'/g, `'\\''`)}'`,
+    terminal: (launch: InboxLaunchRecord) => (ctx.platform === "win32" ? `Set-Location -LiteralPath ${powerShellLiteral(launch.folder)}` : `cd '${launch.folder.replace(/'/g, `'\\''`)}'`),
     processEnded: (ref: string) => !running(ref) && !spawning.has(ref),
 
     /** Its questions come on the stream: asked as the hook's are, answered on the process that asked. */
@@ -930,7 +931,7 @@ export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<
       return (ref: string) => (onBoat(ref) ? there!(ref) : here ? here(ref) : "absent");
     },
     live: (session: string) => (onBoat(session) ? boat.live(session) : local.live(session)),
-    ...(local.output ? { output: (launch: InboxLaunchRecord, session: string) => (launch.boat ? null : local.output!(launch, session)) } : {}),
+    ...(local.output ? { output: (launch: InboxLaunchRecord, session: string, quietBefore: number) => (launch.boat ? null : local.output!(launch, session, quietBefore)) } : {}),
     turnError: (launch: InboxLaunchRecord, session: string) => (launch.boat ? boat.turnError(launch, session) : (local.turnError?.(launch, session) ?? null)),
     resume: (launch: InboxLaunchRecord) => pick(launch).resume(launch),
     deliver: (launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string) => (launch.boat ? boat.deliver(launch, text, signal, item) : Promise.resolve("queue" as const)),

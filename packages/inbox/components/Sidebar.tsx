@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
 import { drawnSidebarItems } from '../sidebarItems';
@@ -364,6 +364,27 @@ export function Sidebar(props: SidebarProps) {
       inboxRef.current;
     next?.focus({ preventScroll: true });
   });
+  const pinActs = useRef<{ open: (row: InboxListRow) => void; act: (row: InboxListRow, action: PinnedAction) => void } | null>(null);
+  useLayoutEffect(() => {
+    pinActs.current = {
+      open: (row) => {
+        setOpenMobile(false);
+        props.onOpenPin?.(row);
+      },
+      act: (row, action) => {
+        if (action === 'up' || action === 'down' || action === 'unpin') {
+          const index = pins.findIndex((p) => p.thread_id === row.thread_id);
+          const rest = pins.map((p) => p.thread_id).filter((id) => id !== row.thread_id);
+          pinFocus.current = { id: row.thread_id, index, fallback: [...rest.slice(index), ...rest.slice(0, index).reverse()], until: Date.now() + 5000 };
+        }
+        // On a phone the sheet closes for Unpin and Copy link, so their toast is in view; a move keeps it open.
+        if (phone && (action === 'unpin' || action === 'copy-link')) setOpenMobile(false);
+        props.onPinAction?.(row, action);
+      },
+    };
+  });
+  const openPin = useCallback((row: InboxListRow) => pinActs.current?.open(row), []);
+  const actOnPin = useCallback((row: InboxListRow, action: PinnedAction) => pinActs.current?.act(row, action), []);
   const inboxRef = useRef<HTMLButtonElement>(null);
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
   const coordinators = useCoordinators();
@@ -856,16 +877,8 @@ export function Sidebar(props: SidebarProps) {
                   first={pinEnds(pins, index).first}
                   last={pinEnds(pins, index).last}
                   phone={phone}
-                  onOpen={pick(() => props.onOpenPin?.(row))}
-                  onAction={(action) => {
-                    if (action === 'up' || action === 'down' || action === 'unpin') {
-                      const rest = pins.map((p) => p.thread_id).filter((id) => id !== row.thread_id);
-                      pinFocus.current = { id: row.thread_id, index, fallback: [...rest.slice(index), ...rest.slice(0, index).reverse()], until: Date.now() + 5000 };
-                    }
-                    // On a phone the sheet closes for Unpin and Copy link, so their toast is in view; a move keeps it open.
-                    if (phone && (action === 'unpin' || action === 'copy-link')) setOpenMobile(false);
-                    props.onPinAction?.(row, action);
-                  }}
+                  onOpen={openPin}
+                  onAction={actOnPin}
                 />
               )))}
             </section>

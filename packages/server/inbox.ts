@@ -90,6 +90,7 @@ import {
   isQwenSessionId,
   INBOX_T3_HOST,
   isT3ThreadId,
+  INBOX_ANTIGRAVITY_DATA_DIRS,
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_MUSE_HOST,
@@ -371,6 +372,7 @@ import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect }
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
+import { antigravityOpenAdmit, createAntigravityOpen } from "./inbox-antigravity-open";
 import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
@@ -396,6 +398,7 @@ import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_RESET_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import type { LaunchBoat } from "./inbox-launch-boat";
+import { agentInstallFolders } from "./inbox-launch-cli-lookup";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
@@ -637,7 +640,8 @@ import { createAgentNotes } from "./inbox-review-only-notes";
 import { nextSharedReactionsRev, settleSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
 import { mergePullBoards } from "./inbox-machine-pulls";
 import { doorRefusesBare, replyIsStale } from "./inbox-outbox";
-import { outboxHeldUploadsOnDisk } from "./inbox-outbox-files";
+import { outboxHeldUploadFiles } from "./inbox-outbox-files";
+import { unreadUploadFiles } from "./inbox-unread-files";
 import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
@@ -663,6 +667,7 @@ import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } f
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
 import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./inbox-old-claude-code";
 import {
+  agentHomeAllowed,
   agentSpec,
   claudeCodeModOn,
   claudeConfigDir,
@@ -1149,6 +1154,8 @@ export interface InboxServer {
   liveSites: Pick<InboxLiveSites, "running" | "sweep">;
   /** The Qwen Code wake (inbox-qwen-wake.ts): tests run its sweep. */
   qwenWake: InboxQwenWake;
+  /** The upload sweep that runs as the Inbox starts: done. */
+  uploadsSwept: Promise<void>;
   t3Wake: InboxT3Wake;
   /** The Antigravity wake (inbox-antigravity-wake.ts): tests run its sweep. */
   antigravityWake: InboxAntigravityWake;
@@ -2702,7 +2709,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: (input, nextStep, working, sent) => (machines ? farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : Promise.resolve(null)),
+    farReply: async (input, nextStep, working, sent) => {
+      const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
+      if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
+      return said;
+    },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
     findOnMachines: () => machines?.agentFind ?? null,
     projectRemoteKey: (root, waitMs) => farRemoteOf(repos, root, waitMs),
@@ -5505,7 +5516,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     board: { on: boardOn() },
     /** Decision mode (config.json `inboxDecisionMode`): on unless the person turned it off; `env` false while PLANNOTATOR_EXPERIMENTAL turns it off. */
     decision_mode: decisionModeWire(),
-    /** Routines (config.json `inboxScheduledThreads`): off unless the person turned them on; absent on Windows. */
+    /** Routines (config.json `inboxScheduledThreads`): off unless the person turned them on. */
     ...scheduledCap.wire(),
     /** Launch (config.json `inboxLaunch`, on unless `enabled` is false; off by default on Windows): Settings → Agents' "Start agents from New message" switch, and while on its full-permissions switch and scratch root. */
     // Rex is not asked here (every window load reads this): Settings → Agents reads its own, which asks (`rex_here`).
@@ -6630,9 +6641,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
-    // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
+    // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
-    wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
+    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -6818,7 +6829,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     note: (session, label, title) => sessionLabelStore.note(session, label, title),
     name: (session, label, title) => live.nameWakeOnly(session, label, title),
   });
+  // Which running agy has each CLI conversation open (inbox-antigravity-open.ts): it stays listed and its replies go in
+  // for as long as it is, with no step for the agent. Not on Windows: there it hands over, as before.
+  const antigravityOpen = createAntigravityOpen({
+    dataDir: () => (agentHomeAllowed(agentEnvironment) ? join(agentEnvironment.homeDir, ".gemini", INBOX_ANTIGRAVITY_DATA_DIRS.cli) : null),
+    any: () => antigravityWake.knowsAny(),
+    knows: (conversation) => antigravityWake.knows(conversation),
+    admit: antigravityOpenAdmit({
+      wake: { noteHandover: (s) => antigravityWake.noteHandover(s), noteToolCall: (s, meta) => antigravityWake.noteToolCall(s, meta), wakes: (h, s, meta) => antigravityWake.wakes(h, s, meta) },
+      live,
+      names: antigravityNames,
+      wrote: (conversation) => {
+        const message = store.latestAgentMessages().get(conversation);
+        if (message) return { root: store.project(message.project_id)?.root, at: Date.parse(message.created_at) };
+        const far = farWakes.writer(conversation);
+        return far ? { root: far.path, at: far.at } : null;
+      },
+    }),
+    gone: (conversation) => {
+      if (!antigravityHandovers.holds(conversation)) antigravityWake.ended(conversation);
+    },
+  });
   const antigravityWake = createInboxAntigravityWake({
+    open: antigravityOpen,
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
@@ -6836,7 +6869,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravityHandovers = createAntigravityHandovers({
     linksDir: join(farHosts.store.dir, ...INBOX_ANTIGRAVITY_LINKS_FOLDER),
     admit: antigravityHandoverAdmit({ wake: antigravityWake, live, names: antigravityNames }),
-    gone: (conversation) => antigravityWake.ended(conversation),
+    gone: (conversation) => {
+      if (!antigravityOpen.holds(conversation)) antigravityWake.ended(conversation);
+    },
+    openAt: antigravityOpen.at,
     // One the Inbox started itself is there through its own path.
     skip: (conversation) => launchedAntigravity().has(conversation),
     // Why a hand-over is not listed, once per file per reason (the debug log is made further down; a look runs later).
@@ -7211,7 +7247,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * Rex, the pane Rex made for it (Pi and OpenCode report none): while it is live, or before it connected (a prompt
    * in its tab, such as the agent's own trust question, shows then too; Rex confirms the pane is still there).
    */
-  const rexPlaceOf = (session: string, inRex: ReadonlyMap<string, InboxPlace | null> | null, unconnected: ReadonlySet<string>): InboxPlace | null =>
+  const rexPlaceOf = (session: string, inRex: ReadonlyMap<string, InboxPlace | null> | null, unconnected: Pick<ReadonlySet<string>, "has">): InboxPlace | null =>
     live.placeOf(session) ?? (live.isSessionLive(session) || unconnected.has(session) ? (inRex?.get(session) ?? null) : null);
   /**
    * This Inbox's agents with where they live (inbox-rex.ts), for every window (a phone, the tailnet and a linked
@@ -7250,10 +7286,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * agent list, whose runs ask this again.
    */
   const rexStatusOf = (session: string): InboxRexStatus | null => {
+    // Asked for every launch in Rex each second: most ended long ago, and Rex says nothing of them.
+    if (!rex.hasStatus(session)) return null;
     // Only a session the Inbox started in Rex (`rexPanes` reads no runs: no loop).
     const inRex = launch.rexPanes();
     if (!inRex?.has(session)) return null;
-    const place = rexPlaceOf(session, inRex, rexUnconnectedNow());
+    const place = rexPlaceOf(session, inRex, { has: (one) => rexUnconnectedNow().has(one) });
     return place ? (rex.statuses(new Map([[session, place]])).get(session) ?? null) : null;
   };
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
@@ -7340,7 +7378,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A sandboxed test Inbox finds agents only on the PATH its test names (PLANNOTATOR_TEST_LAUNCH_PATH: the fakes), never the person's.
     loginEnv,
     ownEnv: launchOwnEnv,
-    installDirs: process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [join(homedir(), ".local", "bin"), join(homedir(), ".claude", "local")],
+    installDirs: process.env.PLANNOTATOR_TEST_SANDBOX ? [] : agentInstallFolders(homedir(), process.env),
     // Read once: the env this Inbox started with. Over SSH, macOS keeps Claude Code's login locked (remote launch);
     // that is the Keychain's rule, so only on a Mac.
     startedOverSsh: process.platform === "darwin" && !!process.env.SSH_CONNECTION,
@@ -7408,7 +7446,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Routines (inbox-scheduled.ts): a run is a launch. The clock follows the switch; nothing is added at login.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({
-    platform: process.platform,
     saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
     save: (on) => saveConfig({ inboxScheduledThreads: on }),
     changed: (on) => {
@@ -7618,7 +7655,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   routinesIntroUndecided = (waits) =>
     snoozeIntroRelease &&
     routinesIntroOpen({
-      supported: scheduledCap.wire().scheduled_threads !== undefined,
       saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
       routineMade: () => store.scheduledEverMade(),
       launchOn: () => launch.enabled(),
@@ -8108,7 +8144,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     polls: (session) => live.pollsFor(session),
     runs: (session, host) =>
-      host === INBOX_QWEN_HOST ? qwenWake.status(session) === "alive" : host === INBOX_ANTIGRAVITY_HOST ? antigravityHandovers.holds(session) : host === INBOX_CODEX_HOST && codexRollouts.busyOf(session) === true,
+      host === INBOX_QWEN_HOST ? qwenWake.status(session) === "alive" : host === INBOX_ANTIGRAVITY_HOST ? antigravityOpen.holds(session) || antigravityHandovers.holds(session) : host === INBOX_CODEX_HOST && codexRollouts.busyOf(session) === true,
     runtimeOf: (session) => live.runtimeOfSession(session),
     folderOf: (session) => live.workFolderOf(session),
     runsIn: (session, host) => runsInNow()(session, host),
@@ -8930,7 +8966,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
-    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads(), ...later.uploads()],
+    keepUploads: () => [...combineUploads(), ...assistantUploads(), ...later.uploads()],
+    keepUploadFiles: () => [outboxHeldUploadFiles(dataDir), unreadUploadFiles(store.dir)],
     store,
     serverSession,
     live,
@@ -9048,8 +9085,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
-  // The first sweep reads `later`'s keep list, so it runs once the scheduled messages are read.
-  compose.sweep();
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
@@ -9179,7 +9214,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const listener of artifactPinListeners) listener();
   });
   // The trash timer runs with the sweep, never at start: by then every record that names a blob has been read.
-  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), artifactMarks.timer())), INBOX_UPLOAD_SWEEP_MS);
+  const uploadSweep = setInterval(() => {
+    void compose.sweep();
+    syncSection("timer:upload-sweep:artifact-marks", () => artifactMarks.timer());
+  }, INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;
@@ -9515,6 +9553,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   combineUploads = () => combine.uploads();
+  // The first sweep, once everything that keeps an upload can say so. Nothing waits for it.
+  const uploadsSwept = compose.sweep();
 
   /** The optional debug log (inbox-debug-log.ts): null, the default, changes nothing and writes nothing. */
   const debugLog = (options.debug ?? resolveInboxDebug(loadConfig(), process.env)) ? createInboxDebugLog(join(dataDir, "inbox")) : null;
@@ -13393,6 +13433,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // No capture writes after stop (a restart to update starts the next binary on this store).
     imageCapture.stop();
     clearInterval(uploadSweep);
+    compose.stopSweep();
     stopPinEvents();
     stopDeletionEvents();
     stopPriorityEvents();
@@ -13429,6 +13470,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3Local.stop();
     antigravityWake.stop();
     antigravityHandovers.stop();
+    antigravityOpen.stop();
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
@@ -13473,7 +13515,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cfAccess?.stop();
   };
 
-  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, runSteps, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, t3Wake, antigravityWake, cloudWake, stop };
+  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, runSteps, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, uploadsSwept, t3Wake, antigravityWake, cloudWake, stop };
 }
 
 /** Print where the Inbox is, and open it when a person asked for it. */

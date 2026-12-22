@@ -395,6 +395,7 @@ export interface LaunchHostPermissions {
   settledAfter?(launchId: string): number | null;
   /** An answer settled since a host read made at `readAt`: one more read says where the session is. */
   readDue?(readAt: number): boolean;
+  limitDue?(readAt: number): boolean;
   /** A deleted launch: nothing kept for it. */
   forget?(launchId: string): void;
 }
@@ -546,8 +547,8 @@ export interface LaunchHost {
   runsNow?(ref: string, session: string): Promise<boolean>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
   live(session: string, launch?: InboxLaunchRecord): LaunchLive | null;
-  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
-  output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
+  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and, only when that was at or before `quietBefore` (it may be silent), whether a call is open; null: can't tell (nothing found to read). */
+  output?(launch: InboxLaunchRecord, session: string, quietBefore: number): { at: number; callOpen?: boolean } | null;
   /**
    * Whether `resume` can take a session this Inbox never started (one the person ran in a terminal): `session` is one
    * of this agent's own ids. A reply's Resume row (inbox-reply-launch.ts) is offered and taken only for such a host.
