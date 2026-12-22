@@ -562,7 +562,7 @@ describe("the lease", () => {
   });
 });
 
-describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", () => {
+describe("bypass mode: Claude Code's own safety check, allowed once from the card", () => {
   const BYPASS = { ...EVENT, permission_mode: "bypassPermissions" };
   const labels = (t: ReturnType<typeof setup>, id: string) => t.store.questionsOf(id)[0]!.choices.map((c) => c.label);
 
@@ -571,17 +571,17 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     const plain = await full.call({ key: KEY, request_id: "req-00000040", event: { ...EVENT, permission_mode: "default" } });
     // (Its bypass consent stands: switching back to Full permissions is offered.)
     expect(labels(full, plain.body.message_id!)).toEqual(["Allow once", "Allow `bun run` for this session", "Deny", "Allow and switch to Auto mode", "Allow and switch to Full permissions", "Approve in Terminal"]);
-    // An auto launch that switched to bypass: its safety check offers no allow, and says why.
+    // An auto launch that switched to bypass: its safety check offers Allow once, never a rule or a mode.
     const auto = setup({ bypassAvailable: true });
     const safety = await auto.call({ key: KEY, request_id: "req-00000041", event: BYPASS });
-    expect(labels(auto, safety.body.message_id!)).toEqual(["Deny", "Approve in Terminal"]);
+    expect(labels(auto, safety.body.message_id!)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
     expect(readInboxPermissionBody(auto.store.message(safety.body.message_id!)!.body)).toMatchObject({
-      note: "Claude Code only accepts this approval in Terminal.",
+      note: "Claude Code may say no by itself after 2 minutes.",
       handoff: "Approve it in Claude Code within 2 minutes.",
     });
   });
 
-  test("every card offers Approve in Terminal (an ask rule or a safety check takes no allow, and nothing in the input says so): it answers `terminal`, with its own line", async () => {
+  test("every card offers Approve in Terminal (Claude's own dialog): it answers `terminal`, with its own line", async () => {
     const t = setup();
     const asked = await t.call({ key: KEY, request_id: "req-00000046", event: { ...EVENT, permission_mode: "default" } });
     expect(labels(t, asked.body.message_id!).at(-1)).toBe("Approve in Terminal");
@@ -634,21 +634,60 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     expect((await t.call({ key: KEY, request_id: "req-00000043", event: BYPASS, message_id: next.body.message_id })).body).toMatchObject({ status: "decided", choice: "deny" });
   });
 
-  test("the hook gone and the session gone on: \"No longer waiting.\", never \"Answered in Terminal.\" (its dialog may have blocked the call by itself)", async () => {
+  test("Allow once on a safety check reaches the hook, and is never kept as a rule for the repo", async () => {
+    const t = setup({ full: true });
+    const asked = await t.call({ key: KEY, request_id: "req-00000051", event: BYPASS });
+    t.answer(asked.body.message_id!, { selected: ["Allow once"] });
+    expect((await t.call({ key: KEY, request_id: "req-00000051", event: BYPASS, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "once" });
+  });
+
+  test("Claude Code refused it by itself after 2 minutes: the card closes and says so, the hook still held; not before, not while the session waits", async () => {
     const t = setup({ full: true });
     const { body } = await t.call({ key: KEY, request_id: "req-00000044", event: BYPASS });
-    t.clock.now += 10_000;
-    t.host.state = { status: "busy", state: "running", waitingFor: null };
+    const state = () => t.store.questionsOf(body.message_id!)[0]!.state;
+    const poll = () => t.call({ key: KEY, request_id: "req-00000044", event: BYPASS, message_id: body.message_id });
+    const wentOn = { status: "busy", state: "running", waitingFor: null };
+    t.clock.now += 100_000;
+    await poll();
+    t.host.state = wentOn;
     t.host.readAt = t.clock.now;
     t.permissions.sweep();
-    expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("No longer waiting.");
+    expect(state()).toBe("open");
+    expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
+    t.clock.now += 25_000;
+    await poll();
+    t.permissions.sweep();
+    expect(state()).toBe("open");
+    expect(t.permissions.limitDue(t.host.readAt)).toBe(true);
+    t.host.state = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
+    t.host.readAt = t.clock.now;
+    t.permissions.sweep();
+    expect(state()).toBe("open");
+    expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
+    t.host.state = wentOn;
+    t.permissions.sweep();
+    expect(state()).toBe("superseded");
+    expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
+    expect((await poll()).body.status).toBe("withdrawn");
+  });
+
+  test("an agent refused by itself asks again: the first card closes though the session waits, the new one stays", async () => {
+    const t = setup({ full: true });
+    const first = (await t.call({ key: KEY, request_id: "req-00000052", event: BYPASS })).body.message_id!;
+    t.clock.now += 125_000;
+    await t.call({ key: KEY, request_id: "req-00000052", event: BYPASS, message_id: first });
+    const second = (await t.call({ key: KEY, request_id: "req-00000053", event: BYPASS })).body.message_id!;
+    t.host.state = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
+    t.host.readAt = t.clock.now;
+    t.permissions.sweep();
+    expect(t.store.questionsOf(first)[0]!.state).toBe("superseded");
+    expect(t.store.questionsOf(second)[0]!.state).toBe("open");
   });
 
   test("a held hook left polling after the prompt resolved: an idle session withdraws the stale card and the thread stops needing the person", async () => {
-    // Real time: the hook holds a call for real, as the orphaned one does. The card is Deny | Continue in Claude Code.
+    // Real time: the hook holds a call for real, as the orphaned one does. 
     const t = setup({ full: true, holdMs: 1_500 });
     const asked = await t.call({ key: KEY, request_id: "req-00000050", event: BYPASS });
-    expect(labels(t, asked.body.message_id!)).toEqual(["Deny", "Approve in Terminal"]);
     const held = t.call({ key: KEY, request_id: "req-00000050", event: BYPASS, message_id: asked.body.message_id });
     await new Promise((resolve) => setTimeout(resolve, 300));
     // Claude Code resolved the prompt (a timeout, its own dialog, the turn moving on) and left the hook polling. The

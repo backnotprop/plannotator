@@ -1618,6 +1618,7 @@ export function createInboxLaunch(options: {
     for (const root of all) watchTurnError(root);
     limits.sweep(all.filter(root => root.launch?.limit_pause && root.launch.limit_pause.phase !== "cancelled").map(root => store.message(root.id)!), all);
     for (const host of hostList) stateOf(host).permissions.sweep();
+    for (const host of hostList) if (stateOf(host).permissions.limitDue?.(stateOf(host).view?.at ?? 0)) void refreshHost(host);
     if (!watched) return;
     for (const host of hostList) {
       const mine = byHost.get(host);

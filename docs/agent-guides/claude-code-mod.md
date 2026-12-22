@@ -1582,7 +1582,8 @@ every restart, before the session runs. Never in the settings file or the
 session's env: the agent runs as the person and can write its own settings
 file, and a repo's settings or an .envrc can set env. The mod reads the file Claude Code loaded from
 `--settings` (`$.settings.read({ source: 'flag' })`, which no repo file or env
-can write), takes the launch's id, key and data dir from it
+can write), takes the launch's id, key and data dir
+(`PLANNOTATOR_LAUNCH_DATA_DIR`, there in every launch) from it
 (`launchOfFlagSettings`), and asks the Inbox in that data dir
 (`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
 `askInboxForLaunch`), which checks the key against that file and answers

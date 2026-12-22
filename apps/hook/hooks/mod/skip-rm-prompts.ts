@@ -208,7 +208,9 @@ export function launchOfFlagSettings(flag: unknown): { id: string; key: string; 
   if (!flag || typeof flag !== 'object') return null
   const env = (flag as { env?: unknown }).env
   if (!env || typeof env !== 'object') return null
-  const { PLANNOTATOR_LAUNCH: id, PLANNOTATOR_LAUNCH_KEY: key, PLANNOTATOR_DATA_DIR: dataDir } = env as Record<string, unknown>
+  const { PLANNOTATOR_LAUNCH: id, PLANNOTATOR_LAUNCH_KEY: key } = env as Record<string, unknown>
+  const { PLANNOTATOR_LAUNCH_DATA_DIR: named, PLANNOTATOR_DATA_DIR: moved } = env as Record<string, unknown>
+  const dataDir = named ?? moved
   if (typeof id !== 'string' || !LAUNCH_ID.test(id) || typeof key !== 'string' || key.length < 32) return null
   if (typeof dataDir !== 'string' || !isAbsolutePath(dataDir)) return null
   const entries = (flag as { hooks?: { PermissionRequest?: unknown } }).hooks?.PermissionRequest

@@ -323,7 +323,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     };
     if (!root || !launch || !questions || !event.tool_name) return respond(p, requestId, { behavior: "deny", message: "The Plannotator Inbox could not ask the person." });
     // No Terminal reaches its machine, and an allow from here always counts there: the choices without Terminal's.
-    const terms = { ...claudePermissionTerms(launch, event), allowHere: true, terminal: false, note: null, handoff: null };
+    const terms = { ...claudePermissionTerms(launch, event), allowHere: true, onceOnly: false, terminal: false, note: null, handoff: null };
     const options: InboxPermissionOptions = { shownPath: ctx.displayFolder, fullPermissions: launch.bypass_available === true && !terms.full, ...terms };
     // ExitPlanMode and AskUserQuestion: the hook leaves them to Claude Code's own dialog here. No one can open it there.
     if (isPassThroughTool(event)) {

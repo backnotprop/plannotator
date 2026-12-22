@@ -632,6 +632,19 @@ describe("Claude Code as a launch host", () => {
     }
   });
 
+  test("the launch's file names the Inbox's data folder for the mod, and a restart adds it to a file from before", async () => {
+    const w = world();
+    await w.host.start(w.launch, { name: "Inbox", login: w.login });
+    const path = join(w.dataDir, "inbox", "launch", "lch_1", "settings.json");
+    const read = () => JSON.parse(readFileSync(path, "utf8")) as { env: Record<string, string> };
+    const made = read();
+    expect(made.env.PLANNOTATOR_LAUNCH_DATA_DIR).toBe(w.dataDir);
+    const { PLANNOTATOR_LAUNCH_DATA_DIR: _, ...before } = made.env;
+    writeFileSync(path, JSON.stringify({ ...made, env: before }));
+    await w.host.resume(w.launch);
+    expect(read()).toEqual(made);
+  });
+
   test("Start in Rex: interactive claude in the folder as a session id picked now, with the launch's settings file and flags; nothing runs, and no message on the line", async () => {
     const w = world();
     const made = await w.host.rexCommand!({ ...w.launch, session_ref: null, own_mode: true }, { name: "Tidy the changelog", login: w.login, resume: false });

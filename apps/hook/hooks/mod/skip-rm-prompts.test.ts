@@ -558,6 +558,15 @@ describe('an agent the Inbox launched', () => {
     expect(await removalPrompt({ ...launched(false), variable: '1' })).toEqual(ALLOWED)
   })
 
+  test("the default data folder: the launch's file names it by its own name, which wins over PLANNOTATOR_DATA_DIR and is never read from env", async () => {
+    const { PLANNOTATOR_DATA_DIR: dataDir, ...plain } = flag.env
+    const named = { ...plain, PLANNOTATOR_LAUNCH_DATA_DIR: dataDir }
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: named } })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_DATA_DIR: '/other' } } })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(), env: named, settings: { env: named }, flag: { ...flag, env: plain } })).toEqual(BENEATH)
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_LAUNCH_DATA_DIR: 'relative/data' } } })).toEqual(BENEATH)
+  })
+
   // A repo's .claude/settings.json or an .envrc sets env: the launch's names, a matching switch, a data dir of its own.
   test('env values alone never turn it on: no --settings file of the Inbox, or an Inbox that does not know the launch or its key', async () => {
     const forged = { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH, PLANNOTATOR_DATA_DIR: '/inbox-data', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' }

@@ -72,16 +72,13 @@
  * settings, has one (ExitPlanMode), unless `pluginPermissionHook` is false.
  * A hook's setMode changes the session's mode for later prompts.
  *
- * A `safetyCheck` prompt is for a person only, in any mode (Claude 2.1.314: the
- * ask does not let hooks allow it, and it awaits the hooks before its dialog):
- * no dialog while the hook runs (`localAnswer` does not end it), a hook's deny
- * counts, and an allow is ignored (`ignoredAllow`, no setMode). With no
- * decision, or an ignored allow, the built-in dialog comes up then, and blocks
- * the call on its own `safetyBlockMs` after the hook ended (default 2 minutes;
- * outcome `autoblocked`) unless `localAnswer` answers it first. An `askRule`
- * prompt (the person's own `permissions.ask` rule: "Permission rule …
- * requires confirmation") is person-only the same way, in any mode, but its
- * dialog waits until answered. Nothing in the hook's input marks either.
+ * A `safetyCheck` prompt (Claude 2.1.355, background sessions) takes a hook's
+ * allow as long as it has no `updatedInput` (one with it is ignored,
+ * `ignoredAllow`, no setMode), shows its dialog beside the running hook, and is
+ * refused by itself `safetyBlockMs` after it was asked (default 2 minutes;
+ * outcome `autoblocked`), the hook left running. An `askRule` prompt (the
+ * person's own `permissions.ask` rule) takes a hook's allow too and waits until
+ * answered. Nothing in the hook's input marks either.
  *
  * Permission prompts (`prompts`: a list of { tool_name, tool_input,
  * permission_suggestions, safetyCheck }, played in each turn, in order): as Claude Code
@@ -452,8 +449,8 @@ async function session(sessionId) {
     const user = readJson(path.join(process.env.HOME || "", ".claude", "settings.json"), {}) || {};
     const pluginHook = config().pluginPermissionHook !== false && Object.entries(user.enabledPlugins || {}).some(([id, on]) => /^plannotator@/.test(id) && on === true);
     const anyHook = Boolean(entry && entry.command) || pluginHook;
-    const personOnly = Boolean(spec.safetyCheck || spec.askRule);
-    if (mode === "bypassPermissions" && (!personOnly || (!anyHook && skipEnv))) {
+    const asksInBypass = Boolean(spec.safetyCheck || spec.askRule);
+    if (mode === "bypassPermissions" && (!asksInBypass || (!anyHook && skipEnv))) {
       fs.appendFileSync(path.join(STATE, "permissions.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, input: spec.tool_input || {}, output: null, exitCode: null, outcome: "ran", asked: false, mode, ms: 0 })}\n`);
       return { tool: spec.tool_name, outcome: "ran" };
     }
@@ -475,6 +472,8 @@ async function session(sessionId) {
     let stdout = "";
     let exitCode = null;
     let local = false;
+    let refused = false;
+    const blockAt = spec.safetyCheck ? started + (config().safetyBlockMs ?? 120_000) : Infinity;
     if (entry && entry.command) {
       const hookEnv = { ...process.env, ...env, CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_PROJECT_DIR: agent.cwd };
       const child = spawn("/bin/sh", ["-c", `exec ${entry.command}`], { cwd: agent.cwd, env: hookEnv, stdio: ["pipe", "pipe", "ignore"] });
@@ -486,8 +485,11 @@ async function session(sessionId) {
       const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
       void exited.then(() => (done = true));
       while (!done && !stopped) {
-        // A safety check's dialog shows only after the hook: nothing to answer in Terminal meanwhile.
-        if (answeredLocally() && !personOnly) {
+        if (Date.now() >= blockAt) {
+          refused = true;
+          break;
+        }
+        if (answeredLocally()) {
           // Answered in `claude attach`: Claude Code closes the dialog and ends the hook.
           local = true;
           child.kill("SIGTERM");
@@ -496,7 +498,7 @@ async function session(sessionId) {
         await sleep(100);
       }
       if (stopped) child.kill("SIGTERM");
-      exitCode = await exited;
+      if (!refused) exitCode = await exited;
       // The hook's own result, as soon as it exits (permissions.jsonl follows once the prompt is settled).
       fs.appendFileSync(path.join(STATE, "hooks.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, stdout, exitCode, local, ms: Date.now() - started })}\n`);
       hookChild = null;
@@ -506,8 +508,7 @@ async function session(sessionId) {
       output = stdout.trim() ? JSON.parse(stdout) : null;
     } catch {}
     const decision = output && output.hookSpecificOutput && output.hookSpecificOutput.decision;
-    // A safety check takes no allow from a hook: the dialog stays for the person (a deny still counts).
-    const ignoredAllow = Boolean(personOnly && decision && decision.behavior === "allow");
+    const ignoredAllow = Boolean(spec.safetyCheck && decision && decision.behavior === "allow" && decision.updatedInput);
     let outcome = local ? "local" : decision && !ignoredAllow ? (decision.behavior === "allow" ? "ran" : "denied") : "blocked";
     // A switch of mode: bypass only when it is available (the person's consent and the allow flag), else ignored.
     let modeIgnored = false;
@@ -516,9 +517,6 @@ async function session(sessionId) {
       if (update.mode === "bypassPermissions" && !agent.bypassAvailable) modeIgnored = true;
       else mode = update.mode;
     }
-    // No decision (or an allow it ignored): the built-in dialog stays until someone answers it locally;
-    // a safety check's dialog, up only now, blocks the call on its own after a while.
-    const blockAt = spec.safetyCheck ? Date.now() + (config().safetyBlockMs ?? 120_000) : Infinity;
     while (outcome === "blocked" && !stopped && !answeredLocally() && Date.now() < blockAt) await sleep(150);
     if (outcome === "blocked") outcome = answeredLocally() ? "local" : "autoblocked";
     fs.appendFileSync(path.join(STATE, "permissions.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, input: spec.tool_input || {}, output, exitCode, outcome, mode, modeIgnored, ignoredAllow, ms: Date.now() - started })}\n`);
