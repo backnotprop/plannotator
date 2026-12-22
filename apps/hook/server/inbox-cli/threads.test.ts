@@ -26,7 +26,7 @@ interface T {
 /** What the linked computer's side answers a write: held while away, a delete refused while away, gone there, or older there. */
 type Far = "away" | "gone" | "older";
 
-function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> } = {}) {
+function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> | null } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const row = (t: T) => ({ thread_id: t.thread_id, subject: t.subject, thread_name: t.thread_name ?? null, project: { id: "prj_1", name: "api" }, section: t.section ?? "quiet", unread: false, resolved_at: t.resolved_at ?? null, pinned_at: t.pinned_at ?? null, read_at: t.read_at ?? null, ...(t.priority ? { priority: { kind: "person", at: "2026-12-15T09:00:00.000Z" } } : {}), tags: t.tags ?? [], questions: { open: 0 }, message_count: 2, last_at: "2026-12-15T10:00:00.000Z", machine: t.machine });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
@@ -56,7 +56,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
       json,
       self: "plannotator",
       route: async () => route,
-      caller: () => ({ ok: true, by: options.by ?? { host: "codex", session: "s-1", name: "Codex" } }),
+      caller: () => ({ ok: true, by: options.by === undefined ? { host: "codex", session: "s-1", name: "Codex" } : options.by }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -165,9 +165,11 @@ describe("threads by command", () => {
       ];
       const w = world(threads);
       for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        const r = await w.run(argv, true);
+        // With a name, `priority` writes an item of the ranking; the mark that can be there already is the person's.
+        const at = argv[0] === "priority" ? world(threads, { by: null }) : w;
+        const r = await at.run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
-        expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
+        expect((await at.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
       expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
     }

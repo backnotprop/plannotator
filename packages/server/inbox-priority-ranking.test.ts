@@ -163,7 +163,7 @@ test("a file from before items keeps the person's Priority, and items survive a 
   expect(InboxStore.open(c.root).priorityRanking().map((r) => r.name)).toEqual(["pinned", "ranked"]);
 });
 
-test("off, as shipped, agents are offered neither the item nor the list", async () => {
+test("switched off, agents are offered neither the item nor the list", async () => {
   const offered = async (on: boolean) => {
     const handler = createMcpHandler(() => createInboxMcpServer(computer(on).context), { legacy: "stateless" });
     const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));

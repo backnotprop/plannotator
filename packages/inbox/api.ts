@@ -914,8 +914,8 @@ function learnMachines(model: ListModel): void {
   setSelfMachine(model.self, model.machines);
   // Archived stars and coordinator workers can be outside the ordinary sections.
   const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])];
-  // Restore each agent's machine before claiming local ids. In agents_more only the map key says whose first thread and project these are.
-  rememberLocal(localIdsIn(model.agents_more ? { ...model, agents_more: undefined, agents: inboxAgentsTogether(model) } : model));
+  // Restore each agent's machine before claiming local ids: in agents_more only the map key says whose first thread and project these are. The ranking names no machine; the rows do.
+  rememberLocal(localIdsIn({ ...model, ranking: undefined, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
   for (const row of rows) rememberMachine([row.thread_id], row.machine);
   for (const project of model.projects) rememberMachine([project.id], project.machine);
   // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.

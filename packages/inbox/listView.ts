@@ -27,6 +27,7 @@ import { INBOX_DONE_BAND, inboxRowArchived } from '@plannotator/core/inbox-types
 import { storage } from '@plannotator/ui/utils/storage';
 import { foldedBand } from './held';
 import { countListViewSwitched } from './listUsage';
+import type { PriorityInfo } from './priorityView/model';
 
 export type ListView = 'grouped' | 'list' | 'agents';
 
@@ -138,6 +139,8 @@ export interface ListSort {
    * acted there. Set, InboxList draws List's one list whatever the view.
    */
   by?: (row: InboxListRow) => string;
+  /** The Priority view's (priorityView/): `by` is then a place, never a time, and each row draws as a Priority row. */
+  priority?: ReadonlyMap<string, PriorityInfo>;
 }
 
 /** Each row's place in List: the time it is sorted by, and the group it had when it took it. */
@@ -146,6 +149,8 @@ export interface ListPlaces {
   keys: ReadonlyMap<string, { key: string; group: InboxListGroupId }>;
   /** The `ListSort.by` they were placed by: another one sorts the list whole. */
   by?: ListSort['by'];
+  /** Placed by Priority's keys, never to be read beside a time. */
+  ranked?: boolean;
 }
 
 export interface FlatRow {
@@ -167,14 +172,14 @@ export function flatRows(sections: readonly InboxListSection[], places: ListPlac
     if (foldedBand(section.id)) continue;
     for (const row of section.threads) {
       const old = places?.keys.get(row.thread_id);
-      const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
+      const holds = old !== undefined && old.group === section.id && (!sorted || (row.thread_id === sort.keep && !sort.priority && !places!.ranked));
       const key = holds ? old.key : sort.by ? sort.by(row) : row.last_at;
       keys.set(row.thread_id, { key, group: section.id });
       rows.push({ row, drawn: section.id, key });
     }
   }
   rows.sort((left, right) => right.key.localeCompare(left.key) || left.row.thread_id.localeCompare(right.row.thread_id));
-  return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by } };
+  return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by, ranked: !!sort.priority } };
 }
 
 const shippingQuiet = (section: InboxListSection, row: InboxListRow) => section.id === 'quiet' && shipItOn(row.ship_it) && !inboxRowArchived(row);

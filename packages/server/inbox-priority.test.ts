@@ -20,7 +20,11 @@ const roots: string[] = [];
 const servers: InboxServer[] = [];
 const clients: Client[] = [];
 
+const experimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+
 afterEach(async () => {
+  if (experimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  else process.env.PLANNOTATOR_EXPERIMENTAL = experimental;
   for (const client of clients.splice(0)) await client.close().catch(() => {});
   for (const server of servers.splice(0)) server.stop();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -175,7 +179,8 @@ describe("the person's Priority", () => {
     expect(server.store.listRow(a.thread_id)!.priority).toBeUndefined();
   });
 
-  test("an agent's mark is the person's own: true puts the row in Priority, the person's Remove takes it out, false unmarks; agents read none of it", async () => {
+  test("the ranking switched off, an agent's mark is the person's own: true puts the row in Priority, the person's Remove takes it out, false unmarks; agents read none of it", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "-priority-ranking";
     const { dataDir, server, client } = await setup();
     const project = join(dataDir, "..", "docs");
     const send = async (body: string, extra: Record<string, unknown>) =>

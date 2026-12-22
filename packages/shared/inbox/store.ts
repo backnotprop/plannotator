@@ -1391,6 +1391,7 @@ const INDEX_SKIP = new Set([
   "deliveryAlerts",
   "usageRefs",
   "rowsMemo",
+  "rankedMemo",
   "summaryPool",
   "rowCommentWords",
   "previewLines",
@@ -1739,6 +1740,8 @@ export class InboxStore {
    * never carries it (the server's list model does).
    */
   private priorityState: InboxPriorityState = { threads: [], off: [], items: [] };
+  /** The last `priorityRanking()`: every list read asks for it, and only a store line, the Priority file or a snooze moves it. */
+  private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
   /** Told when the person's Priority changes (no store line is written for it). */
   private readonly priorityListeners = new Set<() => void>();
   private readonly deletionListeners = new Set<() => void>();
@@ -3528,12 +3531,22 @@ export class InboxStore {
 
   /** The ranking of this computer's threads: the person's own adds, then the agents' items that still stand; a snoozed thread is in neither. */
   priorityRanking(): InboxRankedThread[] {
+    const snoozed = this.snoozedThreads();
+    const memo = this.rankedMemo;
+    const snoozedKey = [...snoozed].join(" ");
+    if (memo && memo.seq === this.seq && memo.changes === this.changes && memo.state === this.priorityState && memo.snoozed === snoozedKey) return memo.rows.slice();
+    const rows = this.buildRanking(snoozed);
+    this.rankedMemo = { seq: this.seq, changes: this.changes, state: this.priorityState, snoozed: snoozedKey, rows };
+    return rows.slice();
+  }
+
+  private buildRanking(snoozed: ReadonlySet<string>): InboxRankedThread[] {
+    if (this.priorityState.threads.length === 0 && this.priorityState.items.length === 0) return [];
     const pins = new Map(this.priorityState.threads.filter((e) => !e.by).map((e) => [e.thread_id, e.at]));
     const ranked = new Map(this.priorityState.items.flatMap((item) => {
       const standing = this.standingItem(item);
       return standing && (pins.has(item.thread_id) || !this.takenOut(item.thread_id, standing.newest)) ? [[item.thread_id, { ...item, blocks: standing.blocks }] as const] : [];
     }));
-    const snoozed = this.snoozedThreads();
     return [...new Set([...pins.keys(), ...ranked.keys()])]
       .flatMap((id): InboxRankedThread[] => {
         const row = this.listRow(id);
@@ -3549,7 +3562,7 @@ export class InboxStore {
           why: item?.why ?? null,
           urgency: item?.urgency ?? null,
           blocks: item?.blocks ?? [],
-          blocked_by: item?.blocked_by ?? [],
+          blocked_by: (item?.blocked_by ?? []).filter((ref) => this.stillBlocked(ref)),
           ...(item?.by ? { by: item.by } : {}),
         }];
       })
