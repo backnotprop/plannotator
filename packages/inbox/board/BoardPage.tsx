@@ -375,11 +375,12 @@ export function BoardPage(props: BoardPageProps) {
   const sendCardTo = async (card: InboxCardWire, to: NonNullable<NewCardInput["to"]>, key: string): Promise<InboxCardWire> => {
     if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: cardMessageBody(card.title, card.notes, card.id) };
     const body = sendTry.current.body;
-    // A linked machine's card goes to an agent there, through that machine's Inbox.
-    const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, farMachine(card));
+    const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, to.machine ?? farMachine(card));
     return (await inboxApi.editCard(card.id, { op: 'send', thread_id: started.thread_id })).card;
   };
 
+  /** The card's tag, as the computer that takes the card names it. */
+  const tagOn = (input: NewCardInput) => (across && input.to?.machine ? across.there(input.initiative, input.to.machine) : input.initiative);
   /** Where a dialog's card lives: its project, or (a folder with no project yet) the session the thread makes it in. */
   const targetOf = (input: NewCardInput): string =>
     input.mode === 'send' && input.to ? (input.to.project.id ? `project:${input.to.project.id}` : `session:${input.to.session}`) : `project:${input.project ?? ''}`;
@@ -396,9 +397,9 @@ export function BoardPage(props: BoardPageProps) {
       return {
         key,
         run: async () => {
-          const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) });
+          const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, to.machine);
           return (
-            await inboxApi.createCard({ title: input.title, notes: input.notes, refs: input.refs, thread_id: started.thread_id, idempotency_key: key, initiative: input.initiative })
+            await inboxApi.createCard({ title: input.title, notes: input.notes, refs: input.refs, thread_id: started.thread_id, idempotency_key: key }, to.machine, tagOn(input))
           ).card;
         },
       };
@@ -406,7 +407,7 @@ export function BoardPage(props: BoardPageProps) {
     const project = input.mode === 'send' && input.to ? input.to.project.id : input.project;
     return {
       key,
-      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column, idempotency_key: key, initiative: input.initiative })).card,
+      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column, idempotency_key: key }, input.to?.machine, tagOn(input))).card,
     };
   };
 
@@ -454,7 +455,7 @@ export function BoardPage(props: BoardPageProps) {
       card = (await inboxApi.editCard(card.id, { op: 'edit', title: input.title, notes: input.notes })).card;
     }
     for (const ref of input.refs) if (!was || !was.refs.includes(ref)) card = (await inboxApi.editCard(card.id, { op: 'link', ref })).card;
-    if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
+    if ((card.initiative ?? null) !== tagOn(input)) card = (await inboxApi.setCardInitiative(card.id, tagOn(input))).card;
     // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
     if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
     dialogCard.current = card;
@@ -472,7 +473,7 @@ export function BoardPage(props: BoardPageProps) {
     const key = dialogKey.current || newUuid();
     dialogKey.current = key;
     try {
-      const card = await dialogCardFor(across ? { ...input, initiative: await across.here(input.initiative) } : input);
+      const card = await dialogCardFor(across && !input.to?.machine ? { ...input, initiative: await across.here(input.initiative) } : input);
       // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
       const elsewhere = project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
       if (input.mode === 'send' && input.to) {
@@ -818,9 +819,8 @@ export function BoardPage(props: BoardPageProps) {
       </div>
       {creating && (
         <NewCardDialog
-          projects={homeProjects}
-          defaultProject={props.defaultProject}
-          sessions={sessions}
+          projects={homeProjects} defaultProject={props.defaultProject}
+          sessions={sessions} machines={props.machines?.all}
           home={props.home}
           phone={phone}
           initialMode={creating}

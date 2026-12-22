@@ -106,7 +106,7 @@ for (const scheme of ['light', 'dark'] as const)
     await row(page, world.ask).click({ button: 'right' });
     await expect(menu(page).getByRole('menuitem', { name: 'Remove from Priority' })).toBeVisible();
     await menu(page).locator('[data-row-action="priority-remove"]').click();
-    await expect(toast(page)).toContainText('Removed from Priority');
+    await expect(toast(page)).toContainText('Back in its usual place');
     await expect(toast(page)).toContainText('“Which search index should the docs use?”');
     await expect(row(page, world.ask)).toBeVisible();
     await page.screenshot({ path: join(shots, `desktop-${scheme}-removed.png`) });
@@ -122,6 +122,33 @@ for (const scheme of ['light', 'dark'] as const)
     await context.close();
   });
 
+/** A finger held on a row until its sheet is up: as iOS sends its touch events to the page (WebKit has no touch channel to drive). */
+async function hold(page: Page, id: string) {
+  const box = (await row(page, id).boundingBox())!;
+  await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y)!;
+      const point = { identifier: 1, clientX: x, clientY: y, pageX: x, pageY: y, target: el };
+      const start = new Event('touchstart', { bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(start, 'touches', { value: [point] });
+      Object.defineProperty(start, 'changedTouches', { value: [point] });
+      el.dispatchEvent(start);
+      (window as unknown as { __held: Element }).__held = el;
+    },
+    { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+  );
+  await page.waitForTimeout(700);
+  await expect(page.locator('.ib-pm-pos[data-phone] [data-row-menu]')).toBeVisible();
+  await page.evaluate(() => {
+    const el = (window as unknown as { __held: Element }).__held;
+    const end = new Event('touchend', { bubbles: true, cancelable: true, composed: true });
+    Object.defineProperty(end, 'touches', { value: [] });
+    Object.defineProperty(end, 'changedTouches', { value: [{ identifier: 1, target: el }] });
+    el.dispatchEvent(end);
+  });
+  await page.waitForTimeout(500);
+}
+
 for (const scheme of ['light', 'dark'] as const)
   test(`iPhone 15 (WebKit, ${scheme}): a held row's sheet adds it to Priority; the toast's Undo takes it out`, async () => {
     const { defaultBrowserType: _ignored, ...device } = devices['iPhone 15'];
@@ -136,30 +163,7 @@ for (const scheme of ['light', 'dark'] as const)
       const target = world.news[0]!;
       await expect(row(page, target)).toBeVisible();
 
-      // The hold, as iOS sends its touch events to the page (WebKit has no touch channel to drive).
-      const box = (await row(page, target).boundingBox())!;
-      await page.evaluate(
-        ({ x, y }) => {
-          const el = document.elementFromPoint(x, y)!;
-          const point = { identifier: 1, clientX: x, clientY: y, pageX: x, pageY: y, target: el };
-          const start = new Event('touchstart', { bubbles: true, cancelable: true, composed: true });
-          Object.defineProperty(start, 'touches', { value: [point] });
-          Object.defineProperty(start, 'changedTouches', { value: [point] });
-          el.dispatchEvent(start);
-          (window as unknown as { __held: Element }).__held = el;
-        },
-        { x: box.x + box.width / 2, y: box.y + box.height / 2 },
-      );
-      await page.waitForTimeout(700);
-      await expect(page.locator('.ib-pm-pos[data-phone] [data-row-menu]')).toBeVisible();
-      await page.evaluate(() => {
-        const el = (window as unknown as { __held: Element }).__held;
-        const end = new Event('touchend', { bubbles: true, cancelable: true, composed: true });
-        Object.defineProperty(end, 'touches', { value: [] });
-        Object.defineProperty(end, 'changedTouches', { value: [{ identifier: 1, target: el }] });
-        el.dispatchEvent(end);
-      });
-      await page.waitForTimeout(500);
+      await hold(page, target);
       await expect(menu(page).locator('[data-row-action="priority-add"]')).toHaveText('Add to Priority');
       await page.screenshot({ path: join(shots, `iphone-${scheme}-sheet.png`) });
 
@@ -171,6 +175,21 @@ for (const scheme of ['light', 'dark'] as const)
       await toast(page).locator('[data-toast-undo]').tap();
       await expect(pin(page, target)).toHaveCount(0);
       expect(await priorityOnServer(page, target)).toBeNull();
+
+      const removed = async (id: string) => {
+        await page.request.post(`${world.url}/api/inbox/threads/${id}/priority`, { data: { serverSession: (await (await page.request.get(`${world.url}/api/inbox/health`)).json()).serverSession, priority: true } });
+        await page.reload();
+        await expect(pin(page, id)).toBeVisible();
+        await hold(page, id);
+        await menu(page).locator('[data-row-action="priority-remove"]').tap();
+      };
+      await removed(target);
+      await expect(toast(page)).toContainText('Removed from Priority');
+      await expect(row(page, target)).toHaveCount(0);
+      await removed(world.ask);
+      await expect(toast(page)).toContainText('Back in its usual place');
+      await expect(row(page, world.ask)).toBeVisible();
+      await page.screenshot({ path: join(shots, `iphone-${scheme}-stays.png`) });
       expect(errors).toEqual([]);
       await context.close();
     } finally {

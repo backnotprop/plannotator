@@ -225,7 +225,7 @@ test.skipIf(!hasDom)('Remove from Priority names the thread; its Undo puts back 
   expect(items().slice(0, 4)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Remove from Priority']);
   await choose('priority-remove');
 
-  await until(() => toast()?.textContent?.includes('Removed from Priority') === true, 'the toast');
+  await until(() => toast()?.textContent?.includes('Back in its usual place') === true, 'the toast');
   expect(toast()!.textContent).toContain(`“${subject}”`);
   expect((await serverRow(ids.waiting))!.priority).toBeNull();
 
@@ -235,17 +235,18 @@ test.skipIf(!hasDom)('Remove from Priority names the thread; its Undo puts back 
   await until(() => live().includes('Back in Priority.'), 'the live line');
 });
 
-test.skipIf(!hasDom)('Remove from Priority is offered on a thread an agent ranked, and takes it out of the ranking; Undo ranks it again', async () => {
+test.skipIf(!hasDom)('Clear its ranking is offered on a waiting thread an agent ranked, and takes it out of the ranking; Undo ranks it again', async () => {
   const { serverSession } = await serverList();
   expect((await loopback(`/api/inbox/threads/${ids.waiting}/priority`, 'POST', JSON.stringify({ serverSession, item: true, priority: { why: 'Holds up the release' } }))).status).toBe(200);
   const ranked = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
   await renderApp();
   await openMenu(ids.waiting);
-  expect(items()).toContain('Remove from Priority');
+  expect(items()).toContain('Clear its ranking');
+  expect(items()).not.toContain('Remove from Priority');
   expect(items()).not.toContain('Add to Priority');
   await choose('priority-remove');
   await until(async () => !(await ranked()).includes(ids.waiting), 'it out of the ranking');
-  await until(() => toast()?.querySelector('[data-toast-undo]') != null, 'the toast');
+  await until(() => toast()?.textContent?.includes('Back in its usual place') === true, 'the toast');
   await undo();
   await until(async () => (await ranked()).includes(ids.waiting), 'it ranked again');
 });
