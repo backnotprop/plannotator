@@ -24,9 +24,10 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
-import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
+import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf } from "./inbox-launch-antigravity";
 import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -79,7 +80,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
   const fake = installFakeAgyLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withAgy === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agy)
   });
@@ -318,8 +319,6 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("antigravity");
     expect(block.not_ready).toContainEqual({ agent: "antigravity", name: "Antigravity", code: "missing" });
-    // Never offered on Windows (no lookup there).
-    expect(findAgy("win32", { PATH: ready.fake.bin })).toBeNull();
   });
 
   test("Send runs `agy acp` in the folder, makes a session with the Inbox MCP server named for the Inbox's id, and the root is its first prompt", async () => {

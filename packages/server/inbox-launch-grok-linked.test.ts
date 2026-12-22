@@ -12,6 +12,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -28,7 +29,7 @@ describe("a Grok Build session from another linked computer", () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-grok-linked-")));
     fake = installFakeGrokLaunch(join(root, "fake"));
     process.env.PLANNOTATOR_TEST_SANDBOX = root;
-    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${fake.bin}:/usr/bin:/bin`;
+    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(fake.bin);
   });
   afterAll(() => {
     for (const server of servers) server.stop();

@@ -1,0 +1,21 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+
+/** `bin/<name>` that runs `script` (in `bin`): a shell script, or on Windows the `.cmd` npm installs, run by the real Node. */
+export function writeFakeProgram(bin: string, name: string, script: string): void {
+  if (process.platform === "win32") {
+    writeFileSync(join(bin, `${name}.cmd`), `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\n"node"  "%dp0%\\${script}" %*\r\n`);
+    return;
+  }
+  writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, script)}" "$@"\n`);
+  chmodSync(join(bin, name), 0o755);
+}
+
+/** A PATH with `bins` first and only the system's own programs (and, on Windows, Node) after them. */
+export function fakeProgramPath(...bins: string[]): string {
+  if (process.platform !== "win32") return [...bins, "/usr/bin", "/bin"].join(delimiter);
+  const node = Bun.which("node");
+  if (!node) throw new Error("Node.js must be on PATH: the stand-in agents run on it");
+  const system = process.env.SystemRoot ?? "C:\\Windows";
+  return [...bins, dirname(node), join(system, "System32"), system].join(delimiter);
+}

@@ -17,8 +17,9 @@ import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeMuseLaunch, type FakeMuseLaunchState } from "../../tests/helpers/fake-muse-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
-import { findMuse, museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
+import { museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -62,7 +63,7 @@ function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login
   const fake = installFakeMuseLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withMuse === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake muse)
   });
@@ -128,12 +129,11 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     expect(scheduled.list()).toHaveLength(0);
   });
 
-  test("not offered when muse is missing or its ACP is switched off in the env, never on Windows; the other agents still are", async () => {
+  test("not offered when muse is missing or its ACP is switched off in the env; the other agents still are", async () => {
     const missing = setup({ withMuse: false });
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("muse");
     expect(block.not_ready).toContainEqual({ agent: "muse", name: "Muse Code", code: "missing" });
-    expect(findMuse("win32", { PATH: missing.fake.bin })).toBeNull();
 
     const off = setup({ own: { MUSE_EXPERIMENTAL_ACP: "off" } });
     const offBlock = (await off.launch.composeBlock())!;

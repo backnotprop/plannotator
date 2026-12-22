@@ -8,11 +8,12 @@
  * each shape on purpose; no agent ever runs.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { resolveInboxLaunch } from "@plannotator/shared/config";
+import { fakeProgramPath, writeFakeProgram } from "../../tests/helpers/fake-program";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import type { LaunchEnv } from "./inbox-launch-env";
@@ -155,18 +156,17 @@ function setup() {
   const folder = join(root, "project");
   for (const dir of [home, bin, dataDir, folder]) mkdirSync(dir, { recursive: true, mode: 0o755 });
   for (const program of ["vibe-acp", "agy"]) {
-    writeFileSync(join(bin, program), "#!/bin/sh\nexit 1\n");
-    chmodSync(join(bin, program), 0o755);
+    writeFakeProgram(bin, program, "never-run.js");
   }
-  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` };
+  const env = { HOME: home, PATH: fakeProgramPath(bin) };
   const logs: string[] = [];
   const ctx: LaunchHostContext = {
     dataDir,
     homeDir: home,
-    platform: "darwin",
+    platform: process.platform,
     selfCommand: ["plannotator"],
     ownEnv: () => env,
-    environment: async () => createAgentEnvironmentFor({ platform: "darwin", homeDir: home, env }),
+    environment: async () => createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env }),
     shell: () => null,
     loginEnv: async (): Promise<LaunchEnv> => ({ ...env }),
     config: () => resolveInboxLaunch({}),

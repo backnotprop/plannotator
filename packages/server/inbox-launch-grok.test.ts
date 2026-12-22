@@ -16,9 +16,10 @@ import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeGrokLaunch, type FakeGrokLaunchState } from "../../tests/helpers/fake-grok-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { acpInboxToolAction } from "./inbox-launch-acp-inbox-tool";
-import { findGrok, grokAttachCommand, grokExitedEarly, grokStartFailure, GROK_CANNOT_LOAD, GROK_SIGNED_OUT, GROK_TOO_OLD } from "./inbox-launch-grok";
+import { grokAttachCommand, grokExitedEarly, grokStartFailure, GROK_CANNOT_LOAD, GROK_SIGNED_OUT, GROK_TOO_OLD } from "./inbox-launch-grok";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -62,7 +63,7 @@ function setup(options: { state?: FakeGrokLaunchState; withGrok?: boolean; login
   const fake = installFakeGrokLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withGrok === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake grok)
   });
@@ -133,12 +134,11 @@ describe("Grok Build through the launch engine, against the fake grok", () => {
     expect(scheduled.list()).toHaveLength(0);
   });
 
-  test("not offered when grok is missing, never on Windows", async () => {
+  test("not offered when grok is missing", async () => {
     const missing = setup({ withGrok: false });
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("grok");
     expect(block.not_ready).toContainEqual({ agent: "grok", name: "Grok Build", code: "missing" });
-    expect(findGrok("win32", { PATH: missing.fake.bin })).toBeNull();
   });
 
   test("Send runs `grok agent stdio` in the folder, authenticates, passes the Inbox MCP server named for the Inbox's id, and the root is its first prompt", async () => {

@@ -19,6 +19,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
 import { VIBE_DECLINED_NOTE, vibeDecision } from "./inbox-launch-vibe-permission";
@@ -59,7 +60,7 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullP
   const fake = installFakeVibeLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withVibe === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake vibe-acp)
   });

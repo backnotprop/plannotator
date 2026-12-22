@@ -16,9 +16,10 @@ import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/co
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch, type FakeAcpCliLaunchState } from "../../tests/helpers/fake-acp-cli-launch";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxLaunch } from "./inbox-launch";
-import { acpTableAttachCommand, acpTableWordsOf, findAcpTableCli } from "./inbox-launch-acp-agents";
+import { acpTableAttachCommand, acpTableWordsOf } from "./inbox-launch-acp-agents";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -71,7 +72,7 @@ function setup(agent: InboxAcpTableAgent, options: { state?: FakeAcpCliLaunchSta
   const fake = installFakeAcpCliLaunch(join(root, "fake"), FAKE_ACP_CLIS[agent], options.state ?? {});
   const bin = options.withCli === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
   });
@@ -144,12 +145,11 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
       expect(scheduled.list()).toHaveLength(0);
     });
 
-    test("not offered when its command is missing, never on Windows", async () => {
+    test("not offered when its command is missing", async () => {
       const missing = setup(agent, { withCli: false });
       const block = (await missing.launch.composeBlock())!;
       expect(block.agents.map((a) => a.agent)).not.toContain(agent);
       expect(block.not_ready).toContainEqual({ agent, name, code: "missing" });
-      expect(findAcpTableCli(agent, "win32", { PATH: missing.fake.bin })).toBeNull();
     });
 
     test("Send runs its ACP command in the folder, passes the Inbox MCP server named for the Inbox's id, and the root is its first prompt", async () => {

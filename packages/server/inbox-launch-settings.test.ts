@@ -179,15 +179,15 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: only native Pi and Codex starts are enabled, and the switch still opts out", async () => {
+  test("Windows: the agents proven there start, Claude Code does not yet, and the switch still opts out", async () => {
+    const agents = ["pi", "codex", "antigravity", "grok", "muse", "mistral-vibe", "kiro", "copilot", "devin", "droid"];
     const windows = setup({ enabled: null, platform: "win32" });
     expect(windows.launch.enabled()).toBe(true);
-    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["pi", "codex"], enabled: true });
-    expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
-    expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
+    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: agents, enabled: true });
+    for (const agent of agents) expect(windows.launch.target({ launch: { agent, folder: "~/code" } })).toMatchObject({ agent });
     expect(() => windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toThrow();
     expect((await windows.post({ enabled: false })).status).toBe(200);
-    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["pi", "codex"], enabled: false, full_permissions: false });
+    expect((await windows.get()).body.launch).toEqual({ supported_agents: agents, enabled: false, full_permissions: false });
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {
