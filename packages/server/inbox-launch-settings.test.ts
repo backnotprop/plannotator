@@ -189,6 +189,17 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect((await windows.get()).body.launch).toEqual({ supported_agents: agents, enabled: false, full_permissions: false });
   });
 
+  test("Windows: starts turned on by hand in config.json keep every agent, and the switch turned back on does not add the rest", async () => {
+    const windows = setup({ enabled: true, platform: "win32" });
+    for (const agent of ["claude-code", "pi", "codex", "opencode", "oh-my-pi", "mistral-vibe"]) expect(windows.launch.offers(agent)).toBe(true);
+    expect((await windows.get()).body.launch).not.toHaveProperty("supported_agents");
+    await windows.post({ enabled: false });
+    expect(windows.launch.enabled()).toBe(false);
+    await windows.post({ enabled: true });
+    expect(windows.launch.enabled()).toBe(true);
+    expect(["claude-code", "pi", "codex", "opencode"].filter((agent) => windows.launch.offers(agent))).toEqual(["claude-code", "pi", "codex"]);
+  });
+
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {
     const world = setup({ enabled: null });
     await expect(world.post({ enabled: "false" })).rejects.toMatchObject({ code: "validation_error" });
