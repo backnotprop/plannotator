@@ -26,7 +26,7 @@ interface T {
 /** What the linked computer's side answers a write: held while away, a delete refused while away, gone there, or older there. */
 type Far = "away" | "gone" | "older";
 
-function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> } = {}) {
+function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> | null } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const row = (t: T) => ({ thread_id: t.thread_id, subject: t.subject, thread_name: t.thread_name ?? null, project: { id: "prj_1", name: "api" }, section: t.section ?? "quiet", unread: false, resolved_at: t.resolved_at ?? null, pinned_at: t.pinned_at ?? null, read_at: t.read_at ?? null, ...(t.priority ? { priority: { kind: "person", at: "2026-12-15T09:00:00.000Z" } } : {}), tags: t.tags ?? [], questions: { open: 0 }, message_count: 2, last_at: "2026-12-15T10:00:00.000Z", machine: t.machine });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
@@ -56,7 +56,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
       json,
       self: "plannotator",
       route: async () => route,
-      caller: () => ({ ok: true, by: options.by ?? { host: "codex", session: "s-1", name: "Codex" } }),
+      caller: () => ({ ok: true, by: options.by === undefined ? { host: "codex", session: "s-1", name: "Codex" } : options.by }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -125,7 +125,7 @@ describe("threads by command", () => {
 
   test("a shell's rename carries who ran it and the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: { terminal: true } });
+    const w = world(threads, { by: null });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
     expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
