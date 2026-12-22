@@ -253,7 +253,7 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const own = await getJson(there, `/api/inbox/threads/${thread.thread_id}`);
       const launchId = (own.thread.messages as Json[])[0]!.launch.id as string;
       await waitFor("it started", async () => (await getJson(there, `/api/inbox/threads/${thread.thread_id}`)).thread.messages[0].launch.session_ref !== null);
-      // A permission card's Continue in Terminal: it opens on the computer the agent runs on, only for a press in a window.
+      // A permission card's Answer in Terminal: it opens on the computer the agent runs on, only for a press in a window.
       const opened = [here.fake.osascript().length, there.fake.osascript().length];
       const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
       expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
