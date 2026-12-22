@@ -124,7 +124,14 @@ describe("archived goal threads with scoped coordinator list", () => {
     setEnv("HOME", join(root, "home"));
     setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
     const realTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: []) => realTimeout(fn, ms === COORDINATOR_WATCH_SETTLE_MS ? 20 : ms, ...args)) as typeof setTimeout;
+    let ready = false;
+    const held: (() => void)[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: []) => {
+      if (ms !== COORDINATOR_WATCH_SETTLE_MS) return realTimeout(fn, ms, ...args);
+      if (ready) return realTimeout(fn, 20);
+      held.push(fn);
+      return realTimeout(() => {}, 0);
+    }) as typeof setTimeout;
     restore.push(() => void (globalThis.setTimeout = realTimeout));
 
     const server = await startInboxServer({
@@ -184,6 +191,9 @@ describe("archived goal threads with scoped coordinator list", () => {
     expect(check.text).toContain("g-stopped");
     expect(check.text).toContain("#701");
     expect(check.text).toContain("let go");
+
+    ready = true;
+    for (const look of held) look();
 
     // Watch look also detects the settled goals on the archived threads and writes a batch naming both.
     let found = false;

@@ -441,8 +441,8 @@ test.skipIf(!hasDom)('a slow server: Inbox closes the thread opened while a refr
   const late = await agentSends('Written while the refresh was reading.');
   expect(rowOf(el, late)).toBeNull();
   release();
-  await until(() => rowOf(el, late) !== null || notice(el) !== null || live() === 'Inbox refreshed', 'the read');
-  expect(live()).toBe('Inbox refreshed');
+  await until(() => live() === 'Inbox refreshed', 'the announcement');
+  await until(() => rowOf(el, late) !== null, 'the message written meanwhile');
 }, 30_000);
 
 for (const first of ['record', 'pins']) {
