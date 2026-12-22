@@ -644,7 +644,8 @@ test("an Inbox that never answers: the call goes out again every 20 s, and after
   const nine = calls().get(9)!.call;
   writeFileSync(join(home, ".plannotator", "mcp", nine), `${JSON.stringify({ jsonrpc: "2.0", id: 9, result: { content: [] } })}\n`);
   expect((await until("the long answer", () => answers().get(9))).result).toEqual({ content: [] });
-  expect(existsSync(join(home, ".plannotator", "mcp", `.working.${nine}`))).toBe(false);
+  // The script prints the answer, then removes the mark.
+  await until("the mark removed", () => !existsSync(join(home, ".plannotator", "mcp", `.working.${nine}`)));
   script.stdin.end();
   expect(await script.exited).toBe(0);
 }, 40_000);
