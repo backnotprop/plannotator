@@ -14,6 +14,9 @@ import { inboxWakeCommand, type InboxReplyCommand } from './inbox-contract'
 /** Command sources an Inbox message may run: skills, plugin commands, the person's own commands. Never built-ins or MCP prompts. */
 const ALLOWED_SOURCES: readonly string[] = ['plugin', 'user']
 
+/** Claude Code's own commands that it ships as plugins (`/diff` is `cc-plugin-diff`'s) are built-ins too. */
+const isBuiltin = (command: ListedCommand): boolean => command.source === 'builtin' || (command.plugin ?? '').startsWith('cc-plugin-')
+
 export interface SlashLine {
   name: string
   args: string
@@ -23,6 +26,8 @@ export interface SlashLine {
 export interface ListedCommand {
   name: string
   source: string
+  /** The plugin it comes from, on a `plugin` command. */
+  plugin?: string
 }
 
 /** A command to run, with its arguments: what `$.command.run` takes. */
@@ -138,9 +143,13 @@ export function parseSlashLine(words: string): SlashLine | null {
   return { name: match[1] ?? '', args: (match[2] ?? '').trim() }
 }
 
-/** Whether `name` is an allowed command of the session, by its exact name: a short name never runs a plugin's `x:name`. */
+/**
+ * Whether `name` is an allowed command of the session, by its exact name: a short name never runs a plugin's `x:name`,
+ * and a built-in's name (a bundled skill's too: `/ship`, `/loop`) never runs, whoever else has it.
+ */
 export function isRunnable(name: string, listed: readonly ListedCommand[]): boolean {
-  return listed.some((command) => command.name === name && ALLOWED_SOURCES.includes(command.source))
+  const named = listed.filter((command) => command.name === name)
+  return !named.some(isBuiltin) && named.some((command) => ALLOWED_SOURCES.includes(command.source))
 }
 
 /** The note the wake turn carries in place of the person's command (clean-room tested: one line, no tool calls). */

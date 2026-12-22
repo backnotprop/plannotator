@@ -192,6 +192,26 @@ describe('a slash command sent from the Inbox', () => {
     expect(session.host.ran).toEqual([])
   }, 40_000)
 
+  // Catches: a bundled skill the person also has a skill or command for (`/loop`) running from the Inbox.
+  test("a built-in's name never runs, even when a command of the person's has it too", async () => {
+    const { session, reply } = await world()
+    session.host.commands = [...COMMANDS, { name: 'loop', source: 'user' }, { name: 'loop', source: 'builtin' }]
+    const id = await reply('k1', '/loop 5m check the deploy')
+    expect(await wakeOf(session, id)).toContain('\n\n/loop 5m check the deploy\n\n')
+    await Bun.sleep(500)
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
+  // Catches: one of Claude Code's own commands that it ships as a plugin (`/diff`, as `$.command.list` gives it on 2.1.355) run from the Inbox.
+  test("a command Claude Code ships as its own plugin never runs", async () => {
+    const { session, reply } = await world()
+    session.host.commands = [...COMMANDS, { name: 'diff', source: 'plugin', plugin: 'cc-plugin-diff' }]
+    const id = await reply('k1', '/diff')
+    expect(await wakeOf(session, id)).toContain('\n\n/diff\n\n')
+    await Bun.sleep(500)
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
   // Catches: the command landing inside a running turn as text, where it never runs as a command.
   test('Send now with a command waits for the session to be idle, then goes in as a turn and runs', async () => {
     const { session, reply, sendNow } = await world()
