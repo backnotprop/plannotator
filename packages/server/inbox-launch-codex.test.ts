@@ -887,6 +887,8 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
     const [started] = t.fake.rpc("thread/start");
     expect(started!.params.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"]).toBe("approve");
+    // Codex runs a turn without the tools of a server that is slow to connect, unless it is required.
+    expect(started!.params.config["mcp_servers.plannotator-inbox.required"]).toBe(true);
     await until("the Inbox tool's ask accepted", () => elicitAnswers(t).length === 1);
     expect(elicitAnswers(t)).toEqual([{ action: "accept", content: {} }]);
     // Accepted without a note or a card in the thread.
