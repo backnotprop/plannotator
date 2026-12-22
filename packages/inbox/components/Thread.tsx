@@ -59,7 +59,7 @@ import { chooseOption } from '../thread/pictureChoices';
 import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetId, openChoiceSetOf } from '../optionSets';
 import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
-import { prototypeNames, questionPrototypePages } from '../prototypes';
+import { prototypeNames, questionPrototypePages, type PrototypePress, type PrototypeQuestion } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
@@ -393,7 +393,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Picks saved at once; shown before the server answers, then from the server.
   const [pending, setPending] = useState<ReadonlyMap<string, QuestionAnswer | null>>(new Map());
   // The question whose prototypes are open in the full window (PrototypeWindow.tsx).
-  const [proto, setProto] = useState<{ messageId: string; key: string } | null>(null);
+  const [proto, setProto] = useState<PrototypePress | null>(null);
   const onPickSavesNow = useRef(onPickSaves);
   onPickSavesNow.current = onPickSaves;
   /** The pane closed: the window holds no read for its saves; a save still out says only when the last has landed. */
@@ -2552,17 +2552,18 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!proto) return null;
     const message = thread.messages.find((m) => m.id === proto.messageId);
     const q = message?.questions?.find((x) => x.key === proto.key);
-    if (!message || !q) return null;
-    const letters = choiceLetters(q.choices.map((c) => c.label));
-    const { pages, shared } = questionPrototypePages(q, message, thread.project.root);
-    const options: PrototypeOption[] = q.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: c.recommended, page: pages[i] ?? null }));
+    const shown = proto.question ?? q;
+    if (!message || !shown) return null;
+    const letters = choiceLetters(shown.choices.map((c) => c.label));
+    const { pages, shared } = questionPrototypePages(shown, message, thread.project.root);
+    const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null }));
     if (!options.some((o) => o.page)) return null;
     const start = openingOption(options);
-    const answer = answersOf(message).get(q.key);
-    const locked = !isAgentAuthor(message.author) || !liveMessage(message) || !stillAnswerable(q);
+    const answer = q ? answersOf(message).get(q.key) : undefined;
+    const locked = !q || !isAgentAuthor(message.author) || !liveMessage(message) || !stillAnswerable(q);
     return (
       <PrototypeWindow
-        key={`${message.id}/${q.key}`}
+        key={`${message.id}/${proto.key}`}
         threadId={thread.thread_id}
         options={options}
         start={start}
@@ -2572,7 +2573,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         records={records}
         attachments={allFiles}
         onSaved={saveRecord}
-        onPick={(label) => pick(message.id, q.key, chooseOption(message, q, answer, label))}
+        onPick={(label) => q && pick(message.id, q.key, chooseOption(message, q, answer, label))}
         onClose={() => setProto(null)}
       />
     );
@@ -4337,7 +4338,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The copy menus (CopyMenus.tsx): the header's ⋯ and each open message's.
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
-  const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
+  const tryPrototype = (messageId: string, key: string, question?: PrototypeQuestion) => setProto({ messageId, key, question });
   const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
