@@ -44,7 +44,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
-import { goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { coordinatorThreadIds, goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorFacePick, type CoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
@@ -60,12 +60,22 @@ export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /**
+   * What `read` works out from the records as they stand, uncopied: `list()` copies every thread each ever held. `read`
+   * edits nothing, keeps none of them and does not wait. An ask here has no `details_at`.
+   */
+  readNow<T>(read: (records: readonly InboxCoordinator[]) => T): T;
   /** A switch checks the chats after every record. It needs none of their worker history. */
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   /** Chat and unreleased worker ids, including done threads shown in history. */
   agentThreads(): ReadonlySet<string>;
   /** The same threads apart: the live chats, the chats whose first launch is still their agent, and the threads held. */
   panelThreads(): { chats: ReadonlySet<string>; launches: ReadonlySet<string>; held: ReadonlySet<string> };
+  /**
+   * The threads the coordinators not ended name (`coordinatorThreadIds`), and those held on a linked computer with that
+   * computer. Kept until the record changes: every list read asks, and `list()` copies the whole record.
+   */
+  namedThreads(): { all: ReadonlySet<string>; there: ReadonlyMap<string, string> };
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -503,9 +513,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   let agentThreads: Set<string> | undefined;
   let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
+  let namedThreads: ReturnType<InboxCoordinatorStore["namedThreads"]> | undefined;
   const save = () => {
     agentThreads = undefined;
     panelThreads = undefined;
+    namedThreads = undefined;
     writeFile(file, { v: 1, coordinators: load() });
     tell();
   };
@@ -565,6 +577,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    readNow: (read) => read(load()),
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     agentThreads() {
       return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
@@ -577,6 +590,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         launches: new Set(live.filter((c) => !c.switched).map((c) => c.thread_id)),
         held: new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))),
       });
+    },
+    namedThreads() {
+      if (namedThreads) return namedThreads;
+      const all = new Set<string>();
+      const there = new Map<string, string>();
+      for (const c of load()) {
+        if (c.ended_at) continue;
+        const named = new Set(coordinatorThreadIds(c));
+        for (const id of named) all.add(id);
+        for (const m of c.managed) if (m.machine && named.has(m.thread_id)) there.set(m.thread_id, m.machine);
+      }
+      return (namedThreads = { all, there });
     },
     workerSessions(store) {
       const workers = new Set<string>();

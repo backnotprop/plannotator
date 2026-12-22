@@ -26,6 +26,7 @@ import {
   INBOX_PERMISSION_FULL,
   INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
+  INBOX_PERMISSION_TIMED_OUT,
   inboxPermissionCodeSpans,
   inboxPermissionHandoffWords,
   inboxPermissionCommandSummary,
@@ -37,6 +38,7 @@ import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestio
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
 import { useAgentPlace } from '../agents/placeMark';
+import { onThisComputer } from '../onThisComputer';
 import { AuthorMark, Icon } from '../icons';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { whenTime } from '../format';
@@ -354,7 +356,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const notOpened = outcome === 'terminal' && openFailed;
   // The checklist's marks for a finished item, in place of the agent's: a tick, a cross for a no, a dashed ring for none.
-  const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
+  const mark = outcome === 'deny' || (outcome === 'withdrawn' && followUp === INBOX_PERMISSION_TIMED_OUT) ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
   const kept = outcome === 'always' ? alwaysLabelOf(labels)?.slice(PERMISSION_ALWAYS_PREFIX.length) ?? null : null;
@@ -496,7 +498,9 @@ export function PermissionCard({
   const rex = terminal?.rex || inboxRunInRex(run);
   const place = rex ? 'Rex' : 'Terminal';
   const on = machine ? ` on ${machine.name}` : '';
-  const handoffLabel = terminal?.opens ? `Continue in ${place}${on}` : `Answer in Claude Code${on}`;
+  const safety = terminalOnly || !!read.note;
+  const here = !machine && onThisComputer();
+  const handoffLabel = terminal?.opens ? `Answer in ${place}${on}` : `Answer in Claude Code${on}`;
   const showDialog = () => {
     if (!terminal?.opens) return;
     if (rex) {
@@ -577,7 +581,7 @@ export function PermissionCard({
         <AskerMark author={message.author} />
         <span className="pc-app">{agentNameOf(message.author)}</span>{' '}
         <span className="pc-sub">
-          {phone ? 'waiting' : terminalOnly ? 'is waiting on a safety check' : 'is waiting for your permission'}
+          {phone ? 'waiting' : safety ? 'is waiting on a safety check' : 'is waiting for your permission'}
           {minutes && minutes >= 1 ? ` · ${minutes} min` : ''}
         </span>
         <span className="pc-sp" />
@@ -688,13 +692,15 @@ export function PermissionCard({
                 )}
               </p>
             )}
-            {toTerminal && (
+            {(read.note || (toTerminal && here && terminal)) && (
               <p className="pc-modes">
-                <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
-                  {handoffLabel}
-                </button>
-                {noWindow && <span>{noWindow}</span>}
-                {copyAttach}
+                {read.note && <span data-perm-note="">{read.note}</span>}
+                {toTerminal && here && terminal?.opens && (
+                  <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
+                    {handoffLabel}
+                  </button>
+                )}
+                {toTerminal && here && copyAttach}
               </p>
             )}
           </>

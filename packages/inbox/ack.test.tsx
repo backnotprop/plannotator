@@ -203,7 +203,7 @@ test.skipIf(!hasDom)('no plain 👍 while a question waits: the foot is Reply an
   expect(footButtons(el)).toEqual(['Reply', '1 open question']);
 });
 
-test.skipIf(!hasDom)('the message\'s 👍 draws the pill, with no toast; the row moves to Quiet; Z takes it back', async () => {
+test.skipIf(!hasDom)('the message\'s 👍 draws the pill, with no toast; the row reads as read; Z takes it back', async () => {
   const thread = world.news[1]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => face(el, thread) !== null, 'the message face');
@@ -222,12 +222,9 @@ test.skipIf(!hasDom)('the message\'s 👍 draws the pill, with no toast; the row
   expect(el.querySelector('.ib-toast')).toBeNull();
   expect((await serverRow(thread)).section).toBe('quiet');
 
-  // Leave the thread: the row settles in Quiet, with no words for the 👍 (the owner, 2026-12-16).
+  // Leave the thread: the row settles read, with no words for the 👍 (the owner, 2026-12-16).
   act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
-  await until(() => el.querySelector('[data-section-id="quiet"] .ib-band') !== null, 'the Quiet band');
-  // Quiet is folded: open it.
-  act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
-  await until(() => el.querySelector(`[data-section-id="quiet"] [data-row="${thread}"]`) !== null, 'the row in Quiet');
+  await until(() => el.querySelector(`.ib-listcol [data-row="${thread}"] .ib-u`) === null, 'the row read');
   expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).not.toContain('Looks good');
 
   // Z inside the Undo window (the toast is kept unseen): the ack and its Mark read are gone.

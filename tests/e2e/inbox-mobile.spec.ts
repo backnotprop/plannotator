@@ -361,6 +361,11 @@ for (const phone of [
         const el = row.closest(".ib-lbody")!;
         el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 48;
       });
+      // Rows never on screen before take their real height a frame or two after they come into view.
+      const place = () => holdingRow.evaluate((row) => `${row.closest('.ib-lbody')!.scrollTop} ${Math.round(row.getBoundingClientRect().top)}`);
+      let settled = '';
+      await expect.poll(async () => settled === (settled = await place()), { intervals: [100] }).toBe(true);
+      await expect(holdingRow).toBeInViewport({ ratio: 1 });
       const scrolled = await list.evaluate((el) => el.scrollTop);
       expect(scrolled).toBeGreaterThan(0);
       await holdingRow.click();
@@ -369,6 +374,7 @@ for (const phone of [
       await page.locator('[data-phone-back]').click();
       await expect(page.locator('.ib-listcol')).toBeVisible();
       expect(await list.evaluate((el) => el.scrollTop)).toBe(scrolled);
+      expect(await place()).toBe(settled);
       expect(await page.evaluate(() => window.location.hash)).toBe('');
 
       await list.evaluate((el) => el.scrollTo({ top: 0 }));
@@ -415,7 +421,6 @@ for (const phone of [
       expect(await page.evaluate(() => window.location.hash)).toBe('');
 
       // The browser's own back (the iOS swipe, Android's back) does the same.
-      // (A thread with an open question: the ones read without one are folded under Quiet by now.)
       await page.locator(`.ib-mrow[data-thread-id="${world.threads.holding}"]`).click();
       await expect(page.locator('section.ib-pane')).toBeVisible();
       await page.goBack();

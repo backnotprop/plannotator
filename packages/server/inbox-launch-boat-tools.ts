@@ -28,6 +28,7 @@ import { inboxUploadAttachments, readInboxUpload, receiveInboxUpload } from "@pl
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
+import { boatFolderSwap, boatPathInside, boatPathThere } from "./inbox-boat-paths";
 import { BoatError, boatCall, boatMachine, type BoatFetch } from "./inbox-boat-machine";
 import { BOAT_CHANNEL_LINE_MAX, boatChannels, type BoatCalls } from "./inbox-boat-process";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
@@ -215,15 +216,7 @@ export interface LaunchBoatToolsOptions {
   times?: { commandMs?: number; workingMs?: number; fileMs?: number };
 }
 
-/** `from` as `to` in JSON text, as inbox-launch-boat.ts swaps folders: the folder itself or a path in it, never a sibling. */
-function folderSwap(from: string, to: string): (text: string) => string {
-  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
-  const found = new RegExp(`${inJson(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g");
-  return (text) => text.replace(found, () => inJson(to));
-}
-
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
 
 interface Live {
   place: BoatPlace;
@@ -328,7 +321,8 @@ done`;
   };
 
   /** The machine's path for one here: the launch's folder is its folder there. */
-  const thereOf = (live: Live, path: string) => (inside(path, live.place.here) ? live.place.there + path.slice(live.place.here.length) : path);
+  const thereOf = (live: Live, path: string) => boatPathThere(path, live.place.here, live.place.there);
+  const toldOf = (live: Live, path: string) => (process.platform === "win32" ? thereOf(live, path) : path);
 
   /**
    * The attachments, read from the machine by the local rules (shared/inbox/attachments.ts `recordInboxAttachments`):
@@ -356,11 +350,11 @@ done`;
         throw new InboxError("validation_error", `${field}: ${message}`, { field });
       };
       const it = seen[k++];
-      if (!it || it.type === "n") return refuse(`${path}: no such file.`);
+      if (!it || it.type === "n") return refuse(`${toldOf(live, path)}: no such file.`);
       const realRefusal = inboxAttachmentNameRefusal(it.real);
       if (realRefusal) refuse(`${basename(path)} resolves to ${basename(it.real)}: ${realRefusal}`);
-      if (it.type === "d") refuse(`${path}: a folder. Attach the files in it, or a zip of them.`);
-      if (it.type !== "f") refuse(`${path}: not a regular file.`);
+      if (it.type === "d") refuse(`${toldOf(live, path)}: a folder. Attach the files in it, or a zip of them.`);
+      if (it.type !== "f") refuse(`${toldOf(live, path)}: not a regular file.`);
       if (it.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("upload_too_large", `${field}: Not attached: a file is at most ${Math.round(INBOX_UPLOAD_MAX_BYTES / (1024 * 1024))} MB.`, { field });
       return it;
     });
@@ -373,7 +367,7 @@ done`;
     // Its answer names the file it sent, as a local agent's does; the record keeps the copy.
     attachments.forEach((attachment, index) => {
       const path = paths0[index];
-      if (path) named.set(attachment.path, path);
+      if (path) named.set(attachment.path, toldOf(live, path));
     });
     return attachments;
   };
@@ -410,7 +404,7 @@ done`;
     // Another project of the person's is open to it, as to an agent here. A path that is only its machine's is none.
     if (args.project_path !== undefined) {
       const path = typeof args.project_path === "string" ? resolve(folder, args.project_path) : null;
-      if (path === null || (!inside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
+      if (path === null || (!boatPathInside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
     }
     if (PROJECT_ONLY_TOOLS.has(name)) {
       args.project_path ??= folder;
@@ -575,8 +569,7 @@ done`;
         done: lives.get(place.launchId)?.done ?? new Map(),
         answered: lives.get(place.launchId)?.answered ?? answeredBefore(place.dir),
         waits: new Set(),
-        toHere: folderSwap(place.there, place.here),
-        toThere: folderSwap(place.here, place.there),
+        ...boatFolderSwap(place.here, place.there),
       };
       live.unlisten = boatChannels.listen(calls.fetch, place.machine, (line) => heard(live, line));
       lives.set(place.launchId, live);

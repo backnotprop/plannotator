@@ -198,7 +198,7 @@ export type UsageArtifactKind = (typeof USAGE_ARTIFACT_KINDS)[number];
 export const USAGE_FILTERS = ["project", "agent", "tag", "updated", "not_seen", "routines", "pulls", "board_view"] as const;
 export type UsageFilter = (typeof USAGE_FILTERS)[number];
 
-/** The list's views in the ⋮ menu (packages/inbox listView.ts: Smart groups, Simple list, Agents), counted on each day the list was shown in one. */
+/** The list's views in the ⋮ menu (packages/inbox listView.ts: Simple list, Agents; `smart` was Smart groups, removed 2026-12-21, kept in the report's shape), counted on each day the list was shown in one. */
 export const USAGE_LIST_VIEWS = ["smart", "simple", "agents"] as const;
 export type UsageListView = (typeof USAGE_LIST_VIEWS)[number];
 

@@ -1,4 +1,5 @@
 import { Activity, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { noteReturn } from '../holdView';
 
 /**
  * One list per window. While another page covers it, keep the rows already drawn
@@ -8,7 +9,10 @@ import { Activity, useLayoutEffect, useRef, type ReactNode } from 'react';
  */
 export function ListReturn({ list }: { list: ReactNode }) {
   const last = useRef<ReactNode>(null);
+  const shown = useRef(false);
+  if (!list && shown.current) noteReturn();
   useLayoutEffect(() => {
+    shown.current = !!list;
     if (list) last.current = list;
   }, [list]);
   return <Activity mode={list ? 'visible' : 'hidden'}>{list ?? last.current}</Activity>;

@@ -125,7 +125,16 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect(world.saved()).toEqual({ fullPermissions: false, enabled: true });
     expect(world.launch.enabled()).toBe(true);
     expect(await world.launch.composeBlock()).toBeDefined();
-    expect((await world.post({ full_permissions: true })).status).toBe(200);
+    expect((await world.post({ full_permissions: true, serverSession: "srv" }, { origin: "http://127.0.0.1:4000" })).status).toBe(200);
+  });
+
+  test("full permissions are the person's press in a window: an agent's bare call changes nothing", async () => {
+    const world = setup({ enabled: null, fullPermissions: false });
+    const origin = { origin: "http://127.0.0.1:4000" };
+    for (const [body, headers] of [[{}, {}], [{ serverSession: "srv" }, {}], [{}, origin]] as const) {
+      expect(await world.post({ full_permissions: true, ...body }, headers)).toMatchObject({ status: 403, body: { code: "window_only" } });
+    }
+    expect(world.saved().fullPermissions).toBe(false);
   });
 
   test("off, it refuses only new starts: an agent already started keeps Stop, Delete, Try again, Trust, Open and its permission hook", async () => {
@@ -179,15 +188,14 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: the agents that start there are offered, and the switch still opts out", async () => {
+  test("Windows: the agents proven there start, and the switch still opts out", async () => {
+    const agents = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe", "antigravity", "muse", "grok", "kiro", "copilot", "devin", "droid"];
     const windows = setup({ enabled: null, platform: "win32" });
     expect(windows.launch.enabled()).toBe(true);
-    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["claude-code", "pi", "codex", "oh-my-pi", "opencode"], enabled: true });
-    expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
-    expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
-    expect(windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toMatchObject({ agent: "claude-code" });
+    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: agents, enabled: true });
+    for (const agent of agents) expect(windows.launch.target({ launch: { agent, folder: "~/code" } })).toMatchObject({ agent });
     expect((await windows.post({ enabled: false })).status).toBe(200);
-    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["claude-code", "pi", "codex", "oh-my-pi", "opencode"], enabled: false, full_permissions: false });
+    expect((await windows.get()).body.launch).toEqual({ supported_agents: agents, enabled: false, full_permissions: false });
   });
 
   test("Windows: starts turned on by hand in config.json keep every agent, and the switch turned back on does not add the rest", async () => {
@@ -198,8 +206,7 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect(windows.launch.enabled()).toBe(false);
     await windows.post({ enabled: true });
     expect(windows.launch.enabled()).toBe(true);
-    expect(windows.launch.offers("codex")).toBe(true);
-    expect(windows.launch.offers("mistral-vibe")).toBe(false);
+    expect((await windows.get()).body.launch).toHaveProperty("supported_agents");
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {

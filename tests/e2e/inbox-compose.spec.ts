@@ -369,7 +369,7 @@ test('Send with a thread open: the new thread is in Sent at once, without "To Cl
       return id;
     })
     .not.toBe('');
-  const row = page.locator(`.ib-listcol .ib-lbody [data-section-id="sent"] [data-thread-id="${id}"]`);
+  const row = page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"][data-section="sent"]`);
   await expect(row).toBeVisible();
   await expect(row).not.toContainText('To Claude Code');
   // The thread being read is still open, and every other row is where it was.

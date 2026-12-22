@@ -1,17 +1,21 @@
 /**
- * Kiro, Copilot CLI, Devin CLI and Droid sessions from a linked computer, on two real Inboxes in process, linked on
+ * Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid sessions from a linked computer, on two real Inboxes in process, linked on
  * loopback (A and B, each its own temp data dir, Phones off, the test sandbox on), against each agent's fake
- * (tests/helpers/fake-acp-cli-launch.ts). For each: A's window starts it on B, its reply wakes it there, Stop and the
+ * (tests/helpers/fake-*-launch.ts). For each: A's window starts it on B, its reply wakes it there, Stop and the
  * next reply (a `session/load`) go through A's forward, and every ACP process runs in B's folder with B's Inbox as its
  * MCP server. As inbox-launch-grok-linked.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_ACP_TABLE_AGENTS, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
+import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
+import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
+import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -20,25 +24,39 @@ realProcessTimeout();
 type Json = Record<string, any>;
 const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });
 
-describe("Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked computer", () => {
+interface Fake {
+  bin: string;
+  starts(): { pid: number; cwd: string }[];
+  alive(pid: number): boolean;
+  rpc(method: string): { pid: number; params: any }[];
+  promptTexts(): string[];
+}
+const AGENTS: { agent: string; sessionEnv?: string; install: (root: string) => Fake }[] = [
+  { agent: "antigravity", install: installFakeAgyLaunch },
+  { agent: "muse", install: installFakeMuseLaunch },
+  { agent: "mistral-vibe", install: installFakeVibeLaunch },
+  ...INBOX_ACP_TABLE_AGENTS.map(({ host, sessionEnv }) => ({ agent: host, sessionEnv, install: (root: string) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS[host]) })),
+];
+
+describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked computer", () => {
   const servers: InboxServer[] = [];
   const was = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, path: process.env.PLANNOTATOR_TEST_LAUNCH_PATH };
   let root = "";
-  const fakes = {} as Record<InboxAcpTableAgent, ReturnType<typeof installFakeAcpCliLaunch>>;
+  const fakes: Record<string, Fake> = {};
   beforeAll(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-linked-")));
-    for (const { host } of INBOX_ACP_TABLE_AGENTS) fakes[host] = installFakeAcpCliLaunch(join(root, `fake-${host}`), FAKE_ACP_CLIS[host]);
+    for (const { agent, install } of AGENTS) fakes[agent] = install(join(root, `fake-${agent}`));
     process.env.PLANNOTATOR_TEST_SANDBOX = root;
-    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = [...Object.values(fakes).map((fake) => fake.bin), "/usr/bin", "/bin"].join(":");
+    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(...Object.values(fakes).map((fake) => fake.bin));
   });
-  afterAll(() => {
+  afterAll(async () => {
     for (const server of servers) server.stop();
     for (const fake of Object.values(fakes)) for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
     for (const [name, value] of [["PLANNOTATOR_TEST_SANDBOX", was.sandbox], ["PLANNOTATOR_TEST_LAUNCH_PATH", was.path]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(root, { recursive: true, force: true });
+    await removeOnceFree(root);
   });
   const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
   const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;
@@ -67,12 +85,14 @@ describe("Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked co
     mkdirSync(folder, { recursive: true });
     const project = b.store.ensureProject({ name: "project", root: folder });
 
-    // A's New message offers all four in B's group, read through A's forward.
+    // A's New message offers them all in B's group, read through A's forward.
     const farSessions = await getJson(a, `/api/inbox/m/${B}/sessions?compose=1`);
-    expect(((farSessions.launch?.agents ?? []) as Json[]).map((x) => x.agent)).toEqual(expect.arrayContaining(INBOX_ACP_TABLE_AGENTS.map((x) => x.host)));
+    expect(((farSessions.launch?.agents ?? []) as Json[]).map((x) => x.agent)).toEqual(expect.arrayContaining(AGENTS.map((x) => x.agent)));
 
-    for (const { host: agent, sessionEnv } of INBOX_ACP_TABLE_AGENTS) {
-      const fake = fakes[agent];
+    for (const { agent, sessionEnv } of AGENTS) {
+      const whole = fakes[agent]!;
+      const inFolder = () => whole.starts().filter((s) => s.cwd === folder);
+      const fake: Fake = { ...whole, starts: inFolder, rpc: (method) => whole.rpc(method).filter((call) => inFolder().some((s) => s.pid === call.pid)) };
       const sent = await windowPost(a, `/api/inbox/m/${B}/messages`, { to: { launch: { agent, project_id: project.id } }, body: "First job.", thread_name: `Tidy ${agent}`, idempotency_key: `far-${agent}-1` });
       expect([agent, sent.status]).toEqual([agent, 200]);
       const threadId = ((await sent.json()) as { thread_id: string }).thread_id;
@@ -84,7 +104,7 @@ describe("Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked co
       const entry = fake.rpc("session/new")[0]!.params.mcpServers[0];
       expect(entry.name).toBe(agent === "devin" ? "plannotator-inbox-session" : "plannotator-inbox");
       expect(entry.env).toContainEqual({ name: "PLANNOTATOR_DATA_DIR", value: dataB });
-      expect(entry.env).toContainEqual({ name: sessionEnv, value: rootB.to!.session });
+      if (sessionEnv) expect(entry.env).toContainEqual({ name: sessionEnv, value: rootB.to!.session });
       expect(fake.promptTexts().some((text) => text.includes("First job."))).toBe(true);
 
       // A's reply wakes it on B, while it is still running there.

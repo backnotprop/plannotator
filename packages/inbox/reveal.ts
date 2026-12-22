@@ -60,7 +60,7 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['simple_intro', 'smart_suggest', 'deep_inbox', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines', 'grid_notice']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['board', 'bro', 'grill_me_tip', 'personal_agents', 'routines', 'grid_notice']);
 
 /**
  * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or one of

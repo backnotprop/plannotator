@@ -168,15 +168,9 @@ export function RowsIntroWindow({ scene, moving }: { scene: RowsIntroScene; movi
           <Icon name="dots" size={18} />
         </div>
         <div className="ib-rl-lbody">
-          <div className="ib-rl-band">
-            Waiting on you <span className="ib-rl-n">{waiting}</span>
-          </div>
           {WAITING.map((row, i) => (
             <Row key={row.title} row={row} i={i} />
           ))}
-          <div className="ib-rl-band">
-            New since you looked <span className="ib-rl-n">{NEW.length}</span>
-          </div>
           {NEW.map((row, i) => (
             <Row key={row.title} row={row} i={i + WAITING.length} />
           ))}

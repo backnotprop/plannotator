@@ -558,7 +558,8 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(doorWriteKind("cards/seen")).toBe("set");
     expect(doorWriteKind("cards/dropped/seen")).toBe("set");
     expect(doorWriteKind("cards/marks")).toBeNull();
-    expect(doorWriteKind("cards")).toBeNull();
+    // A New card for an agent there is made now or not at all: never one card later with no message sent for it.
+    expect(doorWriteKind("cards")).toBe("now");
     // A linked machine's PR: closed, reopened or merged by that machine's gh / glab, never held. A thread's PRs are held.
     // A review thread started there keeps its PRs there, never held either.
     for (const verb of ["close", "reopen", "merge", "owner"]) expect(doorWriteKind(`pulls/${verb}`)).toBe("forge");

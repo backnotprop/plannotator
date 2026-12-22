@@ -283,7 +283,7 @@ async function same(step: string, regionName: string, here: () => Locator, boat:
   if (shown) {
     let visible = false;
     for (const end = Date.now() + 15_000; !visible && Date.now() < end; ) {
-      await unfoldQuiet(here().page());
+      await showHeld(here().page());
       visible = await here().first().waitFor({ state: 'visible', timeout: 1_000 }).then(() => true, () => false);
     }
     if (!visible) await here().page().screenshot({ path: join(out, `missing-${slug(step)}-${slug(regionName)}.png`) }).catch(() => {});
@@ -293,8 +293,8 @@ async function same(step: string, regionName: string, here: () => Locator, boat:
   let b: Read = { text: '', aria: '' };
   const end = Date.now() + 8_000;
   do {
-    // A row that moved while its list was open waits behind Show, or folds into Quiet: shown as a person would.
-    if (Date.now() > end - 7_000) for (const page of new Set([here().page(), boat().page()])) await unfoldQuiet(page);
+    // A row that moved while its list was open waits behind Show: shown as a person would.
+    if (Date.now() > end - 7_000) for (const page of new Set([here().page(), boat().page()])) await showHeld(page);
     [a, b] = await Promise.all([readRegion(here(), m), readRegion(boat(), m)]);
     [a.aria, b.aria] = [even(a.aria), even(b.aria)];
     if (a.text === b.text && a.aria === b.aria) return;
@@ -317,13 +317,13 @@ const pane = (page: Page) => page.locator('section.ib-pane');
 const coRow = (page: Page, thread: string) => page.locator(`[data-coordinator-list] [data-co-row="${thread}"]`);
 let coordinator: Page;
 
-/** Quiet starts folded (a read thread with nothing waiting sits there): open it, as a person would, so its rows are drawn. */
-async function unfoldQuiet(page: Page): Promise<void> {
+/** Brings in what an open list holds back. */
+async function showHeld(page: Page): Promise<void> {
   // A list open while threads move holds what came in behind its "N … Show" line: shown as a person would.
   const held = page.locator('#ib-list').getByRole('button', { name: / Show$/ });
   if ((await held.count()) > 0) await held.first().click().catch(() => {});
-  const quiet = page.locator('[data-section-id="quiet"] button.ib-band:not([aria-expanded="true"])');
-  if ((await quiet.count()) > 0) await quiet.first().click().catch(() => {});
+  // The rows come in under the pointer, and a hovered row shows its actions in place of its time.
+  await page.mouse.move(2, 2);
 }
 
 /** Every region that shows the two, on this computer's window, the phone and the linked computer's. */
@@ -334,7 +334,7 @@ async function compare(step: string, opts: { phone?: boolean; far?: boolean; gon
   for (const page of [list, laptopList]) {
     const held = page.locator('#ib-list').getByRole('button', { name: / Show$/ });
     if ((await held.count()) > 0) await held.first().click().catch(() => {});
-    await unfoldQuiet(page);
+    await showHeld(page);
   }
   console.log(`[boat-parity] ${new Date().toISOString().slice(11, 19)} ${step}`);
   await same(step, 'list row', () => listRow(list, A.thread), () => listRow(list, B.thread), studio, rowShown);
@@ -625,8 +625,8 @@ test('ten of each, mixed: the list reads in the same order and with the same unr
   // A few read, the same on each side.
   for (const i of [1, 4, 7]) for (const thread of [pairs[i]!.here, pairs[i]!.boat]) await press(studio, `/api/inbox/threads/${thread}/read`);
   const page = await openPage(desktop, studio.url);
-  await expect(page.locator('#ib-list [data-row]').or(page.locator('[data-section-id="quiet"] button.ib-band')).first()).toBeVisible({ timeout: 30_000 });
-  await unfoldQuiet(page);
+  await expect(page.locator('#ib-list [data-row]').first()).toBeVisible({ timeout: 30_000 });
+  await showHeld(page);
   await expect(listRow(page, pairs[9]!.boat)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1_000);
   const rows = await page.locator("#ib-list [data-row]").evaluateAll((els) => els.map((el) => ({ id: el.getAttribute('data-row')!, unread: !!el.querySelector('.ib-u'), text: (el as HTMLElement).innerText })));

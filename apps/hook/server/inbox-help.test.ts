@@ -41,6 +41,7 @@ const help = formatInboxHelp({
   platform: "linux",
   agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: NOTE_HOME, env: { HOME: NOTE_HOME, PATH: "" } }),
   board: true,
+  ranking: true,
 });
 /** The same guide with the Board off (the default): nothing of cards. */
 const helpBoardOff = formatInboxHelp({
