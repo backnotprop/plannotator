@@ -3,7 +3,7 @@
  * that session gets it or reads it, and is never handed over again after that.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "./store";
@@ -74,4 +74,79 @@ test("answers a later reply repeated to the agent are not sent a second time; wo
     store.recordDelivery(answer(host, "", "k2").id, by);
     expect(store.pendingReplies(SESSION)).toHaveLength(words ? 1 : 0);
   }
+});
+
+const ask = (prompt: string, a: string, b: string) => `:::question\n${prompt}\n- [ ] ${a}\n- [ ] ${b}\n:::`;
+let sends = 0;
+/** A Send of picks only (`message_id` when it is another message's), as the window posts it. */
+function picks(store: InboxStore, to: string, list: [question: ReturnType<InboxStore["questionsOf"]>[number], pick: string][], extra: { feedback?: string } = {}) {
+  const questions = list.map(([q, pick]) => ({ key: q.key, revision: q.revision, message_id: q.message_id, answer: { v: 1 as const, key: q.key, kind: q.kind as "single", prompt: q.prompt, selected: [pick] } }));
+  return store.sendReply(to, { words: "", idempotency_key: `picks-${sends++}`, questions, ...extra }).reply;
+}
+const ids = (store: InboxStore, session = SESSION) => store.pendingReplies(session).map((m) => m.id);
+
+test("a changed answer: the old one never goes after the new one, and is owed again if the new one is taken back", () => {
+  const { store, asked } = open(ask("Which port?", "80", "81"));
+  const port = () => store.questionsOf(asked.id)[0]!;
+  const old = picks(store, asked.id, [[port(), "80"]]);
+  const changed = picks(store, asked.id, [[port(), "81"]]);
+  expect(ids(store)).toEqual([changed.id]);
+  store.takeBack(changed.id);
+  expect(ids(store)).toEqual([old.id]);
+  const last = picks(store, asked.id, [[port(), "81"]]);
+  store.recordDelivery(last.id, by);
+  expect(ids(store)).toEqual([]);
+});
+
+test("an answer a later reply repeated is not sent again once the words before both go", () => {
+  const { store, asked, reply } = open(`${ask("Which port?", "80", "81")}\n\n${ask("Which host?", "a", "b")}`);
+  const [port, host] = store.questionsOf(asked.id);
+  const words = reply("words first");
+  picks(store, asked.id, [[port!, "80"]]);
+  store.recordDelivery(picks(store, asked.id, [[host!, "a"]]).id, by);
+  expect(ids(store)).toEqual([words.id]);
+  store.recordDelivery(words.id, by);
+  expect(ids(store)).toEqual([]);
+});
+
+test("a reply stays owed while a later one repeated only some of it: file comments, or an answer on another message", () => {
+  const { store, asked } = open(`${ask("Which port?", "80", "81")}\n\n${ask("Which host?", "a", "b")}`);
+  const [port, host] = store.questionsOf(asked.id);
+  const comments = picks(store, asked.id, [[port!, "80"]], { feedback: "## Comments on plan.md\n\nLine 3: drop this step" });
+  store.recordDelivery(picks(store, asked.id, [[host!, "a"]]).id, by);
+  expect(ids(store)).toEqual([comments.id]);
+
+  const two = open(ask("Which port?", "80", "81"));
+  const next = two.store.sendMessage({ project_id: two.asked.project_id, reply_to: two.asked.id, author: { kind: "agent", host: "claude-code", session: SESSION, name: null }, body: `${ask("Which host?", "a", "b")}\n\n${ask("Which disk?", "x", "y")}`, wakes: true }).message;
+  const [hostThere, disk] = two.store.questionsOf(next.id);
+  const both = picks(two.store, next.id, [[two.store.questionsOf(two.asked.id)[0]!, "80"], [hostThere!, "a"]]);
+  two.store.recordDelivery(picks(two.store, next.id, [[disk!, "x"]]).id, by);
+  expect(ids(two.store)).toEqual([both.id]);
+});
+
+test("a delivery whose mark passes another agent's reply leaves that reply its own reader and time", async () => {
+  const { store, asked, reply } = open();
+  const codex = store.sendMessage({ project_id: asked.project_id, reply_to: asked.id, author: { kind: "agent", host: "codex", session: "ses_codex", name: null }, body: "Codex here", wakes: true }).message;
+  const toClaude = reply("to claude");
+  const toCodex = store.sendReply(codex.id, { words: "to codex", idempotency_key: "to codex" }).reply;
+  store.recordDelivery(toCodex.id, { host: "codex", session: "ses_codex" });
+  const row = () => store.listRows()[0]!;
+  const before = row();
+  await Bun.sleep(5);
+  store.recordDelivery(toClaude.id, by);
+  expect(store.message(asked.id)?.agent_checked_seq).toBe(store.messageCursor(toCodex.id)!);
+  expect(row().sent).toEqual(before.sent);
+  expect(row().sent?.read_by).toBeUndefined();
+});
+
+test("a move takes along what the ended session was owed, never a reply that may have gone to it", () => {
+  const { dir, store, reply } = open();
+  const unsure = reply("may have gone");
+  mkdirSync(join(dir, "inbox", "codex-queue", `${unsure.id}.${SESSION}`), { recursive: true });
+  store.recordDelivery(reply("went").id, by);
+  const waited = reply("waited");
+  const moved = reply("moved");
+  store.readdressMessage(moved.id, { host: "claude-code", session: "ses_new" }, { askerEnded: true, claimAbandoned: () => false });
+  expect(ids(store, "ses_new")).toEqual([waited.id, moved.id]);
+  expect(ids(store)).toEqual([unsure.id]);
 });
