@@ -241,9 +241,6 @@ test("its turn over with the e2e run still going: the rows and the coordinator's
   const laptopPage = await open(laptop.url);
   for (const [page, name] of [[studioPage, '03-studio-list'], [laptopPage, '04-laptop-list']] as const) {
     await expect(listRow(page)).toBeVisible({ timeout: 30_000 });
-    // The Codex thread said nothing of its own, so it is in Quiet: opened (an open one stays open).
-    const quiet = page.locator('.ib-lbody [data-section-id="quiet"] .ib-band');
-    if ((await quiet.getAttribute('aria-expanded')) !== 'true') await quiet.click();
     await expect(listRow(page, far)).toBeVisible({ timeout: 30_000 });
     await shot(page, name);
   }

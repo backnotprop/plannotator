@@ -103,24 +103,14 @@ async function shot(name: string, schemes: readonly ('light' | 'dark')[] = ['dar
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
-/** The sections on screen, top to bottom, each with its thread ids. */
-async function sections(page: Page): Promise<{ id: string; rows: string[] }[]> {
-  return page.locator('.ib-lbody [data-section-id]').evaluateAll((groups) =>
-    groups.map((g) => ({
-      id: g.getAttribute('data-section-id') ?? '',
-      rows: [...g.querySelectorAll('[data-row]')].map((r) => r.getAttribute('data-row') ?? ''),
-    })),
-  );
-}
+/** The section the thread's row carries, or the folded band it is drawn in; null when it is not drawn. */
+const sectionOf = (page: Page, threadId: string): Promise<string | null> =>
+  page.locator(`.ib-lbody [data-thread-id="${threadId}"]`).evaluateAll((rows) => {
+    const group = rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+    return group === 'list' ? rows[0]!.getAttribute('data-section') : group;
+  });
 
-async function sectionOf(page: Page, threadId: string): Promise<string | null> {
-  return (await sections(page)).find((s) => s.rows.includes(threadId))?.id ?? null;
-}
-
-const openQuiet = async (page: Page) => {
-  const band = page.locator('[data-section-id="quiet"] .ib-band');
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-};
+const rowsOf = (page: Page) => page.locator('.ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
 
 test.describe.configure({ mode: 'serial' });
 
@@ -200,17 +190,17 @@ async function chooseRead(page: Page, which: 'read' | 'unread' = 'read'): Promis
   await page.locator(which === 'read' ? '[data-thread-menu] [data-thread-read-item]' : '[data-thread-menu] [data-thread-unread-item]').click();
 }
 
-test('the list before: Stopped, Waiting, then New', async () => {
+test('the list before: newest first, each row in its own state', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(page.locator(`.ib-lbody [data-row="${threads.invoices}"]`)).toBeVisible();
-  const order = (await sections(page)).filter((s) => s.rows.length > 0).map((s) => s.id);
-  expect(order).toEqual(['stopped', 'waiting', 'new']);
+  expect(await rowsOf(page)).toEqual([threads.invoices, threads.search, threads.news, threads.worker]);
   expect(await sectionOf(page, threads.invoices)).toBe('waiting');
+  expect(await sectionOf(page, threads.worker)).toBe('stopped');
   await shot('01-list-before', ['light', 'dark']);
 });
 
-test('a words-only reply keeps the questions open by default; after Skip them, it skips them; the row keeps its place while the thread is open, then sits in Sent below New', async () => {
+test('a words-only reply keeps the questions open by default; after Skip them, it skips them; the row keeps its place while the thread is open, then is first, as sent', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`).click();
   const pane = page.locator('section.ib-pane');
@@ -230,17 +220,14 @@ test('a words-only reply keeps the questions open by default; after Skip them, i
   await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
   // Not on top any more, but the visible list does not move while the person is in the thread.
   await expect(page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveAttribute('data-section', 'sent');
-  expect(await sectionOf(page, threads.invoices)).toBe('waiting');
   await page.waitForTimeout(800);
-  expect(await sectionOf(page, threads.invoices)).toBe('waiting');
+  expect((await rowsOf(page))[0]).toBe(threads.invoices);
   await shot('03-after-reply-held');
-  // Leaving the thread: the row is in Sent, below New since you looked.
+  // Leaving the thread: the row reads as sent, first in the list.
   await page.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
   await expect.poll(() => sectionOf(page, threads.invoices)).toBe('sent');
-  const order = (await sections(page)).filter((s) => s.rows.length > 0).map((s) => s.id);
-  expect(order.indexOf('sent')).toBeGreaterThan(order.indexOf('new'));
-  expect(order[0]).toBe('stopped');
+  expect((await rowsOf(page))[0]).toBe(threads.invoices);
   await shot('04-list-after-reply', ['light', 'dark']);
 });
 
@@ -347,7 +334,7 @@ test('the foot after a pick: the buttons on the left, the draft status right aft
   await expect(pane).toHaveCount(0);
 });
 
-test('Mark read moves the thread to Quiet (no words on its row); a new agent message brings it back to the top', async () => {
+test('Mark read quiets the thread’s row (no words on it); a new agent message brings it back', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.search}"]`).click();
   expect(await readAction(page)).toBe('Mark read');
@@ -355,10 +342,9 @@ test('Mark read moves the thread to Quiet (no words on its row); a new agent mes
   await expect.poll(() => readAction(page)).toBe('Mark unread');
   // No bar in the thread (the owner, 2026-12-01): ⋯'s Mark unread is the way back.
   await expect(page.locator('section.ib-pane')).not.toContainText('It stays out of the top');
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Moves to Quiet');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Marked read');
   await shot('05-thread-read');
   await page.keyboard.press('Escape');
-  await openQuiet(page);
   await expect.poll(() => sectionOf(page, threads.search)).toBe('quiet');
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] [data-count-words]`)).toHaveCount(0);
@@ -427,7 +413,7 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   const heights = await toast.evaluate((el) => {
     // [lead, detail, the actions before the ×]: the real copy of the widest one-line toasts.
     const copies: [string, string, ('reply' | 'undo' | 'drafts')[]][] = [
-      ['Looks good', 'Goes to Claude Code in 10 s · Moves to Quiet', ['undo']],
+      ['Looks good', 'Goes to Claude Code in 10 s', ['undo']],
       ['Draft saved', 'It never sends itself', ['drafts']],
       ['Marked read', 'Claude Code was stopped', ['reply', 'undo']],
       ['Back in your Inbox', '“Retry worker: Stripe 409”', ['undo']],
@@ -606,14 +592,12 @@ test('the row hover action marks read without opening the thread, in place; its 
   await shot('08-row-hover-action', ['light']);
   await action.click();
   await expect(page.locator('section.ib-pane')).toHaveCount(0);
-  // The list holds still (approval "inbox-list-view", R7): the row stays in New, not bold, until the list settles.
+  // The list holds still (approval "inbox-list-view", R7): the row stays where it is, not bold.
   const button = row.locator('[data-thread-id]');
   await expect(button).not.toHaveClass(/\bib-u\b/);
-  expect(await sectionOf(page, threads.news)).toBe('new');
   // No thread open: the same place, centered on the window, 16 px from its bottom edge.
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Marked read');
-  await expect(toast).not.toContainText('Moved to Quiet');
   await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
   const toastBox = await toast.boundingBox();
   const viewport = page.viewportSize()!;

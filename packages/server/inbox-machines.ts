@@ -2164,6 +2164,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
   /** Each linked machine's starred threads, in its own order, from a machine that takes stars from this one. */
   const pinnedIds = (): string[] => [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("star") ? peer.list.pins : []));
+  /** Every linked machine's Priority ranking, as its list last gave it (kept while it is away, as its rows are). */
+  const ranking = () => [...peers.values()].flatMap((peer) => peer.list?.ranking ?? []);
   /** Each linked machine's live tags, from a machine that takes tags from this one (an older one's stay its own). */
   const tagLists = (): { machine: string; tags: InboxInitiative[] }[] =>
     [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("tags") ? [{ machine: peer.id, tags: peer.list.tags }] : []));
@@ -2274,6 +2276,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     sessionNames,
     projectOwner,
     pinnedIds,
+    ranking,
     tagLists,
     tagColourLists,
     cardLists,

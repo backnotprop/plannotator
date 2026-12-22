@@ -5,9 +5,12 @@
  */
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
+import { samePriorityInfo, type PriorityInfo } from '../priorityView/model';
 import { sameTint, type RowTintFields } from '../parts/RowTint';
 
 export interface ListRowProps extends RowTintFields {
+  /** The Priority view's (priorityView/): the row draws as one of its rows. */
+  info?: PriorityInfo;
   row: InboxListRow;
   /** The row's project as the window names it (`windowProjectNames`; another machine's carries that machine's name). */
   project: string;
@@ -69,6 +72,7 @@ export interface ListRowProps extends RowTintFields {
 export function sameListRow(a: ListRowProps, b: ListRowProps): boolean {
   return (
     a.shape === b.shape &&
+    samePriorityInfo(a.info, b.info) &&
     a.project === b.project &&
     a.away === b.away &&
     a.full === b.full &&

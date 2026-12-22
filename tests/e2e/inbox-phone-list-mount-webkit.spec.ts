@@ -1,12 +1,12 @@
 /**
  * A phone's list grows as the person nears its end (packages/inbox/components/phoneRowMount.tsx), in WebKit at an
- * iPhone's size against the compiled binary, with 600 read threads in Quiet:
+ * iPhone's size against the compiled binary, with 600 read threads under four that wait:
  *
- *  - unfolding Quiet draws its first rows, then more until its last drawn row is well past the view, not all 600;
- *  - scrolling down a screen at a time reaches the very last row, the right thread, and every one of the 600 is drawn
- *    by then; after each step the rows drawn reach past the view's foot (nothing but rows in view), Quiet holds rows
+ *  - it draws its first rows, then more until its last drawn row is well past the view, not all of them;
+ *  - scrolling down a screen at a time reaches the very last row, the right thread, and every one is drawn
+ *    by then; after each step the rows drawn reach past the view's foot (nothing but rows in view), the list holds rows
  *    only, and no row is ever taken away;
- *  - Quiet folded and opened again starts at its first rows; one move to the bottom of what is drawn (a drag of the
+ *  - loaded again it starts at its first rows; one move to the bottom of what is drawn (a drag of the
  *    scroll indicator) ends at the very last row, with nothing more from the person;
  *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
  *    thread's row in view and every row still drawn.
@@ -35,11 +35,12 @@ const { defaultBrowserType: _webkit, ...iphone } = devices['iPhone 15'];
 
 const QUIET = 600;
 const WAITING = 4;
+const TOTAL = QUIET + WAITING;
 /** packages/inbox/components/phoneRowMount.tsx `FIRST_ROWS`. */
 const FIRST_ROWS = 60;
 const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
 
-/** The store, written before the Inbox starts. Returns Quiet's thread ids in the order the list draws them, newest first. */
+/** The store, written before the Inbox starts. Returns the read threads' ids in the order the list draws them, newest first. */
 function seedWorld(dataDir: string): string[] {
   refuseRealDataDir(dataDir, 'tests/e2e/inbox-phone-list-mount-webkit.spec.ts');
   let clock = Date.parse('2026-11-20T09:00:00Z');
@@ -89,7 +90,7 @@ test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ ...iphone, reducedMotion: 'reduce' });
   page = await context.newPage();
   await page.goto(url);
-  await expect(page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
 });
 
 test.afterAll(async () => {
@@ -100,69 +101,62 @@ test.afterAll(async () => {
   }
 });
 
-const quietRows = () => page.locator('.ib-lbody [data-section-id="quiet"] > [data-thread-id]');
+const listRows = () => page.locator('.ib-lbody [data-section-id="list"] > [data-thread-id]');
 const body = () => page.locator('.ib-listcol .ib-lbody');
 
-test('unfolded Quiet draws its first rows, then every row as the list is scrolled down to the last one', async () => {
-  await page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band').tap();
-  await expect.poll(() => quietRows().count()).toBeGreaterThanOrEqual(FIRST_ROWS);
-  // It grows ahead of the view by itself, then stops well short of all 600.
+test('the list draws its first rows, then every row as the list is scrolled down to the last one', async () => {
+  await expect.poll(() => listRows().count()).toBeGreaterThanOrEqual(FIRST_ROWS);
+  // It grows ahead of the view by itself, then stops well short of all of them.
   await expect.poll(() => body().evaluate((el) => {
-    const rows = el.querySelectorAll('[data-section-id="quiet"] > [data-thread-id]');
+    const rows = el.querySelectorAll('[data-section-id="list"] > [data-thread-id]');
     return rows[rows.length - 1]!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom > 4 * el.clientHeight;
   })).toBe(true);
   await page.waitForTimeout(1000);
-  expect(await quietRows().count()).toBeLessThan(QUIET);
+  expect(await listRows().count()).toBeLessThan(TOTAL);
   // A screen at a time to the very bottom, two frames apart, as a hand scrolls.
   const steps: { short: number; others: number; rows: number }[] = [];
   for (let i = 0; i < 400; i++) {
     const step = await body().evaluate(async (el) => {
       el.scrollTop += el.clientHeight * 0.9;
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const quiet = el.querySelector('[data-section-id="quiet"]')!;
-      const rows = quiet.querySelectorAll(':scope > [data-thread-id]');
-      // How far the view's foot is past Quiet's last drawn row (0 when the rows reach past it), and Quiet's children
-      // that are neither a row nor its band (a placeholder would be one).
+      const list = el.querySelector('[data-section-id="list"]')!;
+      const rows = list.querySelectorAll(':scope > [data-thread-id]');
+      // How far the view's foot is past the last drawn row (0 when the rows reach past it), and the list's children
+      // that are no row (a placeholder would be one).
       const short = Math.max(0, el.getBoundingClientRect().bottom - rows[rows.length - 1]!.getBoundingClientRect().bottom);
-      const others = [...quiet.children].filter((kid) => !kid.matches('[data-thread-id]') && !kid.querySelector('button.ib-band') && !kid.matches('button.ib-band')).length;
+      const others = [...list.children].filter((kid) => !kid.matches('[data-thread-id]')).length;
       const end = el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
       return { short, others, rows: el.querySelectorAll('[data-thread-id]').length, end };
     });
     steps.push(step);
-    if (step.end && step.rows === QUIET + WAITING) break;
+    if (step.end && step.rows === TOTAL) break;
   }
-  expect(steps[steps.length - 1]!.rows).toBe(QUIET + WAITING);
-  // Before the last row, every step's view ended in rows; Quiet held rows only; the rows drawn only ever grew.
-  expect(steps.slice(0, -1).filter((s) => s.rows < QUIET + WAITING).map((s) => s.short)).toEqual(steps.slice(0, -1).filter((s) => s.rows < QUIET + WAITING).map(() => 0));
+  expect(steps[steps.length - 1]!.rows).toBe(TOTAL);
+  // Before the last row, every step's view ended in rows; the list held rows only; the rows drawn only ever grew.
+  expect(steps.slice(0, -1).filter((s) => s.rows < TOTAL).map((s) => s.short)).toEqual(steps.slice(0, -1).filter((s) => s.rows < TOTAL).map(() => 0));
   expect(Math.max(...steps.map((s) => s.others))).toBe(0);
   expect(steps.every((s, i) => i === 0 || s.rows >= steps[i - 1]!.rows)).toBe(true);
-  await expect(quietRows()).toHaveCount(QUIET);
-  const last = quietRows().last();
+  await expect(listRows()).toHaveCount(TOTAL);
+  const last = listRows().last();
   await expect(last).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
   await expect(last).toContainText(`Quiet ${QUIET - 1}`);
   await expect(last).toBeInViewport();
 });
 
 test('the scroll indicator dragged to the bottom in one move ends at the very last row', async () => {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  await body().evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  // Folded and opened again, Quiet starts at its first rows.
-  await band.tap();
-  await expect(quietRows()).toHaveCount(0);
-  await band.tap();
-  await expect.poll(() => quietRows().count()).toBeGreaterThanOrEqual(FIRST_ROWS);
+  // Loaded again, the list starts at its first rows.
+  await page.reload();
+  await expect.poll(() => listRows().count()).toBeGreaterThanOrEqual(FIRST_ROWS);
   await page.waitForTimeout(1000);
-  expect(await quietRows().count()).toBeLessThan(QUIET);
+  expect(await listRows().count()).toBeLessThan(TOTAL);
   // One move to the bottom of what is drawn, where a drag of the indicator lands; nothing more from the test.
   await body().evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
-  await expect(quietRows()).toHaveCount(QUIET);
+  await expect(listRows()).toHaveCount(TOTAL);
   await expect.poll(() => body().evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
-  await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
-  await expect(quietRows().last()).toBeInViewport();
+  await expect(listRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+  await expect(listRows().last()).toBeInViewport();
 });
 
 test('a thread opened near the bottom, then Back: the list is where it was, its row in view, every row still drawn', async () => {
@@ -184,7 +178,7 @@ test('a thread opened near the bottom, then Back: the list is where it was, its 
   expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
   // Every row is still drawn (none was taken away under the thread), and the row can take focus (a phone's Back
   // leaves focus where it is, App.tsx, as before).
-  await expect(quietRows()).toHaveCount(QUIET);
+  await expect(listRows()).toHaveCount(TOTAL);
   await row.focus();
   await expect(row).toBeFocused();
 });
@@ -198,14 +192,14 @@ test('Back from Settings and Usage restores the last screen of a long list', asy
     await expect(body()).toBeHidden();
     await page.goBack();
     await expect(body()).toBeVisible();
-    await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
-    await expect(quietRows().last()).toBeInViewport();
+    await expect(listRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+    await expect(listRows().last()).toBeInViewport();
     expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
   }
 });
 
 test('keyboard Back from Settings restores the focused row without scrolling to the first one', async () => {
-  const row = quietRows().nth(QUIET - 3);
+  const row = listRows().nth(TOTAL - 3);
   await row.focus();
   await page.keyboard.press('Shift');
   const top = await body().evaluate((el) => el.scrollTop);
@@ -254,10 +248,7 @@ test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve 
   try {
     await desktop.goto(world.url);
     const list = desktop.locator('#ib-list .ib-lbody');
-    const quiet = list.locator('[data-section-id="quiet"]');
-    await expect(quiet.locator('button.ib-band')).toBeVisible();
-    if (!(await quiet.locator('[data-thread-id]').count())) await quiet.locator('button.ib-band').click();
-    const row = quiet.locator(`[data-thread-id="${world.order[400]}"]`);
+    const row = list.locator(`[data-thread-id="${world.order[400]}"]`);
     await desktop.evaluate(() => document.fonts.ready);
     const painted = () => desktop.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     for (const action of ['Settings button', 'Usage sidebar', 'Settings Escape', 'Usage G I']) {

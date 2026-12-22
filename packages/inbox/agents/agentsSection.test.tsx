@@ -811,7 +811,7 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
       {...sidebarProps({
         machines,
         onMessageAgent: noop,
-        agentNewMessage: { linked: true },
+        agentNewMessage: true,
         onAgentRename: async () => true,
         onAgentStop: (a, machine) => stopped.push([a.id, machine]),
       })}

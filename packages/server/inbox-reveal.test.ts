@@ -568,40 +568,13 @@ describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s
   });
 });
 
-describe("Simple list's dialogs: each once per Inbox, never two on one day", () => {
-  const today = () => new Date().toISOString();
-  const twoDaysAgo = () => new Date(Date.now() - 2 * DAY).toISOString();
-  const quiet = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false };
-
-  test('"A lot of threads?" comes to someone who saw "Try Simple list?", once, on a later day; the plain one never after it', async () => {
-    // The store's total is no gate (the page counts the open threads), and an arming 20 days old has not retired it.
-    const armed = { waitingSince: { deep_inbox: new Date(Date.now() - 20 * DAY).toISOString() } };
-    const w = await world({ simpleIntro: "open", threads: 5, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: twoDaysAgo() }, ...armed } } });
-    expect((await w.settings()).reveal.ahead).toContain("deep_inbox");
-    expect((await w.claim("deep_inbox", "deep-key-1")).show).toBe(true);
-    // Spent: another page, tab or computer never gets it again.
-    expect((await w.claim("deep_inbox", "deep-key-2")).show).toBe(false);
-    const deepFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: twoDaysAgo() } } } });
-    expect((await deepFirst.claim("smart_suggest", "smart-key-1")).show).toBe(false);
-  });
-
-  test("the start view: an Inbox used before stays on Smart groups, a new one starts on Simple list, stamped once", async () => {
-    const used = await world({ simpleIntro: "open", threads: 3, config: quiet });
-    expect((await used.settings()).reveal.list_start).toBe("grouped");
-    expect(used.saved().inboxListStart).toBe("grouped");
-    const fresh = await world({ simpleIntro: "open", threads: 0, config: { ...quiet, inboxListStart: "list" } });
-    expect((await fresh.settings()).reveal.list_start).toBe("list");
-  });
-
-  test("never on the day the other was shown, either way", async () => {
-    const afterFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: today() } } } });
-    expect((await afterFirst.settings()).reveal.ahead).not.toContain("deep_inbox");
-    expect((await afterFirst.claim("deep_inbox", "deep-key-3")).show).toBe(false);
-    const afterDeep = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: today() } } } });
-    expect((await afterDeep.claim("simple_intro", "simple-key-1")).show).toBe(false);
-    const afterSmart = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: today() } } } });
-    expect((await afterSmart.claim("deep_inbox", "deep-key-4")).show).toBe(false);
-  });
+test("Simple list's dialogs and Priority's are retired: never offered, and an older page's claim shows none", async () => {
+  const w = await world({ simpleIntro: "open", priorityUsed: false, threads: 101, config: { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false } });
+  const { reveal } = await w.settings();
+  for (const id of ["simple_intro", "smart_suggest", "deep_inbox", "priority"]) {
+    expect([reveal.next, ...(reveal.ahead ?? [])]).not.toContain(id);
+    expect((await w.claim(id as Parameters<typeof w.claim>[0], `${id}-key-1`)).show).toBe(false);
+  }
 });
 
 describe('"Set the rules" (Rules for your agents): last of the later group', () => {
@@ -658,70 +631,6 @@ describe("personal agents: after Snooze, only while none is connected", () => {
     expect(await (await world({ personalAgent: false, config: { ...decided, inboxTool: { openclaw: true } } })).next()).toBeNull();
     expect(await (await world({ personalAgent: false, days: 1, config: decided })).next()).toBeNull();
   });
-});
-
-describe("Priority: after personal agents, only while the person never added a thread to Priority, never on an upgrade day", () => {
-  // The version that has it first ran two days ago (the release start stamps `dueAt` only when none is saved).
-  const decided = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false, inboxReveals: { priority: { dueAt: new Date(Date.now() - 2 * DAY).toISOString() } } };
-  const threadIds = async (w: Awaited<ReturnType<typeof world>>) =>
-    ((await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((s) => s.threads.map((t) => t.thread_id));
-
-  test("three days' use and eight threads: next, shown once, nothing added", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect(await w.next()).toBe("priority");
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.priority.shownAt).toMatch(/^\d{4}-/);
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect((await w.claim("priority", "pq-key-2")).show).toBe(false);
-    expect(w.saved().inboxPriorityIntro).toBeUndefined();
-    expect(await w.next()).toBeNull();
-  });
-
-  test("its Not now holds the next offer three days", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "priority", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-  });
-
-  test("adding a thread to Priority closes it for good, even after the thread is removed again", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect(await w.next()).toBe("priority");
-    const [first] = await threadIds(w);
-    expect((await w.post(`/api/inbox/threads/${first}/priority`, { priority: true })).status).toBe(200);
-    expect(w.saved().inboxPriorityIntro.usedAt).toMatch(/^\d{4}-/);
-    expect(await w.next()).toBeNull();
-    expect((await w.post(`/api/inbox/threads/${first}/priority`, { priority: false })).status).toBe(200);
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("priority")).show).toBe(false);
-  });
-
-  test("the day the Inbox first runs a version that has it: stamped, not due; the next day: due", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: { ...decided, inboxReveals: undefined } });
-    const dueAt = w.saved().inboxReveals.priority.dueAt as string;
-    expect(Date.now() - Date.parse(dueAt)).toBeLessThan(60_000);
-    expect(await w.next()).not.toBe("priority");
-    expect((await w.claim("priority")).show).toBe(false);
-    // The next day (the stamp a day back): due, and a claim keeps the stamp.
-    const config = w.saved();
-    const state = JSON.parse(readFileSync(join(w.dataDir, "state.json"), "utf8")) as Json;
-    writeFileSync(join(w.dataDir, "state.json"), JSON.stringify({ ...state, inboxReveals: { ...config.inboxReveals, priority: { dueAt: new Date(Date.parse(dueAt) - DAY).toISOString() } } }));
-    expect(await w.next()).toBe("priority");
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.priority.dueAt).toMatch(/^\d{4}-/);
-  });
-
-  for (const [name, options] of [
-    ["seven threads", { priorityUsed: false, threads: 7, config: decided }],
-    ["day 2 of use", { priorityUsed: false, threads: 8, days: 2, config: decided }],
-    ["someone who used Priority before", { threads: 8, config: decided }],
-  ] as const) {
-    test(`never for ${name}`, async () => {
-      const w = await world(options);
-      expect(await w.next()).not.toBe("priority");
-      expect((await w.claim("priority")).show).toBe(false);
-    });
-  }
 });
 
 describe("Routines: after three good days of sends, once, opt-in", () => {

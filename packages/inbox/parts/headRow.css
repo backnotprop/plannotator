@@ -28,4 +28,8 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-rface-slot { grid-area: rf; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { grid-area: mm; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { grid-area: tm; }
+  /* The count first on its line has no dot before it. It leaves when the count above the files says the same close by;
+     focus that Escape brought back to it keeps it. */
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fl-files[data-count-leads] > .ib-to-sep,
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fl-files[data-count-repeats] > .ib-hcount:not(:focus-visible) { display: none; }
 }

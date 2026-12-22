@@ -1,9 +1,7 @@
 /**
- * Tagged you, from a Spaces server's answer (this computer's Inbox never sends it): the window draws it as it draws
- * every section it is given. What is proved, on the window's own InboxList: the group sits fourth, after Waiting on
- * you and before New since you looked; its row is the list's own row (the same elements and marks as the same row
- * drawn in New, on a wide window, beside a thread and on a phone), so it has no look of its own; and its header
- * closes and opens it as any group's does.
+ * Tagged you, from a Spaces server's answer (this computer's Inbox never sends it): its rows are in the window's list
+ * with the others, each the list's own row (the same elements and marks as the same row from New, on a wide window,
+ * beside a thread and on a phone), so it has no look of its own.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -97,13 +95,11 @@ function shape(el: Element): string {
   return `<${el.tagName.toLowerCase()} ${attrs.join(' ')}>${[...el.children].map(shape).join('')}</>`;
 }
 
-const drawnGroups = () => [...host!.querySelectorAll<HTMLElement>('[data-section-id]')].map((group) => group.dataset.sectionId);
 const rowOf = (id: string) => host!.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
 
-test.skipIf(!hasDom)('Tagged you is drawn fourth: after Waiting on you, before New since you looked', () => {
+test.skipIf(!hasDom)('a Tagged you row is in the list with the others', () => {
   draw(answer([row('t_wait', 'waiting'), row('t_tag', 'tagged'), row('t_new', 'new')]));
-  expect(drawnGroups()).toEqual(['waiting', 'tagged', 'new']);
-  expect(rowOf('t_tag').closest('[data-section-id]')!.getAttribute('data-section-id')).toBe('tagged');
+  expect(rowOf('t_tag').closest('[data-section-id]')!.getAttribute('data-section-id')).toBe('list');
 });
 
 test.skipIf(!hasDom)('its row is the list’s own row, on every shape', () => {
@@ -113,16 +109,4 @@ test.skipIf(!hasDom)('its row is the list’s own row, on every shape', () => {
     redraw(answer([{ ...row('t_tag', 'tagged'), section: 'new' }]), look);
     expect(tagged).toBe(shape(rowOf('t_tag')));
   }
-});
-
-test.skipIf(!hasDom)('its header closes and opens it as any group’s', () => {
-  draw(answer([row('t_tag', 'tagged')]));
-  const header = () => host!.querySelector<HTMLButtonElement>('[data-section-id="tagged"] > .ib-band')!;
-  expect(header().getAttribute('aria-expanded')).toBe('true');
-  act(() => header().click());
-  expect(header().getAttribute('aria-expanded')).toBe('false');
-  expect(host!.querySelector('[data-thread-id="t_tag"]')).toBeNull();
-  act(() => header().click());
-  expect(header().getAttribute('aria-expanded')).toBe('true');
-  expect(rowOf('t_tag')).not.toBeNull();
 });
