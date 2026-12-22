@@ -23,6 +23,7 @@ import { earlyLoad, listPath, readResponse } from './earlyList';
 import { readableRow, readableRows } from './listReadable';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
+import { readableThread } from './threadReadable';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
@@ -634,7 +635,9 @@ const withReadableRow = <T extends { thread: InboxListRow }>(answer: T): T => ({
 const withReadableRows = <T extends { threads: InboxListRow[] }>(answer: T): T => ({ ...answer, threads: readableRows(answer.threads) });
 
 /** A thread read as the window holds it (`thread`, and a Send's `thread_read`). */
-function threadModelOf(threadId: string, model: ThreadModel): ThreadModel {
+function threadModelOf(threadId: string, read: ThreadModel): ThreadModel | null {
+  const model = readableThread(threadId, read);
+  if (!model) return null;
   if (machineOf(threadId)) {
     // Another machine's thread: which thread each message is in, and the newest seq the person now sees there.
     for (const message of model.thread.messages) threadOfMessage.set(message.id, threadId);
@@ -1163,7 +1166,11 @@ export const inboxApi = {
   /** A thread, split for the window after reassembling any message updates. */
   thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal, options?: ThreadReadOptions) =>
     readThread(threadId, (path) => timeoutMs === undefined ? get<ThreadModel>(path, signal) : getWithin<ThreadModel>(path, timeoutMs, signal), options)
-      .then((model) => threadModelOf(threadId, model)),
+      .then((read) => {
+        const model = threadModelOf(threadId, read);
+        if (!model) throw new InboxApiError(502, 'unreadable', 'This thread could not be read.');
+        return model;
+      }),
   /** `store=0`: without the Storage sizes (the server sends them only to a page older than `storage()`). */
   settings: () => settingsRead(() => get<SettingsModel>(inboxUrl('/settings', 'store=0'))),
   /** Settings → Storage's sizes, asked for only while that panel is shown (the server walks every file for them). Given up after STORAGE_READ_MS. */
@@ -1370,7 +1377,7 @@ export const inboxApi = {
       (result) => {
         if (input.author_only !== true) noteReplySent(input.words);
         // Only this Inbox's own thread, read as `thread` reads one; a linked machine's thread is read after, as before.
-        const read = result.thread_read && !machineOf(messageId) && result.thread_read.thread?.thread_id ? threadModelOf(result.thread_read.thread.thread_id, result.thread_read) : undefined;
+        const read = result.thread_read && !machineOf(messageId) && result.thread_read.thread?.thread_id ? threadModelOf(result.thread_read.thread.thread_id, result.thread_read) : null;
         const { thread_read: _read, ...rest } = result;
         return { ...rest, questions: questionsOnly(result.questions), ...(read ? { thread_read: read } : {}) };
       },

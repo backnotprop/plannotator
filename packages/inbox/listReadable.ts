@@ -7,13 +7,13 @@ import type { InboxListDeltaModel } from '@plannotator/core/inbox-list-delta';
 import { INBOX_SECTIONS, type InboxListRow } from '@plannotator/core/inbox-types';
 import { debugNote } from './debugLog';
 
-type Said = Record<string, unknown>;
+export type Said = Record<string, unknown>;
 type Fine = (value: unknown) => boolean;
 /** What reads well, and what stands in for a value that does not. */
 type Rule = readonly [fine: Fine, absent: (value: unknown, row: Said) => unknown];
 
-const object = (value: unknown): Said | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Said) : null);
-const text = (value: unknown): value is string => typeof value === 'string';
+export const object = (value: unknown): Said | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Said) : null);
+export const text = (value: unknown): value is string => typeof value === 'string';
 const number = (value: unknown): value is number => typeof value === 'number';
 const listOf = (value: unknown, each: Fine) => Array.isArray(value) && value.every(each);
 const maybe = (fine: Fine): Fine => (value) => value == null || fine(value);
