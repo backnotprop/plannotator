@@ -416,10 +416,13 @@ describe("the person's parts", () => {
     expect((await call(at(id, "tot"), { body: { tot: "night-owl" } }))?.json.coordinator.tot).toBe("night-owl");
     expect((await call("/api/inbox/coordinators"))?.json.coordinators[0].tot).toBe("night-owl");
     expect(createInboxCoordinators(dir).get(id)?.tot).toBe("night-owl");
-    for (const tot of ["Night owl", "", 3, undefined, "../artist", "totman"]) {
+    // An emoji, a joined one too, is kept as itself.
+    expect((await call(at(id, "tot"), { body: { tot: "👩‍🚀" } }))?.json.coordinator.tot).toBe("👩‍🚀");
+    expect(createInboxCoordinators(dir).get(id)?.tot as string).toBe("👩‍🚀");
+    for (const tot of ["Night owl", "", 3, undefined, "../artist", "totman", "🚀🚀", "🚀 go"]) {
       expect(await call(at(id, "tot"), { body: { tot } })).toMatchObject({ status: 422, json: { field: "tot" } });
     }
-    expect(coordinators.get(id)?.tot).toBe("night-owl");
+    expect(coordinators.get(id)?.tot as string).toBe("👩‍🚀");
     expect((await call(at(id, "tot"), { body: { tot: null } }))?.json.coordinator.tot).toBeUndefined();
     expect(createInboxCoordinators(dir).get(id)?.tot).toBeUndefined();
     coordinators.end(id);

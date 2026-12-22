@@ -103,7 +103,7 @@ export interface InboxCoordinatorStore {
   chat(threadId: string): { id: string; name: string | null } | null;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>, change?: { instructions?: string | null; welcome?: "done" }): InboxCoordinator;
-  /** The Tot the person picked for its face, or its agent's own icon; null goes back to the automatic one. Checked by the caller (`isCoordinatorFacePick`). */
+  /** The Tot the person picked for its face, its agent's own icon, or an emoji. Null goes back to the automatic one. Checked by the caller (`isCoordinatorFacePick`). */
   setTot(id: string, tot: CoordinatorFacePick | null): InboxCoordinator;
   /** The person's Context files: `add` appended, `remove` (ids) taken out. Answers the files taken out, for their folders to go. */
   setFiles(id: string, change: { add?: readonly InboxCoordinatorFile[]; remove?: readonly string[] }): { coordinator: InboxCoordinator; removed: InboxCoordinatorFile[] };

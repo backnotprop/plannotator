@@ -1,3 +1,5 @@
+import { isInboxReactionEmoji } from "@plannotator/core/inbox-types";
+
 /** The fallback indexes into the original twelve. Keep their keys and order stable. */
 export const ORIGINAL_TOTS = [
   "classic-totman",
@@ -48,8 +50,11 @@ export const isCoordinatorTot = (value: unknown): value is CoordinatorTot => typ
 
 /** Picked in the face picker: show its agent's own icon (the agents' faces: its mark, a colour, a set's icon, its own picture). */
 export const AGENT_FACE_PICK = "agent";
-export type CoordinatorFacePick = CoordinatorTot | typeof AGENT_FACE_PICK;
-export const isCoordinatorFacePick = (value: unknown): value is CoordinatorFacePick => value === AGENT_FACE_PICK || isCoordinatorTot(value);
+/** An emoji picked as its face, kept as itself. */
+export type CoordinatorEmoji = string & { readonly emoji: true };
+export const isCoordinatorEmoji = (value: unknown): value is CoordinatorEmoji => isInboxReactionEmoji(value);
+export type CoordinatorFacePick = CoordinatorTot | typeof AGENT_FACE_PICK | CoordinatorEmoji;
+export const isCoordinatorFacePick = (value: unknown): value is CoordinatorFacePick => value === AGENT_FACE_PICK || isCoordinatorTot(value) || isCoordinatorEmoji(value);
 
 // Most Inbox hosts already use the Tot's key. Include the shorter host names and the corresponding cloud agents.
 const byHost = new Map<string, (typeof AGENT_TOTS)[number]>([
@@ -83,3 +88,7 @@ export function automaticTot(chat: string, host?: string | null): CoordinatorTot
 /** The Tot the person picked for it; null without a pick, or for one this version does not know (a newer linked computer's). */
 export const pickedTot = (coordinator: { tot?: string | null } | null | undefined): CoordinatorTot | null =>
   isCoordinatorTot(coordinator?.tot) ? coordinator.tot : null;
+
+/** The emoji the person picked for it, else null. */
+export const pickedEmoji = (coordinator: { tot?: string | null } | null | undefined): CoordinatorEmoji | null =>
+  isCoordinatorEmoji(coordinator?.tot) ? coordinator.tot : null;

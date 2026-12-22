@@ -250,3 +250,73 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     await context.close();
   }
 });
+
+for (const device of ['phone', 'desktop'] as const)
+  test(`${device}: Emoji, beside the other custom icons, opens the emoji picker in the Tot picker's place; the emoji shows on every face and survives a reload`, async ({ browser }) => {
+    const phone = device === 'phone';
+    const context = await contextOf(browser, phone);
+    const page = await context.newPage();
+    try {
+      const { chat, id } = await openCoordinator(page, `ses-emoji-${device}`);
+      const head = pane(page, chat).locator('[data-co-head]');
+      const more = pane(page, chat).locator('[data-thread-more]');
+      const picker = page.locator(`[data-tot-picker="${id}"]`);
+      const open = async () => {
+        if (phone) return longPress(head);
+        await more.click();
+        await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+      };
+      await open();
+      const emoji = picker.getByRole('radio', { name: 'Emoji' });
+      // The Tot fills its face, with the closed emoji picker beside it.
+      const tot = await head.locator('.ib-co-face').evaluate((el) => [el.querySelector('.ib-tot')!.getBoundingClientRect().height, el.getBoundingClientRect().height]);
+      expect(tot[0]).toBe(tot[1]);
+      await expect(emoji).toBeVisible();
+      // On the first row with the other custom choices, inside the window.
+      const [box, sets, popup] = [(await emoji.boundingBox())!, (await picker.getByRole('radio', { name: 'Sets' }).boundingBox())!, (await picker.boundingBox())!];
+      expect(Math.abs(box.y - sets.y)).toBeLessThan(2);
+      expect(popup.x + popup.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      if (phone) expect(box.width).toBeGreaterThanOrEqual(44);
+      mkdirSync(shots, { recursive: true });
+      await pickerPictures(page, picker, `${device}-emoji`);
+      await (phone ? emoji.tap() : emoji.click());
+      await expect(picker).toHaveCount(0);
+      const search = page.getByRole('combobox', { name: 'Search emoji' });
+      await expect(search).toBeVisible();
+      if (!phone) await expect(search).toBeFocused();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shots, `${device}-6-emoji-picker.png`) });
+      if (!phone) {
+        await page.keyboard.press('Escape');
+        await expect(search).toHaveCount(0);
+        await expect(more).toBeFocused();
+        await open();
+        await emoji.click();
+      }
+      await search.fill('rocket');
+      const rocket = page.getByRole('option', { name: 'rocket', exact: true });
+      await (phone ? rocket.tap() : page.keyboard.press('Enter'));
+      await expect(search).toHaveCount(0);
+      await expect(head.locator('[data-co-emoji]')).toHaveAttribute('data-co-emoji', '🚀');
+      await expect.poll(async () => (await record(page, id)).tot).toBe('🚀');
+      if (!phone) await expect(more).toBeFocused();
+      await page.reload();
+      await expect(head.locator('[data-co-emoji="🚀"]')).toBeVisible();
+      if (!phone) await expect(page.locator(`[data-coordinator-nav="${id}"] [data-co-emoji="🚀"]`)).toBeVisible();
+      // In the coordinator's first message it fills the 44 px a Tot has there.
+      const first = pane(page, chat).locator('[data-co-first] [data-co-emoji="🚀"]');
+      expect((await first.boundingBox())!.width).toBe(44);
+      await first.scrollIntoViewIfNeeded();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.waitForFunction((light) => document.documentElement.classList.contains('light') === light, colorScheme === 'light');
+        await page.screenshot({ path: join(shots, `${device}-7-emoji-picked-${colorScheme}.png`), animations: 'disabled' });
+      }
+      await open();
+      await expect(picker.getByRole('radio', { checked: true })).toHaveAccessibleName('Emoji');
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shots, `${device}-8-emoji-marked.png`) });
+    } finally {
+      await context.close();
+    }
+  });

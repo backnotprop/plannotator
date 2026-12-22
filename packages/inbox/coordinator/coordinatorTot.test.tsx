@@ -151,6 +151,46 @@ test.skipIf(!hasDom)("its agent's plain icon, picked, is kept on the record and 
   expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.faceChoice)).toEqual(['agent']);
 });
 
+test.skipIf(!hasDom)("an emoji picked wins over its agent's face in the sidebar, the header and its messages in other threads, and is the one marked", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { HeadMark } = await import('../parts/MessageHead');
+  const asked = owner(record({ tot: 'night-owl' }));
+  store.setCoordinatorsForTest(true, [record({ tot: 'night-owl' })]);
+  const note = { id: 'msg_w', thread_id: 'msg_w', author: { kind: 'user' }, body: 'Start on the changelog.', created_at: at, coordinator_note: { coordinator: ID, name: 'Release desk', host: 'claude-code', kind: 'start' } } as unknown as InboxMessageWire;
+  const more = document.createElement('button');
+  document.body.appendChild(more);
+  const host = await render(
+    <>
+      <CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={20} place="nav" />
+      <CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={30} place="head" />
+      <HeadMark message={note} />
+    </>,
+  );
+  await act(async () => faces.hearAgentFacesEvent({ faces: { lch_chat: { face: 'glass-teal', sessions: ['ses_chat'] } }, rev: 1 }));
+  await act(async () => totPick.openTotPicker(CHAT, 'head', more, false));
+  await until(() => radios().length);
+  await act(async () => document.querySelector<HTMLElement>('[data-emoji-choice]')!.click());
+  await until(() => document.querySelector('[data-emoji-picker]'));
+  expect(document.querySelector('[data-tot-picker]')).toBeNull();
+  expect(asked).toHaveLength(0);
+  await act(async () => document.querySelector<HTMLElement>('[data-emo="🚀"]')!.click());
+  await settle();
+  expect(asked.map((a) => a.tot as string)).toEqual(['🚀']);
+  expect(document.querySelector('[data-emoji-picker]')).toBeNull();
+  await until(() => document.activeElement === more);
+  expectFocusOn(more);
+  expect(host.querySelectorAll('[data-co-emoji="🚀"]')).toHaveLength(3);
+  expect(host.querySelector('[data-agent-face], [data-co-tot]')).toBeNull();
+  await act(async () => totPick.openTotPicker(CHAT, 'nav', null, false));
+  await until(() => radios().length);
+  expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.emojiChoice)).toEqual(['']);
+});
+
+test('Emoji is offered while the chat\'s agent is unknown', async () => {
+  const { totPickerGroups } = await import('./TotPicker');
+  expect(totPickerGroups(false, false, false)[0]).toEqual({ label: 'Icons', grids: [[{ kind: 'emoji' }]] });
+});
+
 const SELF = `ibx_01K${'0'.repeat(22)}S`;
 const FAR = `ibx_01K${'0'.repeat(22)}M`;
 /** This window's computer and a linked one whose list carries no agent of the coordinator's (its agent is not running there). */
@@ -308,7 +348,7 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   const choice = (key: string) => radios().find((el) => el.dataset.tot === key)!;
   expectFocusOn(choice('classic-totman'));
   await key(document.activeElement!, 'ArrowUp');
-  expectFocusOn(choice('claude-app'));
+  expectFocusOn(choice('amp'));
   await key(document.activeElement!, 'ArrowDown');
   expectFocusOn(choice('classic-totman'));
   await key(document.activeElement!, 'ArrowRight');
