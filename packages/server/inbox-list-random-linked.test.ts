@@ -324,6 +324,13 @@ function firstRead(options: PeerLinkOptions) {
   return new PeerLink({ ...options, transport: plain, onChange: () => {}, onRecord: () => {} });
 }
 
+/** What a machine tells the other of: not its shared rules and reactions, nor when an agent was last heard, which every poll moves (`agentsSignature`). */
+function told(peer: PeerLink) {
+  const { rules: _rules, reactions: _reactions, ...list } = held(peer);
+  for (const agent of (list.agents?.agents ?? []) as Json[]) delete agent.last_seen_at;
+  return list;
+}
+
 /** What `here` holds of `there`, with no refresh asked for, against a first read of its whole list. */
 async function checkPeer(here: Machine, thereId: string, what: string) {
   const peer = [...live].find((one) => one.id === thereId && (one as unknown as { options: PeerLinkOptions }).options.link.id === thereId);
@@ -334,11 +341,9 @@ async function checkPeer(here: Machine, thereId: string, what: string) {
   while (Date.now() < until) {
     const first = firstRead(options);
     if (await first.refreshList()) {
-      const { rules: _a, reactions: _b, ...mine } = held(peer);
-      const { rules: _c, reactions: _d, ...whole } = held(first);
-      last = difference(mine, whole);
+      last = difference(told(peer), told(first));
       if (last === null) {
-        // The shared rules and saved reactions settle with no word to the other side, which reads them with its next list: so ask.
+        // The rest settles with no word to the other side, which reads it with its next list: so ask.
         await peer.refreshList();
         last = difference(held(peer), held(first));
         if (last === null) return;
@@ -516,6 +521,14 @@ test("a kept linked row is made again when anything it was made from changes", a
     await change();
     await waitFor("the change", async () => !Bun.deepEquals(field((await row(id))!), before), 10_000);
   };
+  /** With every list answer lost: a row sent again would hide the miss. */
+  const alone = async (id: string, field: (row: Json) => unknown, change: () => unknown) => {
+    await changes(id, field, () => {
+      there.door.state.lose = Number.POSITIVE_INFINITY;
+      return change();
+    });
+    there.door.state.lose = 0;
+  };
   try {
     const renamed = send("What that computer sent");
     await changes(renamed, (one) => one.thread_name, () => far.renameThread(renamed, "New name"));
@@ -523,10 +536,10 @@ test("a kept linked row is made again when anything it was made from changes", a
     const tagged = send("The tag's id on this computer");
     far.setThreadTagNamed(tagged, "shared", true);
     await waitFor("its tag", () => !!peer.row(tagged)?.tags?.length, 10_000);
-    await changes(tagged, (one) => one.tags, () => mine.setThreadTagNamed(send("Mine", here), "shared", true));
+    await alone(tagged, (one) => one.tags, () => mine.setThreadTagNamed(send("Mine", here), "shared", true));
 
     const acted = send("Acted on from this computer");
-    await changes(acted, (one) => one.acted_at, () => post(here.server, `/api/inbox/threads/${acted}/acted`, { serverSession: here.server.serverSession }, own(here.server)));
+    await alone(acted, (one) => one.acted_at, () => post(here.server, `/api/inbox/threads/${acted}/acted`, { serverSession: here.server.serverSession }, own(here.server)));
 
     const snoozed = send("A snooze that ends while its computer is away");
     far.setSnooze(snoozed, new Date(Date.now() + 3_000).toISOString());
