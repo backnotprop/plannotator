@@ -531,7 +531,8 @@ test('a thread deleted elsewhere while it is open says so at once, offers no Rep
   await page.reload();
   const pane = page.locator('section.ib-pane');
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
-  await pane.getByRole('textbox', { name: 'Reply to Claude Code' }).fill('Also pack the folding chairs and');
+  const typed = `Also pack the folding chairs and\n${'x'.repeat(400)}\n${Array.from({ length: 120 }, (_, n) => `chair ${n + 1}`).join('\n')}\nthe last chair`;
+  await pane.getByRole('textbox', { name: 'Reply to Claude Code' }).fill(typed);
   const api = `http://127.0.0.1:${registry().port}`;
   const remove = async (threadId: string) => {
     const session = ((await (await fetch(`${api}/api/inbox/threads`)).json()) as { serverSession: string }).serverSession;
@@ -541,7 +542,7 @@ test('a thread deleted elsewhere while it is open says so at once, offers no Rep
   // Another thread's deletion leaves this one as it is.
   await remove(other.thread_id);
   await expect(page.locator('[data-row]', { hasText: 'Chair count' })).toHaveCount(0);
-  await expect(pane.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue('Also pack the folding chairs and');
+  await expect(pane.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue(typed);
   await expect(pane.getByRole('radio', { disabled: false })).toHaveCount(2);
   await remove(sent.thread_id);
   await expect(pane.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeVisible();
@@ -552,6 +553,16 @@ test('a thread deleted elsewhere while it is open says so at once, offers no Rep
   await expect(page.getByRole('menuitem', { name: /^(Reply|Take back)/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(pane.getByRole('radio', { disabled: false })).toHaveCount(0);
-  await page.setViewportSize({ width: 1900, height: 1000 });
-  await shot(page, '13-deleted-while-open');
+  const words = pane.locator('[data-gone-words] > div').last();
+  for (const size of [{ width: 390, height: 844 }, { width: 1900, height: 1000 }]) {
+    await page.setViewportSize(size);
+    await expect(pane.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeInViewport({ ratio: 1 });
+    await expect(words).toBeInViewport({ ratio: 1 });
+    expect(await words.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await words.hover();
+    await page.mouse.wheel(0, 20_000);
+    await expect.poll(() => words.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    await shot(page, `13-deleted-while-open-${size.width}`);
+    await words.evaluate((el) => el.scrollTo(0, 0));
+  }
 });
