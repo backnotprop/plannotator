@@ -32,11 +32,13 @@ const readable = (m: MachineView) => !m.self && m.state === 'online' && (m.launc
  * its sessions read through the forward (`/api/inbox/m/<id>/sessions`), while `active` and every few seconds after
  * (never while the tab is hidden). Each machine is read on its own, so a slow one holds up only its own rows, and
  * nothing waits on them: this computer's read is `useComposeSessions`, as always. `trust`: the folder To names on a
- * linked machine, whose files that machine's read looks at (Trust and start); a new one is read at once.
+ * linked machine, whose files that machine's read looks at (Trust and start); a new one is read at once. `settled`: every
+ * machine worth reading has answered or failed once, so "nobody runs there" is known.
  */
 export function useMachineLaunches(active: boolean, trust: (ComposeTrustPick & { machine: string }) | null) {
   const [machines, setMachines] = useState<MachineView[]>([]);
   const [reads, setReads] = useState<ReadonlyMap<string, MachineLaunchRead>>(() => new Map(kept));
+  const [settled, setSettled] = useState(false);
   const trustNow = useRef(trust);
   trustNow.current = trust;
 
@@ -74,10 +76,12 @@ export function useMachineLaunches(active: boolean, trust: (ComposeTrustPick & {
       }
       if (learned) setReads(new Map(kept));
     } catch {
+      setSettled(true);
       return;
     }
     setMachines(list);
     await Promise.all(list.filter(readable).map((m) => readOne(m.id)));
+    setSettled(true);
   }, [readOne]);
 
   useEffect(() => {
@@ -101,5 +105,5 @@ export function useMachineLaunches(active: boolean, trust: (ComposeTrustPick & {
     if (active && trust) void readOne(trust.machine);
   }, [active, readOne, trust?.machine, trust?.agent, trust?.project]);
 
-  return { machines, reads, load, readOne };
+  return { machines, reads, settled: settled || !active, load, readOne };
 }

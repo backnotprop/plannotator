@@ -349,15 +349,18 @@ export function namesActionWord(query: string): boolean {
     .some((word) => ACTION_WORDS.includes(word));
 }
 
-export type ComposeAction = { kind: 'new' } | { kind: 'review' } | { kind: 'message'; target: ComposeTarget };
+/** `machine_name`: the linked computer the session runs on; absent for this one. */
+export type ActionTarget = ComposeTarget & { machine_name?: string };
+
+export type ComposeAction = { kind: 'new' } | { kind: 'review' } | { kind: 'message'; target: ActionTarget };
 
 /**
  * The palette's Actions group. An empty query: "New message…" and the session
  * the person last sent to, while it is live. Typed words: "New message…" when
  * a word is one of the action words or 3 letters or more of one's start, and
- * each live session whose host or project matches every word (at most 4).
+ * each live session whose host, project or linked computer matches every word (at most 4).
  */
-export function composeActions(query: string, targets: readonly ComposeTarget[], last: string | null, reviews = false): ComposeAction[] {
+export function composeActions(query: string, targets: readonly ActionTarget[], last: string | null, reviews = false): ComposeAction[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) {
     const lastTarget = last ? targets.find((t) => t.session === last) : undefined;
@@ -368,7 +371,7 @@ export function composeActions(query: string, targets: readonly ComposeTarget[],
   // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New message's own.
   if (reviews && words.some((word) => callsReview(word) || word === 'new')) out.push({ kind: 'review' });
   const named = targets.filter((target) => {
-    const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name}`.toLowerCase();
+    const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name} ${target.machine_name ?? ''}`.toLowerCase();
     return words.every((word) => hay.includes(word) || callsAction(word));
   });
   // Only when a word names the session (not the action words alone).
@@ -382,7 +385,7 @@ export const actionLabel = (action: ComposeAction): string =>
     ? 'New message…'
     : action.kind === 'review'
       ? 'New review…'
-      : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}`;
+      : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}${action.target.machine_name ? ` · ${action.target.machine_name}` : ''}`;
 
 // ── Launch: start a new session from To (behind `inboxLaunch.enabled`, on unless false; docs/agent-guides/inbox-launch.md) ──
 
