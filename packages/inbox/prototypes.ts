@@ -15,6 +15,7 @@
  * A question's own `Prototype:` line is one page every option shows.
  */
 import type { InboxAttachment, InboxLiveSiteRef } from '@plannotator/core/inbox-types';
+import { debugNote } from './debugLog';
 import { queryAndHash } from './htmlLinks';
 import { attachmentForLink } from './links';
 
@@ -43,6 +44,21 @@ export interface PrototypePress {
   messageId: string;
   key: string;
   question?: PrototypeQuestion;
+}
+
+const unmatched = new WeakSet<PrototypePress>();
+/**
+ * The stored question a press's window picks with; the window draws it while there is one (it follows the agent's
+ * edits), else the question the tab drew, read-only. A press with no stored match is a key mismatch elsewhere:
+ * noted once per press, keys only.
+ */
+export function pressedQuestion<Q extends { key: string }>(stored: readonly Q[] | undefined, press: PrototypePress): Q | undefined {
+  const q = stored?.find((x) => x.key === press.key);
+  if (!q && !unmatched.has(press)) {
+    unmatched.add(press);
+    debugNote('prototype_unmatched', { key: press.key, stored: (stored ?? []).map((x) => x.key) });
+  }
+  return q;
 }
 
 /** What they need from the message that asked it. */
