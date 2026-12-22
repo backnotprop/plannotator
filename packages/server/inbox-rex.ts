@@ -253,7 +253,7 @@ export type InboxRex = ReturnType<typeof createInboxRex>;
 /**
  * Where the window a Show in Rex click came from is: `here`, this computer's own window; `away`, another computer's
  * (the tailnet, or a linked machine's window through the machine link). `anywhere`: from another computer's, and with
- * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Continue in Rex).
+ * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Answer in Rex).
  */
 export type InboxRexReach = "here" | "away" | "anywhere";
 
