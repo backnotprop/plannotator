@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listWindowsPiProcesses } from "./inbox-launch-windows-processes";
 import { windowsCommandAsPs, windowsProcessListing, windowsProcessStartedAt } from "./inbox-process-windows";
 import { inboxListingSessionAgents } from "./inbox-rex-resume";
 
@@ -23,4 +27,22 @@ test.skipIf(process.platform !== "win32")("the real list has this process, and s
   const started = await windowsProcessStartedAt(process.pid);
   expect(started).toBeLessThanOrEqual(Date.now());
   expect(started).toBeGreaterThan(Date.now() - 3_600_000);
+}, 60_000);
+
+test.skipIf(process.platform !== "win32")("both lists are read when the Inbox was started from PowerShell 7", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ps7-"));
+  for (const [name, commands] of [["CimCmdlets", "'Get-CimInstance'"], ["Microsoft.PowerShell.Utility", "'ConvertTo-Json'"]] as const) {
+    mkdirSync(join(dir, name));
+    writeFileSync(join(dir, name, `${name}.psd1`), `@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CompatiblePSEditions = @('Core'); CmdletsToExport = @(${commands}) }`);
+  }
+  const before = process.env.PSModulePath;
+  process.env.PSModulePath = `${dir};${before ?? ""}`;
+  try {
+    expect(await windowsProcessListing()).toContain(`${process.pid} ${process.ppid} `);
+    expect((await listWindowsPiProcesses())?.some((row) => row.pid === process.pid)).toBe(true);
+  } finally {
+    if (before === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 60_000);

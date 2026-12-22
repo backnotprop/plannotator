@@ -1,11 +1,12 @@
 import { join } from "node:path";
+import { childEnv } from "@plannotator/shared/child-env";
 
 const powerShell = () => join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 async function ask(query: string, timeoutMs: number): Promise<string | null> {
   try {
     const proc = Bun.spawn([powerShell(), "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${query}`], {
-      env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: timeoutMs,
+      env: childEnv(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: timeoutMs,
     });
     const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return code === 0 ? text : null;

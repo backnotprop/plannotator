@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { childEnv } from "@plannotator/shared/child-env";
 import { piSessionClaimFileOf, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
 import { inboxCommandBeforeName } from "./inbox-rex-resume";
 
@@ -21,7 +22,7 @@ export async function listWindowsPiProcesses(): Promise<WindowsPiProcess[] | nul
     const system = process.env.SystemRoot || "C:\\Windows";
     const powershell = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const proc = Bun.spawn([powershell, "-NoProfile", "-NonInteractive", "-Command", QUERY], {
-      env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 20_000,
+      env: childEnv(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 20_000,
     });
     const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     const rows: unknown = code === 0 ? JSON.parse(text) : null;
