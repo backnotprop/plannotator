@@ -26,6 +26,8 @@ export function seekFilm(film: HTMLMediaElement, time: number): void {
     waiting.set(film, time);
     return;
   }
+  // `seeking` can end before its `seeked` is heard: an older moment still waiting for that must not come after this one.
+  waiting.delete(film);
   try {
     film.currentTime = time;
   } catch {

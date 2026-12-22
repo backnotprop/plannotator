@@ -25,6 +25,8 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
   onZoom: (factor: number) => void;
 }) {
   const time = useRef<HTMLSpanElement>(null);
+  /** A film this short is told in tenths. */
+  const tenths = span !== null && span < 10;
   const [playing, setPlaying] = useState(false);
   const [sound, setSound] = useState({ volume: 1, muted: false });
   const [rate, setRate] = useState(1);
@@ -35,7 +37,7 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
     if (!film) return undefined;
     let frame = 0;
     const write = () => {
-      const words = clock(filmTime(film));
+      const words = clock(filmTime(film), tenths);
       if (time.current && time.current.textContent !== words) time.current.textContent = words;
     };
     const tick = () => {
@@ -64,7 +66,7 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
       film.removeEventListener('ratechange', paced);
       document.removeEventListener('fullscreenchange', screen);
     };
-  }, [videoRef, playerRef]);
+  }, [videoRef, playerRef, tenths]);
 
   const film = () => videoRef.current;
   const quiet = `flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35 ${touch ? 'size-11' : 'size-8'}`;
@@ -76,7 +78,7 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
       </button>
       <span className="ml-1 whitespace-nowrap text-[13px] tabular-nums text-muted-foreground" data-film-time="">
         <span ref={time} className="font-medium text-foreground">0:00</span>
-        {span !== null && ` / ${clock(span)}`}
+        {span !== null && ` / ${clock(span, tenths)}`}
       </span>
       <span className="min-w-0 flex-1" />
       <button type="button" className={quiet} aria-label="Zoom the timeline out" disabled={!zoom.out} onClick={() => onZoom(1 / 1.8)} data-film-zoom="out">

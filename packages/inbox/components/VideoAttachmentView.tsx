@@ -65,6 +65,11 @@ export interface VideoAttachmentViewHandle {
   leaveComment: () => void;
 }
 
+/** The comment row is not part of the film's full screen. */
+const leaveFullScreen = () => {
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+};
+
 const initialOf = (name: string) => (name.trim().at(0) ?? '?').toLocaleUpperCase();
 
 /**
@@ -307,6 +312,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setPinned(time);
     setEnd(until === null ? null : videoTimeOf(until));
     setCurrent(time);
+    leaveFullScreen();
     if (!commenting) setCommenting('asked');
     if (phone && !fullComposer) setComposing(true);
     else textRef.current?.focus({ preventScroll: true });
@@ -314,6 +320,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       seek(time);
       return;
     }
+    // The frame before is another moment's: a Comment pressed now grabs this one's itself.
+    replaceFrame(null);
     const next = frameOf(await frameAt(videoRef.current, time));
     if (turn === placed.current) replaceFrame(next);
     else if (next) URL.revokeObjectURL(next.url);
@@ -337,6 +345,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   };
 
   const enterComment = () => {
+    leaveFullScreen();
     videoRef.current?.pause();
     if (pinned === null) void pin();
     else seek(pinned);
