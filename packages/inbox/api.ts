@@ -1349,9 +1349,7 @@ export const inboxApi = {
       /** Files pasted into the reply box (upload ids): attachments on this reply. */
       uploads?: string[];
       /** The sessions the person tagged with `@` (approval "inbox-tag-agents"): each one gets this reply too. */
-      tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[];
-      /** The agent this reply goes to anyway, picked with `@` too: kept on the reply, no wake of its own. An older Inbox ignores it. */
-      recipient_tag?: InboxRecipientTag;
+      tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[]; recipient_tag?: InboxRecipientTag;
       /**
        * This reply carries the reply box's words: their draft goes (approval "inbox-reply-drafts"),
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these

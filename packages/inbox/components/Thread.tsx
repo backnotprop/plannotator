@@ -23,8 +23,8 @@ import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/co
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
-import { standingReplyDraftTags } from '@plannotator/core/inbox-reply-draft';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { replySendTags } from '../thread/sendTags';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages, useEarlierUsage } from '../thread/EarlierMessages';
 import { ThreadMetaLine } from '../thread/ThreadMetaLine';
@@ -205,8 +205,6 @@ import {
   namesList,
   readsConnection,
   replyHandoff,
-  recipientTag,
-  sendTagsByTarget,
   replyTagLines,
   tagName,
   tagOptions,
@@ -259,7 +257,7 @@ import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePa
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, targetsAtPress, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
@@ -3087,7 +3085,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       let draftSavedAs: string | null = null;
       /** The files a closed box's draft keeps (attached on any device, long pastes too): they go with its words. */
       let draftUploads: string[] = [];
-      let draftTags: InboxReplyDraftTag[] = [];
+      let draftTags: InboxReplyDraftTag[] | undefined;
       const savedAs = await replyDraft.claim();
       claimed = true;
       if (box.open) {
@@ -3102,7 +3100,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         words = kept?.body.trim() ?? '';
         draftSavedAs = kept?.updated_at ?? null;
         draftUploads = (kept?.files ?? []).map((file) => file.upload_id);
-        draftTags = standingReplyDraftTags(words, kept?.tags);
+        draftTags = kept?.tags;
       }
       sendWords = words;
       sendClears = words !== '' || draftUploads.length > 0 || (box.open && replyFiles.draftFiles().length > 0);
@@ -3175,14 +3173,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const lastKey = parts.at(-1)!.key;
       const planKey = planPartKey(parts, planMark, current.messages); // the reply to the plan's session carries the card's answer
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
-      const tagTargets = parts.map((p) => ({ id: p.key, owner: p.wordsTo ? p.wordsTo.session : p.target.message.author.kind === 'agent' ? (p.target.message.author.session ?? null) : null }));
-      const inComments = new Map(parts.map((p) => [p.key, p.own.flatMap((r) => commentTags(r))]));
-      const draftOwn = draftTags.find((tag) => tag.session === tagTargets.at(-1)?.owner);
-      const ownTag = draftOwn && !tagSeam ? { recipient_tag: { host: null, ...draftOwn } } : recipientTag(tagTargets, typedTags, inComments, tagSeam ? null : tagOpts);
-      const sendTags = sendTagsByTarget(
-        tagTargets,
-        [...taggedIds, ...pillExtra],
-        inComments,
+      const { sendTags, ownTag } = replySendTags(
+        parts, [...taggedIds, ...pillExtra], { typed: typedTags, draft: draftTags, words: sendWords },
         tagSeam ? null : tagOpts, // a coordinator's chat: a tag (words' or a comment's) names the agent to use, and goes to no one
         sendMode,
         addedIds(pillExtra, rcptAgents), // picked under "Add an agent": added, as "Add instead" adds
