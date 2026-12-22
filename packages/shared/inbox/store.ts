@@ -12197,28 +12197,27 @@ export class InboxStore {
    * reply sent that still stood when `reply` was sent.
    */
   private repliesRepeatedBy(reply: InboxMessage): string[] {
-    return [...new Set(this.answersRepeatedBy(reply).map((r) => r.sent_reply_id!))];
-  }
-
-  private answersRepeatedBy(reply: InboxMessage): InboxQuestionRecord[] {
     const seq = this.messageSeq.get(reply.id) ?? 0;
     const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
     const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
     if (touched.size === 0) return [];
-    const out: InboxQuestionRecord[] = [];
+    const out = new Set<string>();
     for (const r of records) {
       const by = r.sent_reply_id;
       if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
-      // Picked again before `reply` and not sent with it: `reply` left that answer out.
-      if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
-      out.push(r);
+      if (!this.leftOut(r, reply)) out.add(by);
     }
-    return out;
+    return [...out];
+  }
+
+  /** Picked again before `reply` and not sent with it: `reply` left that answer out. */
+  private leftOut(record: InboxQuestionRecord, reply: InboxMessage): boolean {
+    return record.revision !== record.sent_revision && (record.picked_at ?? "") < reply.created_at;
   }
 
   /**
    * Whether `session` needs nothing more of this reply: it carries answers only, and each was answered again by a later
-   * reply or repeated in a later one the session has. A words, file, comment or action item in it is never repeated.
+   * reply or repeated in a later one the session has. Words, files, comments and action items are never repeated.
    * The one rule for a wake (`pendingFor`), the mark (`hiddenByMark`) and a move (`settledFor`).
    */
   private answersHad(reply: InboxMessage, session: string): boolean {
@@ -12234,13 +12233,17 @@ export class InboxStore {
     const standing = sent.filter((r) => r.sent_reply_id === null || (this.messageSeq.get(r.sent_reply_id) ?? 0) <= seq);
     if (standing.length === 0) return true;
     if (standing.some((r) => r.kind === "action")) return false;
-    const had = new Set<string>();
-    for (const later of this.threadMessages(reply.thread_id)) {
-      if (!isPersonAuthor(later.author) || later.taken_back_at || (this.messageSeq.get(later.id) ?? 0) <= seq) continue;
-      if (later.delivery?.session !== session && later.read_by_agent?.session !== session && !tagOf(later, session)?.delivery) continue;
-      for (const r of this.answersRepeatedBy(later)) had.add(r.id);
-    }
-    return standing.every((r) => had.has(r.id));
+    // Read from the questions of those messages alone: a wake's look asks this of every reply still waiting.
+    const has = (later: InboxMessage | undefined) =>
+      !!later && !later.taken_back_at && (this.messageSeq.get(later.id) ?? 0) > seq && (later.delivery?.session === session || later.read_by_agent?.session === session || !!tagOf(later, session)?.delivery);
+    return standing.every((r) =>
+      this.questionRecords(r.message_id)
+        .flatMap((other) => [other.sent_reply_id, ...(this.sentBefore.get(other.id)?.keys() ?? [])])
+        .some((id) => {
+          const later = id === null ? undefined : this.messages.get(id);
+          return has(later) && !this.leftOut(r, later!);
+        }),
+    );
   }
 
   heldBy(message: InboxMessage): InboxHolder | null {
