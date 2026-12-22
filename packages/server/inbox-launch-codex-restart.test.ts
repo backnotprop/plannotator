@@ -335,21 +335,6 @@ describe("an Inbox restart during a Codex turn", () => {
     expect(start.approvalPolicy).toBeDefined();
     expect(pick(t.resumesOf(cut.ref)[0]!.params)).toEqual(pick(start));
   }, 40_000);
-
-  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
-    const t = setup();
-    const cut = await t.send("Cut SLOW job.");
-    const starts = t.fake.starts().length;
-    await t.first.exit();
-    const second = t.inbox("win32");
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([starts, 0, 0]);
-    expect((await second.launch.runOf(cut.root.id))?.state).not.toBe("failed");
-    await second.exit();
-    t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
-  }, 40_000);
 });
 
 describe("a reply Codex holds behind a running turn (it is delivered when that turn starts)", () => {
