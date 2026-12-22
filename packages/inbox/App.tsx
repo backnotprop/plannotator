@@ -12,7 +12,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfRecordHeard, perfRefreshPress, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -2448,19 +2448,30 @@ function Inbox() {
     adoptGroups(listGroups(held), closeThread ? null : open, { slide: !closeThread, light: true });
     if (closed) lateLook.settled(closed, listGroups(held));
   };
+  /** The last press, for its timings (perfMarks.ts). A read belongs to the press that started it. */
+  const refreshPressed = useRef<ReturnType<typeof perfRefreshPress>>(null);
   const refreshRead = async (scope: string | null) => {
+    const pressed = refreshPressed.current;
     const label = scope ? (projects.find((p) => p.id === scope)?.name ?? 'Project') : 'Inbox';
     const next = await refreshList(true, true, { light: true, keepOpen: true, pressed: landing.drew() });
     if (!next) {
       say(`${label} could not refresh`);
       return;
     }
+    perfUntilNextFrame('refresh-read', pressed, { rows: next.sections.reduce((n, section) => n + section.threads.length, 0) });
     void refreshDrafts();
     void refreshSettings();
     void shownReads.all();
     say(`${label} refreshed`);
   };
-  const { refreshInbox, refreshSpin } = useRefreshInbox({ press: refreshPress, read: refreshRead });
+  const { refreshInbox, refreshSpin } = useRefreshInbox({
+    press: (scope, closeThread) => {
+      refreshPressed.current = perfRefreshPress();
+      refreshPress(scope, closeThread);
+      perfUntilNextFrame('refresh', refreshPressed.current);
+    },
+    read: refreshRead,
+  });
   const dismissToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = null;
