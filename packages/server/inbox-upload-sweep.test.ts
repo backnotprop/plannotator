@@ -2,10 +2,11 @@
  * The upload sweep against everything that can happen while it runs (docs/agent-guides/inbox-compose.md, Uploads). It
  * lists and reads off the event loop, so any of these lands in the middle of it. What regresses: a file the person
  * uploaded, drafted, or sent, or one an agent sent, whose bytes the sweep removes from under it. Each case runs with
- * the act at a different moment of the sweep. No Inbox starts: compose's own sweep on a store in a temp folder.
+ * the act at a different moment of the sweep. Compose's own sweep on a store in a temp
+ * folder; an Inbox starts only for the files read at its start. Also: what cannot be read keeps the files it may name.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId } from "@plannotator/core/inbox-types";
@@ -16,6 +17,7 @@ import { readInboxDraft, saveInboxDraft } from "@plannotator/shared/inbox/drafts
 import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { assertInboxUploadsPending, INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, readInboxUpload, receiveInboxUpload, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { startInboxServer } from "./inbox";
 import { createInboxCompose } from "./inbox-compose";
 import { keepInboxImageCopy } from "./inbox-image-copies";
 
@@ -32,6 +34,16 @@ afterEach(() => {
 
 const upload = (dir: string, name: string, bytes: Uint8Array, at: string) => receiveInboxUpload(dir, name, new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), { at });
 
+/** Compose on this store, for its sweep alone. */
+function sweeper(store: InboxStore) {
+  let asked = () => {};
+  /** The sweep asks what is kept now: the moment just before it deletes. */
+  const deciding = new Promise<void>((resolve) => (asked = resolve));
+  const lines: string[] = [];
+  const compose = createInboxCompose({ store, now: () => new Date(), keepUploads: () => (asked(), []), log: (line: string) => lines.push(line) } as unknown as Parameters<typeof createInboxCompose>[0]);
+  return { compose, deciding, lines };
+}
+
 async function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-upload-sweep-")));
   roots.push(root);
@@ -44,11 +56,7 @@ async function world() {
     const other = { ...old, upload_id: inboxId("upl"), name: `other-${i}.txt`, sha256: i.toString(16).padStart(64, "0") };
     writeFileSync(join(store.dir, "uploads", "pending", `${other.upload_id}.json`), JSON.stringify(other));
   }
-  let asked = () => {};
-  /** The sweep asks what is kept now: the moment just before it deletes. */
-  const deciding = new Promise<void>((resolve) => (asked = resolve));
-  const compose = createInboxCompose({ store, now: () => new Date(), keepUploads: () => (asked(), []) } as unknown as Parameters<typeof createInboxCompose>[0]);
-  return { root, dir: store.dir, store, project, thread, old, compose, deciding };
+  return { root, dir: store.dir, store, project, thread, old, ...sweeper(store) };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -106,7 +114,7 @@ describe("a file used again while the sweep runs stays", () => {
     await during((w) => {
       let took = false;
       try {
-        took = !!w.store.saveReplyDraft(w.thread, { base: null, body: "See", files: [w.old.upload_id], all_files: true } as never)?.files?.length;
+        took = !!w.store.saveReplyDraft(w.thread, { base: null, body: "See", files: [w.old.upload_id], all_files: true })?.files?.length;
       } catch {}
       return kept(w, took);
     });
@@ -204,23 +212,71 @@ for await (const line of console) {
   }, 30_000);
 });
 
-test("a draft that cannot be read keeps every old upload until the next sweep", async () => {
+/** A real file nobody may read: root reads it all the same, and Windows has no such mode. */
+const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
+const left = (w: World) => listInboxUploads(w.dir).map((u) => u.upload_id);
+
+test.skipIf(!canLock)("a draft that cannot be read keeps every old upload, said once; temp files still go", async () => {
   const w = await world();
   const id = inboxId("drf");
   saveInboxDraft(w.dir, id, { body: "Look", files: [w.old.upload_id], base: null }, now());
   const draft = join(w.dir, "drafts", `${id}.json`);
-  const text = readFileSync(draft, "utf8");
-  rmSync(draft);
-  // A read that fails for another reason than the file being gone.
-  mkdirSync(draft);
+  const temp = join(w.dir, "blobs", ".upload.1.1.aa.tmp");
+  writeFileSync(temp, "half");
+  utimesSync(temp, 1, 1);
+  chmodSync(draft, 0);
   await w.compose.sweep();
-  expect(listInboxUploads(w.dir)).toHaveLength(OTHERS + 1);
-  rmSync(draft, { recursive: true });
-  writeFileSync(draft, text);
   await w.compose.sweep();
-  expect(listInboxUploads(w.dir).map((u) => u.upload_id)).toEqual([w.old.upload_id]);
+  expect(left(w)).toHaveLength(OTHERS + 1);
+  expect(existsSync(temp)).toBe(false);
+  expect(w.lines).toEqual([expect.stringContaining(draft)]);
+  chmodSync(draft, 0o600);
+  await w.compose.sweep();
+  expect(left(w)).toEqual([w.old.upload_id]);
   holds(w, w.old.upload_id);
 });
+
+test.skipIf(!canLock)("a reply draft the store could not read at its start keeps its files", async () => {
+  const w = await world();
+  w.store.saveReplyDraft(w.thread, { base: null, body: "See", files: [w.old.upload_id], all_files: true });
+  const draft = join(w.dir, "reply-drafts", `${w.thread}.json`);
+  chmodSync(draft, 0);
+  const again = sweeper(InboxStore.open(join(w.root, "data")));
+  await again.compose.sweep();
+  expect(left(w)).toHaveLength(OTHERS + 1);
+  // Readable again, the store still has not read it.
+  chmodSync(draft, 0o600);
+  await again.compose.sweep();
+  expect(left(w)).toEqual([w.old.upload_id]);
+  // Cut short on disk: what it still names stays.
+  writeFileSync(draft, readFileSync(draft, "utf8").slice(0, -3));
+  await sweeper(InboxStore.open(join(w.root, "data"))).compose.sweep();
+  holds(w, w.old.upload_id);
+});
+
+test("a folder named as a draft stops nothing", async () => {
+  const w = await world();
+  for (const dir of ["drafts", "comment-drafts", "reply-drafts", "uploads/pending"]) mkdirSync(join(w.dir, dir, dir === "uploads/pending" ? `${inboxId("upl")}.json` : "bad.json"), { recursive: true });
+  await w.compose.sweep();
+  expect(left(w)).toEqual([]);
+  expect(w.lines).toEqual([]);
+});
+
+test("what a start cannot read of the Combines, the assistant's messages and the scheduled ones keeps its files, restart after restart", async () => {
+  const w = await world();
+  const [combined, waiting, scheduled] = left(w).filter((id) => id !== w.old.upload_id) as [string, string, string];
+  writeFileSync(join(w.dir, "combines.json"), `{"v":1,"combines":[{"files":[{"upload":"${combined}"}`);
+  writeFileSync(join(w.dir, "assistant-pending.json"), `[{"ticket":"t","uploads":["${waiting}"]`);
+  writeFileSync(join(w.dir, "later.jsonl"), `{"id":"l","request":{"uploads":["${scheduled}"]\n`);
+  for (let i = 0; i < 2; i++) {
+    const server = await startInboxServer({ dataDir: join(w.root, "data"), phones: false });
+    await server.uploadsSwept;
+    server.stop();
+    expect(left(w).sort()).toEqual([combined, waiting, scheduled].sort());
+  }
+  const names = readdirSync(w.dir);
+  for (const list of ["combines.json", "assistant-pending.json"]) expect(names.filter((name) => name.startsWith(`${list}.unread-`))).toHaveLength(1);
+}, 30_000);
 
 test("a stopped Inbox's sweep deletes nothing more", async () => {
   const w = await world();

@@ -637,6 +637,7 @@ import { nextSharedReactionsRev, settleSharedReactions, type SharedReactions } f
 import { mergePullBoards } from "./inbox-machine-pulls";
 import { doorRefusesBare, replyIsStale } from "./inbox-outbox";
 import { outboxHeldUploadFiles } from "./inbox-outbox-files";
+import { unreadUploadFiles } from "./inbox-unread-files";
 import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
@@ -8930,7 +8931,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
     keepUploads: () => [...combineUploads(), ...assistantUploads(), ...later.uploads()],
-    keepUploadFiles: () => outboxHeldUploadFiles(dataDir),
+    keepUploadFiles: () => [outboxHeldUploadFiles(dataDir), unreadUploadFiles(store.dir)],
     store,
     serverSession,
     live,

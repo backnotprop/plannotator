@@ -57,6 +57,7 @@ import {
   sweepInboxUploads,
   type InboxSweepStage,
 } from "@plannotator/shared/inbox/uploads";
+import { inboxReplyDraftUploadFiles } from "@plannotator/shared/inbox/reply-drafts";
 import type { FolderFiles } from "@plannotator/shared/inbox/folder-files";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
@@ -119,7 +120,9 @@ export function createInboxCompose(options: {
   /** Uploads something else keeps for later (a Combine's files copied from a linked computer): the sweep leaves them. */
   keepUploads?: () => Iterable<string>;
   /** The same, by files on disk: read ahead off the event loop, then again only where they changed. */
-  keepUploadFiles?: () => FolderFiles<string[]>;
+  keepUploadFiles?: () => FolderFiles<string[]>[];
+  /** Where the upload sweep says what stops it (default: stderr). */
+  log?: (line: string) => void;
   /** A compose draft was saved, deleted or sent: every window's stream says `event: drafts`, so its Drafts count follows (#2593). */
   onDraftsChange?: () => void;
   /** Background runs' sessions (the Inbox assistant's own): never a To to pick. */
@@ -595,6 +598,14 @@ export function createInboxCompose(options: {
   const stopSweep = () => {
     sweepStopped = true;
   };
+  /** What stopped a sweep, each said once a start. */
+  const sweepTold = new Set<string>();
+  const tellSweepStopped = (error: unknown) => {
+    const why = error instanceof Error ? error.message : String(error);
+    if (sweepTold.has(why)) return;
+    sweepTold.add(why);
+    (options.log ?? ((line) => process.stderr.write(`${line}\n`)))(`Inbox: old uploads are kept until this can be read: ${why}`);
+  };
   /** Forget uploads older than a day that nothing names, and the blobs only they held, off the event loop: one sweep at a time. */
   const sweep = (): Promise<void> => (sweeping ??= sweepOnce().finally(() => (sweeping = null)));
   const sweepOnce = async () => {
@@ -606,8 +617,8 @@ export function createInboxCompose(options: {
       const comments = inboxCommentDraftUploadFiles(store.dir);
       await comments.read();
       // Every sweep, not only when an upload may go.
-      await removeInboxCommentDraftsOfGoneThreads(comments, (threadId) => store.isThreadRoot(threadId), steps);
-      const files = [inboxDraftUploadFiles(store.dir), ...(options.keepUploadFiles ? [options.keepUploadFiles()] : [])];
+      await removeInboxCommentDraftsOfGoneThreads(comments, (threadId) => store.isThreadRoot(threadId), steps).catch(tellSweepStopped);
+      const files = [inboxDraftUploadFiles(store.dir), inboxReplyDraftUploadFiles(store.dir), ...(options.keepUploadFiles?.() ?? [])];
       await sweepInboxUploads(store.dir, {
         ...steps,
         prepare: async () => {
@@ -629,8 +640,9 @@ export function createInboxCompose(options: {
         usedBlobs: () => ({ has: (sha256) => store.blobUses(sha256) > 0 }),
         now: now().getTime(),
       });
-    } catch {
-      // Best effort: what was not decided stays, and the next sweep tries again.
+    } catch (error) {
+      // What was not decided stays, and the next sweep tries again.
+      tellSweepStopped(error);
     }
   };
 

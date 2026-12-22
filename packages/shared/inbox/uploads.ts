@@ -641,7 +641,8 @@ export interface InboxUploadSweepOptions extends InboxSweepSteps {
  * The periodic sweep: pending uploads older than INBOX_UPLOAD_KEEP_MS that nothing names are forgotten, and the blobs
  * only they held are removed (never a blob a message, a send under way or another upload uses). Temp files a crash left
  * go too. Folders and files are read off the event loop; what goes is decided and deleted in one synchronous step
- * (`inInboxSweepSteps`). An upload whose answer cannot be had stays for the next sweep. Returns the ids it forgot.
+ * (`inInboxSweepSteps`). When an answer cannot be had, the uploads left stay for the next sweep, the
+ * rest is still cleaned, and the failure is thrown. Returns the ids it forgot.
  */
 export async function sweepInboxUploads(inboxDirPath: string, options: InboxUploadSweepOptions): Promise<string[]> {
   const now = options.now ?? Date.now();
@@ -655,11 +656,14 @@ export async function sweepInboxUploads(inboxDirPath: string, options: InboxUplo
   await pending.read();
   const old = [...pending.entries()].flatMap(([name, upload]) => (!Array.isArray(upload) && now - Date.parse(upload.created_at) > INBOX_UPLOAD_KEEP_MS ? [{ name, upload }] : []));
   const forgotten: string[] = [];
-  if (old.length > 0) {
-    await options.prepare?.();
-    await forgetOldUploads(inboxDirPath, pending, old, options, now, forgotten);
+  try {
+    if (old.length > 0) {
+      await options.prepare?.();
+      await forgetOldUploads(inboxDirPath, pending, old, options, now, forgotten);
+    }
+  } finally {
+    await removeStaleFiles(inboxDirPath, now, options);
   }
-  await removeStaleFiles(inboxDirPath, now, options);
   return forgotten;
 }
 

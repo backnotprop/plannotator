@@ -5,7 +5,8 @@
  *
  * Every file here is written whole under another name and renamed into place, or appended to, so its inode, size and
  * times say whether it changed. `once`: a file never changes under its name, so its name is enough.
- * A folder or file that is gone says nothing. Any other failure to read throws from `level`: the answer is not known.
+ * A file that is gone, or a name that is no file (a folder), says nothing. Any other failure to read throws from
+ * `level`: the answer is not known.
  */
 import { readdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -33,7 +34,9 @@ export class FolderFiles<T> {
           const path = join(this.dir, name);
           try {
             // The stamp first: a change between the two reads leaves an old stamp, and `level` reads the file again.
-            const stamp = this.once ? "" : stampOf(await stat(path));
+            const at = await stat(path);
+            if (!at.isFile()) return;
+            const stamp = this.once ? "" : stampOf(at);
             this.files.set(name, { stamp, value: this.parse(await readFile(path, "utf8"), name) });
           } catch {
             // `level` reads it, or says why not.
@@ -57,7 +60,12 @@ export class FolderFiles<T> {
       if (known && this.once) continue;
       const path = join(this.dir, name);
       try {
-        const stamp = this.once ? "" : stampOf(statSync(path));
+        const at = statSync(path);
+        if (!at.isFile()) {
+          this.files.delete(name);
+          continue;
+        }
+        const stamp = this.once ? "" : stampOf(at);
         if (known?.stamp !== stamp) this.files.set(name, { stamp, value: this.parse(readFileSync(path, "utf8"), name) });
       } catch (error) {
         if (!isGone(error)) throw error;
