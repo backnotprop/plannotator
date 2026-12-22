@@ -1151,9 +1151,9 @@ export const ListRow = memo(
 /** A row that cannot be drawn costs that row alone. Inside the comparison: a row that did not change runs none of this. */
 const safeRow = (Row: typeof ListRow | typeof DesktopListRow) =>
   memo(function SafeRow(props: ListRowProps & { skipped?: boolean }) {
-    const { row } = props;
+    // Tried again on each change of the row or of how it is drawn: the comparison gives new props only then.
     return (
-      <RegionBoundary name="List row" resetKey={row} instead={() => <BareRow row={row} shape={props.shape} selected={props.selected} onOpen={props.onOpen} />}>
+      <RegionBoundary name="List row" resetKey={props} instead={(failed) => <BareRow {...props} {...failed} />}>
         <Row {...props} />
       </RegionBoundary>
     );

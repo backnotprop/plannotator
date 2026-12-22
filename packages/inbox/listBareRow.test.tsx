@@ -54,3 +54,75 @@ for (const phone of [false, true])
       restore();
     }
   });
+
+/** The list with one row that cannot be drawn between two that can, and more of the list's own props. */
+function broken(over: Partial<Parameters<typeof InboxList>[0]> = {}) {
+  const restore = catchRenderErrorsInTests();
+  const error = console.error;
+  console.error = () => {};
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  const draw = (middle: InboxListRow) =>
+    act(() =>
+      root!.render(
+        <SidebarProvider>
+          <div className="pn-inbox">
+            <InboxList {...({ title: 'Inbox', path: null, sections: [{ id: 'new', label: 'New', threads: [row('t_a', 'First words'), middle] }], filtered: false, narrow: false, phone: false, selectedThreadId: null, onOpen: () => {}, lit: new Set(), pinned: new Set(), ...over } as unknown as Parameters<typeof InboxList>[0])} />
+          </div>
+        </SidebarProvider>,
+      ),
+    );
+  const bad = { ...row('t_broken', 'x'), questions: null } as unknown as InboxListRow;
+  return { draw, bad, at: (id: string) => host!.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!, done: () => { console.error = error; restore(); } };
+}
+
+for (const [name, over] of [['wide', {}], ['narrow', { narrow: true }], ['phone', { phone: true }]] as const) {
+  test.skipIf(!hasDom)(`a bare row's right-click opens the row menu, ${name}`, () => {
+    const list = broken({ ...over, onRowAction: () => {} });
+    try {
+      list.draw(list.bad);
+      for (const id of ['t_a', 't_broken']) {
+        const press = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 });
+        act(() => void list.at(id).dispatchEvent(press));
+        expect({ id, ours: press.defaultPrevented }).toEqual({ id, ours: true });
+        act(() => void document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      }
+    } finally {
+      list.done();
+    }
+  });
+
+  test.skipIf(!hasDom)(`a picked bare row says so, as any row does, ${name}`, () => {
+    const list = broken({ ...over, bulk: { markAllRead: () => {}, host: {} } as never });
+    const press = (id: string, more: object) => act(() => void list.at(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...more })));
+    const said = (id: string) => ({ pressed: list.at(id).getAttribute('aria-pressed'), look: list.at(id).classList.contains('ib-picked'), box: (list.at(id).closest('[data-row]') ?? list.at(id)).querySelector('.ib-pick-box')?.hasAttribute('data-on') });
+    try {
+      list.draw(list.bad);
+      press('t_a', { metaKey: true });
+      expect(said('t_broken')).toEqual({ pressed: 'false', look: false, box: false });
+      press('t_broken', { metaKey: true });
+      expect(said('t_broken')).toEqual({ pressed: 'true', look: true, box: true });
+      expect(said('t_broken')).toEqual(said('t_a'));
+      press('t_broken', { metaKey: true });
+      expect(said('t_broken')).toEqual({ pressed: 'false', look: false, box: false });
+    } finally {
+      list.done();
+    }
+  });
+}
+
+test.skipIf(!hasDom)('the keyboard stays on a row that turns bare, stays bare, and draws again', async () => {
+  const list = broken();
+  try {
+    list.draw(row('t_broken', 'Whole'));
+    list.at('t_broken').focus();
+    for (const [next, bare] of [[list.bad, true], [{ ...list.bad, message_count: 9 }, true], [row('t_broken', 'Whole again'), false]] as const) {
+      list.draw(next);
+      await act(async () => {});
+      expect(list.at('t_broken').hasAttribute('data-bare-row')).toBe(bare);
+      expect(document.activeElement).toBe(list.at('t_broken'));
+    }
+  } finally {
+    list.done();
+  }
+});

@@ -53,7 +53,7 @@ export interface RegionBoundaryProps {
   /** A region the host can close (a thread pane): a fourth button, `closeLabel`, closes it. */
   onClose?: () => void;
   /** A small part of a list (one row): this in its place, with no notice and no buttons. */
-  instead?: () => ReactNode;
+  instead?: (failed: { error: unknown; focusWasIn: () => boolean }) => ReactNode;
   /** The close button's words, as the host's own back control says them ("Back to Inbox"). */
   closeLabel?: string;
 }
@@ -138,14 +138,15 @@ class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
         </>
       );
     }
-    if (this.props.instead) return this.props.instead();
     const { focused } = this.state;
+    const focusWasIn = () => !!focused && focused !== document.body && !focused.isConnected;
+    if (this.props.instead) return this.props.instead({ error: this.state.error, focusWasIn });
     return (
       <div className={this.props.page ? 'pn-rf-page' : this.props.className}>
         <RegionFailed
           name={this.props.name}
           error={this.state.error}
-          focusWasIn={() => !!focused && focused !== document.body && !focused.isConnected}
+          focusWasIn={focusWasIn}
           onTryAgain={this.tryAgain}
           close={this.props.onClose ? { label: this.props.closeLabel ?? 'Close', onClose: this.props.onClose } : null}
         />
