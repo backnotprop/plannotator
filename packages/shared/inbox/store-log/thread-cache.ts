@@ -232,6 +232,12 @@ export class InboxThreadCache {
     for (const [threadId, slot] of [...this.slots]) this.evict(threadId, slot);
   }
 
+  /** The thread was deleted: it leaves memory whatever holds it, and nothing of it is worked out. */
+  forget(threadId: string): void {
+    const slot = this.slots.get(threadId);
+    if (slot) this.evict(threadId, slot, true);
+  }
+
   clear(): void {
     this.slots.clear();
     this.newest = null;
