@@ -27,6 +27,8 @@ import {
   hiddenByAttributes,
   powerShellCommandLine,
   powerShellInFolder,
+  powerShellLiteral,
+  powerShellOnceEnded,
   windowsAttributesOf,
   windowsFolderHidden,
   windowsFolderRefusal,
@@ -207,6 +209,20 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     expect(existsSync(join(dir, "ran"))).toBe(false);
     expect(missing.stderr).toContain("nope");
   }, 120_000);
+
+  test("Open in Terminal waits for the Inbox's process to end before the session opens, and marks that its window came up", async () => {
+    const dir = join(tempDir("once-ended"), "it's here");
+    mkdirSync(dir);
+    const held = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", "Start-Sleep -Seconds 4"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    const line = powerShellOnceEnded(held.pid, `Set-Content -LiteralPath ${powerShellLiteral(join(dir, "ran"))} -Value 1`, join(dir, "opened"));
+    const window = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", line], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    while (!existsSync(join(dir, "opened")) && window.exitCode === null) await Bun.sleep(50);
+    expect(existsSync(join(dir, "opened"))).toBe(true);
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+    expect(await window.exited).toBe(0);
+    expect(held.exitCode).toBe(0);
+    expect(existsSync(join(dir, "ran"))).toBe(true);
+  }, 60_000);
 
   test("copying a Pi attach command does not change the parent shell's Inbox environment", () => {
     const dir = join(tempDir("pi-attach"), "it's here");
