@@ -11853,8 +11853,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           refs,
           idempotency_key: body.idempotency_key,
           send_thread_id: body.thread_id ?? undefined,
-          // A New card on a Board filtered to an initiative starts in it (approval "board-initiatives").
-          initiative: body.initiative ?? undefined,
+          // A New card on a Board filtered to an initiative starts in it (approval "board-initiatives"). A linked machine's
+          // window names one this Inbox has not (`{ name }`): matched here, or made.
+          ...(body.initiative && typeof body.initiative === "object" ? { initiative_name: (body.initiative as { name?: unknown }).name } : { initiative: body.initiative ?? undefined }),
         });
         return json({ card: store.cardWire(made.card), replayed: made.replayed });
       }
