@@ -1370,7 +1370,7 @@ export function createCodexLaunchHost(
       const before = running(thread);
       if (before?.ready && !before.turn && !before.asleep && (await Promise.race([before.proc.up?.(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])) === "over") await Bun.sleep(0);
       let opened = false;
-      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before).catch(() => false)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
@@ -1533,7 +1533,7 @@ export function createCodexLaunchHost(
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || record.goOn) return false;
       goOn.set(ref, { ...record, dir });
       return true;
     },

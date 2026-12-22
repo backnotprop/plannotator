@@ -44,6 +44,7 @@ interface PeekProps {
 type Worker = CoordinatorLine | SubagentLine;
 const idOf = (line: Worker) => line.id;
 const NO_JUMP = () => {};
+const NO_TIMES: ReadonlyMap<string, string> = new Map();
 
 /**
  * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
@@ -215,6 +216,7 @@ interface ListProps {
   onJumpToAsk?: (message: string, key: string) => void;
   /** Where each completed ask was answered, and the way to a message, for the Goals & asks rows. */
   askAnswers?: ReadonlyMap<string, GoalAnswer>;
+  askedAt?: ReadonlyMap<string, string>;
   onShowMessage?: (at: GoalAnswer) => void;
   /** A worker’s question or file lives in the conversation, outside the goal tabs. */
   onJumpToMessage?: (message: string) => void;
@@ -227,7 +229,7 @@ interface ListProps {
 
 const NO_ANSWERS: ReadonlyMap<string, GoalAnswer> = new Map();
 
-export function CoordinatorList({ strip, direct, review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, onShowMessage, onJumpToMessage, history }: ListProps) {
+export function CoordinatorList({ strip, direct, review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, askedAt = NO_TIMES, onShowMessage, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -320,7 +322,7 @@ export function CoordinatorList({ strip, direct, review, showWorkers, selectedPl
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} onHide={canHide ? hideAsk : undefined} />}
+        {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} askedAt={askedAt} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} onHide={canHide ? hideAsk : undefined} />}
         <CoordinatorHidden items={hiddenItems} onOpen={onOpen} onJump={onJumpToAsk} onUnhide={(kind, id) => hide(kind, id, false)} />
       </div></Direct.Provider></div>
     </aside>
