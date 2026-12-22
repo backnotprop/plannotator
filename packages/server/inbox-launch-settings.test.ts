@@ -179,13 +179,15 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: off unless config.json says true, and Settings is told to show no switch", async () => {
+  test("Windows: only native Pi and Codex starts are enabled, and the switch still opts out", async () => {
     const windows = setup({ enabled: null, platform: "win32" });
-    expect(windows.launch.enabled()).toBe(false);
-    expect((await windows.get()).body.launch).toEqual({ unsupported: true, enabled: false, full_permissions: false });
-    const explicit = setup({ enabled: true, platform: "win32" });
-    expect(explicit.launch.enabled()).toBe(true);
-    expect((await explicit.get()).body.launch).toMatchObject({ unsupported: true, enabled: true });
+    expect(windows.launch.enabled()).toBe(true);
+    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["pi", "codex"], enabled: true });
+    expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
+    expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
+    expect(() => windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toThrow();
+    expect((await windows.post({ enabled: false })).status).toBe(200);
+    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["pi", "codex"], enabled: false, full_permissions: false });
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {

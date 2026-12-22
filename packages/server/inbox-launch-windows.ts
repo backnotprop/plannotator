@@ -1,7 +1,7 @@
 /**
  * Launch on native Windows: how its paths and commands differ, as pure
- * functions (the Windows launch plan, PR 2). Launch stays off on Windows
- * (`resolveInboxLaunch`); this only makes it able to work there.
+ * functions. Native Windows starts Pi and Codex; Claude's helpers also
+ * serve existing launch records.
  *
  * - Claude Code writes a permission rule's path in POSIX form, the drive as
  *   its first folder (`C:\Users\me` is `/c/Users/me`), and `//` makes a rule
@@ -49,23 +49,23 @@ export function claudeWindowsTrustKeys(key: string): string[] {
 
 /** One PowerShell word, single-quoted (a plain word stays bare). */
 export function powerShellQuote(value: string): string {
-  return /^[A-Za-z0-9_.:\\/-]+$/.test(value) && !value.startsWith("-") ? value : singleQuoted(value);
+  return /^[A-Za-z0-9_.:\\/-]+$/.test(value) && !value.startsWith("-") ? value : powerShellLiteral(value);
 }
 
 /** A PowerShell line that runs `command` in `folder`, and nothing when the folder can't be entered. */
 export function powerShellInFolder(folder: string, command: string): string {
-  return `Set-Location -LiteralPath ${singleQuoted(folder)}; if ($?) { ${command} }`;
+  return `Set-Location -LiteralPath ${powerShellLiteral(folder)}; if ($?) { ${command} }`;
 }
 
 /** A PowerShell line that runs the program `argv[0]` with the rest as its arguments, and exits with its exit code. */
 export function powerShellCommandLine(argv: readonly string[]): string {
   const [program = "", ...args] = argv;
   // `&` runs a quoted program; `exit $LASTEXITCODE` passes its code on (PowerShell's own would be 0 or 1).
-  return [`&`, singleQuoted(program), ...args.map(powerShellQuote)].join(" ") + "; exit $LASTEXITCODE";
+  return [`&`, powerShellLiteral(program), ...args.map(powerShellQuote)].join(" ") + "; exit $LASTEXITCODE";
 }
 
 /** Always single-quoted, with every PowerShell single quote doubled. */
-function singleQuoted(value: string): string {
+export function powerShellLiteral(value: string): string {
   return `'${value.replace(/['‘’‚‛]/g, (quote) => quote + quote)}'`;
 }
 
