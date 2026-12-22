@@ -8,7 +8,7 @@
  * bridge's real long-poll) and a stand-in Claude Code that can be started. Studio is the window's computer.
  * PLANNOTATOR_TO_LINKED_SHOTS: also writes a picture of To with starting off here, 1900 wide.
  */
-import { expect, test, type Page } from './inbox-test';
+import { expect, test, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -102,8 +102,9 @@ async function computer(name: string): Promise<Computer> {
 
 const starting = (c: Computer, enabled: boolean) => press(c, '/api/inbox/launch/settings', { enabled });
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
-async function newMessage(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'New message', exact: true }).first().click();
+/** `from`: `main` with the sidebar just closed, whose own button is still sliding away. */
+async function newMessage(page: Page, from: Page | Locator = page): Promise<void> {
+  await from.getByRole('button', { name: 'New message', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
 }
 const toButton = (page: Page) => dialog(page).locator('button[data-compose-to]');
@@ -161,7 +162,7 @@ test('To lists agents running on a linked computer with starting agents on or of
       await load();
       const picture = !!shots && !here && !there;
       if (picture) await sidebar.click();
-      await newMessage(page);
+      await newMessage(page, picture ? page.locator('main') : page);
       await expect(toButton(page)).not.toHaveAttribute('data-loading', '');
       await toButton(page).click();
       await expect(row(page, HERE[0]!)).toBeVisible();
