@@ -294,7 +294,7 @@ test("the pinned row's ⋯: Move up and down keep focus; Unpin shows the toast a
   await expect.poll(() => pinnedOrder(page)).toEqual([threads.nightly, threads.postings, threads.board]);
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Unstarred');
-  await expect(toast).toContainText('Still in Stopped on you');
+  await expect(toast).toContainText('Still in the Inbox');
   await expect(more(threads.postings)).toBeFocused();
   await shot(page, 'desktop-unpinned-light.png');
   await page.locator('body').focus();
