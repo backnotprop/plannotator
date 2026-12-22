@@ -393,15 +393,19 @@ test("a machine that slept through the renewal wakes with the old process: the n
 }, 60_000);
 
 test("the process with the old sign-in is gone: the next message resumes the same conversation in a new one, told once", async () => {
-  const { w, first } = await idleAgent();
+  let later = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + later });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  // Past the minute a start has to connect.
+  later = 5 * 60_000;
   w.set({ revokedBefore: Date.now() });
   process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
   await until("gone", () => !w.stream.alive(w.stream.starts()[0]!.pid));
   await Bun.sleep(300);
   reply(w, first.id, "Did the tests pass?");
-  await answered(w, first.id, 2).catch(async (error) => {
-    throw new Error(`${error}: ${JSON.stringify(await runOf(w, first.id))} ${readFileSync(join(w.dataDir, "inbox", "launch", first.launch!.id, "start.log"), "utf8")}`);
-  });
+  await answered(w, first.id, 2);
   await idle(w, first.id);
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
   expect(new Set(w.stream.turns().map((t) => t.session)).size).toBe(1);
