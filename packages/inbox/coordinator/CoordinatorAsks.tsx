@@ -43,6 +43,8 @@ interface Props {
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
   onJump: (message: string, key: string) => void;
+  /** When each message of the chat was written, by id: the order of the goals. */
+  askedAt: ReadonlyMap<string, string>;
   /** Where each completed ask was answered, by key (goalAnswers.ts). */
   answers: ReadonlyMap<string, GoalAnswer>;
   /** Scrolls to a message: in the chat, or in the thread it is in. */
@@ -140,7 +142,7 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
  * If it's not started, it's not started"). Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
-export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, answers, onShow, onHide }: Props) {
+export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, askedAt, answers, onShow, onHide }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [finding, setFinding] = useState(false);
@@ -149,7 +151,7 @@ export function CoordinatorAsks({ coordinator, chat, asks, threads, onJump, answ
   const field = useRef<HTMLInputElement>(null);
   const fieldId = useId();
   // The person's order: not started, paused, in progress, shipped; each newest first (goalOrder.ts).
-  const ordered = useMemo(() => goalOrder(asks, (ask) => lastMoved(ask, threads)), [asks, threads]);
+  const ordered = useMemo(() => goalOrder(asks, (ask) => lastMoved(ask, threads), (id) => askedAt.get(id)), [asks, threads, askedAt]);
   const words = useMemo(() => titleWords(finding ? query : ''), [finding, query]);
   const listed = useMemo(() => (words.length ? ordered.filter((ask) => askMatches(ask, words)) : ordered), [ordered, words]);
   const said = useSaidAfterPause(words.length ? matchCount(listed.length) : '');
