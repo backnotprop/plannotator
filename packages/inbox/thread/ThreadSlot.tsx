@@ -29,6 +29,7 @@ import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { withReviewTies } from './reviewTies';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
@@ -140,7 +141,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           }
           // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
-          thread={thread}
+          thread={withReviewTies(thread, settings?.code_review?.on)}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
           onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener) }}
           codeReview={settings?.code_review?.on === true}
