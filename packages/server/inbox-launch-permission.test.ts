@@ -223,10 +223,10 @@ describe("the permission route", () => {
     expect((await full.call({ key: KEY, request_id: "req-00000020", event: EVENT, message_id: again.body.message_id })).body).toMatchObject({ status: "decided", choice: "full" });
 
     // A launch already in Full permissions (its hook input says no mode: the record decides): only Claude's own safety
-    // checks ask, and Claude takes no allow for them from a hook. Deny, or Approve in Terminal; no mode switch.
+    // checks ask. Allow once, Deny, or Approve in Terminal; no mode switch.
     const already = setup({ bypassAvailable: true, full: true });
     const safety = await already.call({ key: KEY, request_id: "req-00000022", event: EVENT });
-    expect(already.store.questionsOf(safety.body.message_id!)[0]!.choices.map((c) => c.label)).toEqual(["Deny", "Approve in Terminal"]);
+    expect(already.store.questionsOf(safety.body.message_id!)[0]!.choices.map((c) => c.label)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
   });
 
   test("an answered prompt is never reopened: a stale pick (Deny at the current revision) is refused, and the record stays", async () => {
@@ -674,6 +674,14 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
       expect((await first.held).body.status).toBe("withdrawn");
     });
 
+    test("an idle word from before the turn began never closes a prompt just asked", async () => {
+      const { t, first, look, stateOf } = await asked(0);
+      t.live.value = { busy: false };
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      await first.held;
+    });
+
     test("before the 2 minutes it stays, whatever the host says", async () => {
       const { t, first, look, stateOf } = await asked(100);
       look(WENT_ON);
@@ -710,7 +718,7 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
 
   test("a held hook left polling after the prompt resolved: an idle session withdraws the stale card and the thread stops needing the person", async () => {
     // Real time: the hook holds a call for real, as the orphaned one does. 
-    const t = setup({ full: true, holdMs: 1_500 });
+    const t = setup({ full: true, holdMs: 1_500, startMs: Date.now() - 30_000 });
     const asked = await t.call({ key: KEY, request_id: "req-00000050", event: BYPASS });
     const held = t.call({ key: KEY, request_id: "req-00000050", event: BYPASS, message_id: asked.body.message_id });
     await new Promise((resolve) => setTimeout(resolve, 300));
