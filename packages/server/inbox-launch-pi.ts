@@ -427,13 +427,13 @@ export function piSessionContinues(file: string, id: string, of: string, dirs: r
     if (!back || seen.has(back.toLowerCase())) return false;
     if (back.toLowerCase() === target) return true;
     seen.add(back.toLowerCase());
-    at = sessionFileOfId(back, dirs);
+    at = piSessionFileOfId(back, dirs);
   }
   return false;
 }
 
 /** The session file of `id` in one of `dirs` (named `<stamp>_<id>.jsonl`), or null. */
-function sessionFileOfId(id: string, dirs: readonly string[]): string | null {
+export function piSessionFileOfId(id: string, dirs: readonly string[]): string | null {
   const end = `_${id.toLowerCase()}.jsonl`;
   for (const dir of dirs) {
     try {

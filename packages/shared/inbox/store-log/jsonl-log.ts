@@ -4,18 +4,20 @@
  * Every change appends ONE line, a full snapshot of the record, in a single append-mode write. A line that
  * does not parse is skipped on read (a torn last line after a crash); before the first append to a file whose
  * last line is torn, a newline is appended first so the fragment stays its own unreadable line and the new
- * line stays whole. A deletion rewrites the project's files (temp file, then rename) and keeps the
+ * line stays whole. A deletion rewrites the project's files (temp file, then rename), named in `deleting.json`
+ * until the last one is in place, so one that broke off is finished at the next start, and keeps the
  * highest seq in `seq.json`, so an agent's cursor already past it never sees that number again. Files are read a
  * chunk at a time, never whole.
  */
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
   ANNOTATIONS_FILE,
   ARTIFACT_MARKS_FILE,
   CARDS_FILE,
+  DELETING_FILE,
   INBOX_PROJECTS_DIR,
   INITIATIVES_FILE,
   LEGACY_DECISIONS_FILE,
@@ -83,6 +85,20 @@ export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): 
   return new JsonlInboxLog(dir, options.readBytes, options.files, options.readOnly);
 }
 
+/** The files that hold a thread's lines, in the order a deletion rewrites them: the messages first, so no deleted thread comes back. */
+const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE] as const;
+
+const goesWith = (threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>) => (line: InboxLine): boolean =>
+  line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string);
+
+/** A deletion under way: the project's folder name, the store's highest seq as it began, the threads and their messages. */
+interface Deleting {
+  project: string;
+  seq: number;
+  threads: string[];
+  messages: string[];
+}
+
 /** One file in a replay's merge: its next readable line. */
 interface Head {
   path: string;
@@ -121,7 +137,10 @@ class JsonlInboxLog implements InboxLog {
    * sort, one line at a time. Equal seqs go in the order the files are listed, as the stable sort put them.
    */
   replay(apply: (line: InboxLine, place: InboxLinePlace) => void, options: { sort?: boolean; from?: ReadonlyMap<string, number> } = {}): boolean {
-    if (!this.view && !this.readOnly && !this.restored) this.restored = this.restoreBrokenSwaps();
+    if (!this.view && !this.readOnly && !this.restored) {
+      this.restored = this.restoreBrokenSwaps();
+      this.finishDeletions();
+    }
     const from = options.from;
     this.tornFiles.clear();
     this.replayed.clear();
@@ -259,9 +278,94 @@ class JsonlInboxLog implements InboxLog {
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void {
     this.keepSeqFloor(seq);
     this.rewrites++;
-    const folder = this.folder(project);
-    const goes = (line: InboxLine): boolean => (line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string));
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE]) {
+    const deleting: Deleting = { project: project.key, seq, threads: [...threadIds], messages: [...messageIds] };
+    const others = this.readDeleting();
+    this.writeDeleting([...others, deleting]);
+    let wrote = false;
+    try {
+      this.removeThreads(this.folder(project), threadIds, messageIds, (file, offsetOf) => {
+        wrote = true;
+        rewritten?.(file, offsetOf);
+      });
+    } catch (error) {
+      if (!wrote) this.keepDeleting(others);
+      throw error;
+    }
+    this.keepDeleting(others);
+  }
+
+  private keepDeleting(list: readonly Deleting[]): void {
+    try {
+      this.writeDeleting(list);
+    } catch {
+      // The next start does it again and finds nothing left to remove.
+    }
+  }
+
+  /** What a deletion that broke off left, removed before anything is read. Kept for the next start when that fails. */
+  private finishDeletions(): void {
+    const left: Deleting[] = [];
+    const all = this.readDeleting();
+    const folders = new Map(this.projectFolders().map((folder) => [basename(folder), folder]));
+    for (const one of all) {
+      const folder = folders.get(one.project);
+      if (!folder) continue;
+      try {
+        if (this.livedOn(folder, one)) continue;
+        this.removeThreads(folder, new Set(one.threads), new Set(one.messages));
+      } catch {
+        left.push(one);
+      }
+    }
+    if (all.length > 0) this.keepDeleting(left);
+  }
+
+  /**
+   * Written in since its deletion was noted: an older Inbox ran in between, or an earlier start could not finish. The
+   * messages go first and in one swap, so while they are here nothing of the note's threads is gone: all of them stay,
+   * a swarm's ghost thread with its parent.
+   */
+  private livedOn(folder: string, one: Deleting): boolean {
+    const threads = new Set(one.threads);
+    const messages = new Set(one.messages);
+    const goes = goesWith(threads, messages);
+    let newer = false;
+    for (const name of THREAD_FILES) {
+      let there = false;
+      linesOf(join(folder, name), name === QUESTIONS_FILE ? messages : threads, (line) => {
+        if (goes(line)) {
+          there = true;
+          newer ||= line.seq > one.seq;
+        }
+        return false;
+      }, this.readBytes ?? MAX_READ);
+      if (newer) return true;
+      if (name === MESSAGES_FILE && !there) return false;
+    }
+    return false;
+  }
+
+  private readDeleting(): Deleting[] {
+    try {
+      const value = JSON.parse(readFileSync(join(this.dir, DELETING_FILE), "utf8")) as unknown;
+      const ids = (list: unknown) => Array.isArray(list) && list.every((id) => typeof id === "string");
+      return Array.isArray(value) ? value.filter((one): one is Deleting => typeof one?.project === "string" && Number.isSafeInteger(one.seq) && ids(one.threads) && ids(one.messages)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeDeleting(list: readonly Deleting[]): void {
+    const path = join(this.dir, DELETING_FILE);
+    if (list.length === 0) return rmSync(path, { force: true });
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(list), { mode: 0o600 });
+    renameSync(temp, path);
+  }
+
+  private removeThreads(folder: string, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void {
+    const goes = goesWith(threadIds, messageIds);
+    for (const name of THREAD_FILES) {
       const path = join(folder, name);
       const cuts = linesOf(path, name === QUESTIONS_FILE ? messageIds : threadIds, goes, this.readBytes ?? MAX_READ);
       if (cuts.length > 0) {
