@@ -4,9 +4,7 @@ import { killWindowsProcessTree, resolveWindowsCommandShim } from "@plannotator/
 
 const SCRIPT = /\.(?:cmd|bat)$/i;
 const NATIVE = /\.(?:exe|com)$/i;
-/** The file a shim passes its arguments to: `"%dp0%\…"` (npm), `"%~dp0\…"` (pnpm, yarn), `"%~dp0pi-launcher.js"` (Pi's installer). */
 const TARGET = /"%(?:~dp0|dp0%)\\*([^"%]+)"[ \t]+%\*/gi;
-/** What runs that file: npm sets `_prog`, pnpm names it on the line; Pi's installer sets `node`. */
 const RUNTIME = [/SET "_prog=([a-z]+)"/i, /^[ \t]*"?([a-z]+)"?[ \t]+"%(?:~dp0|dp0%)/im, /^[ \t]*"%(node)%"[ \t]+"%~dp0/im];
 
 function shimArgv(path: string, which: (name: string) => string | null, depth = 0): string[] {
@@ -26,14 +24,12 @@ function shimArgv(path: string, which: (name: string) => string | null, depth = 
   return [...shimArgv(found, which, depth + 1), target];
 }
 
-/** Keep RPC stdin/stdout and the agent's arguments intact: never send a launch through cmd.exe. */
 export function launchCliArgv(argv: string[], platform: NodeJS.Platform, which: (name: string) => string | null): string[] {
   if (platform !== "win32") return argv;
   const [file, ...args] = argv;
   return [...shimArgv(resolveWindowsCommandShim(file!, platform), which), ...args];
 }
 
-/** Call only while an owned child is still running. A Windows npm launcher may have a native child. */
 export function killLaunchChild(child: { pid?: number; kill(signal?: NodeJS.Signals): void }, platform: NodeJS.Platform, signal?: NodeJS.Signals): void {
   if (platform !== "win32" || !killWindowsProcessTree(child.pid, platform)) child.kill(signal);
 }
