@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose";
+import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
@@ -136,6 +137,54 @@ test("the press is kept across a restart of the Inbox", async () => {
   const sent = await w.reply(WORDS);
   await w.restart();
   expect((await w.poll(OWNER)).find((c) => c.id === sent.id)!.slash).toEqual(SLASH);
+});
+
+// Catches: a scheduled message running a command later, with nobody at the window: the Inbox sends it to itself as the
+// window would, press mark and all. Its Send now is the same send.
+test("a Send later message never runs a command, neither at its time nor by its Send now", async () => {
+  const w = await world();
+  const later = async (inMs: number) =>
+    ((await w.post("/api/inbox/later", { kind: "reply", message_id: w.asked.message_id, send_at: new Date(Date.now() + inMs).toISOString(), request: { words: WORDS, questions: [] } })) as { later: { id: string } }).later.id;
+  await later(1_000);
+  await w.post(`/api/inbox/later/${await later(3_600_000)}`, { op: "send_now" });
+  let commands: InboxReplyCommand[] = [];
+  for (let tries = 0; commands.length < 2 && tries < 200; tries++) {
+    await Bun.sleep(25);
+    commands = await w.poll(OWNER);
+  }
+  expect(commands.map((c) => [c.body, c.slash])).toEqual([[WORDS, undefined], [WORDS, undefined]]);
+});
+
+// Catches: Ship's instruction, which the Inbox puts after the words of a Send that also ships, run as the command's arguments.
+test("a Send that also ships runs no command: its words and Ship's instruction go in as words", async () => {
+  const w = await world();
+  const reply = await w.reply(WORDS, { ship_it: true });
+  const { message } = (await w.post("/api/inbox/messages", { to: { session: OWNER }, body: WORDS, ship_it: true, idempotency_key: "new-ship" })) as { message: { id: string } };
+  const commands = await w.poll(OWNER);
+  for (const id of [reply.id, message.id]) {
+    const command = commands.find((c) => c.id === id)!;
+    expect(command.body).toContain(SHIP_IT_INSTRUCTION);
+    expect(command.slash).toBeUndefined();
+  }
+});
+
+// Catches: words the Inbox or another agent writes in the person's place (they reach Claude as the person's message
+// does) running a command.
+const TO = { host: "claude-code", session: OWNER };
+const NOTE = { coordinator: "ses_other", name: "Other", host: "codex" };
+type Writer = (store: InboxServer["store"], thread: string, project: string) => { id: string } | null;
+test.each<[string, Writer]>([
+  ["a routine's run", (store, thread, project) => store.writeScheduledLine({ project_id: project, thread_id: thread, name: "Morning", body: WORDS, key: "run-1", to: TO, scheduled_run: { scheduled_id: "sch_1", name: "Morning", due_at: new Date().toISOString(), by: "schedule", run: 1 } }).message],
+  ["a Ship note", (store, thread) => store.tellShip(thread, { body: WORDS, to: TO, ship_note: { ship: "shp_1", kind: "watch" } })],
+  ["the Ship it reminder", (store, thread) => store.tellShip(thread, { body: WORDS, to: TO, ship_note: { ship: "shp_1", kind: "remind" } })],
+  ["a coordinator's message", (store, thread) => store.tellAsCoordinator(thread, { body: WORDS, to: TO, coordinator_note: { ...NOTE, kind: "tell" } })],
+  ["a message the assistant passes on", (store, thread) => store.tellAsCoordinator(thread, { body: WORDS, to: TO, coordinator_note: { ...NOTE, kind: "assistant" } })],
+])("%s never runs a command", async (_, write) => {
+  const w = await world();
+  const written = write(w.server.store, w.asked.thread_id, w.server.store.thread(w.asked.thread_id)!.messages[0]!.project_id)!;
+  const command = (await w.poll(OWNER)).find((c) => c.id === written.id)!;
+  expect(command.body).toContain(WORDS);
+  expect(command.slash).toBeUndefined();
 });
 
 // Catches: a slash command in a plain reply to the thread's owner never running (no `slash` on the owner's wake).

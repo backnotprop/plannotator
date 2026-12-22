@@ -1631,6 +1631,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const door = fromDeviceDoor.get(req);
     return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
   };
+  /** Send later's Sends (inbox-later.ts): this Inbox makes them as the window would have, with nobody pressing. */
+  const sentLater = new WeakSet<Request>();
+  /** A message's `pressed` mark: the person sent it by a press now. */
+  const pressedNow = (req: Request, body: Record<string, unknown>): boolean => personPress(req, body) && !sentLater.has(req);
   // The tailnet's requests this computer opened itself (a browser here on the tailnet address: inbox-tailscale.ts
   // `ownNode`). Still the tailnet for every guard but the ones that act on this computer's screen (`screenVia`).
   const fromOwnTailnetNode = new WeakSet<Request>();
@@ -6652,7 +6656,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,
-    personPress,
+    pressedNow,
     // A pane a session names by its block alone (Rex 0.1): which Rex session holds it, as Rex last said.
     rexSessionOf: (block) => rex.heldBy(block),
     onOrcaChat: (session, chat) => {
@@ -8971,7 +8975,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
-    personPress,
+    pressedNow,
     background: () => launch.ephemeralSessions("assistant"),
   });
   // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person,
@@ -9039,7 +9043,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     send: async (path, body) => {
       const origin = new URL(baseUrl || `http://127.0.0.1:${port}`).origin;
       const headers = { origin, host: new URL(origin).host, "sec-fetch-site": "same-origin", "content-type": "application/json" };
-      const res = await handle(new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
+      const request = new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) });
+      sentLater.add(request);
+      const res = await handle(request, "local");
       return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
     },
     threadState: (threadId) => {
@@ -12706,7 +12712,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 annotation_ids: body.annotation_ids as never,
                 viewing: body.viewing,
                 sent_from: sentFromOf(req, via, body),
-                pressed: personPress(req, body),
+                pressed: pressedNow(req, body) && !ship?.instructs,
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
                 // own scene file when the save of it never landed (inbox-canvas.ts).
                 ...(body.sketch && canvasCap.on() ? (() => { const thread = store.message(messageId)?.thread_id; const sketch = thread ? canvas.replySketch(thread, body.sketch, attachments) : undefined; return sketch ? { sketch } : {}; })() : {}),
