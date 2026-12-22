@@ -19,12 +19,14 @@ export interface HeldLinesInput {
   /** The view's scope alone (a project, a machine, an agent, a tag), or null on the Inbox: no line for elsewhere. */
   scope: ((sections: readonly InboxListSection[]) => InboxListSection[]) | null;
   openedHere?: ReadonlySet<string>;
+  /** `openedHere` as the view's own line reads it: none in Priority, where a thread opened here can begin to wait after. */
+  openedInView?: ReadonlySet<string>;
   open?: OpenThread | null;
   names?: ReadonlyMap<string, string>;
 }
 
-export function heldLines({ shown, latest, view, viewLatest = view, scope, openedHere, open, names }: HeldLinesInput): { here: NewsLine | null; elsewhere: NewsLine | null } {
-  const here = hereLine(heldArrivalRows(view(shown), viewLatest(latest), openedHere, open).map(({ row, was }) => arrivalOf(row, was, names)));
+export function heldLines({ shown, latest, view, viewLatest = view, scope, openedHere, openedInView, open, names }: HeldLinesInput): { here: NewsLine | null; elsewhere: NewsLine | null } {
+  const here = hereLine(heldArrivalRows(view(shown), viewLatest(latest), openedInView, open).map(({ row, was }) => arrivalOf(row, was, names)));
   if (!scope) return { here, elsewhere: null };
   const inView = new Set(scope(latest).flatMap((section) => section.threads.map((row) => row.thread_id)));
   const away = heldArrivalRows(shown, latest, openedHere, open).filter(({ row }) => !inView.has(row.thread_id));

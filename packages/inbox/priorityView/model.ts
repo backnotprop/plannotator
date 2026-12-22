@@ -43,9 +43,9 @@ const PINNED = '3';
 /**
  * Each row's place as a sort key (listView.ts `flatRows` draws the highest first): the person's pins, the ranked in the
  * server's order, then what no agent ranked, the stopped first and the longest waiting before the rest. A row keeps the
- * key it was first given until the next whole sort. `oldPin`: a pin on a computer that sends no ranking.
+ * key it was first given until the next whole sort. `oldPins`: the pins on a computer that sends no ranking.
  */
-export function priorityKeys(held: PriorityEntries, oldPin: (row: InboxListRow) => boolean): (row: InboxListRow) => string {
+export function priorityKeys(held: PriorityEntries, oldPins: ReadonlySet<string>): (row: InboxListRow) => string {
   const at = new Map([...held.keys()].map((id, index) => [id, index]));
   const keys = new Map<string, string>();
   return (row) => {
@@ -53,7 +53,7 @@ export function priorityKeys(held: PriorityEntries, oldPin: (row: InboxListRow) 
     if (key === undefined) {
       const index = at.get(row.thread_id);
       if (index !== undefined) key = `${held.get(row.thread_id)!.pinned ? PINNED : '2'}${digits(999_999 - index, 14)}`;
-      else if (oldPin(row)) key = `${PINNED}${digits(0, 14)}`;
+      else if (oldPins.has(row.thread_id)) key = `${PINNED}${digits(0, 14)}`;
       else key = `1${SECTION_FIRST[row.section] ?? 0}${digits(LAST_MS - (Date.parse(waitingFrom(row)) || LAST_MS), 13)}`;
       keys.set(row.thread_id, key);
     }

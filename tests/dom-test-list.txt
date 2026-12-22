@@ -1355,3 +1355,4 @@ packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
 packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/compose/laterPage.test.tsx
+packages/inbox/priorityView/priorityOrder.test.tsx

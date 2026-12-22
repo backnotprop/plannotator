@@ -767,8 +767,8 @@ export function InboxList(props: InboxListProps) {
   const sortEpoch = props.sort?.epoch;
   const sortKeep = props.sort?.keep ?? null;
   const flat = useMemo(
-    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by }) : null),
-    [asList, sections, sortEpoch, sortKeep, props.sort?.by],
+    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority }) : null),
+    [asList, sections, sortEpoch, sortKeep, props.sort?.by, props.sort?.priority],
   );
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
