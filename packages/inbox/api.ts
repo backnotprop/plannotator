@@ -213,6 +213,7 @@ export interface UpdateSwitches {
   update_check: { on: boolean; env: boolean | null };
   auto_update: { on: boolean; env: boolean | null };
   auto_reload?: { on: boolean }; // config.json `autoReload` only: each session reads PLANNOTATOR_AUTO_RELOAD from its own env
+  inbox_commands?: { on: boolean }; // config.json `inboxCommands` only, as `auto_reload`
 }
 
 /** GET /api/inbox/update: what the update dialogs and Settings → About read (packages/server/inbox-updates.ts). */
@@ -1423,7 +1424,7 @@ export const inboxApi = {
   whatsNew: (version: string, retry = false) =>
     get<WhatsNewModel>(inboxUrl(`/whats-new?version=${encodeURIComponent(version)}${retry ? '&retry=1' : ''}`)),
   whatsNewReleases: () => get<WhatsNewReleasesModel>(inboxUrl('/whats-new/releases')),
-  saveUpdateSwitches: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) =>
+  saveUpdateSwitches: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean; inbox_commands?: boolean }) =>
     post<{ updates: UpdateSwitches }>(inboxUrl('/settings'), change),
   saveInboxTool: (hosts: Partial<Record<AgentToolHost, boolean>>) =>
     post<{ inbox_tool: SettingsModel['inbox_tool'] }>(inboxUrl('/settings'), { inbox_tool: hosts }),

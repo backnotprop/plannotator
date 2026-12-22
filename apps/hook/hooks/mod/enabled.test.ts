@@ -110,12 +110,12 @@ describe('auto reload switch', () => {
 })
 
 // Same mirror for Inbox slash commands: the failure is the mod running a command from the Inbox for a user who
-// turned it off in config.json or the env (or never running one while it is on).
+// never turned it on (or never running one while it is on).
 describe('inbox commands switch', () => {
   const envs = [undefined, '', '1', 'true', 'ON', '0', 'false', 'off', 'disabled', 'garbage']
   const configs: unknown[] = [undefined, true, false, 'true', 'false', '1', '0', ' False ', 'yes', 1, 0, null, {}]
 
-  test('the mod and packages/shared resolve every combination the same way; on when nothing says', () => {
+  test('the mod and packages/shared resolve every combination the same way; off when nothing says', () => {
     for (const env of envs) {
       const processEnv = env === undefined ? {} : { PLANNOTATOR_INBOX_COMMANDS: env }
       for (const value of configs) {
@@ -126,9 +126,10 @@ describe('inbox commands switch', () => {
         expect([env, text, resolveInboxCommandsEnabled(env, text)]).toEqual([env, text, resolveInboxCommands({}, processEnv)])
       }
     }
-    expect(resolveInboxCommandsEnabled(undefined, null)).toBe(true)
+    expect(resolveInboxCommandsEnabled(undefined, null)).toBe(false)
+    expect(resolveInboxCommandsEnabled(undefined, JSON.stringify({ inboxCommands: true }))).toBe(true)
     expect(resolveInboxCommandsEnabled('0', JSON.stringify({ inboxCommands: true }))).toBe(false)
-    expect(resolveInboxCommandsEnabled(undefined, JSON.stringify({ inboxCommands: false }))).toBe(false)
+    expect(resolveInboxCommandsEnabled('1', JSON.stringify({ inboxCommands: false }))).toBe(true)
   })
 })
 

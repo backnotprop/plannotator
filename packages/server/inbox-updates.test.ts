@@ -401,6 +401,8 @@ describe("Remind me tomorrow, Settings, What's new", () => {
     const read = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json();
     expect(read.updates.auto_reload).toEqual({ on: false });
     expect((await post(server, "/api/inbox/settings", { auto_reload: "off" })).status).toBe(422);
+    // Its neighbour alone in a save, "Run slash commands from the Inbox".
+    expect((await (await post(server, "/api/inbox/settings", { inbox_commands: true })).json()).updates.inbox_commands).toEqual({ on: true });
     expect((await post(server, "/api/inbox/settings", { auto_reload: true })).status).toBe(200);
     expect(loadConfig().autoReload).toBe(true);
   });

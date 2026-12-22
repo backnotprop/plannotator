@@ -22,9 +22,9 @@ afterEach(() => {
   host = null;
 });
 
-type Change = { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean };
+type Change = { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean; inbox_commands?: boolean };
 
-function render(reload: UpdateSwitches['auto_reload']) {
+function render(reload: UpdateSwitches['auto_reload'], commands: UpdateSwitches['inbox_commands'] = { on: false }, name = 'Reload sessions after an update') {
   const sent: Change[] = [];
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -34,7 +34,7 @@ function render(reload: UpdateSwitches['auto_reload']) {
       <AboutBlock
         version="0.29.9"
         details={null}
-        switches={{ update_check: { on: true, env: null }, auto_update: { on: false, env: null }, auto_reload: reload }}
+        switches={{ update_check: { on: true, env: null }, auto_update: { on: false, env: null }, auto_reload: reload, inbox_commands: commands }}
         checking={false}
         error={null}
         onCheckNow={() => {}}
@@ -42,7 +42,7 @@ function render(reload: UpdateSwitches['auto_reload']) {
       />,
     );
   });
-  const label = [...host.querySelectorAll('.ib-l')].find((l) => l.textContent?.trim() === 'Reload sessions after an update');
+  const label = [...host.querySelectorAll('.ib-l')].find((l) => l.textContent?.trim() === name);
   const sw = label ? host.querySelector<HTMLButtonElement>(`[role="switch"][aria-labelledby="${label.id}"]`) : null;
   return { el: host, sw, sent };
 }
@@ -69,4 +69,18 @@ test.skipIf(!hasDom)('no env lock: the switch stays usable and the note is the u
   const note = el.querySelector('.ib-note')?.textContent ?? '';
   expect(note).not.toContain('PLANNOTATOR_AUTO_RELOAD');
   expect(note).toContain('GitHub');
+});
+
+// Catches: the row reading on for someone who never turned it on, or a press that saves another switch.
+test.skipIf(!hasDom)('Run slash commands from the Inbox: off until turned on; a press sends inbox_commands with the other position', () => {
+  const name = 'Run slash commands from the Inbox';
+  const off = render({ on: true }, { on: false }, name);
+  expect(off.sw!.getAttribute('aria-checked')).toBe('false');
+  act(() => off.sw!.click());
+  expect(off.sent).toEqual([{ inbox_commands: true }]);
+  act(() => root!.unmount());
+  const on = render({ on: true }, { on: true }, name);
+  expect(on.sw!.getAttribute('aria-checked')).toBe('true');
+  act(() => on.sw!.click());
+  expect(on.sent).toEqual([{ inbox_commands: false }]);
 });

@@ -1712,8 +1712,8 @@ describe('register', () => {
   // A slash command the person sends from the Inbox (inbox-commands.ts), through the engine's own `$.command.list`
   // and `$.command.run`: the wake turn carries a note, and the command runs once that turn completes, never inside it.
   for (const [name, env, runs] of [
-    ['on by default', {}, true],
-    ['PLANNOTATOR_INBOX_COMMANDS=0', { PLANNOTATOR_INBOX_COMMANDS: '0' }, false],
+    ['off by default', {}, false],
+    ['PLANNOTATOR_INBOX_COMMANDS=1', { PLANNOTATOR_INBOX_COMMANDS: '1' }, true],
   ] as const) {
     test(`an Inbox reply that starts with a user-only skill (${name})`, async ($: any, on: any) => {
       const calls: { url: string; body: any }[] = []

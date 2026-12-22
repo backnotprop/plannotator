@@ -3,6 +3,7 @@
  * inbox-update-switches.ts): off writes `autoReload: false` into config.json, and the two readers a new session runs
  * then say off: Pi's `resolveAutoReload(loadConfig(), env)` (apps/pi-extension/index.ts) and the Claude Code mod's
  * `resolveAutoReloadEnabled(env, config.json text)` (register.ts, at a module's first session.start). On puts it back.
+ * Its neighbour "Run slash commands from the Inbox" (`inbox_commands`, `inboxCommands`) is saved the same way, off until turned on.
  * The Inbox's own PLANNOTATOR_AUTO_RELOAD neither locks the switch nor shows in the answer (sessions read their own
  * environment). No Inbox is started: the save is called directly, in a scratch data dir.
  */
@@ -11,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, resolveAutoReload } from "@plannotator/shared/config";
-import { resolveAutoReloadEnabled } from "../../apps/hook/hooks/mod/enabled";
+import { resolveAutoReloadEnabled, resolveInboxCommandsEnabled } from "../../apps/hook/hooks/mod/enabled";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 
 const KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AUTO_RELOAD"] as const;
@@ -74,4 +75,14 @@ describe("Settings → About: reload sessions after an update", () => {
     expect(saveUpdateSwitches({ auto_reload: true }).auto_reload).toEqual({ on: true });
     expect(loadConfig().autoReload).toBe(true);
   });
+});
+
+// Catches: the switch reading on for someone who never turned it on, or turned on and never reaching Claude Code.
+test("Settings → About: slash commands from the Inbox are off until turned on; on reaches the sessions Claude Code starts next", () => {
+  const sessionReads = () => resolveInboxCommandsEnabled(undefined, readFileSync(join(dataDir, "config.json"), "utf8"));
+  expect(updateSwitchesState().inbox_commands).toEqual({ on: false });
+  expect(saveUpdateSwitches({ inbox_commands: true }).inbox_commands).toEqual({ on: true });
+  expect(sessionReads()).toBe(true);
+  expect(saveUpdateSwitches({ inbox_commands: false }).inbox_commands).toEqual({ on: false });
+  expect(sessionReads()).toBe(false);
 });

@@ -31,13 +31,13 @@ export function parseClaudeModEnv(value: string | undefined): boolean | undefine
  * other boolean keys (`coerceConfigBoolean`): a boolean, or the strings true/1 and false/0.
  * Anything else, a missing key, or an unreadable file is the default: on.
  */
-export function parseClaudeModConfig(configText: string | null | undefined, key = 'claudeCodeMod'): boolean {
-  if (!configText) return true
+export function parseClaudeModConfig(configText: string | null | undefined, key = 'claudeCodeMod', unset = true): boolean {
+  if (!configText) return unset
   let value: unknown
   try {
     value = (JSON.parse(configText) as Record<string, unknown> | null)?.[key]
   } catch {
-    return true
+    return unset
   }
   if (typeof value === 'boolean') return value
   if (typeof value === 'string') {
@@ -45,7 +45,7 @@ export function parseClaudeModConfig(configText: string | null | undefined, key 
     if (v === 'true' || v === '1') return true
     if (v === 'false' || v === '0') return false
   }
-  return true
+  return unset
 }
 
 export function resolveClaudeModEnabled(envValue: string | undefined, configText: string | null | undefined): boolean {
@@ -124,12 +124,13 @@ export function resolveAutoReloadEnabled(envValue: string | undefined, configTex
 
 /**
  * Whether a slash command the person sends through the Inbox runs in the
- * session as if typed (inbox-commands.ts). Off with `PLANNOTATOR_INBOX_COMMANDS=0`
- * or `{ "inboxCommands": false }`: the words go in as words.
+ * session as if typed (inbox-commands.ts). Off when nothing says (the words go in
+ * as words); on with `PLANNOTATOR_INBOX_COMMANDS=1` or `{ "inboxCommands": true }`
+ * (Settings → About's switch).
  * Mirrors `resolveInboxCommands(config, env)` in packages/shared/config.ts.
  */
 export function resolveInboxCommandsEnabled(envValue: string | undefined, configText: string | null | undefined): boolean {
-  return parseClaudeModEnv(envValue) ?? parseClaudeModConfig(configText, 'inboxCommands')
+  return parseClaudeModEnv(envValue) ?? parseClaudeModConfig(configText, 'inboxCommands', false)
 }
 
 /**

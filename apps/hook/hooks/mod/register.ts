@@ -448,7 +448,7 @@ interface Allowed {
   inboxLater: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
   autoReload: boolean
-  /** Run a slash command the person sends through the Inbox (`inboxCommands`, on by default). Off: the words go in as words. */
+  /** Run a slash command the person sends through the Inbox (`inboxCommands`, off by default). Off: the words go in as words. */
   inboxCommands: boolean
   /** With the Inbox tool: the one-line reminder at the start of each conversation (`inboxReminder`, on by default). */
   inboxReminder: boolean

@@ -11217,7 +11217,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const updateSwitches = body.update_check !== undefined || body.auto_update !== undefined || body.auto_reload !== undefined;
+        const updateSwitches = body.update_check !== undefined || body.auto_update !== undefined || body.auto_reload !== undefined || body.inbox_commands !== undefined;
         if (
           body.inbox_tool === undefined &&
           body.notifications === undefined &&

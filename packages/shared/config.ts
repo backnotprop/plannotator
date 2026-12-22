@@ -400,9 +400,9 @@ export interface PlannotatorConfig {
   /**
    * Claude Code (the mod): an Inbox message or reply whose words start with
    * `/name args`, `name` a skill or a plugin or user command of the session,
-   * runs that command as if typed in the terminal. `false`: the words go in
-   * as words. PLANNOTATOR_INBOX_COMMANDS wins over this key. Unset:
-   * INBOX_COMMANDS_DEFAULT.
+   * runs that command as if typed in the terminal. Off, the words go in as
+   * words. Settings → About's switch writes it. PLANNOTATOR_INBOX_COMMANDS
+   * wins over this key. Unset: INBOX_COMMANDS_DEFAULT.
    */
   inboxCommands?: boolean;
   /**
@@ -2603,7 +2603,7 @@ export function resolveAutoReload(config: PlannotatorConfig, env: NodeJS.Process
 }
 
 /** Whether the Claude Code mod runs the person's Inbox slash commands when neither the env var nor config.json decides. */
-export const INBOX_COMMANDS_DEFAULT = true;
+export const INBOX_COMMANDS_DEFAULT = false;
 
 /**
  * Whether the Claude Code mod runs a slash command the person sends through
