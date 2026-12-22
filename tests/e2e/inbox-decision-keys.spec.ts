@@ -174,8 +174,9 @@ for (const engine of [chromium, webkit]) {
     await expect(note).toHaveValue('19\n2');
     expect(await choices(page).evaluateAll((els) => els.filter((el) => (el as HTMLInputElement).checked).length)).toBe(0);
     expect(await stateOf(thread, Q1)).not.toBe('sent');
-    // Focus on a choice (Tab from the title): 3 picks the third, the focused one stays as it is.
+    // Focus on a choice (Tab from the title, past Enlarge): 3 picks the third, the focused one stays as it is.
     await prompt(page).focus();
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(choices(page).first()).toBeFocused();
     await page.keyboard.press('3');
@@ -202,6 +203,7 @@ for (const engine of [chromium, webkit]) {
     const large = page.locator('[data-question-enlarged] [role="dialog"]');
     await enlarge.click();
     await expect(large).toBeVisible();
+    await expect(large.locator('[data-question-enlarge]')).toHaveCount(0);
     // Drawn over the modal, not behind it: its Close is what a press there reaches.
     expect(await large.locator('[data-question-enlarged-close]').evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
     await page.keyboard.press('2');
@@ -262,6 +264,7 @@ test('a thread: landing on a card by keys focuses it with no ring; Tab rings the
   const landed = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 });
   await expect.poll(() => landed.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   expect(await page.evaluate(() => { const a = document.activeElement!; return a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none'; })).toBe(false);
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   const choice = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 }).locator('[data-question-control]').first();
   await expect(choice).toBeFocused();

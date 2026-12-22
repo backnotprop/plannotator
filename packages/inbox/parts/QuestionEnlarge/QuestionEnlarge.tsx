@@ -87,9 +87,11 @@ export function QuestionEnlarge({ draw, children }: { draw: (key: string, leave:
     <QuestionFootProvider value={tools}>
       {children}
       {open && Shown && (
+        <QuestionFootProvider value={outer}>
         <Shown key={open.n} name={open.from.closest('fieldset')?.querySelector('[data-question-part="prompt"]')?.textContent ?? ''} from={open.from} keyboard={open.keyboard} onClosed={closed}>
           {(leave) => draw(open.key, leave)}
         </Shown>
+        </QuestionFootProvider>
       )}
     </QuestionFootProvider>
   );

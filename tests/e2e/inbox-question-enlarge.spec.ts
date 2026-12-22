@@ -482,14 +482,14 @@ test('a question replaced while it is enlarged: Close puts focus on the new card
     await expect(dialog(page)).toContainText('No longer applies', { timeout: 20_000 });
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
-    await expect(card(page)).toBeFocused();
+    await expect(page.locator('section.ib-pane fieldset[data-question-state="superseded"]').last()).toBeFocused();
   } finally {
     await page.context().close();
   }
 });
 
 test('a question inside an attached file enlarges: a pick there is the file card\'s, and focus comes back', async ({ browser }) => {
-  writeFileSync(join(project, 'rollout.md'), ['# Rollout', '', 'Harbor goes first, then fern-api.', '', ':::question', 'Who watches the first hour?', '', '- [ ] Bob Tully', '- [ ] Charlie Dunn', '', 'Recommended: Bob Tully', ':::', '', ':::question', 'Keep the old header for a week?', '', '- [ ] Keep it', '- [ ] Drop it', ':::', ''].join('\n'));
+  writeFileSync(join(project, 'rollout.md'), ['---', 'questions: ask', '---', '# Rollout', '', 'Harbor goes first, then fern-api.', '', ':::question', 'Who watches the first hour?', '', '- [ ] Bob Tully', '- [ ] Charlie Dunn', '', 'Recommended: Bob Tully', ':::', '', ':::question', 'Keep the old header for a week?', '', '- [ ] Keep it', '- [ ] Drop it', ':::', ''].join('\n'));
   const sent = await claude.send({ project_path: project, subject: 'The rollout plan', thread: 'enlarge-file', body: 'The plan is in [rollout.md](rollout.md).', attachments: ['rollout.md'] });
   const context = await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'dark', deviceScaleFactor: shots ? 2 : 1 });
   const page = await context.newPage();
@@ -502,6 +502,7 @@ test('a question inside an attached file enlarges: a pick there is the file card
     await inFile.locator('[data-question-enlarge]').click();
     await expect(dialog(page)).toBeVisible();
     await expect(dialog(page).locator('fieldset')).toHaveCount(1);
+    await expect(dialog(page).locator('[data-question-enlarge]')).toHaveCount(0);
     await expect(dialog(page)).not.toContainText('Harbor goes first');
     await dialog(page).locator('label[data-question-option]', { hasText: 'Charlie Dunn' }).click();
     await expect(dialog(page).locator('[data-question-mark="picked"]')).toHaveCount(1);
