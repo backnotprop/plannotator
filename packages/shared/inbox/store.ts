@@ -12257,7 +12257,9 @@ export class InboxStore {
         const later = id === null ? null : this.messages.get(id);
         return later && !later.taken_back_at && (this.messageSeq.get(later.id) ?? 0) > seq ? [later] : [];
       });
-    const has = (later: InboxMessage) => later.delivery?.session === session || later.read_by_agent?.session === session || !!tagOf(later, session)?.delivery;
+    // In the agent's own queue: enough not to send the answer again, not enough to settle it (the queue can give it back).
+    const onItsWay = (later: InboxMessage) => changed === "sent" && this.isFor(later, session) && !this.unsure(later.id, session) && this.mayHaveGone(later.id, session);
+    const has = (later: InboxMessage) => later.delivery?.session === session || later.read_by_agent?.session === session || !!tagOf(later, session)?.delivery || onItsWay(later);
     return sent.every(
       (r) =>
         laterSendsOf(r).some((later) => changed === "sent" || this.heldBy(later) !== null) ||

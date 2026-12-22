@@ -18,7 +18,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { AgentEnvironment } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 
-const RUNS = Number(process.env.INBOX_MODEL_RUNS ?? 150);
+const RUNS = Number(process.env.INBOX_MODEL_RUNS ?? 400);
 const SEED = Number(process.env.INBOX_MODEL_SEED ?? 20261222);
 
 type Outcome = "goes" | "fails" | "away" | "unsure, went" | "unsure, lost" | "queued" | "slow";
@@ -26,7 +26,7 @@ const OPTIONS = { Port: ["80", "81"], Host: ["a", "b"], Disk: ["x", "y"] } as co
 type Q = keyof typeof OPTIONS;
 const QS = Object.keys(OPTIONS) as Q[];
 type Op =
-  | { op: "send"; words: boolean; comments: boolean; picks: [Q, 0 | 1][]; on: 0 | 1 }
+  | { op: "send"; words: boolean; comments: boolean; bad: boolean; picks: [Q, 0 | 1][]; on: 0 | 1 }
   | { op: "pick"; q: Q; pick: 0 | 1 }
   | { op: "line"; outcomes: Outcome[] }
   | { op: "take back" | "move"; nth: number }
@@ -36,23 +36,25 @@ type Op =
   | { op: "wait"; ms: number };
 
 const pickArb = fc.constantFrom<0 | 1>(0, 1);
+const qArb = fc.constantFrom<Q>("Port", "Port", "Host", "Host", "Disk");
 const opArb: fc.Arbitrary<Op> = fc.oneof(
   {
     weight: 6,
     arbitrary: fc.record({
       op: fc.constant("send" as const),
-      words: fc.boolean(),
-      comments: fc.integer({ min: 0, max: 5 }).map((n) => n === 0),
-      picks: fc.uniqueArray(fc.tuple(fc.constantFrom(...QS), pickArb), { maxLength: 3, selector: ([q]) => q }),
+      words: fc.integer({ min: 0, max: 3 }).map((n) => n === 0),
+      bad: fc.boolean(),
+      comments: fc.integer({ min: 0, max: 7 }).map((n) => n === 0),
+      picks: fc.uniqueArray(fc.tuple(qArb, pickArb), { minLength: 1, maxLength: 3, selector: ([q]) => q }),
       on: pickArb,
     }),
   },
-  { weight: 2, arbitrary: fc.record({ op: fc.constant("pick" as const), q: fc.constantFrom(...QS), pick: pickArb }) },
+  { weight: 3, arbitrary: fc.record({ op: fc.constant("pick" as const), q: qArb, pick: pickArb }) },
   {
     weight: 4,
     arbitrary: fc.record({
       op: fc.constant("line" as const),
-      outcomes: fc.array(fc.constantFrom<Outcome>("goes", "goes", "fails", "fails", "fails", "away", "unsure, went", "unsure, lost", "queued", "slow"), { minLength: 1, maxLength: 4 }),
+      outcomes: fc.array(fc.constantFrom<Outcome>("goes", "goes", "goes", "goes", "fails", "fails", "away", "unsure, went", "unsure, lost", "queued", "slow"), { minLength: 1, maxLength: 4 }),
     }),
   },
   { weight: 3, arbitrary: fc.record({ op: fc.constant("take back" as const), nth: fc.nat(5) }) },
@@ -60,7 +62,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ op: fc.constant("read" as const), other: fc.boolean() }) },
   { weight: 1, arbitrary: fc.constant({ op: "turn" as const }) },
   { weight: 1, arbitrary: fc.constant({ op: "restart" as const }) },
-  { weight: 3, arbitrary: fc.record({ op: fc.constant("wait" as const), ms: fc.constantFrom(1_000, 31_000, 5 * 60_000, 16 * 60_000, 2 * 3_600_000) }) },
+  { weight: 3, arbitrary: fc.record({ op: fc.constant("wait" as const), ms: fc.constantFrom(1_000, 31_000, 16 * 60_000, 16 * 60_000, 2 * 3_600_000) }) },
 );
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "earlier-reply-model-")));
@@ -72,8 +74,12 @@ interface Sent {
   words: boolean;
   answers: Map<Q, string>;
   gone: boolean;
+  /** The answers it repeats, with the reply each came from. */
+  repeats: Map<Q, string>;
   /** The person sent it on to another agent themselves: it goes, whatever that one has. */
   moved: boolean;
+  /** Fails at every try until everything works again. */
+  bad: boolean;
 }
 
 /** The answers a reply's text gives, its own and those it repeats. */
@@ -88,6 +94,8 @@ async function play(ops: readonly Op[]): Promise<void> {
   let tries = 0;
   const sent: Sent[] = [];
   const arrived: { id: string; session: string; unsure: boolean }[] = [];
+  /** What each agent read in the thread, its own or not: sent on to it later, it had it. */
+  const seen = new Set<string>();
   const problems: string[] = [];
   let store!: InboxStore;
 
@@ -104,9 +112,9 @@ async function play(ops: readonly Op[]): Promise<void> {
     const later = live().filter((s) => seqOf(s.id) > seqOf(id));
     if (reply.gone) problems.push(`${name(id)} was taken back and went`);
     if (reached(id)) problems.push(`${name(id)} went twice`);
-    const needed = ([q, value]: [Q, string]) =>
-      !later.some((s) => s.answers.has(q)) && !later.some((s) => known(s.id, session) && answersIn(store.message(s.id)!.body).get(q) === value);
-    if (!reply.words && !reply.moved && ![...reply.answers].some(needed)) problems.push(`${name(id)} went with nothing its agent still needs`);
+    const needed = (q: Q) =>
+      !later.some((s) => s.answers.has(q)) && !later.some((s) => known(s.id, session) && s.repeats.get(q) === id);
+    if (!reply.words && !reply.moved && ![...reply.answers.keys()].some(needed)) problems.push(`${name(id)} went with nothing its agent still needs`);
   };
   /** Sends on their way while the next step happens. */
   let flights: { id: string; session: string; land: () => void }[] = [];
@@ -126,7 +134,8 @@ async function play(ops: readonly Op[]): Promise<void> {
       environment,
       commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "" }),
       deliver: async (session, _text, item) => {
-        const outcome = line[tries++ % line.length]!;
+        const next = line[tries++ % line.length]!;
+        const outcome = sent.find((s) => s.id === item)!.bad ? "fails" : next;
         if (outcome === "fails") return { failed: "connection reset" };
         if (outcome === "away") return "hold";
         maySend(item!, session);
@@ -178,7 +187,7 @@ async function play(ops: readonly Op[]): Promise<void> {
 
   const check = (when: string) => {
     const waits = owed();
-    const kept = (id: string) => waits.has(id) || reached(id);
+    const kept = (id: string) => waits.has(id) || reached(id) || seen.has(`${id} ${store.recipientOf(store.message(id)!)?.session}`);
     for (const reply of live()) if (reply.words && !kept(reply.id)) problems.push(`${name(reply.id)}'s words are lost`);
     for (const q of QS) {
       const now = live().findLast((s) => s.answers.has(q));
@@ -200,7 +209,9 @@ async function play(ops: readonly Op[]): Promise<void> {
         questions: op.picks.map(([q, pick]) => entry(q, pick)),
         ...(owner === agents[0] ? {} : { to: { host: "codex", session: owner } }),
       });
-      sent.push({ id: reply.id, words: op.words || op.comments, answers: new Map(op.picks.map(([q, pick]) => [q, OPTIONS[q][pick]])), gone: false, moved: false });
+      const answers = new Map(op.picks.map(([q, pick]) => [q, OPTIONS[q][pick]] as const));
+      const repeats = new Map([...answersIn(reply.body).keys()].filter((q) => !answers.has(q)).map((q) => [q, live().findLast((s) => s.answers.has(q))!.id]));
+      sent.push({ id: reply.id, repeats, words: op.words || op.comments, answers, gone: false, moved: false, bad: op.bad });
     } else if (op.op === "pick") allowed(() => void store.savePicks(question(op.q).message_id, [entry(op.q, op.pick)]));
     else if (op.op === "line") line = op.outcomes;
     else if (op.op === "take back") {
@@ -230,6 +241,7 @@ async function play(ops: readonly Op[]): Promise<void> {
       store.settleReadPast(first.id, session);
       store.recordOwnRead(first.id, session);
       store.recordAgentRead(shown.map((m) => m.id), session);
+      for (const m of shown) seen.add(`${m.id} ${session}`);
       for (const m of its) arrives(m.id, session);
     } else if (op.op === "turn") for (const session of agents) wake.noteToolCall(session, clock);
     else if (op.op === "restart") {
@@ -242,7 +254,7 @@ async function play(ops: readonly Op[]): Promise<void> {
   };
   try {
     for (const [i, op] of ops.entries()) {
-      const before = flights;
+      const before = [...flights];
       act(op);
       await settled();
       for (const flight of before.filter((one) => flights.includes(one))) flight.land();
@@ -251,6 +263,7 @@ async function play(ops: readonly Op[]): Promise<void> {
       check(`step ${i + 1} (${op.op})`);
     }
     line = ["goes"];
+    for (const reply of sent) reply.bad = false;
     for (const flight of flights) flight.land();
     flights = [];
     for (let i = 0; i < 6; i++) {
@@ -267,7 +280,19 @@ async function play(ops: readonly Op[]): Promise<void> {
   }
 }
 
+const picks = (list: [Q, 0 | 1][], how: { words?: boolean; bad?: boolean } = {}): Op => ({ op: "send", words: false, comments: false, bad: false, picks: list, on: 0, ...how });
+const wait: Op = { op: "wait", ms: 16 * 60_000 };
+/** Rare in random runs, and each one a bug once. */
+const FOUND: [Op[]][] = [
+  // The new answer taken back after a later reply went.
+  [[picks([["Port", 0]], { bad: true }), picks([["Port", 1]], { bad: true }), picks([], { words: true }), wait, { op: "take back", nth: 1 }]],
+  // Picked again after a reply that left the answer out.
+  [[picks([["Port", 0]], { bad: true }), { op: "pick", q: "Port", pick: 1 }, picks([["Host", 0]]), wait, { op: "pick", q: "Port", pick: 0 }]],
+  // The agent read the second while the first was still going.
+  [[{ op: "line", outcomes: ["away"] }, picks([], { words: true }), picks([], { words: true }), { op: "line", outcomes: ["slow"] }, { op: "read", other: false }]],
+];
+
 test("everything the person stands behind reaches an agent or stays owed, and nothing goes twice", async () => {
-  await fc.assert(fc.asyncProperty(fc.array(opArb, { minLength: 4, maxLength: 24 }), play), { numRuns: RUNS, seed: SEED, endOnFailure: false });
+  await fc.assert(fc.asyncProperty(fc.array(opArb, { minLength: 4, maxLength: 24 }), play), { numRuns: RUNS, seed: SEED, examples: FOUND });
   expect(worlds).toBeGreaterThanOrEqual(RUNS);
 }, 3_600_000);
