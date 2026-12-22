@@ -377,32 +377,30 @@ export interface InboxCard {
   initiative?: string | null;
   priority?: InboxCardPriority | null;
   priority_at?: string | null;
-  /** Who Start sends the card to, as the person chose it (InboxCardRoute). Only the person's window reads or sets it; a send clears it. */
+  /** The card is on its way to an agent (InboxCardRoute), until the send that gives it clears it. Only the person's window reads or sets it. */
   route?: InboxCardRoute | null;
+  /** It was given to an agent that never got it, so it is back in its column. Cleared by the next give or move. */
+  unsent?: InboxCardUnsent | null;
   /** The card came from another linked computer when it was sent to an agent there (InboxCardMovedFrom). */
   moved_from?: InboxCardMovedFrom | null;
   /** The card went to another linked computer: it is on no Board here, and a write to it is refused with where it is now. */
   moved_to?: InboxCardMovedTo | null;
 }
 
-/** A new session Start makes for the card: the agent, where it starts, and its model as New message's menu picked it. */
+/** A new session made for the card: the agent, where it starts, and its model as New message's menu picked it. */
 export interface InboxCardRouteLaunch extends InboxLaunchChoice {
   agent: string;
   name: string;
-  /** Its project (`prj_`), or a folder (`folder`), or a new scratch folder. */
   project: { id: string; name: string; root: string };
-  folder?: string;
-  create?: true;
-  scratch?: true;
 }
 
-/** Who a card goes to at Start: a running session, or a new one. */
+/** Who a card is given to: a running session, or a new one. */
 export type InboxCardRouteTo = { session: string; host: string; name: string | null } | { launch: InboxCardRouteLaunch };
 
 /**
- * The person's choice for a card's Start, kept on the card so every window and a reload show it. `key` makes the send's
- * idempotency key, so two windows (or a retry after a lost answer) send one message; `card` is the id the card gets
- * when the agent is on another computer, so a retry finds the same card there.
+ * Who the person is giving the card to, written before anything is sent. `key` makes the send's idempotency key, so a
+ * second press, another window or a retry after a lost answer sends one message; `card` is the id the card gets when the
+ * agent is on another computer, so a retry finds the same card there.
  */
 export interface InboxCardRoute {
   key: string;
@@ -412,6 +410,27 @@ export interface InboxCardRoute {
   machine_name?: string;
   card?: string;
   to: InboxCardRouteTo;
+}
+
+/** On the message that gives a card: which card, by which route (InboxCardRoute.key), and its session's own name. */
+export interface InboxCardGive {
+  id: string;
+  key: string;
+  session_name?: string;
+}
+
+export function readInboxCardGive(value: unknown): InboxCardGive | null {
+  const give = value as Record<string, unknown> | null | undefined;
+  if (!give || !CARD_ID.test(String(give.id)) || !routeText(give.key, 64)) return null;
+  return { id: give.id as string, key: give.key, ...(routeText(give.session_name, 200) ? { session_name: give.session_name } : {}) };
+}
+
+/** `why`: the start's own error; null when the agent's session ended before it took the card. */
+export interface InboxCardUnsent {
+  at: string;
+  to: InboxCardRouteTo;
+  thread_id: string;
+  why: string | null;
 }
 
 export interface InboxCardMovedFrom {
@@ -448,15 +467,11 @@ export function readInboxCardRouteTo(value: unknown): InboxCardRouteTo | null {
   const project = launch?.project as Record<string, unknown> | undefined;
   if (!launch || !project || !routeText(launch.agent, 64) || !routeText(launch.name, 128) || !routeText(project.id) || !routeText(project.name, 512) || !routeText(project.root)) return null;
   for (const field of ["model", "effort", "primary_agent"] as const) if (launch[field] !== undefined && !inboxLaunchTokenOk(launch[field])) return null;
-  if (launch.folder !== undefined && !routeText(launch.folder)) return null;
   return {
     launch: {
       agent: launch.agent,
       name: launch.name,
       project: { id: project.id, name: project.name, root: project.root },
-      ...(launch.folder ? { folder: launch.folder as string } : {}),
-      ...(launch.create === true ? { create: true as const } : {}),
-      ...(launch.scratch === true ? { scratch: true as const } : {}),
       ...(launch.model ? { model: launch.model as string } : {}),
       ...(launch.effort ? { effort: launch.effort as string } : {}),
       ...(launch.primary_agent ? { primary_agent: launch.primary_agent as string } : {}),
@@ -464,9 +479,9 @@ export function readInboxCardRouteTo(value: unknown): InboxCardRouteTo | null {
   };
 }
 
-/** Whether Start (a send to an agent) applies: work not begun. */
-export function isInboxCardStartable(card: Pick<InboxCard, "column">): boolean {
-  return card.column === "backlog" || card.column === "todo";
+/** Whether the person can give the card to an agent: any work not finished. */
+export function isInboxCardGivable(card: Pick<InboxCard, "column">): boolean {
+  return isInboxCardLiveColumn(card.column);
 }
 
 /** A card's author as another computer's Inbox names it, or null. */
@@ -712,6 +727,12 @@ export interface InboxCardSent {
   at: string;
   to: InboxAuthor;
   thread_id: string;
+  /** The route it was sent by. */
+  key?: string;
+  /** The new session it started, for Try again when that did not start. */
+  launch?: InboxCardRouteLaunch;
+  /** The card before it was given: what a take-back puts back. */
+  before?: Pick<InboxCard, "column" | "moved_at" | "moved_by" | "agent" | "said" | "you">;
 }
 
 /** The longest card notes, in characters: any length (4,000 through core 0.25.27, for no stated reason). Kept so an importer still builds. */
@@ -743,9 +764,9 @@ export function normalizeInboxCardNotes(value: unknown): { notes: string | null 
   return { notes: trimmed };
 }
 
-/** Whether the Board shows a card as "Sent to <agent>": sent, in Todo (a send puts it there), and not moved since. */
+/** Whether a card stands where giving it put it: In progress (Todo in an older Inbox), and not moved since. */
 export function isInboxCardSentWaiting(card: Pick<InboxCard, "sent" | "column" | "moved_at">): boolean {
-  return card.sent !== null && card.sent !== undefined && card.column === "todo" && card.moved_at <= card.sent.at;
+  return card.sent !== null && card.sent !== undefined && (card.column === "in_progress" || card.column === "todo") && card.moved_at <= card.sent.at;
 }
 
 /** One line of a card's history, newest first on the wire. */
@@ -768,7 +789,9 @@ export type InboxCardHistoryEntry =
   /** Put in an initiative (its `ini_` id; the window names it), or taken out of one (null). */
   | { at: string; by: InboxAuthor; kind: "initiative"; initiative: string | null }
   | { at: string; by: InboxAuthor; kind: "priority"; priority: InboxCardPriority | null }
-  | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked (Start), not a new one. */ existing_thread: boolean; /** The session's own name then. */ session_name?: string };
+  | { at: string; by: InboxAuthor; kind: "taken_back"; from: InboxAuthor }
+  | { at: string; by: InboxAuthor; kind: "unsent"; to: InboxAuthor; why: string | null }
+  | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked, not a new one. */ existing_thread: boolean; /** The session's own name then. */ session_name?: string };
 
 /**
  * A card's history from its snapshots, oldest first in (one per store line),
@@ -793,9 +816,16 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
       before = card;
       continue;
     }
+    // Taken back, or never got there: the card stands as it did before, which is no move and no new word.
+    if (before.sent && !card.sent) {
+      out.push(card.unsent ? { at, by, kind: "unsent", to: before.sent.to, why: card.unsent.why } : { at, by, kind: "taken_back", from: before.sent.to });
+      before = card;
+      continue;
+    }
     // A line that changed nothing shown (the person seeing a drop) adds nothing: every entry
     // below is a difference. Two writes in one millisecond are still two entries.
-    if (card.sent && (!before.sent || before.sent.at !== card.sent.at)) {
+    const given = !!card.sent && (!before.sent || before.sent.at !== card.sent.at);
+    if (card.sent && given) {
       out.push({ at, by, kind: "sent", to: card.sent.to, thread_id: card.sent.thread_id, existing_thread: before.threads.includes(card.sent.thread_id), ...(card.sent.session_name ? { session_name: card.sent.session_name } : {}) });
     } else {
       for (const thread of card.threads) if (!before.threads.includes(thread)) out.push({ at, by, kind: "linked_thread", thread_id: thread });
@@ -808,7 +838,7 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
     if ((card.notes ?? null) !== (before.notes ?? null)) out.push({ at, by, kind: "notes" });
     if ((card.initiative ?? null) !== (before.initiative ?? null)) out.push({ at, by, kind: "initiative", initiative: card.initiative ?? null });
     if ((card.priority ?? null) !== (before.priority ?? null)) out.push({ at: card.priority_at ?? at, by: card.priority_at ? { kind: "person" } : by, kind: "priority", priority: card.priority ?? null });
-    if (card.column !== before.column) {
+    if (card.column !== before.column && !given) {
       if (card.column === "dropped") out.push({ at, by, kind: "dropped", reason: card.dropped?.reason ?? null });
       else if (card.column === "done" && card.auto_shipped && card.auto_shipped.at !== before.auto_shipped?.at) {
         out.push({ at, by, kind: "auto_shipped", prs: [...card.auto_shipped.prs] });
@@ -846,7 +876,7 @@ export function isInboxCardPriorityOnlyChange(prev: InboxCard, next: InboxCard):
   return JSON.stringify({ ...next, priority: prev.priority, priority_at: prev.priority_at }) === JSON.stringify(prev);
 }
 
-/** Whether `next` only changed who Start sends the card to: not a write to the card, so its `heard_seq` stays. */
+/** Whether `next` only changed who the card is on its way to: not a write to the card, so its `heard_seq` stays. */
 export function isInboxCardRouteOnlyChange(prev: InboxCard, next: InboxCard): boolean {
   if (JSON.stringify(prev.route ?? null) === JSON.stringify(next.route ?? null)) return false;
   return JSON.stringify({ ...next, route: null }) === JSON.stringify({ ...prev, route: null });
@@ -916,26 +946,23 @@ export function inboxCardAskBody(card: { id: string; title: string }): string {
   return `Where is “${card.title}”? (Board card ${card.id}) Move the card, or say where it stands with the card action.`;
 }
 
-/** `links`: as typed, for a card not made yet. What an agent gets when the person gives it a card, from Start and from New card alike: the title, the notes and the links. */
-export function inboxCardStartBody(card: { id: string | null; title: string; notes: string | null; refs?: readonly InboxCardRef[] | null; prs?: readonly InboxCardPr[]; links?: readonly string[] }): string {
+/** What an agent gets when the person gives it a card, from the card and from New card alike: the title, the notes and the links. */
+export function inboxCardStartBody(card: { id: string; title: string; notes: string | null; refs?: readonly InboxCardRef[] | null; prs?: readonly InboxCardPr[] }): string {
   const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : "";
-  const urls = card.links ?? inboxCardRefsOf({ refs: card.refs ?? null, prs: card.prs ?? [] }).map((ref) => ref.url);
-  const links = urls.length > 0 ? `\n\nLinks:\n${urls.map((url) => `- ${url}`).join("\n")}` : "";
-  // The title first: it is the thread's subject.
-  return `${card.title}${notes}${links}\n\nPlease start on this${card.id ? ` (Board card ${card.id})` : ""}, and move the card as the work goes.`;
+  const urls = inboxCardRefsOf({ refs: card.refs ?? null, prs: card.prs ?? [] }).map((ref) => ref.url);
+  const links = urls.length > 0 ? `\n\n${urls.join("\n")}` : "";
+  return `Please start on “${card.title}” (Board card ${card.id}).${notes}${links}\n\nMove the card as the work goes.`;
 }
 
 // A card's title is one line (normalizeInboxCardText), so each shape's title ends where its line does.
-// CARD_SENT: what a card sent from an Inbox before 0.29.53 said; old threads hold it.
+// CARD_SENT: what Send to an agent and New card said once; old threads hold it.
 const CARD_SENT = /^([\s\S]*)\n\n\(This is “([^\n]*)” on my Board(?:, card [A-Za-z0-9_-]+)?\. It is yours now: move it there as the work goes\.\)$/;
 const CARD_ASK = /^Where is “[^\n]*”\? \(Board card [A-Za-z0-9_-]+\) Move the card, or say where it stands with the card action\.$/;
-// CARD_START_OLD: Start's message before 0.29.53.
-const CARD_START_OLD = /^Please start on “[^\n]*” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))?\n\nMove the card as the work goes\.$/;
-// Its links may be an agent's, so they are never the person's words; a Links list ending the notes is read as links too.
-const CARD_START = /^[^\n]*(?:\n\n([\s\S]*?))??(?:\n\nLinks:(?:\n- [^\n]+)+)?\n\nPlease start on this(?: \(Board card [A-Za-z0-9_-]+\))?, and move the card as the work goes\.$/;
+// Its links may be an agent's, so they are never the person's words; a paragraph of URLs ending the notes is read as links too.
+const CARD_START = /^Please start on “[^\n]*” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))??(?:\n\nhttps?:\/\/\S+(?:\nhttps?:\/\/\S+)*)?\n\nMove the card as the work goes\.$/;
 
 /**
- * Of a person's message the Board wrote from a card (the shapes above), the card's notes in it: the person's own words
+ * Of a person's message the Board wrote from a card (the three above), the card's notes in it: the person's own words
  * (only the person writes a card's notes), '' when it carries none. The title, which an agent may have set, is never
  * among them. Null for any other message.
  */
@@ -944,6 +971,6 @@ export function inboxCardMessageNotes(body: string): string | null {
   const sent = CARD_SENT.exec(text);
   if (sent) return sent[1] === sent[2] ? "" : sent[1]!;
   if (CARD_ASK.test(text)) return "";
-  const start = CARD_START_OLD.exec(text) ?? CARD_START.exec(text);
+  const start = CARD_START.exec(text);
   return start ? (start[1] ?? "") : null;
 }

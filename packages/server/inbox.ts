@@ -3510,7 +3510,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * optional), restore (back to the column the card left for Dropped),
  * priority (`priority`: urgent, high, medium, low, or null for none).
    */
-  const personCardMove = (id: string, body: Record<string, unknown>) => {
+  const personCardMove = async (id: string, body: Record<string, unknown>) => {
     if (!isInboxId("crd", id)) throw new InboxError("validation_error", "A card id (crd_).", { field: "card" });
     // A command's change is that agent's, never the person's (inbox-command-by.ts).
     const by = commandAuthorOf(body) ?? ({ kind: "person" } as const);
@@ -3535,17 +3535,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A link (issue, PR, web link) the person removes from the opened card, by its `url`.
         return store.unlinkCardRef(id, body.url);
       case "send":
-        // Sent to an agent: `thread_id` is the thread the window just started for it (compose's Send).
+        // An older window's give: `thread_id` is the thread it just started for the card. A newer one's Send carries `card`.
         return store.sendCard(id, { thread_id: body.thread_id, session_name: body.session_name });
-      case "unsend":
-        // Start again on a card whose message did not reach its agent: that message is taken back first.
-        return store.unsendCard(id, body.sent, by);
+      case "unsend": {
+        // Take back: its agent has not picked it up. A session started for the card alone goes with it.
+        const card = store.card(id);
+        const message = card?.sent && card.sent.at === body.sent ? store.cardMessage(card) : null;
+        if (!message?.launch) return store.unsendCard(id, body.sent, by);
+        await launch.callOff(message.id);
+        return store.unsendCard(id, body.sent, by, true);
+      }
       case "route": {
-        // Who Start sends it to, as the opened card's agent line shows it: `route` { to, machine?, machine_name? }, or null.
+        // Who the person is giving it to, before the message goes: `route` { to, machine?, machine_name?, sent?, instead? }, or null.
         const route = body.route as { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown } | null | undefined;
         if (route !== null && typeof route !== "object") throw new InboxError("validation_error", "route: who the card goes to, or null.", { field: "route" });
         // A linked machine's window names this computer by its id: its agents are the card's own computer's.
-        return store.setCardRoute(id, route && route.machine === machines.selfId ? { to: route.to, sent: route.sent } : route, by);
+        // The start that failed for this card can't start later beside the agent it goes to now.
+        const failed = route ? store.card(id)?.unsent : null;
+        if (failed) await launch.callOff(failed.thread_id);
+        return store.setCardRoute(id, route && route.machine === machines.selfId ? { ...route, machine: undefined } : route, by);
       }
       case "initiative":
         // The card's initiative (approval "board-initiatives"): an `ini_` id, or null for none. A linked machine's
@@ -3559,6 +3567,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       default:
         throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send, unsend, route, initiative or priority.", { field: "op" });
     }
+  };
+
+  /** Where a card of a linked machine is made here: `project`, or the project of the running `session` it goes to. */
+  const cardProjectFor = async (body: Record<string, unknown>): Promise<string> => {
+    if (isInboxId("prj", body.project)) return body.project;
+    const root = typeof body.session === "string" ? compose.rootOf(body.session) : null;
+    if (root === null) throw new InboxError("session_not_live", "That session is not live any more: nothing was sent.");
+    return (await resolveProject(root)).id;
   };
 
   /** `?archived=include|exclude` on the list: where archived threads go. Default `include` (in Quiet). */
@@ -7186,6 +7202,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
+    syncSection("timer:delivery:cards", () => store.returnUnsentCards((root) => launch.notStarted(root)));
     if (deliveryListeners.size === 0) return;
     syncSection("timer:delivery:outside-steps", () => {
       wantAntigravitySteps();
@@ -9040,6 +9057,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
     background: () => launch.ephemeralSessions("assistant"),
+    readsNow: (host, session) => host === INBOX_CODEX_HOST && launch.inBackground(session),
   });
   // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person,
   // its files kept from the sweep below until it is written; its runs a restart left going are stopped.
@@ -11890,22 +11908,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Cards carry the person's notes: another site's read is refused, as on the other read routes.
         if (req.method === "GET") return crossSiteCardRead(req) ?? json(url.searchParams.get("machines") === "1" ? await mergedCardsModel(url) : cardsModel(url));
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
-        // The person's New card (step 2): a title, notes and links, in Backlog (sent to no agent; a window
-        // from before v2 says icebox, which folded into it); or sent to an agent: `thread_id` is the thread
-        // the window just started for it with compose's Send (its body the notes), and the card lands in
-        // that thread's project, sent, in Todo.
+        // The person's New card: a title, notes and links, in any column but Cancelled (Backlog unless given; a window
+        // from before v2 says icebox, which folded into it). An older window gives it to an agent at once with
+        // `thread_id`, the thread it just started for it: the card lands in that thread's project, in In progress.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         // A card of a linked machine, sent to an agent here (mark `card-take`).
         if (body.moved_from !== undefined) {
-          const thread = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
-          if (body.thread_id && !thread) throw new InboxError("thread_not_found", `No thread ${String(body.thread_id)}.`);
-          const { card, replayed } = store.takeCard({ ...body, project_id: String(thread?.project_id ?? body.project), send_thread_id: body.thread_id });
+          const { card, replayed } = store.takeCard({ ...body, project_id: await cardProjectFor(body) });
           return json({ card: store.cardWire(card), replayed });
         }
-        const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
-        if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
-        const column = asked === "icebox" ? "backlog" : asked;
+        const column = body.column === "icebox" ? "backlog" : body.column;
         let projectId: unknown = body.project;
         if (body.thread_id !== undefined && body.thread_id !== null) {
           const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
@@ -11925,6 +11938,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           notes: body.notes,
           refs,
           idempotency_key: body.idempotency_key,
+          id: body.id,
           send_thread_id: body.thread_id ?? undefined,
           // A New card on a Board filtered to an initiative starts in it (approval "board-initiatives"). A linked machine's
           // window names one this Inbox has not (`{ name }`): matched here, or made.
@@ -12136,7 +12150,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ card: store.cardWire(personCardMove(cardMatch[1]!, body)) });
+        return json({ card: store.cardWire(await personCardMove(cardMatch[1]!, body)) });
       }
 
       // An address with only #msg=. The same read-only lookup as read_thread can

@@ -5132,6 +5132,8 @@ export interface InboxComposeSession {
   /** The linked git worktree of its project's repository it works in, by its folder's name ("fix-a"). Absent in the main checkout. Additive. */
   worktree?: string;
   inbox_off?: true;
+  /** A message goes into the turn it is in now (a Codex the Inbox runs), not after it. Additive. */
+  reads_now?: true;
 }
 
 /**

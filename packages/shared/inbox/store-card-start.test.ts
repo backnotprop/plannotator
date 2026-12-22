@@ -1,7 +1,7 @@
 /**
  * A Board card sent to the agent the person chose. What regresses: a choice that sends twice or is lost at a restart, a
  * card on two computers or on none after it moved, an edit lost on the way, and two agents doing one card because the
- * first one's message was still waiting for it.
+ * first one's message was still waiting for it, or a card that says an agent has it when none got it.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -30,14 +30,15 @@ function world(root = "/work/app") {
 }
 type World = ReturnType<typeof world>;
 
-const made = (w: World, title = "Cap the retries") => w.store.createCard({ project_id: w.project.id, by: AGENT, title, column: "todo", notes: "Three at most.", refs: ["https://github.com/acme/ledger/pull/7"] }).card;
+const made = (w: World, title = "Cap the retries", column = "todo") => w.store.createCard({ project_id: w.project.id, by: AGENT, title, column, notes: "Three at most.", refs: ["https://github.com/acme/ledger/pull/7"] }).card;
 const to = (session: string) => ({ session, host: "claude-code", name: "Retry queue" });
-const send = (w: World, id: string, session: string, key: string) => w.store.sendCard(id, { thread_id: w.store.startPersonThread({ project_id: w.project.id, body: "Do it.", to: { host: "claude-code", session }, idempotency_key: key }).message.id });
+const message = (w: World, session: string, key: string) => w.store.startPersonThread({ project_id: w.project.id, body: "Do it.", to: { host: "claude-code", session }, idempotency_key: key }).message;
+const send = (w: World, id: string, session: string, key: string) => w.store.sendCard(id, { thread_id: message(w, session, key).id });
 const shown = (store: InboxStore) => store.listCards().map((c) => c.id);
 
 /** The card on `from` goes to `there`, as the window does it, up to the last step. */
 function take(from: World, there: World, card: InboxCard, machines = { from: A, to: B }) {
-  const routed = from.store.setCardRoute(card.id, { to: to("ses_far"), machine: machines.to, machine_name: "Laptop" }, PERSON);
+  const routed = from.store.setCardRoute(card.id, { to: to("ses_far"), machine: machines.to, machine_name: "Laptop", instead: from.store.card(card.id)!.route?.key }, PERSON);
   const now = from.store.cardWire(from.store.card(card.id)!);
   const taken = there.store.takeCard({
     project_id: there.project.id, id: routed.route!.card, title: now.title, notes: now.notes, refs: now.refs, column: now.column,
@@ -45,21 +46,42 @@ function take(from: World, there: World, card: InboxCard, machines = { from: A, 
     moved_from: { machine: machines.from, machine_name: "Studio", card: card.id, before: inboxCardOldIds(now), threads: [], history: from.store.cardHistory(card.id) },
   }).card;
   const retire = () => from.store.retireCard(card.id, { machine: machines.to, machine_name: "Laptop", card: taken.id, was: inboxCardCarried(now) }, PERSON);
-  return { taken, retire };
+  return { taken, retire, routed };
 }
 
-describe("the choice", () => {
-  test("stays over a restart, keeps its key when the same agent is picked again, and is only the person's", () => {
+describe("a card on its way to an agent", () => {
+  test("keeps its key when the same agent is picked again, over a restart, and is only the person's to give", () => {
     const w = world();
     const card = made(w);
     const first = w.store.setCardRoute(card.id, { to: to("ses_b") }, PERSON).route!;
     expect(w.store.setCardRoute(card.id, { to: to("ses_b") }, PERSON).route!.key).toBe(first.key);
     expect(w.open().card(card.id)!.route).toEqual(first);
-    expect(w.store.setCardRoute(card.id, { to: to("ses_c") }, PERSON).route!.key).not.toBe(first.key);
     expect(() => w.store.setCardRoute(card.id, { to: to("ses_a") }, AGENT)).toThrow(/Only the person/);
-    // Sent: the choice is used, and another window's late pick does not send it again.
-    expect(send(w, card.id, "ses_c", "k1").route).toBeNull();
-    expect(() => w.store.setCardRoute(card.id, { to: to("ses_b") }, PERSON)).toThrow(/sent already/);
+  });
+
+  test("two windows give it to two agents: one gets it, whichever asked last", () => {
+    const w = world();
+    const card = made(w);
+    const first = w.store.setCardRoute(card.id, { to: to("ses_b") }, PERSON).route!;
+    expect(() => w.store.setCardRoute(card.id, { to: to("ses_c") }, PERSON)).toThrow(/another window/);
+    const second = w.store.setCardRoute(card.id, { to: to("ses_c"), instead: first.key }, PERSON).route!;
+    expect(() => w.store.checkCardGive({ id: card.id, key: first.key })).toThrow(/given already/);
+    w.store.checkCardGive({ id: card.id, key: second.key });
+    const sent = message(w, "ses_c", "k1");
+    expect(w.store.cardGiven({ id: card.id, key: second.key }, sent)).toMatchObject({ column: "in_progress", route: null, agent: { session: "ses_c" } });
+    // The same Send again, its answer lost: the card is that agent's, once.
+    w.store.checkCardGive({ id: card.id, key: second.key });
+    expect(w.store.cardGiven({ id: card.id, key: second.key }, sent)!.sent!.at).toBe(w.store.card(card.id)!.sent!.at);
+    expect(() => w.store.setCardRoute(card.id, { to: to("ses_b") }, PERSON)).toThrow(/given already/);
+  });
+
+  test("moved by hand while its message waits, then given to another: the first agent gets nothing", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    w.store.updateCard(card.id, { by: PERSON, column: "todo" });
+    w.store.setCardRoute(card.id, { to: to("ses_b"), sent: sent.at }, PERSON);
+    expect(w.store.pendingReplies("ses_a")).toEqual([]);
   });
 });
 
@@ -95,6 +117,16 @@ describe("a card that goes to another computer", () => {
     expect(shown(a.store)).toEqual([]);
   });
 
+  test("given to another while it was on its way: it stays, and the copy goes back to it", () => {
+    const [a, b] = [world(), world("/far/ledger")];
+    const card = made(a);
+    const { taken, retire, routed } = take(a, b, card);
+    a.store.setCardRoute(card.id, { to: to("ses_b"), instead: routed.route!.key }, PERSON);
+    expect(retire).toThrow(/given already/);
+    b.store.retireCard(taken.id, { machine: A, machine_name: "Studio", card: card.id }, PERSON);
+    expect([shown(a.store), shown(b.store)]).toEqual([[card.id], []]);
+  });
+
   test("there and back again: one card, and every id it had leads to it", () => {
     const [a, b] = [world(), world("/far/ledger")];
     const card = made(a);
@@ -109,15 +141,16 @@ describe("a card that goes to another computer", () => {
   });
 });
 
-describe("a card whose agent went before it took it", () => {
-  test("is taken back before it goes to another: the first agent gets nothing when it is back", () => {
+describe("a card its agent has not picked up", () => {
+  test("taken back, it stands as it did before and the agent gets nothing", () => {
     const w = world();
-    const card = made(w);
+    const card = made(w, "Cap the retries", "backlog");
     const sent = send(w, card.id, "ses_a", "k1").sent!;
     const free = w.store.unsendCard(card.id, sent.at, PERSON);
-    expect(free).toMatchObject({ sent: null, threads: [] });
+    expect(free).toMatchObject({ column: "backlog", moved_at: card.moved_at, moved_by: AGENT, agent: AGENT, sent: null, threads: [] });
     expect(w.store.pendingReplies("ses_a")).toEqual([]);
-    expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/sent already/);
+    expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/given already/);
+    expect(w.store.cardHistory(card.id).map((h) => h.kind)).toEqual(["taken_back", "sent", "created"]);
     send(w, card.id, "ses_b", "k2");
     expect(w.store.pendingReplies("ses_b")).toHaveLength(1);
     expect(w.open().pendingReplies("ses_a")).toEqual([]);
@@ -129,7 +162,24 @@ describe("a card whose agent went before it took it", () => {
     const sent = send(w, card.id, "ses_a", "k1").sent!;
     w.store.recordDelivery(sent.thread_id, { host: "claude-code", session: "ses_a" });
     expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
+    expect(w.store.returnUnsentCards(() => null)).toBe(0);
     expect(w.store.card(card.id)!.sent).toEqual(sent);
+  });
+
+  test("goes back to its column when that agent ended first, says so once, and its message is gone", () => {
+    const w = world();
+    const card = made(w);
+    send(w, card.id, "ses_a", "k1");
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => true });
+    expect(w.store.returnUnsentCards(() => null)).toBe(0);
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
+    expect(w.store.returnUnsentCards(() => null)).toBe(1);
+    expect(w.store.returnUnsentCards(() => null)).toBe(0);
+    for (const store of [w.store, w.open()]) {
+      expect(store.card(card.id)).toMatchObject({ column: "todo", sent: null, threads: [], unsent: { to: { session: "ses_a" }, why: null } });
+      expect(store.pendingReplies("ses_a")).toEqual([]);
+    }
+    expect(w.store.updateCard(card.id, { by: PERSON, column: "backlog" }).unsent).toBeNull();
   });
 
   test("stays with a Codex that has it in its queue or may have it, also after a restart, and the Board is told", () => {
@@ -137,7 +187,7 @@ describe("a card whose agent went before it took it", () => {
     const card = made(w);
     const sent = send(w, card.id, "ses_a", "k1").sent!;
     const free = made(w, "Name the slow endpoint");
-    const other = send(w, free.id, "ses_a", "k2").sent!;
+    send(w, free.id, "ses_a", "k2");
     const queue = join(w.store.dir, "codex-queue");
     mkdirSync(queue, { recursive: true });
     writeFileSync(join(queue, `${sent.thread_id}.ses_a`), "{}");
@@ -145,11 +195,11 @@ describe("a card whose agent went before it took it", () => {
       store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
       const told = (thread: string) => store.listRows().find((row) => row.thread_id === thread)!.delivery;
       expect(told(sent.thread_id)).toMatchObject({ reason: "undelivered", may_have_gone: true });
-      expect(told(other.thread_id)!.may_have_gone).toBeUndefined();
       expect(() => store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
+      store.returnUnsentCards(() => null);
       expect(store.card(card.id)!.sent).toEqual(sent);
     }
-    expect(w.open().unsendCard(free.id, other.at, PERSON).sent).toBeNull();
+    expect(w.open().card(free.id)!.sent).toBeNull();
   });
 
   test("goes with its message when the thread sends that to another session", () => {
