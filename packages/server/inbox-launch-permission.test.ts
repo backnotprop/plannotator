@@ -691,6 +691,17 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
       await first.held;
     });
 
+    test("a background subagent's card stays when the session goes idle, and its answer reaches the hook", async () => {
+      for (const event of [{ ...BYPASS, agent_id: "agent-a" }, { ...EVENT, agent_id: "agent-a" }]) {
+        const { t, first, stateOf } = await asked(150, event);
+        t.live.value = { busy: false };
+        t.permissions.sweep();
+        expect(stateOf(first.id)).toBe("open");
+        t.answer(first.id, { selected: ["Allow once"] });
+        expect((await first.held).body).toMatchObject({ status: "decided", choice: "once" });
+      }
+    });
+
     test("before the 2 minutes it stays, whatever the host says", async () => {
       const { t, first, look, stateOf } = await asked(100);
       look(WENT_ON);

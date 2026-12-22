@@ -138,7 +138,8 @@ interface Lease {
   /** When the last held call ended (or an Inbox restart adopted the question): a live hook calls again within 5 s. */
   lastHeldAt?: number;
   askedAt: number;
-  safety?: { agent: string | null };
+  safety?: true;
+  agent?: string | null;
 }
 
 export function createLaunchPermissions(options: LaunchPermissionContext & { holdMs?: number; leaseMs?: number }) {
@@ -200,10 +201,9 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const json = (body: unknown, status = 200) => Response.json(body, { status });
 
   const refusedByItself = (lease: Lease, session: string | null, t: number): boolean => {
-    const safety = lease.safety;
-    if (!safety || lease.holding === 0 || t < limitOf(lease)) return false;
-    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety?.agent === safety.agent && next.askedAt >= refusedAround(lease));
-    return askedAgain || (safety.agent === null && options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(session)));
+    if (!lease.safety || lease.holding === 0 || t < limitOf(lease)) return false;
+    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety && next.agent === lease.agent && next.askedAt >= refusedAround(lease));
+    return askedAgain || (lease.agent === null && options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(session)));
   };
 
   return {
@@ -250,7 +250,8 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       if (done) return answered(done);
       const lease: Lease = leases.get(messageId) ?? { launchId, expires: 0, holding: 0, askedAt: Date.parse(store.message(messageId)!.created_at) };
       leases.set(messageId, lease);
-      if (claudeInBypass(root.launch!, event)) lease.safety = { agent: event.agent_id ?? null };
+      lease.agent = event.agent_id ?? null;
+      if (claudeInBypass(root.launch!, event)) lease.safety = true;
       lease.holding += 1;
       const deadline = now() + holdMs;
       try {
@@ -302,7 +303,8 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
         // holds is, however the hook keeps calling. An ended hook (the person answered in Terminal) goes on to the rule below.
         if (lease.holding > 0) {
-          if (t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
+          // A subagent in the background waits on its own prompt while the session is idle: its card stays.
+          if (!lease.agent && t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
           continue;
         }
         const state = options.host.stateOf(root.launch!.session_ref);
@@ -323,7 +325,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
 
     limitDue(readAt: number): boolean {
       const t = now();
-      return [...leases.values()].some((lease) => lease.safety?.agent === null && t >= limitOf(lease) && (readAt < limitOf(lease) || t - readAt >= SAFETY_REREAD_MS));
+      return [...leases.values()].some((lease) => lease.safety && lease.agent === null && t >= limitOf(lease) && (readAt < limitOf(lease) || t - readAt >= SAFETY_REREAD_MS));
     },
 
     /** Whether a lease is held for a launch now (the host's view is worth reading). */
