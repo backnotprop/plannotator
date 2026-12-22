@@ -4,7 +4,7 @@ import type { InboxLaunchChoice } from '@plannotator/core/inbox-launch-choice';
 import { InboxApiError, InboxHeldError, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
 import { useInboxAgentsWho } from '../agentsList';
 import { DeliveryTick } from '../components/DeliveryTick';
-import { Tip } from '../components/Tip';
+import { isTextCut, Tip } from '../components/Tip';
 import { FolderMenu } from '../compose/FolderMenu';
 import { heldStartOf, useHeldReads, useHeldStarts } from '../compose/heldStart';
 import { linkedToMachines } from '../compose/linkedToMachines';
@@ -325,7 +325,7 @@ function AgentWords({ host, session, name, label, project }: { host: string; ses
   return (
     <>
       <HostMark host={host} agent={session ?? undefined} />
-      <Tip content={whole} cut>
+      <Tip content={whole} when={(el) => isTextCut(el) || [...el.children].some((part) => isTextCut(part))}>
         <span className="ib-crdp-aw" dir="auto">
           <b>{name ?? label}</b>
           {after && <span className="ib-crdp-aa">{` · ${after}`}</span>}

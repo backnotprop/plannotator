@@ -435,6 +435,7 @@ export function createInboxCompose(options: {
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
       // An earlier reply that session claimed and may still deliver stays with it (never twice).
       claimAbandoned: live.stuck,
+      sessionName: target ? (live.labelOf(target.session) ?? live.titleOf(target.session)) : null,
     });
     return json({ message: next, row: store.listRow(next.thread_id) });
   };

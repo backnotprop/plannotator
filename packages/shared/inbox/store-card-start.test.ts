@@ -156,7 +156,7 @@ describe("a card whose agent went before it took it", () => {
     const w = world();
     const card = made(w);
     const sent = send(w, card.id, "ses_a", "k1").sent!;
-    w.store.readdressMessage(sent.thread_id, { host: "codex", session: "ses_c" });
-    expect(w.store.card(card.id)).toMatchObject({ agent: { host: "codex", session: "ses_c", name: "Codex" }, sent: { to: { session: "ses_c" } } });
+    w.store.readdressMessage(sent.thread_id, { host: "codex", session: "ses_c" }, { sessionName: "Statement totals" });
+    expect(w.store.card(card.id)).toMatchObject({ agent: { host: "codex", session: "ses_c", name: "Codex" }, sent: { to: { session: "ses_c" }, session_name: "Statement totals" } });
   });
 });

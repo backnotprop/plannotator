@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
 import { scratchProject } from '../../scripts/inbox-sim';
-import { base, computer, link, poll, press, read, starting, stopComputers, type Computer, type Session } from './linked-computers';
+import { base, computer, link, poll, press, read, cli, starting, stopComputers, type Computer, type Session } from './linked-computers';
 
 const shots = process.env.PLANNOTATOR_CARD_AGENT_SHOTS;
 const IMPORT: Session = { session: 'ses-studio-import', host: 'claude-code', project: 'ledger', label: 'Import page' };
@@ -167,6 +167,7 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   await picture(page, '04-start-new-model-chosen');
 
   await begin(COLUMNS, IMPORT);
+  await expect(page.locator('.ib-bcard', { hasText: COLUMNS })).toContainText('Sent to Import page');
   await picture(page, '05-just-sent');
   const [sent] = await titled(studio, COLUMNS);
   importPage.now.busy = true;
@@ -192,6 +193,9 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
 
   await open(page, studio, LONG);
   await choose(page, WORDY, laptop);
+  // The name is cut, with its ellipsis; the agent and computer after it stay whole.
+  expect(await line(page).locator('.ib-crdp-aw').evaluate((el) => [...el.children].map((part) => part.scrollWidth > part.clientWidth))).toEqual([true, false]);
+  await expect(line(page).locator('.ib-crdp-aa')).toContainText('Claude Code');
   await picture(page, 'more-long-names');
   await open(page, studio, DRAUGHT);
   await picture(page, 'more-not-delivered');
@@ -294,6 +298,52 @@ test('its agent went before it took the card: Start takes the message back, and 
   expect(given(RACE, [second])).toEqual([holder === IMPORT.session ? 1 : 0]);
   // Back for good, it is never given the card that went on without it.
   expect(given(LATE, [back])).toEqual([0]);
+});
+
+test('its agent ended, and has the message in its queue or may have it: no menu and no Start, also after an Inbox restart', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const HELD = 'Berths by draught';
+  const UNSURE = 'Tide tables for next year';
+  const FREE = 'Berths by tide window';
+  const CODEX: Session = { session: '019b1f2e-7a10-7c3e-9d55-0a1b2c3d4e5f', host: 'codex', project: 'harbor', label: 'Depth survey import' };
+  const studio = await computer('Studio', { project: 'harbor', subject: 'Berths', body: 'Done.' }, board([HELD, UNSURE, FREE].map((title) => ({ title, project: 'harbor', by: CODEX }))));
+  await ready(studio);
+  const codex = poll(studio, CODEX, 50);
+  await listed(studio, CODEX);
+  const page = await wide(browser);
+  await page.goto(studio.url);
+  for (const [title, claim] of [[HELD, { at: Date.now(), queued_id: 'q1' }], [UNSURE, { at: Date.now(), timed_out: true }], [FREE, null]] as const) {
+    await open(page, studio, title);
+    await expect(line(page)).toHaveAttribute('data-compose-to', CODEX.session, { timeout: 30_000 });
+    await start(page).click();
+    await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', CODEX.session);
+    // As the Codex wake leaves it on disk: queued, or a call that never said.
+    const dir = join(studio.dataDir, 'inbox', 'codex-queue', `${(await titled(studio, title))[0]!.sent!.thread_id}.${CODEX.session}`);
+    if (!claim) continue;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'queued.json'), JSON.stringify(claim));
+  }
+  await codex.stop();
+  for (const restarted of [false, true]) {
+    if (restarted) {
+      await page.goto('about:blank');
+      cli(studio, 'stop');
+      studio.url = cli(studio, '--background');
+      await page.goto(studio.url);
+    }
+    // The one nobody holds can go to another: its agent reads as gone.
+    await open(page, studio, FREE);
+    await expect(start(page)).toBeVisible({ timeout: 90_000 });
+    await expect(line(page)).toBeVisible();
+    for (const title of [HELD, UNSURE]) {
+      await open(page, studio, title);
+      await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', CODEX.session);
+      await expect(panel(page).locator('[data-card-delivery]')).toBeVisible();
+      await expect(start(page)).toHaveCount(0);
+      await expect(line(page)).toHaveCount(0);
+      if (!restarted && title === HELD) await picture(page, 'more-gone-but-may-have-it');
+    }
+  }
 });
 
 test('nobody runs: Start opens the menu, and a new session with a model gets the card once', async ({ browser }) => {

@@ -54,6 +54,7 @@ test('the five lanes in order, only In review on the person; a card the person s
   expect(lanes[1].cards.map((c) => c.id)).toEqual(['sent', 'a']);
   expect(lanes[0].cards.map((c) => c.id)).toEqual(['d']);
   expect(sentTo(sent)).toBe('Claude Code');
+  expect(sentTo({ ...sent, sent: { ...sent.sent!, session_name: 'Import page' } })).toBe('Import page');
   // Once the agent moves it, it is just a card.
   expect(sentTo({ ...sent, column: 'in_progress', moved_at: '2026-10-20T12:00:00.000Z' })).toBeNull();
 });

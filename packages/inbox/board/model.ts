@@ -441,9 +441,9 @@ export function waitingLinkLabel(subject: string | null): string {
   return `Waiting on you: ${subject ?? 'a question'}, open the thread`;
 }
 
-/** The agent a sent card went to, while it waits in Todo: "Sent to Codex". */
+/** The session a sent card went to, by the name it was sent under (else its agent), while it waits in Todo: "Sent to Import page". */
 export function sentTo(card: InboxCardWire): string | null {
-  return isInboxCardSentWaiting(card) && card.sent ? inboxAgentName(card.sent.to) : null;
+  return isInboxCardSentWaiting(card) && card.sent ? (card.sent.session_name ?? inboxAgentName(card.sent.to)) : null;
 }
 
 /**

@@ -91,6 +91,7 @@ export function CardMeta({ card, mark, now, priority = true }: { card: InboxCard
 export function CardStateLine({ card, rowOf, onOpenThread }: { card: InboxCardWire; rowOf: CardCommon['rowOf']; onOpenThread: CardCommon['onOpenThread'] }) {
   const line = cardLine(card);
   const sent = sentTo(card);
+  const words = sent ? (cardStuckWords(card, rowOf(card.sent!.thread_id)) ?? `Sent to ${sent}`) : null;
   const delivery = sent && card.sent ? (rowOf(card.sent.thread_id)?.delivery ?? null) : null;
   const thread = line?.you ? youThread(card, rowOf) : null;
   // "Waiting on you" (columns v2, display only): a card before In review whose linked thread waits on the person.
@@ -101,7 +102,9 @@ export function CardStateLine({ card, rowOf, onOpenThread }: { card: InboxCardWi
       {sent ? (
         <span className="ib-bc-sent">
           {delivery ? <DeliveryTick delivery={delivery} /> : <Icon name="clock" size={13} />}
-          <span className="ib-bc-sentt">{cardStuckWords(card, rowOf(card.sent!.thread_id)) ?? `Sent to ${sent}`}</span>
+          <RowTip lazy content={words} cut>
+            <span className="ib-bc-sentt">{words}</span>
+          </RowTip>
         </span>
       ) : waiting ? (
         <button type="button" className="ib-bc-youlink" data-card-waiting={waiting} aria-label={waitingLinkLabel(waitingSubject)} onClick={() => onOpenThread(card, waiting)}>

@@ -12674,7 +12674,7 @@ export class InboxStore {
   readdressMessage(
     messageId: string,
     to: InboxAddressee | null,
-    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; claimAbandoned?: (session: string, id: string) => boolean } = {},
+    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean } = {},
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -12746,7 +12746,7 @@ export class InboxStore {
     if (waiting && waiting.to?.session !== to.session) this.switchesOvertaken.add(waiting.id);
     const next = moved(message);
     this.appendMessage(next, at);
-    this.cardsFollow(message, to);
+    this.cardsFollow(message, to, options.sessionName ?? null);
     return next;
   }
 
@@ -15352,12 +15352,12 @@ export class InboxStore {
   }
 
   /** "Send to another session" in the thread: the card its message sent goes with it. `before`: the message as it was. */
-  private cardsFollow(before: InboxMessage, to: InboxAddressee): void {
+  private cardsFollow(before: InboxMessage, to: InboxAddressee, sessionName: string | null): void {
     for (const card of [...this.cards.values()]) {
       if (!this.sentCard(card, before)) continue;
       const { session: _session, host: _host, name: _name, ...rest } = card.sent!.to as Extract<InboxAuthor, { kind: "agent" }>;
       const agent = { ...rest, host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? null } as InboxAuthor;
-      this.appendCard({ ...card, agent, sent: { at: card.sent!.at, to: agent, thread_id: card.sent!.thread_id } }, this.stamp());
+      this.appendCard({ ...card, agent, sent: { at: card.sent!.at, to: agent, thread_id: card.sent!.thread_id, ...(sessionName ? { session_name: sessionName } : {}) } }, this.stamp());
     }
   }
 
