@@ -257,6 +257,63 @@ test("two deletions that broke off are both finished at the next start", () => {
   expect(existsSync(join(after.dir, "deleting.json"))).toBe(false);
 });
 
+/** A store stopped just after it noted the deletion of `ids`, with no file rewritten. */
+function stoppedAfterNote(ids: (w: ReturnType<typeof world>) => string[]) {
+  const from = temp("noted");
+  let dir = "";
+  const w = world(from, (inboxDir) => {
+    const inner = jsonlInboxLog(inboxDir);
+    const noted = inner as unknown as { writeDeleting(list: unknown[]): void };
+    const write = noted.writeDeleting.bind(inner);
+    noted.writeDeleting = (list) => {
+      write(list);
+      dir ||= cpDir(from);
+    };
+    return inner;
+  });
+  w.store.deleteThreads(ids(w));
+  return { w, dir, note: join(dir, w.store.dir.slice(from.length), "deleting.json"), now: () => new Date(START + 3600_000) };
+}
+
+/** Every project file at the next start and the one after, against what they were. */
+function staysWhole(dir: string, note: string, now: () => Date) {
+  const records = () => [...filesOf(dir)].filter(([rel]) => rel.includes("projects/") && rel.endsWith(".jsonl")).sort();
+  const before = records();
+  for (let start = 0; start < 2; start++) {
+    InboxStore.open(dir, { now });
+    expect(records()).toEqual(before);
+    expect(existsSync(note)).toBe(false);
+  }
+}
+
+test("a thread an older Inbox showed and the person wrote in after its deletion was noted stays whole, its ghost thread too", () => {
+  for (const write of [
+    (store: InboxStore, id: string) => void store.sendReply(id, { words: "Keep going.", idempotency_key: "later" }),
+    (store: InboxStore, id: string) => void store.sendMessage({ project_id: store.message(id)!.project_id, author: claude, body: "One more thing.", reply_to: id }),
+    (store: InboxStore, id: string) => void joinSwarm(store, id, { session: "ses_late", host: "claude-code", name: null }),
+  ]) {
+    const { w, dir, note, now } = stoppedAfterNote((made) => [made.doomed[1]!]);
+    const kept = readFileSync(note, "utf8");
+    rmSync(note);
+    write(InboxStore.open(dir, { now }), w.doomed[1]!);
+    writeFileSync(note, kept);
+    staysWhole(dir, note, now);
+  }
+});
+
+test("a thread written in after a start could not finish its deletion stays whole", () => {
+  const { w, dir, note, now } = stoppedAfterNote((made) => [made.doomed[0]!]);
+  const messages = [...filesOf(dir)].filter(([rel, text]) => rel.endsWith("messages.jsonl") && text.includes(w.doomed[0]!)).map(([rel]) => join(dir, rel));
+  const blocked = `${messages[0]!}.${process.pid}.tmp`;
+  mkdirSync(blocked);
+  const store = InboxStore.open(dir, { now });
+  expect(existsSync(note)).toBe(true);
+  store.sendReply(w.doomed[0]!, { words: "Per foot, please.", idempotency_key: "later" });
+  rmSync(blocked, { recursive: true });
+  staysWhole(dir, note, now);
+  expect(InboxStore.open(dir, { now }).threadMessageIds(w.doomed[0]!).length).toBe(3);
+});
+
 /** The thread's messages: every record of it names one. */
 const finishedIds = (store: InboxStore, id: string): string[] => [...store.threadMessageIds(id)];
 

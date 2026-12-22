@@ -163,7 +163,7 @@ One long-lived local server per machine. Agents leave messages, `:::question` bl
   - `decision-lines.jsonl` holds one no-words line per question of a deleted thread or project, so Settings -> Decision data's totals don't change (`packages/shared/inbox/decision-data.ts`; see "Decision data" in inbox-window.md).
   - `blobs/<sha256>` holds sent attachment versions, the images messages show (`inline_images`) and guided-review snapshots.
   - `seq.json` holds the highest seq across deletions.
-  - `deleting.json` names the threads being deleted while their project's files are rewritten, and is gone after. An Inbox that finds one at its start removes those threads from every file before it reads any.
+  - `deleting.json` names the threads being deleted while their project's files are rewritten, and is gone after. An Inbox that finds one at its start removes those threads from every file before it reads any, unless one of them was written in since (the note holds the seq it began at): then they all stay and the note goes.
   - `index/state.bin` holds the saved index (above): only ever read when it matches the files, rewritten by the Inbox's child.
   - The Pi and OpenCode connections keep `claims/<reply id>/` (delivery claims), `connection-tools.json` (the last tool list) and `leases/<host>-<session>.json` (which process of a session delivers).
   - The Claude Code mod keeps its claims and lease under `claude-code-mod/<session>/inbox/`.

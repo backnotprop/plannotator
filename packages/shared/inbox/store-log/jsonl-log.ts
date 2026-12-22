@@ -85,9 +85,16 @@ export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): 
   return new JsonlInboxLog(dir, options.readBytes, options.files, options.readOnly);
 }
 
-/** A deletion under way: the project's folder name, the threads and their messages. */
+/** The files that hold a thread's lines, in the order a deletion rewrites them: the messages first, so no deleted thread comes back. */
+const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE] as const;
+
+const goesWith = (threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>) => (line: InboxLine): boolean =>
+  line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string);
+
+/** A deletion under way: the project's folder name, the store's highest seq as it began, the threads and their messages. */
 interface Deleting {
   project: string;
+  seq: number;
   threads: string[];
   messages: string[];
 }
@@ -271,7 +278,7 @@ class JsonlInboxLog implements InboxLog {
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void {
     this.keepSeqFloor(seq);
     this.rewrites++;
-    const deleting: Deleting = { project: project.key, threads: [...threadIds], messages: [...messageIds] };
+    const deleting: Deleting = { project: project.key, seq, threads: [...threadIds], messages: [...messageIds] };
     const others = this.readDeleting();
     this.writeDeleting([...others, deleting]);
     let wrote = false;
@@ -304,6 +311,7 @@ class JsonlInboxLog implements InboxLog {
       const folder = folders.get(one.project);
       if (!folder) continue;
       try {
+        if (this.livedOn(folder, one)) continue;
         this.removeThreads(folder, new Set(one.threads), new Set(one.messages));
       } catch {
         left.push(one);
@@ -312,11 +320,36 @@ class JsonlInboxLog implements InboxLog {
     if (all.length > 0) this.keepDeleting(left);
   }
 
+  /**
+   * Written in since its deletion was noted: an older Inbox ran in between, or an earlier start could not finish. The
+   * messages go first and in one swap, so while they are here nothing of the note's threads is gone: all of them stay,
+   * a swarm's ghost thread with its parent.
+   */
+  private livedOn(folder: string, one: Deleting): boolean {
+    const threads = new Set(one.threads);
+    const messages = new Set(one.messages);
+    const goes = goesWith(threads, messages);
+    let newer = false;
+    for (const name of THREAD_FILES) {
+      let there = false;
+      linesOf(join(folder, name), name === QUESTIONS_FILE ? messages : threads, (line) => {
+        if (goes(line)) {
+          there = true;
+          newer ||= line.seq > one.seq;
+        }
+        return false;
+      }, this.readBytes ?? MAX_READ);
+      if (newer) return true;
+      if (name === MESSAGES_FILE && !there) return false;
+    }
+    return false;
+  }
+
   private readDeleting(): Deleting[] {
     try {
       const value = JSON.parse(readFileSync(join(this.dir, DELETING_FILE), "utf8")) as unknown;
       const ids = (list: unknown) => Array.isArray(list) && list.every((id) => typeof id === "string");
-      return Array.isArray(value) ? value.filter((one): one is Deleting => typeof one?.project === "string" && ids(one.threads) && ids(one.messages)) : [];
+      return Array.isArray(value) ? value.filter((one): one is Deleting => typeof one?.project === "string" && Number.isSafeInteger(one.seq) && ids(one.threads) && ids(one.messages)) : [];
     } catch {
       return [];
     }
@@ -331,8 +364,8 @@ class JsonlInboxLog implements InboxLog {
   }
 
   private removeThreads(folder: string, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void {
-    const goes = (line: InboxLine): boolean => (line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string));
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE]) {
+    const goes = goesWith(threadIds, messageIds);
+    for (const name of THREAD_FILES) {
       const path = join(folder, name);
       const cuts = linesOf(path, name === QUESTIONS_FILE ? messageIds : threadIds, goes, this.readBytes ?? MAX_READ);
       if (cuts.length > 0) {
