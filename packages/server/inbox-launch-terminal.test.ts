@@ -161,7 +161,7 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       expect(t.pending(waited)).toBe(true);
 
       const next = t.reply(root.id, "Go on here.");
-      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)));
+      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next) && t.sent("Check the links.") > 0 && t.sent("Go on here.") > 0));
       expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
     }, 40_000);
 
@@ -175,7 +175,7 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       const next = t.reply(root.id, "Go on here.");
       // Only the engine looks, and the clock is the real one from here: 20 s is still well short of the 30 s wait before
       // a retry this guards against, and leaves a busy lane room to start the agent again.
-      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 20_000);
+      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next) && t.sent("Check the links.") > 0 && t.sent("Go on here.") > 0), 20_000);
       expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
     }, 40_000);
 
@@ -186,7 +186,7 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       const waited = t.reply(root.id, "Check the links.");
       await until("it waits for the turn", () => t.wake.waits(root.session));
       expect(await t.press(root.launchId, "open")).not.toBe(200);
-      await until("it went in", () => (t.launch.sweep(true), !t.pending(waited)), 8_000);
+      await until("it went in", () => (t.launch.sweep(true), !t.pending(waited) && t.sent("Check the links.") > 0), 8_000);
       expect([t.starts().length, t.sent("Check the links.")]).toEqual([2, 1]);
     }, 40_000);
 
