@@ -1587,7 +1587,9 @@ can write), takes the launch's id, key and data dir
 (`launchOfFlagSettings`), and asks the Inbox in that data dir
 (`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
 `askInboxForLaunch`), which checks the key against that file and answers
-from the launch's record alone. No such
+from the launch's record alone: on only for an agent started with full
+permissions (`full_permissions`), asked by the very session the Inbox started
+(the call carries the session's id, so a copied file turns nothing on). No such
 file, no running Inbox, a key it refuses or any other answer: the switch is
 off and the card comes. The Inbox is asked only when the variable is off, or
 when a PermissionRequest hook would keep the prompt. Every condition above

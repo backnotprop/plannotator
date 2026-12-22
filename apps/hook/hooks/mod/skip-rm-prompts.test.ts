@@ -542,7 +542,8 @@ describe('an agent the Inbox launched', () => {
   const inbox = (skips: boolean, asked: string[] = []): Inbox => (url, init) => {
     asked.push(url)
     if (url !== `http://127.0.0.1:4321/api/inbox/launch/${LAUNCH}/skip-rm-prompts` || init.headers.authorization !== `Bearer ${TOKEN}`) return { status: 404, text: '' }
-    return JSON.parse(init.body ?? '{}').key === KEY ? { status: 200, text: JSON.stringify({ skip_rm_prompts: skips }) } : { status: 403, text: '{}' }
+    const { key, session } = JSON.parse(init.body ?? '{}')
+    return key === KEY && session === 'sess-rm' ? { status: 200, text: JSON.stringify({ skip_rm_prompts: skips }) } : { status: 403, text: '{}' }
   }
   const launched = (skips = true, asked: string[] = []) => ({ flag, settings, files: files(), inbox: inbox(skips, asked) })
 

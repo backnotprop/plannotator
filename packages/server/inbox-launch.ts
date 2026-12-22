@@ -3371,11 +3371,12 @@ ${result.text}`);
     async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
       if (!launchId || req.method !== "POST") return null;
-      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; session?: unknown } | null;
       const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
       if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
       const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
-      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
+      const own = !!root && typeof body?.session === "string" && body.session === inboxLaunchedSession(root);
+      return Response.json({ skip_rm_prompts: own && root.launch!.full_permissions === true && root.launch!.skip_rm_prompts === true });
     },
 
     /**

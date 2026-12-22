@@ -226,6 +226,7 @@ export function launchOfFlagSettings(flag: unknown): { id: string; key: string; 
  */
 export async function askInboxForLaunch(read: {
   flag: () => Promise<unknown>
+  session: () => Promise<unknown>
   readText: ReadText
   fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; text: string }>
 }): Promise<OwnLaunch | null> {
@@ -239,7 +240,7 @@ export async function askInboxForLaunch(read: {
     const answer = await read.fetch(`http://127.0.0.1:${port}/api/inbox/launch/${launch.id}/skip-rm-prompts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ key: launch.key }),
+      body: JSON.stringify({ key: launch.key, session: String(await read.session()) }),
     })
     if (answer.status !== 200) return null
     const body = JSON.parse(answer.text) as { skip_rm_prompts?: unknown } | null
