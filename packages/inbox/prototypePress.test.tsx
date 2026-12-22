@@ -46,14 +46,28 @@ const BODY = [
 
 const stored = (key: string) => ({
   key,
+  position: 0,
   kind: 'single',
   prompt: 'Which layout for the page?',
+  context: null,
+  recommendation: 'A · Wide',
+  suggested_text: null,
+  stopped: null,
+  holds_up: [],
+  asked_by_agent_id: null,
+  orphaned: false,
   state: 'open',
-  revision: 1,
   answer: null,
+  revision: 0,
+  sent_revision: 0,
+  picked_by: null,
+  picked_at: null,
+  sent_reply_id: null,
+  message_id: ID,
+  superseded_by: null,
   choices: [
-    { label: 'A · Wide', recommended: true, prototype: { target: 'https://example.com' } },
-    { label: 'B · Narrow', recommended: false },
+    { label: 'A · Wide', description: 'the wide layout', recommended: true, settled: false, prototype: { target: 'https://example.com' } },
+    { label: 'B · Narrow', description: 'the narrow layout', recommended: false, settled: false },
   ],
 });
 
