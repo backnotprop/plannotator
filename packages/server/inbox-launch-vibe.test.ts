@@ -11,7 +11,7 @@
  * min. No Inbox server is started.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -19,6 +19,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
 import { VIBE_DECLINED_NOTE, vibeDecision } from "./inbox-launch-vibe-permission";
@@ -43,7 +44,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-vibe-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -59,12 +60,14 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullP
   const fake = installFakeVibeLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withVibe === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake vibe-acp)
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
+  // The login shell: the person's VIBE_HOME, a name of its own, an outer Vibe shell's markers, Plannotator's own names.
+  const login: Record<string, string> = { HOME: home, PATH: path, VIBE_HOME: vibeHome, LOGIN_ONLY: "from-login", VIBE_SESSION: "1", VIBE_CLI: "rust", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" };
   const launch = createInboxLaunch({
     store,
     // Vibe has no bridge poll: its host's own process is what is live.
@@ -73,9 +76,8 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullP
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    // The login shell: the person's VIBE_HOME, a name of its own, an outer Vibe shell's markers, Plannotator's own names.
-    loginEnv: async () => ({ HOME: home, PATH: path, VIBE_HOME: vibeHome, LOGIN_ONLY: "from-login", VIBE_SESSION: "1", VIBE_CLI: "rust", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" }),
-    ownEnv: () => ({ HOME: home, PATH: path }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,

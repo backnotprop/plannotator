@@ -5,13 +5,14 @@
  * forward, and every `grok agent stdio` runs in B's folder with B's Inbox as its MCP server.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -28,16 +29,16 @@ describe("a Grok Build session from another linked computer", () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-grok-linked-")));
     fake = installFakeGrokLaunch(join(root, "fake"));
     process.env.PLANNOTATOR_TEST_SANDBOX = root;
-    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${fake.bin}:/usr/bin:/bin`;
+    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(fake.bin);
   });
-  afterAll(() => {
+  afterAll(async () => {
     for (const server of servers) server.stop();
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake grok)
     for (const [name, value] of [["PLANNOTATOR_TEST_SANDBOX", was.sandbox], ["PLANNOTATOR_TEST_LAUNCH_PATH", was.path]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(root, { recursive: true, force: true });
+    await removeOnceFree(root);
   });
   const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
   const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;

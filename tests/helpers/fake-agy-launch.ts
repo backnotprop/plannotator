@@ -27,10 +27,11 @@
  * names a passed server whose name one of the person's own already has `<name>_d3e4112e` (agy's suffix form). That it
  * passes its own env on to them is ASSUMED, not seen. Nothing is spawned.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeAgyLaunchState {
   /** `initialize`'s `agentInfo.version`; null: none named. */
@@ -297,8 +298,7 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
   const set = (next: FakeAgyLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-agy-launch.cjs"), SCRIPT);
-  writeFileSync(file("agy"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-agy-launch.cjs")}" "$@"\n`);
-  chmodSync(file("agy"), 0o755);
+  writeFakeProgram(bin, "agy", "fake-agy-launch.cjs");
   const all = (): FakeAgyLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")
