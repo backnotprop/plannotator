@@ -5,9 +5,9 @@ import { diagramFileReader } from './DiagramFileReader';
 import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
-  formatInboxVideoTime,
   inboxAttachmentKindLabel,
   inboxVideoMeta,
+  inboxVideoWhen, readInboxVideoEnd,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
@@ -2732,12 +2732,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             renderCardHeader={
               isVideo
                 ? (annotation) => {
-                    const time = readInboxVideoTime(annotation);
-                    if (time === null) return null;
+                    const when = inboxVideoWhen(annotation);
+                    if (when === null) return null;
                     const frame = markupOf(annotation);
                     return (
-                      <span className="ib-vcardtop">
-                        <Tip content={`Go to ${formatInboxVideoTime(time)}`}>
+                      <span className="ib-vcardtop" data-stretch={readInboxVideoEnd(annotation) === null ? undefined : ''}>
+                        <Tip content={`Go to ${when}`}>
                           <button
                             type="button"
                             className="ib-vtime"
@@ -2745,10 +2745,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                               setSelectedId(annotation.id);
                               videoRef.current?.seekTo(annotation.id);
                             }}
-                            aria-label={`Go to ${formatInboxVideoTime(time)}`}
+                            aria-label={`Go to ${when}`}
                             data-video-card-time={annotation.id}
                           >
-                            {formatInboxVideoTime(time)}
+                            {when}
                           </button>
                         </Tip>
                         {frame && !isWordlessMarkup(annotation) && (

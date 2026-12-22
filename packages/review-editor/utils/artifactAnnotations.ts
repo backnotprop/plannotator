@@ -7,6 +7,12 @@ import type {
 import { AnnotationType } from '@plannotator/ui/types';
 
 /** Format a non-negative media timestamp as M:SS or H:MM:SS. */
+/** "0:42", or a stretch, "0:42 to 0:51". */
+export function formatVideoMoment({ timestamp, end }: { timestamp: number; end?: number }): string {
+  const from = formatArtifactTimestamp(timestamp);
+  return end === undefined ? from : `${from} to ${formatArtifactTimestamp(end)}`;
+}
+
 export function formatArtifactTimestamp(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(total / 3600);
@@ -26,7 +32,7 @@ export function artifactAnchorLabel(anchor: ArtifactAnnotationAnchor): string {
     case 'image':
       return `Pin at ${Math.round(anchor.x * 100)}%, ${Math.round(anchor.y * 100)}%`;
     case 'video':
-      return `Video at ${formatArtifactTimestamp(anchor.timestamp)}`;
+      return `Video at ${formatVideoMoment(anchor)}`;
     case 'page':
       return 'Whole artifact';
   }

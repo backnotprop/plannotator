@@ -360,6 +360,15 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return null;
   };
 
+  /** The host a far session's computer lists it with, or null. */
+  const hostOf = (session: string): string | null => {
+    for (const entry of agents.values()) {
+      const row = entry.rows.find((r) => r.session === session);
+      if (row) return row.host;
+    }
+    return null;
+  };
+
   /**
    * The linked computers' agents as last read, as a window shows them (who is live there and whether each works: a
    * swarm member's state, inbox-swarm-context.ts): it moves only when one of those does, so the delivery watch in
@@ -371,7 +380,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

@@ -45,6 +45,7 @@ if (!process.env.LIST_ROWS_SCRATCH) {
   process.exit(code);
 }
 
+process.env.PLANNOTATOR_DATA_DIR = dataDir;
 const { InboxStore: Store } = (await import(join(repo, "packages/shared/inbox/store.ts"))) as { InboxStore: typeof InboxStore };
 const open = Store.open(dataDir).listRows().filter((row) => row.resolved_at === null && row.thread_id !== manifest.longThread);
 const at = new Date().toISOString();

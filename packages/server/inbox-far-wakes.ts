@@ -130,7 +130,8 @@ function farWakeContext(raw: unknown): InboxWakeContext | null {
   return out;
 }
 
-export function createInboxFarWakes(options: { dataDir: string; now?: () => Date }) {
+/** `hostOf`: the host this computer knows its own session by, for a wake whose sender does not know it. */
+export function createInboxFarWakes(options: { dataDir: string; now?: () => Date; hostOf?: (session: string) => string | null }) {
   const now = () => options.now?.() ?? new Date();
   const dir = join(options.dataDir, "inbox");
   const file = join(dir, "far-wakes.jsonl");
@@ -178,10 +179,11 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
   const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
-    const { reply_id, thread_id, session, host } = body;
+    const { reply_id, thread_id, session, host: said } = body;
     if (!isInboxId("msg", reply_id) || !isInboxId("msg", thread_id)) throw new InboxError("validation_error", "reply_id and thread_id: message ids.", { field: "reply_id" });
     if (typeof session !== "string" || !INBOX_SESSION_ID_PATTERN.test(session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
-    if (host !== null && host !== undefined && (typeof host !== "string" || host.length > 64)) throw new InboxError("validation_error", "host: a string.", { field: "host" });
+    if (said !== null && said !== undefined && (typeof said !== "string" || said.length > 64)) throw new InboxError("validation_error", "host: a string.", { field: "host" });
+    const host = said || (options.hostOf?.(session) ?? null);
     const key = keyOf(machine, reply_id, session);
     const known = wakes.get(key);
     // Taken back on the thread's computer before the session took it: it is not handed.
@@ -193,7 +195,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    save({ v: 1, machine, reply_id, thread_id, session, host: typeof host === "string" ? host : null, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
     sessions.note(session, host);
     for (const listener of listeners) listener(session);
     return { kept: true };

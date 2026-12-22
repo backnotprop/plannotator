@@ -137,7 +137,7 @@ const TARGET_SELECTORS: Record<TourTarget, string> = {
   'art-button': '[data-tour-thread] [data-artifacts-button]',
   'art-grid': '[data-tour-thread] [data-artifacts-view]',
   'film-tile': '[data-tour-thread] .ib-attachments:not(.ib-hatts-tiles) [data-attachment-name="guides-vscode.mp4"]',
-  'film-rail': '[data-attachment-pane] [data-video-rail]',
+  'film-rail': '[data-attachment-pane] :is([data-video-timeline], [data-audio-player] [data-video-rail])',
   'film-composer': '[data-attachment-pane] [data-video-composer]',
   'film-send': '[data-tour-film-send]',
   'compose-btn': '[data-open-compose]',

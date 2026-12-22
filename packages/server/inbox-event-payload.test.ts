@@ -61,7 +61,7 @@ for (const seed of [3, 17]) {
     const subjects = candidates.filter((line) => (line.record as InboxMessage).subject);
     const replies = candidates.filter((line) => !(line.record as InboxMessage).subject);
     expect(subjects.length).toBeGreaterThan(2);
-    expect(replies.length).toBeGreaterThan(6);
+    expect(replies.length).toBeGreaterThan(7);
     const at = world.now().toISOString();
     const next = (line: InboxLine, record: InboxMessage) => ({ v: 1, seq: ++seq, at, kind: "message", id: line.id, record });
     const plain = (line: InboxLine) => JSON.stringify(next(line, line.record as InboxMessage));
@@ -82,6 +82,8 @@ for (const seed of [3, 17]) {
     const reordered = next(replies[4]!, replies[4]!.record as InboxMessage);
     add(replies[4]!, JSON.stringify({ record: reordered.record, v: reordered.v, seq: reordered.seq, at, kind: "message", id: replies[4]!.id }));
     add(replies[5]!, JSON.stringify({ ...next(replies[5]!, replies[5]!.record as InboxMessage), legacy: true }));
+    // The store's own fields.
+    add(replies[7]!, withRecord(replies[7]!, (r) => ({ ...r, repeats: {}, supersede_skipped: [] }) as InboxMessage));
     // An older version's line, laid out as today's.
     add(replies[6]!, JSON.stringify({ ...next(replies[6]!, replies[6]!.record as InboxMessage), v: 0 }));
     // A line with no seq (refused as before).
@@ -103,6 +105,8 @@ for (const seed of [3, 17]) {
       // Every variant is parsed; today's lines (the world's) go as stored.
       const storedIds = new Set(stored.filter(isStoredMessageLine).map((line) => line.id));
       expect(variants.filter((variant) => variant.id !== subjects[2]!.id && storedIds.has(variant.id)).map((variant) => variant.id)).toEqual([]);
+      // A read of the thread leaves the store's own fields out, so no line carries them.
+      expect(stored.map((line) => sent(store, line)).filter((text) => /"(repeats|supersede_skipped)":/.test(text))).toEqual([]);
       // A tail catch-up from part way reads the same.
       const from = parsed[Math.floor(parsed.length / 2)]!.seq;
       expect([...store.eachChangeSince(from, true)].map((line) => sent(store, line))).toEqual(store.changesSince(from).map((line) => JSON.stringify(inboxEventPayload(store, line))));

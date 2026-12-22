@@ -79,7 +79,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && !/^(?:PLANNOTATOR_|CODEX_|PI_|OMP_|OPENCODE|XDG_)/i.test(e[0]))),
       HOME: home, USERPROFILE: home, ...(isWindows ? { CODEX_HOME: join(home, ".codex") } : {}), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), SHELL: "/bin/sh",
       PLANNOTATOR_DATA_DIR: join(home, ".plannotator"), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_TEST_INBOX_ON: "1",
-      PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_UPDATE_API_URL: "http://127.0.0.1:9/releases/latest", PLANNOTATOR_FEEDBACK_URL: "http://127.0.0.1:9/feedback", PLANNOTATOR_INBOX_PHONES: "0",
+      PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_UPDATE_API_URL: "http://127.0.0.1:9/releases/latest", PLANNOTATOR_FEEDBACK_URL: "http://127.0.0.1:9/feedback", PLANNOTATOR_INBOX_PHONES: "0", PLANNOTATOR_EXPERIMENTAL: "coordinator",
     };
     return { name, home, data: join(home, ".plannotator"), project, env, pid: 0, port: 0, session: "" };
   }
@@ -98,7 +98,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
   }
   const url = (m: Machine, path: string) => `http://127.0.0.1:${m.port}${path}`;
   async function get<T>(m: Machine, path: string): Promise<T> {
-    const response = await fetch(url(m, path));
+    const response = await fetch(url(m, path), { headers: { Origin: url(m, ""), "Sec-Fetch-Site": "same-origin" } });
     if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
     return response.json() as Promise<T>;
   }
@@ -291,6 +291,34 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await answered(a, there, `MARK-linked-again-${agent}`);
         await post(b, `${prefix}/launch/${(await launchOf(a, there)).id}/stop`, { idempotency_key: `stop-linked-${agent}` });
       }, 240_000);
+
+      test("as a coordinator it starts another, tells it more, stops it and brings it back", async () => {
+        started();
+        const chat = await thread(a, id);
+        const project = chat.thread.messages[0]!.project_id;
+        await post(a, "/api/inbox/coordinators", { thread_id: id, name: `Lead ${agent}` });
+        const { coordinators } = await get<{ coordinators: { id: string; thread_id: string }[] }>(a, "/api/inbox/coordinators");
+        const lead = coordinators.find((one) => one.thread_id === id)!;
+        const command = async (body: Record<string, unknown>) => {
+          const response = await fetch(url(a, "/api/inbox/coordinator"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: agent, session: ref }, ...body }) });
+          if (!response.ok) throw new Error(`coordinator ${body.verb}: ${response.status} ${await response.text()}`);
+          return response.json() as Promise<{ json: { thread: string } }>;
+        };
+        const worker = (await command({ verb: "start", agent, name: `Worker ${agent}`, body: `Hello. MARK-worker-${agent}`, project })).json.thread;
+        await answered(a, worker, `MARK-worker-${agent}`);
+        const session = (await launchOf(a, worker)).session_ref;
+        expect(session).toBeTruthy();
+        expect(session).not.toBe(ref);
+        await command({ verb: "tell", thread: worker, text: `More. MARK-told-${agent}` });
+        await answered(a, worker, `MARK-told-${agent}`);
+        await command({ verb: "stop", thread: worker });
+        await until("the worker stopped", async () => (await get<{ run?: { state: string } | null }>(a, `/api/inbox/threads/${worker}`)).run?.state === "stopped", 30_000);
+        await command({ verb: "restart", thread: worker, text: `Go on. MARK-restarted-${agent}` });
+        await answered(a, worker, `MARK-restarted-${agent}`);
+        expect((await launchOf(a, worker)).session_ref).toBe(session!);
+        await post(a, `/api/inbox/coordinators/${lead.id}/end`, {});
+        await post(a, `/api/inbox/launch/${(await launchOf(a, worker)).id}/stop`, { idempotency_key: `stop-worker-${agent}` });
+      }, 300_000);
 
       test("nothing of it is left behind, and no window showed", async () => {
         started();

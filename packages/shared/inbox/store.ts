@@ -51,7 +51,7 @@ import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
 import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxAlertWaits } from "./do-it";
-import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
+import { hasInboxStoreOnlyFields, inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip, withoutInboxStoreOnlyFields } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
 import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeInboxAnsweredRequests } from "./answered-words";
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
@@ -206,6 +206,7 @@ import {
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
   readInboxDiagramId,
+  readInboxVideoEnd,
   readInboxVideoTime,
   readInboxVideoMark,
   type InboxAnnotationRecord,
@@ -937,6 +938,8 @@ export interface InboxDeliveryPresence {
   connection(session: string): InboxDeliveryConnection | null;
   /** The host a live session said it is (its poll, or an MCP call that named one). Absent or null: not known. */
   hostOf?(session: string): string | null;
+  /** The host a linked computer lists a session of its own with. Absent or null: not known. */
+  farHostOf?(session: string): string | null;
   /** Whether the session that asked is still there, with the sessions route's grace (`askerLive`). */
   askerLive(session: string): boolean;
   /** Whether a reply to this session starts it again (a launched thread's own session): it has not ended. Absent: never. */
@@ -1315,7 +1318,7 @@ const AS_STORED_KEYS = ["v", "seq", "at", "kind", "id", "record"];
 function storedHeadOf(line: InboxLine): number {
   if (line.kind !== "message" || line.v !== INBOX_RECORD_VERSION) return 0;
   const record = line.record;
-  if (record.alert_held_until || record.alerted) return 0;
+  if (record.alert_held_until || record.alerted || hasInboxStoreOnlyFields(record)) return 0;
   if (record.subject && !PLAIN_SUBJECT.test(record.subject) && displayInboxSubject(record.subject) !== record.subject) return 0;
   for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return 0;
   let at = 0;
@@ -4215,7 +4218,7 @@ export class InboxStore {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
     // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { supersede_skipped: _skipped, repeats: _repeats, own_words: _ownWords, ...wired } = message;
+    const { own_words: _ownWords, ...wired } = withoutInboxStoreOnlyFields(message);
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -6959,7 +6962,7 @@ export class InboxStore {
     const standing = inboxRemovedNow(messages).get(session);
     if (standing) return { removal: standing, root };
     // A swarm's member counts as in its thread, though it never wrote there (a sub-agent that joined).
-    const joined = this.swarmsByThread.get(threadId)?.members.find((m) => m.session === session);
+    const joined = this.swarmOf(threadId)?.members.find((m) => m.session === session);
     const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : undefined);
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
@@ -7029,6 +7032,7 @@ export class InboxStore {
       const known = out.get(session);
       if (known && known.machine !== machine) clash.add(session);
       else if (!known) out.set(session, { machine, host: host ?? null });
+      else known.host ??= host ?? null;
     };
     for (const message of this.threadMessages(threadId)) {
       if (message.author.kind === "agent") {
@@ -10153,6 +10157,10 @@ export class InboxStore {
       }
       if (readInboxVideoTime(annotation) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.time: the moment in seconds from the start (a number, 0 or more).", { field: "annotation.inboxVideo" });
+      }
+      const end = (annotation as { inboxVideo?: { end?: unknown } }).inboxVideo?.end;
+      if (end !== undefined && readInboxVideoEnd(annotation) === null) {
+        throw new InboxError("validation_error", "annotation.inboxVideo.end: where the stretch ends, in seconds, after its time.", { field: "annotation.inboxVideo" });
       }
       const mark = (annotation as { inboxVideo?: { mark?: unknown } }).inboxVideo?.mark;
       if (mark !== undefined && readInboxVideoMark(mark) === null) {
@@ -13624,14 +13632,33 @@ export class InboxStore {
   // root carries `ghost_of`; it is never a row (`listRow`), and an agent's words reach other agents only there
   // (`isGhostSay`, `pendingFor`). The rules (who joins, what is said to whom) are packages/shared/inbox/swarm.ts's.
 
+  /**
+   * The host this Inbox knows `session` by: its connection's, else the one its messages, or a person's to it, last
+   * named, else its linked computer's list's; null when nothing names one. A sub-agent kept under its parent's session
+   * (`<session>~<n>`, swarm.ts) has its parent's.
+   */
+  hostOfSession(session: string): string | null {
+    const presence = this.deliveryPresence;
+    const known = (id: string) => presence?.hostOf?.(id) || this.messageIndexes.sessionHosts.get(id) || presence?.farHostOf?.(id) || null;
+    const parent = session.replace(/~\d+$/, "");
+    return known(session) ?? (parent !== session ? known(parent) : null);
+  }
+
+  /** A member that joined from a shell that named no host reads as the host its session is known by. */
+  private withKnownHosts(swarm: InboxSwarmRecord): InboxSwarmRecord {
+    if (swarm.members.every((member) => member.host)) return swarm;
+    return { ...swarm, members: swarm.members.map((member) => (member.host ? member : { ...member, host: this.hostOfSession(member.session) })) };
+  }
+
   /** A thread's swarm, or null. */
   swarmOf(threadId: string): InboxSwarmRecord | null {
-    return this.swarmsByThread.get(threadId) ?? null;
+    const swarm = this.swarmsByThread.get(threadId);
+    return swarm ? this.withKnownHosts(swarm) : null;
   }
 
   /** Every thread's swarm. */
   allSwarms(): InboxSwarmRecord[] {
-    return [...this.swarmsByThread.values()];
+    return [...this.swarmsByThread.values()].map((swarm) => this.withKnownHosts(swarm));
   }
 
   /** The thread a ghost thread belongs to; null when `threadId` is not a ghost thread. */
@@ -13818,9 +13845,16 @@ export class InboxStore {
     return message;
   }
 
-  /** A ghost thread's messages, oldest first, its root left out. */
+  /** A ghost thread's messages, oldest first, its root left out. An author with no host reads as its member does. */
   ghostMessages(ghostId: string): InboxMessage[] {
-    return this.ghostParents.has(ghostId) ? this.threadMessages(ghostId).filter((message) => message.id !== ghostId) : [];
+    if (!this.ghostParents.has(ghostId)) return [];
+    return this.threadMessages(ghostId)
+      .filter((message) => message.id !== ghostId)
+      .map((message) => {
+        const author = message.author;
+        const host = author.kind === "agent" && !author.host && author.session ? this.hostOfSession(author.session) : null;
+        return host ? { ...message, author: { ...author, host } as InboxMessage["author"] } : message;
+      });
   }
 
   /** A PR record's latest line in memory (its event, if any, is `apply`'s: `pullEventOf`). */
