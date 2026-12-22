@@ -16,6 +16,7 @@ import { createAgentEnvironmentFor, windowsShimOf } from "./inbox-agents";
 import { claudeAttachCommand, claudeReadRule, claudeTrustCommand } from "./inbox-launch-claude";
 import { launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { launchPlainEnv, launchSpawnEnv } from "./inbox-launch-env";
+import { openCodeAttachCommand, openCodeWatchCommand } from "./inbox-launch-opencode";
 import { piAttachCommand } from "./inbox-launch-pi";
 import { launchCliArgv } from "./inbox-launch-windows-cli";
 import { listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
@@ -217,6 +218,21 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split(/\r?\n/)).toEqual(["1", dir, "0", "False"]);
   });
+
+  test("OpenCode's copied commands give it the session and the password, count as a watcher while it runs, and leave the shell as it was", () => {
+    const dir = join(tempDir("opencode-attach"), "it's here");
+    mkdirSync(dir);
+    const secret = join(dir, "server.env");
+    writeFileSync(secret, "pass'word");
+    const watch = openCodeWatchCommand("opencode2.cmd", dir, "ses_1", "http://127.0.0.1:4096", secret, join(dir, "list.watch.ses_1"), "win32");
+    const attach = openCodeAttachCommand("opencode2.cmd", dir, "ses_1", dir, "win32");
+    writeFileSync(join(dir, "opencode2.cmd"), `@echo off\r\necho [%OPENCODE_PASSWORD%][%PLANNOTATOR_INBOX_LAUNCHED_SESSION%][%*]\r\ndir /b "%~dp0list.watch.*" 2>nul\r\n`);
+    const run = ps(`$env:Path = ${powerShellLiteral(dir)} + ';' + $env:Path; ${watch}; ${attach}; [Console]::WriteLine("[$env:OPENCODE_PASSWORD][$env:PLANNOTATOR_INBOX_LAUNCHED_SESSION]"); [Console]::WriteLine((Get-ChildItem ${powerShellLiteral(dir)} -Filter 'list.watch.*').Count)`);
+    const lines = run.stdout.trim().split(/\r?\n/);
+    expect(lines[0]).toBe("[pass'word][][--server http://127.0.0.1:4096 --session ses_1]");
+    expect(lines[1]).toMatch(/^list\.watch\.ses_1\.\d+$/);
+    expect(lines.slice(2)).toEqual(["[][ses_1][--standalone --session ses_1]", "[][]", "0"]);
+  }, 60_000);
 
   test("a launch reads the .cmd files npm, pnpm, yarn and Pi's installer write, down to the program and its script", () => {
     const dir = tempDir("cli-shims");
