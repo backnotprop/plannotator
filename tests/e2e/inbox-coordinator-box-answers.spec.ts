@@ -8,11 +8,13 @@
  *  2. A pick keeps focus on its choice; a pick and a Send move neither the field nor the slim pill around it.
  *  3. Eight answers are one line, as tall as one answer; it opens on all eight, scrolling in itself, and all eight go.
  *  4. Laptop's window on Studio's coordinator shows the same plate, and Enlarge at a card's top opens and gives focus back.
+ *  5. Opened with no name on the line (one agent) and with one, the line stays where it was, inside the box, in Chromium
+ *     and WebKit, down to a 320 px phone.
  *
  * Temp HOME and PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the
  * binary first (see inbox.spec.ts).
  */
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -280,4 +282,44 @@ test('Laptop’s window on Studio’s coordinator shows the same plate', async (
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
   await expect(enlarge).toBeFocused();
+});
+
+test('opened, the line stays where it was and inside the box: one agent and no name, then two, in Chromium and WebKit', async ({ browser }) => {
+  test.setTimeout(240_000);
+  await clear(browser);
+  await ask(studio, [['Move the pilot roster to Tuesday?', ['Move it', 'Leave it there']], ['Print the tide table in colour?', ['In colour', 'Black and white']]]);
+  const first = await chatIn(browser, studio);
+  await pick(first.page, first.pane, 'Move it');
+  await pick(first.page, first.pane, 'In colour');
+  await expect(rowsOf(first.pane)).toHaveCount(2);
+  await first.page.context().close();
+  const apple = await webkit.launch({ args: [] });
+  try {
+    for (const named of [false, true]) {
+      if (named) await tell(studio, { reply_to: studio.chat, agent_session: 'ses-quill', agent_host: 'claude-code', body: 'The roster page is ready.' });
+      for (const engine of [browser, apple]) {
+        for (const width of [1900, 320]) {
+          const { page, pane } = await chatIn(engine, studio, width === 320);
+          if (width === 320) await page.setViewportSize({ width: 320, height: 640 });
+          const line = lineOf(pane);
+          await expect(line).toHaveText('2 answers', { timeout: 30_000 });
+          await expect(pane.locator('.ib-pfoot .ib-chat-context :is([data-recipient], .ib-apill)')).toHaveCount(named ? 1 : 0);
+          await page.waitForTimeout(400);
+          const before = (await line.boundingBox())!;
+          await line.click();
+          await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(2);
+          await page.waitForTimeout(300);
+          const at = `${engine.browserType().name()} ${width} ${named ? 'named' : 'no name'}`;
+          const after = (await line.boundingBox())!;
+          for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(after[side] - before[side]), `${at}: ${side}`).toBeLessThanOrEqual(1);
+          const plate = (await pane.locator('.ib-pfoot .ib-chat-context').boundingBox())!;
+          const arrow = (await line.locator('.ib-ic').last().boundingBox())!;
+          expect(arrow.x + arrow.width, `${at}: the arrow inside the box`).toBeLessThanOrEqual(plate.x + plate.width);
+          await page.context().close();
+        }
+      }
+    }
+  } finally {
+    await apple.close();
+  }
 });

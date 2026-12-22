@@ -100,10 +100,11 @@
 /* What goes with the reply: one short row each over the field. Its heading is still read out, not drawn: an icon column
    would push the rows off the box's edge. */
 .ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
-/* The answers stand on the line of who gets them; opened, their list is a row of its own over it, so the line stays put. */
+/* The answers stand on the line of who gets them; opened, their list is a row of its own over it, so the line stays put
+   (100% + 16px: its side margins are -8px each, and at 100% the line would fit beside it). */
 .pn-inbox .ib-chat-context > [data-reply-answers] { display: contents; }
 .pn-inbox .ib-chat-context > [data-reply-answers] > :is(.ib-ranswers-line, .ib-ranswers-l) { flex: 1 1 0; min-width: 0; }
-.pn-inbox .ib-chat-context > [data-reply-answers] > .ib-ranswers-line + .ib-ranswers-l { flex: 1 1 100%; order: -1; }
+.pn-inbox .ib-chat-context > [data-reply-answers] > .ib-ranswers-line + .ib-ranswers-l { flex: 1 1 calc(100% + 16px); order: -1; }
 .ib-chat-context > * ~ [data-reply-answers] > :is(.ib-ranswers-line, .ib-ranswers-l:first-child) { margin-left: 0; }
 .ib-chat-context > * ~ [data-reply-answers] > .ib-ranswers-line { justify-content: flex-end; }
 .ib-chat-context > * ~ [data-reply-answers] > .ib-ranswers-line > .ib-ic { margin-left: 0; }
