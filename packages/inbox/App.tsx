@@ -44,6 +44,7 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, decideSent, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
+import { cardById } from './board/cardRoute';
 import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { useAskAgain } from './askAgain';
@@ -4948,12 +4949,15 @@ function Inbox() {
           else writeRoute(next, { replace: !!route.card && id !== null });
         }}
         rowOf={(threadId) => rowById.get(threadId) ?? null}
+        lastSent={lastSent}
+        onSent={rememberSent}
+        localWindow={!!settings && (settings.via ?? 'local') === 'local'}
         onView={(next) => go({ page: 'board', project: route.project, initiative: boardInitiative, thread: null, board: next })}
         project={boardFilter}
         // The filter is a place, like the list's project: each pick is a history entry, and Back undoes it.
         onProject={(project) => {
           // An opened card stays open while the Board still shows it.
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards ?? [], route.card) : undefined;
           go({
             page: 'board',
             project,
@@ -4967,7 +4971,7 @@ function Inbox() {
         onClearFilter={() => go({ page: 'board', project: null, initiative: null, thread: null, board: route.board ?? 'lanes', card: route.card ?? null })}
         // The other half of the one filter: a pick is a history entry too, and Back undoes it.
         onInitiative={(initiative) => {
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards ?? [], route.card) : undefined;
           const shows = open && cardsInInitiative([open], initiative, liveInitiatives(cards?.initiatives), projects).length > 0;
           go({ page: 'board', project: route.project, initiative, thread: null, board: route.board ?? 'lanes', card: shows ? open.id : null });
         }}

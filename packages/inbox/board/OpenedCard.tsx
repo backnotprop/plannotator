@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxCardHistoryEntry, InboxCardPriority, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
+import { CardHolder, useCardAgent } from './CardAgent';
+import { cardWaits } from './cardRoute';
 import { findTarget, hostLabel } from '../compose/model';
 import { CardPanel } from './CardPanel';
-import { agentState, askWhereBody, messageKey, startBody, type BoardMove } from './model';
+import { agentState, askWhereBody, messageKey, type BoardMove } from './model';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
 
@@ -26,7 +28,12 @@ export function OpenedCard({
   onMove,
   onLane,
   dropAsk,
-  onSend,
+  hereSessions,
+  machines,
+  lastSent,
+  onSent,
+  home,
+  local,
   onChanged,
   onOpenThread,
   onCreateThread,
@@ -55,7 +62,15 @@ export function OpenedCard({
   onLane: (lane: string) => void;
   /** Drop… from the card's right-click menu (a new number each time): the reason field opens, focused. */
   dropAsk: number;
-  onSend: () => void;
+  /** This computer's running agents (`sessions` are the card's own computer's), and every computer Start can send to. */
+  hereSessions: ComposeSessionsModel | null;
+  machines: readonly MachineView[];
+  /** The session the person last sent to, and a new one. */
+  lastSent: string | null;
+  onSent: (session: string) => void;
+  home: string | null;
+  /** This window is on the Inbox's own computer. */
+  local: boolean;
   onChanged: (card?: InboxCardWire) => void;
   onOpenThread: (threadId: string) => void;
   onCreateThread: (session: string | null, opener: HTMLElement) => void;
@@ -112,11 +127,9 @@ export function OpenedCard({
    * is live there, else a new thread to the live session (linked to the
    * card). Answers the message's id.
    */
-  // One key per action on this opened card, kept across retries (a lost answer replays the message
-  // instead of sending a second one), and fresh after it went (a later Ask is a new message).
-  const startKey = useRef(newUuid());
+  // Kept across retries (a lost answer replays the message instead of sending a second one), and fresh after it went.
   const askKey = useRef(newUuid());
-  const tellAgent = async (body: string, key: string, link: boolean): Promise<string> => {
+  const tellAgent = async (body: string, key: string): Promise<void> => {
     if (!askTarget) throw new Error('No agent is running in this project.');
     const idempotency = messageKey(key, askTarget.session, body);
     const thread = card.threads.find((id) => rowOf(id)?.project.id === card.project_id) ?? card.threads[0];
@@ -124,13 +137,39 @@ export function OpenedCard({
       const sent = await inboxApi.newMessage(thread, { session: askTarget.session, body, idempotency_key: idempotency });
       // Held for an asleep linked machine: it goes when that machine is back, and the card is not marked sent before.
       if (sent.held) throw new Error(heldWords(machine));
-      return sent.message?.id ?? idempotency;
+      return;
     }
     const started = await inboxApi.startThread({ to: { host: askTarget.host, session: askTarget.session }, body, idempotency_key: idempotency }, farMachine(card));
-    // A send links the thread itself; an Ask links it here.
-    if (link) onChanged((await inboxApi.editCard(card.id, { op: 'link', thread_id: started.thread_id })).card);
-    return started.message.id;
+    onChanged((await inboxApi.editCard(card.id, { op: 'link', thread_id: started.thread_id })).card);
   };
+  const sentRow = card.sent ? rowOf(card.sent.thread_id) : null;
+  // A take-back the server refused: an agent has the message after all, so the card stays with it.
+  const [taken, setTaken] = useState<string | null>(null);
+  const waits = cardWaits(card, sentRow) && (!card.sent || taken !== card.sent.at);
+  const agent = useCardAgent({
+    card,
+    waits,
+    sessions: hereSessions,
+    machines,
+    projectRoot,
+    lastSent,
+    home,
+    phone,
+    tagName: () => initiatives.find((i) => i.id === card.initiative)?.name ?? null,
+    thread: (session) => (session === agentSession ? (card.threads.find((id) => rowOf(id)?.project.id === card.project_id) ?? card.threads[0] ?? null) : null),
+    onChanged,
+    onSent,
+    onTaken: () => setTaken(card.sent?.at ?? null),
+  });
+  const holder = CardHolder({
+    card,
+    row: sentRow,
+    target: sessions ? findTarget(sessions.projects, agentSession) : null,
+    machine: machine?.name ?? null,
+    state: agentState(agentSession, live),
+    projectName,
+    local,
+  });
   return (
     <CardPanel
       card={card}
@@ -141,7 +180,10 @@ export function OpenedCard({
       refs={refs}
       projectName={projectName}
       repo={repo}
-      state={agentState(agentSession, live)}
+      waits={waits}
+      agent={waits ? agent : null}
+      who={waits ? agent.line : holder.who}
+      under={waits ? <>{agent.lists}{holder.delivery}</> : holder.delivery}
       canAsk={askTarget !== null}
       askNote={
         askTarget && agentSession && askTarget.session !== agentSession
@@ -157,24 +199,10 @@ export function OpenedCard({
       onRestore={() => onMove({ op: 'restore' })}
       onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}
       dropAsk={dropAsk}
-      onSend={onSend}
-      onStart={async () => {
-        // Start: the card's agent (else a live session in its project) is told to begin, in the card's
-        // thread when that agent is the card's own; the card shows "Sent to <agent>" until it moves.
-        if (!askTarget) return 'No agent is running in this project.';
-        try {
-          const messageId = await tellAgent(startBody(card), startKey.current, false);
-          onChanged((await inboxApi.editCard(card.id, { op: 'send', thread_id: messageId })).card);
-          startKey.current = newUuid();
-          return null;
-        } catch (cause) {
-          return cause instanceof Error ? cause.message : 'Nothing was sent.';
-        }
-      }}
       onAsk={async () => {
         if (!askTarget) return 'No agent is running in this project.';
         try {
-          await tellAgent(askWhereBody(card), askKey.current, true);
+          await tellAgent(askWhereBody(card), askKey.current);
           askKey.current = newUuid();
           return null;
         } catch (cause) {

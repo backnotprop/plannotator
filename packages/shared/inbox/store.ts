@@ -11,6 +11,7 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { randomUUID } from "node:crypto";
 import { parseImageRegion } from "@plannotator/core/image-region";
 import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
@@ -251,6 +252,13 @@ import {
   readInboxCard,
   isInboxCardPriority,
   isInboxCardSentWaiting,
+  isInboxCardStartable,
+  inboxCardCarried,
+  readInboxCardAuthor,
+  readInboxCardMovedFrom,
+  readInboxCardRouteTo,
+  sameInboxCardRoute,
+  type InboxCardRoute,
   normalizeInboxCardNotes,
   inboxCardHistory,
   inboxCardRefIsLinkOnly,
@@ -1491,6 +1499,12 @@ function reorder<V>(map: Map<string, V>, rank: (key: string, value: V) => number
   const entries = [...map].sort(([a, x], [b, y]) => rank(a, x) - rank(b, y));
   map.clear();
   for (const [key, value] of entries) map.set(key, value);
+}
+
+/** A write to a card that went to another computer: nothing changed, and where it is now. */
+function cardMovedError(card: InboxCard): InboxError {
+  const to = card.moved_to!;
+  return new InboxError("card_moved", `Card ${card.id} is on ${to.machine_name} now, as ${to.card}: the person gave it to an agent there. Nothing was changed.`, { card: to.card, machine: to.machine });
 }
 
 /** The highest-ranked thing `read` finds in `threads`; `bound` is never below a rank in its thread, so few are read. */
@@ -12044,6 +12058,7 @@ export class InboxStore {
         this.appendQuestion({ ...record, dont_ask: told.rule ? { ...told, reply_id: null } : null }, at);
       }
     }
+    this.cardsUnsent(taken);
     return taken;
   }
 
@@ -12633,6 +12648,7 @@ export class InboxStore {
     if (waiting && waiting.to?.session !== to.session) this.switchesOvertaken.add(waiting.id);
     const next = moved(message);
     this.appendMessage(next, at);
+    this.cardsFollow(message, to);
     return next;
   }
 
@@ -12756,6 +12772,7 @@ export class InboxStore {
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
+    if (placeholder?.startsWith("launch:") && placeholder !== to.session) this.cardsToStarted(placeholder, to);
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     if (next.handoff && !message.handoff) this.moveUnreadTo(next, next.handoff.from?.session ?? null);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
@@ -13970,6 +13987,14 @@ export class InboxStore {
     return this.cards.get(id) ?? null;
   }
 
+  /** The card a write names: refused when there is none, or when it went to another computer (`moved_to`), naming where it is now. */
+  private cardToWrite(id: string): InboxCard {
+    const card = this.cards.get(id);
+    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    if (card.moved_to) throw cardMovedError(card);
+    return card;
+  }
+
   /** A card as readers get it: only the linked threads that still exist, and the seq of its last write. */
   cardWire(card: InboxCard): InboxCardWire {
     const threads = card.threads.filter((id) => this.isThreadRoot(id));
@@ -14405,8 +14430,7 @@ export class InboxStore {
 
   setCardPriority(id: string, priority: unknown, by: InboxAuthor): InboxCard {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person sets a card's priority.");
-    const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    const card = this.cardToWrite(id);
     if (priority !== null && !isInboxCardPriority(priority)) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
     if (priority === (card.priority ?? null)) return card;
     const at = this.stamp();
@@ -14443,8 +14467,7 @@ export class InboxStore {
   /** The person put a card in an initiative, or took it out of one (null): one card line, a history entry. */
   setCardInitiative(id: string, initiative: unknown, by: InboxAuthor): InboxCard {
     if (by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.");
-    const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    const card = this.cardToWrite(id);
     const next = initiative === null ? null : this.liveInitiative(initiative).id;
     const now = this.cardWire(card).initiative ?? null;
     if (next === now) return card;
@@ -14460,7 +14483,7 @@ export class InboxStore {
    */
   setCardInitiativeNamed(id: string, name: unknown, by: InboxAuthor): InboxCard {
     if (by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.");
-    if (!this.cards.has(id)) throw new InboxError("card_not_found", `No card ${id}.`);
+    this.cardToWrite(id);
     const text = this.cardText(name, "name", INBOX_INITIATIVE_NAME_MAX);
     const key = inboxInitiativeNameKey(text);
     const found = [...this.initiativesById.values()].find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
@@ -14494,7 +14517,9 @@ export class InboxStore {
     const out: InboxCard[] = [];
     const heads = filter.projectIds ? new Set([...filter.projectIds].map((id) => this.canonicalProjectId(id))) : null;
     for (const card of this.cards.values()) {
-      if (heads && !heads.has(this.canonicalProjectId(card.project_id))) continue;
+      if (card.moved_to) continue;
+      // An agent's own cards are its own wherever they are: the person may give it a card of another project.
+      if (heads && !filter.agentSession && !heads.has(this.canonicalProjectId(card.project_id))) continue;
       if (filter.columns && !filter.columns.has(card.column)) continue;
       if (filter.agentSession && !(card.agent?.kind === "agent" && card.agent.session === filter.agentSession)) continue;
       out.push(card);
@@ -14752,8 +14777,7 @@ export class InboxStore {
       initiative_name?: unknown;
     },
   ): InboxCard {
-    const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    const card = this.cardToWrite(id);
     const byAgent = input.by.kind === "agent";
     const given = (value: unknown) => value !== undefined && value !== null;
     if (
@@ -14816,7 +14840,8 @@ export class InboxStore {
     const said = given(input.say) ? this.cardText(input.say, "say", INBOX_CARD_LINE_MAX) : card.said;
     const title = given(input.title) ? this.cardText(input.title, "title", INBOX_CARD_TITLE_MAX) : card.title;
     const threads = [...card.threads];
-    for (const thread of this.cardThreads(input.threads ?? [], card.project_id)) if (!threads.includes(thread)) threads.push(thread);
+    const linked = (thread: unknown) => typeof thread === "string" && card.threads.includes(this.messages.get(thread.trim())?.thread_id ?? "");
+    for (const thread of this.cardThreads((input.threads ?? []).filter((thread) => !linked(thread)), card.project_id)) if (!threads.includes(thread)) threads.push(thread);
     const refs = this.cardRefs(inboxCardRefsOf(card), input.prs ?? [], input.refs ?? [], input.by);
     const prs = this.prsOf(refs);
     this.checkLinkCounts(threads.length, refs.length);
@@ -14877,6 +14902,7 @@ export class InboxStore {
     const planned = moves.map(({ id, column }) => {
       const card = typeof id === "string" ? this.cards.get(id) : undefined;
       if (!card) throw new InboxError("card_not_found", `No card ${String(id)}.`);
+      if (card.moved_to) throw cardMovedError(card);
       if (named.has(card.id)) throw new InboxError("validation_error", `Card ${card.id} is named twice.`, { field: "moves" });
       named.add(card.id);
       if (!this.projectsById.has(card.project_id)) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
@@ -14894,8 +14920,7 @@ export class InboxStore {
    * answer writes no second line. The history says "Removed …".
    */
   unlinkCardRef(id: string, url: unknown): InboxCard {
-    const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    const card = this.cardToWrite(id);
     if (typeof url !== "string" || !url.trim()) throw new InboxError("validation_error", "url: the address of the link to remove.", { field: "url" });
     const refs = inboxCardRefsOf(card);
     const kept = refs.filter((ref) => ref.url !== url.trim());
@@ -14961,7 +14986,7 @@ export class InboxStore {
     const tagged = inboxTaggedInitiative(words, [...this.initiativesById.values()]);
     if (!tagged) return;
     for (const card of [...this.cards.values()]) {
-      if (card.column === "dropped" || !card.threads.includes(threadId)) continue;
+      if (card.moved_to || card.column === "dropped" || !card.threads.includes(threadId)) continue;
       if (this.cardWire(card).initiative === tagged.id) continue;
       this.setCardInitiative(card.id, tagged.id, { kind: "person" });
     }
@@ -14995,6 +15020,11 @@ export class InboxStore {
     return result.notes;
   }
 
+  private cardLinesOf(card: InboxCard): { seq: number; card: InboxCard }[] {
+    const project = this.projectsById.get(card.project_id);
+    return (project ? this.log.cardLines(project, card.id) : []).sort((a, b) => a.seq - b.seq);
+  }
+
   /**
    * What happened to a card, newest first (the opened card's History). Read
    * from its project's cards.jsonl when asked (one card opened), so memory
@@ -15003,9 +15033,7 @@ export class InboxStore {
   cardHistory(id: string): InboxCardHistoryEntry[] {
     const card = this.cards.get(id);
     if (!card) return [];
-    const project = this.projectsById.get(card.project_id);
-    const lines = project ? this.log.cardLines(project, id) : [];
-    lines.sort((a, b) => a.seq - b.seq);
+    const lines = this.cardLinesOf(card);
     // A line an Inbox from before initiatives wrote has no `initiative`: the card kept its own (as apply reads it).
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i]!.card;
@@ -15023,18 +15051,17 @@ export class InboxStore {
    * agent's (`agent`, so the agent's `card list` shows it as its own), and
    * keeps `sent` so the Board says "Sent to <agent>" until the card moves.
    * Only the person sends, only a Backlog or Todo card (it lands in Todo,
-   * as the person's move), only into a thread of the
-   * card's own project that the person started.
+   * as the person's move), only into a thread the person started. That
+   * thread may be in another project: the card stays in its own.
    */
   sendCard(id: string, input: { thread_id: unknown }): InboxCard {
-    const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
-    const { thread, to } = this.cardSendTarget(card.project_id, input.thread_id, card.threads);
+    const card = this.cardToWrite(id);
+    const { thread, to } = this.cardSendTarget(null, input.thread_id, card.threads);
     // A retry of the same send (the window's Send or Start, after an answer that was lost) changes nothing.
     if (isInboxCardSentWaiting(card) && card.sent!.thread_id === thread && card.sent!.to.kind === "agent" && to.kind === "agent" && card.sent!.to.session === to.session) {
       return card;
     }
-    if (card.column !== "backlog" && card.column !== "todo") {
+    if (!isInboxCardStartable(card)) {
       throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a Backlog or Todo card is sent to an agent.`, { field: "op" });
     }
     const at = this.stamp();
@@ -15050,6 +15077,7 @@ export class InboxStore {
       heard_at: at,
       heard_by: { kind: "person" },
       sent: { at, to, thread_id: thread },
+      route: null,
     };
     this.checkLinkCounts(next.threads.length, next.refs.length);
     this.appendCard(next, at);
@@ -15059,18 +15087,188 @@ export class InboxStore {
   /**
    * Where a card goes when the person sends it: `threadId` is the person's
    * message for it (a thread they started, or a New message in the card's
-   * thread), in `projectId` or already on the card (`linked`: a thread linked
+   * thread), in `projectId` (null: any project here) or already on the card (`linked`: a thread linked
    * while two projects were combined stays linked after an undo), addressed
    * to one agent session. Checked before anything is written, so a refused
    * send leaves no card and no line.
    */
-  private cardSendTarget(projectId: string, threadId: unknown, linked: readonly string[] = []): { thread: string; to: InboxAuthor } {
+  private cardSendTarget(projectId: string | null, threadId: unknown, linked: readonly string[] = []): { thread: string; to: InboxAuthor } {
     const sentMessage = typeof threadId === "string" ? this.messages.get(threadId.trim()) : undefined;
-    const [thread] = sentMessage && linked.includes(sentMessage.thread_id) ? [sentMessage.thread_id] : this.cardThreads([threadId], projectId);
+    const [thread] = sentMessage && linked.includes(sentMessage.thread_id) ? [sentMessage.thread_id] : this.cardThreads([threadId], projectId ?? sentMessage?.project_id ?? "");
     if (!sentMessage || !isPersonAuthor(sentMessage.author) || !sentMessage.to || (sentMessage.id === sentMessage.thread_id && !sentMessage.started_by_person)) {
       throw new InboxError("validation_error", "thread_id: the person's message for this card (a thread they started, or a message in its thread), addressed to one agent session.", { field: "thread_id" });
     }
     return { thread: thread!, to: { kind: "agent", host: sentMessage.to.host, session: sentMessage.to.session, name: INBOX_HOST_NAMES[sentMessage.to.host] ?? null } };
+  }
+
+  /**
+   * Who Start sends the card to (the opened card's agent line), or null to clear it. The person's, on a card that can
+   * start. The same choice again keeps the one held, with its key: two windows that start one card send one message.
+   * A card sent already is refused, unless `sent` names that send (its message was not delivered, and the person starts again).
+   */
+  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown } | null, by: InboxAuthor): InboxCard {
+    if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person chooses who a card goes to.");
+    const card = this.cardToWrite(id);
+    if (route === null) {
+      if (!card.route) return card;
+      this.appendCard({ ...card, route: null }, this.stamp());
+      return this.cards.get(id) ?? card;
+    }
+    if (!isInboxCardStartable(card)) throw new InboxError("card_not_startable", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a Backlog or Todo card is sent to an agent.`);
+    if (isInboxCardSentWaiting(card) && route.sent !== card.sent!.at) throw new InboxError("card_sent", "This card was sent already.");
+    const to = readInboxCardRouteTo(route.to);
+    if (!to) throw new InboxError("validation_error", "to: a running session (session, host, name) or a new one (launch).", { field: "to" });
+    const far = route.machine !== undefined && route.machine !== null;
+    if (far && !isInboxId("ibx", route.machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
+    const at = this.stamp();
+    const next: InboxCardRoute = {
+      key: randomUUID(),
+      at,
+      ...(far ? { machine: route.machine as string, machine_name: this.cardText(route.machine_name, "machine_name", 200), card: inboxId("crd") } : {}),
+      to,
+    };
+    if (card.route && sameInboxCardRoute(card.route, next)) return card;
+    this.appendCard({ ...card, route: next }, at);
+    return this.cards.get(id) ?? card;
+  }
+
+  /**
+   * A card of a linked computer, sent to an agent here: made here under the id its route named, with what it held. Asked
+   * again before anything was written to it here, it takes what the card holds now (its words changed on the way);
+   * after that it is left as it is. `send_thread_id`: the message went first (a folder with no project until then).
+   */
+  takeCard(input: Record<string, unknown> & { project_id: string }): { card: InboxCard; replayed: boolean } {
+    const project = this.projectsById.get(input.project_id);
+    if (!project) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
+    if (!isInboxId("crd", input.id)) throw new InboxError("validation_error", "id: a crd_ id.", { field: "id" });
+    const from = readInboxCardMovedFrom(input.moved_from);
+    if (!from) throw new InboxError("validation_error", "moved_from: the card it was, and its computer.", { field: "moved_from" });
+    const known = this.cards.get(input.id);
+    if (known && (known.moved_from?.card !== from.card || known.moved_to)) throw new InboxError("card_exists", `Card ${input.id} is another card.`);
+    const target = input.send_thread_id === undefined || input.send_thread_id === null ? null : input.send_thread_id;
+    if (known && (known.sent || known.heard_at !== known.moved_from!.at)) return { card: target ? this.sendCard(known.id, { thread_id: target }) : known, replayed: true };
+    const person: InboxAuthor = { kind: "person" };
+    let refs: InboxCardRef[] = [];
+    for (const ref of Array.isArray(input.refs) ? (input.refs as Partial<InboxCardRef>[]) : []) {
+      const by: InboxAuthor = ref?.by === "person" ? person : { kind: "agent", host: null, session: null, name: null };
+      refs = this.cardRefs(refs, ref?.via === "pr" ? [ref.url] : [], ref?.via === "pr" ? [] : [ref?.url], by);
+    }
+    this.checkLinkCounts(0, refs.length);
+    const title = this.cardText(input.title, "title", INBOX_CARD_TITLE_MAX);
+    const notes = this.cardNotes(input.notes);
+    const column = this.cardColumn(input.column);
+    if (column !== "backlog" && column !== "todo") throw new InboxError("validation_error", "column: only a Backlog or Todo card is sent to an agent.", { field: "column" });
+    const priority = input.priority === undefined || input.priority === null ? null : input.priority;
+    if (priority !== null && !isInboxCardPriority(priority)) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
+    const route = input.route as { key?: unknown; to?: unknown } | null | undefined;
+    const to = readInboxCardRouteTo(route?.to);
+    if (!to || typeof route?.key !== "string" || !/^[0-9a-f-]{36}$/.test(route.key)) throw new InboxError("validation_error", "route: who the card goes to, with its key.", { field: "route" });
+    const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name);
+    const initiative = pick ? this.initiativeOfPick(pick, person) : null;
+    const at = this.stamp();
+    const { history, ...origin } = from;
+    const card: InboxCard = {
+      id: input.id,
+      project_id: project.id,
+      title,
+      column,
+      you: null,
+      said: null,
+      threads: [],
+      prs: this.prsOf(refs),
+      agent: null,
+      created_at: typeof input.created_at === "string" && !Number.isNaN(Date.parse(input.created_at)) ? input.created_at : at,
+      created_by: readInboxCardAuthor(input.created_by) ?? person,
+      moved_at: at,
+      moved_by: person,
+      heard_at: at,
+      heard_by: person,
+      dropped: null,
+      aside_from: null,
+      idempotency_key: null,
+      notes,
+      sent: null,
+      refs,
+      initiative,
+      ...(priority === null ? {} : { priority, priority_at: at }),
+      route: { key: route.key, at, to },
+      // The history goes on the card's first line only.
+      moved_from: { ...origin, at, ...(history && !known ? { history } : {}) },
+    };
+    this.appendCard(card, at);
+    return { card: target ? this.sendCard(card.id, { thread_id: target }) : (this.cards.get(card.id) ?? card), replayed: false };
+  }
+
+  /**
+   * The card went to a linked computer (`takeCard` there answered): it leaves this Board. `was`: what was carried
+   * (inboxCardCarried of the card as read). A card
+   * changed since then is refused (`card_changed`) with nothing written, so no edit is lost on the way.
+   */
+  retireCard(id: string, input: { machine?: unknown; machine_name?: unknown; card?: unknown; was?: unknown }, by: InboxAuthor): InboxCard {
+    if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person sends a card to another computer.");
+    const card = this.cards.get(id);
+    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    if (!isInboxId("ibx", input.machine) || !isInboxId("crd", input.card)) throw new InboxError("validation_error", "machine and card: where it is now.", { field: "card" });
+    if (card.moved_to) {
+      if (card.moved_to.card === input.card) return card;
+      throw cardMovedError(card);
+    }
+    if (input.was !== inboxCardCarried(this.cardWire(card)) || !isInboxCardStartable(card)) throw new InboxError("card_changed", "The card changed while it was being sent.");
+    const at = this.stamp();
+    const next: InboxCard = { ...card, route: null, moved_to: { machine: input.machine, machine_name: this.cardText(input.machine_name, "machine_name", 200), card: input.card, at } };
+    this.appendCard(next, at);
+    return this.cards.get(id) ?? next;
+  }
+
+  /**
+   * The person starts a sent card again because its message did not reach its agent: that message is taken back first
+   * (`takeBack`, its one rule: refused once an agent has it or may have it), so two agents never do one card. `sent`: the
+   * send the person saw. The thread it began goes from the card with it; one that holds more stays.
+   */
+  unsendCard(id: string, sent: unknown, by: InboxAuthor): InboxCard {
+    if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person takes a card back.");
+    const card = this.cardToWrite(id);
+    if (!isInboxCardSentWaiting(card) || card.sent!.at !== sent) throw new InboxError("card_sent", "This card was sent already.");
+    const message = this.threadMessages(card.sent!.thread_id).findLast((m) => this.sentCard(card, m));
+    if (!message) throw new InboxError("cannot_take_back", "The message that sent this card is not there any more.");
+    this.takeBack(message.id);
+    this.cardsUnsent(message);
+    return this.cards.get(id)!;
+  }
+
+  /** Whether `message` is the one that sent this still waiting card. */
+  private sentCard(card: InboxCard, message: InboxMessage): boolean {
+    const sent = isInboxCardSentWaiting(card) ? card.sent! : null;
+    return !!sent && sent.thread_id === message.thread_id && sent.to.kind === "agent" && isPersonAuthor(message.author) && !isInboxNote(message) && message.to?.session === sent.to.session && message.created_at <= sent.at;
+  }
+
+  /** A taken-back message sent no card: the cards it sent can be started again. */
+  private cardsUnsent(message: InboxMessage): void {
+    for (const card of [...this.cards.values()]) {
+      if (!this.sentCard(card, message)) continue;
+      const at = this.stamp();
+      const threads = message.id === message.thread_id ? card.threads.filter((t) => t !== message.thread_id) : card.threads;
+      this.appendCard({ ...card, sent: null, threads, heard_at: at, heard_by: { kind: "person" } }, at);
+    }
+  }
+
+  /** "Send to another session" in the thread: the card its message sent goes with it. `before`: the message as it was. */
+  private cardsFollow(before: InboxMessage, to: InboxAddressee): void {
+    for (const card of [...this.cards.values()]) {
+      if (!this.sentCard(card, before)) continue;
+      const { session: _session, host: _host, name: _name, ...rest } = card.sent!.to as Extract<InboxAuthor, { kind: "agent" }>;
+      const agent = { ...rest, host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? null } as InboxAuthor;
+      this.appendCard({ ...card, agent, sent: { ...card.sent!, to: agent } }, this.stamp());
+    }
+  }
+
+  /** A session started for a card is known by its launch until it runs: the cards sent to it follow it to its real session. */
+  private cardsToStarted(placeholder: string, to: InboxAddressee): void {
+    for (const card of [...this.cards.values()]) {
+      if (card.agent?.kind !== "agent" || card.agent.session !== placeholder) continue;
+      const agent: InboxAuthor = { ...card.agent, host: to.host, session: to.session };
+      this.appendCard({ ...card, agent, ...(card.sent ? { sent: { ...card.sent, to: agent } } : {}) }, this.stamp());
+    }
   }
 
   private checkLinkCounts(threads: number, prs: number): void {
@@ -15090,7 +15288,7 @@ export class InboxStore {
    */
   autoShipCard(id: string, prs: readonly string[]): InboxCard | null {
     const card = this.cards.get(id);
-    if (!card) return null;
+    if (!card || card.moved_to) return null;
     const merged = new Set(prs);
     const urls = inboxCardAutoShip(card, (url) => (merged.has(url) ? "merged" : undefined));
     if (!urls) return null;

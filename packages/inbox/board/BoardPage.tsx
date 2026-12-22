@@ -35,6 +35,8 @@ import { InitiativesDialog } from './InitiativesDialog';
 import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
+import type { MachineView } from '../api';
+import { cardById } from './cardRoute';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
 import { Lanes } from './BoardLanes';
 import { BoardColumnsContext, useBoardColumns } from './boardColumns';
@@ -52,7 +54,7 @@ import {
   inDoneLane,
   BOARD_FILTER_ROW_BELOW, BOARD_HEAD_COMPACT_BELOW,
   cardMenuToast,
-  cardMessageBody,
+  startBody,
   cardUndoStillApplies,
   messageKey,
   cardOwnerName,
@@ -98,6 +100,11 @@ export interface BoardPageProps {
   onOpenCard: (id: string | null) => void;
   /** A thread's list row (its subject, state and delivery), or null when the list does not hold it. */
   rowOf: (threadId: string) => InboxListRow | null;
+  /** The session the person last sent to (New message's too), and one a card was just sent to. */
+  lastSent?: string | null;
+  onSent?: (session: string) => void;
+  /** This window is on the Inbox's own computer. */
+  localWindow?: boolean;
   onView: (view: BoardView) => void;
   /** `held`: the move waits for an asleep linked machine, and the window's clock toast says so. */
   onMove: (card: InboxCardWire, move: BoardMove) => Promise<InboxCardWire | 'held' | null>;
@@ -138,6 +145,8 @@ export interface BoardPageProps {
    */
   tagsAcross?: TagsAcross | null;
 }
+
+const NO_VIEWS: readonly MachineView[] = [];
 
 export function BoardPage(props: BoardPageProps) {
   const { model, view, phone } = props;
@@ -188,7 +197,6 @@ export function BoardPage(props: BoardPageProps) {
       .catch(() => {});
   }, [props.claimIntro]);
   const promptCopy = useCopyBoardPrompt(props.mcpCommand);
-  const [sendingCard, setSendingCard] = useState<InboxCardWire | null>(null);
   const [said, setSaid] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -224,10 +232,10 @@ export function BoardPage(props: BoardPageProps) {
   };
   const { model: sessions } = useComposeSessions(true);
   const live = sessions ? sessions.projects.flatMap((g) => g.sessions) : null;
-  const open = props.openCard ? (allCards.find((c) => c.id === props.openCard) ?? null) : null;
+  const open = cardById(allCards, props.openCard);
   // A linked machine's card talks to that machine's agents: its live sessions, read through the forward while its
-  // card is open or being sent, as compose reads them.
-  const sessionsMachine = (sendingCard ? farMachine(sendingCard) : null) ?? (open ? farMachine(open) : null);
+  // card is open, as compose reads them.
+  const sessionsMachine = open ? farMachine(open) : null;
   const farSessions = useMachineSessions(sessionsMachine);
   const sessionsOf = (card: InboxCardWire): ComposeSessionsModel | null => {
     const machine = farMachine(card);
@@ -366,14 +374,9 @@ export function BoardPage(props: BoardPageProps) {
     resetDialog();
     setCreating(mode);
   };
-  const openSend = (card: InboxCardWire) => {
-    resetDialog();
-    setSendingCard(card);
-  };
-
   /** Give a card to an agent: a new thread to it (the notes the message, naming the card), then the card is sent. */
   const sendCardTo = async (card: InboxCardWire, to: NonNullable<NewCardInput["to"]>, key: string): Promise<InboxCardWire> => {
-    if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: cardMessageBody(card.title, card.notes, card.id) };
+    if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: startBody(card) };
     const body = sendTry.current.body;
     const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, to.machine ?? farMachine(card));
     return (await inboxApi.editCard(card.id, { op: 'send', thread_id: started.thread_id })).card;
@@ -393,7 +396,7 @@ export function BoardPage(props: BoardPageProps) {
       // A folder the Inbox has not seen has no project yet: the thread makes it, and the card is
       // made and sent in one step with it (checked by the server before anything is written).
       const to = input.to;
-      const body = cardMessageBody(input.title, input.notes, null);
+      const body = startBody({ id: null, title: input.title, notes: input.notes, links: input.refs });
       return {
         key,
         run: async () => {
@@ -490,22 +493,6 @@ export function BoardPage(props: BoardPageProps) {
     } catch (cause) {
       if (dialogCard.current) props.onChanged(dialogCard.current);
       return cause instanceof Error ? cause.message : 'The card was not made. Try again.';
-    }
-  };
-
-  /** Send a card nobody was asked about: a new thread to the agent (its notes the message), then the card is sent. */
-  const sendExisting = async (card: InboxCardWire, input: NewCardInput): Promise<string | null> => {
-    if (!input.to) return 'Choose an agent to send it to.';
-    const key = dialogKey.current || newUuid();
-    dialogKey.current = key;
-    try {
-      const next = await sendCardTo(card, input.to, key);
-      props.onChanged(next);
-      setSendingCard(null);
-      setSaid(`Sent “${card.title}” to ${hostLabel(input.to.host, input.to.runtime)}.`);
-      return null;
-    } catch (cause) {
-      return cause instanceof Error ? cause.message : 'Nothing was sent. Try again.';
     }
   };
 
@@ -677,7 +664,8 @@ export function BoardPage(props: BoardPageProps) {
   const titleId = useId();
   const panel = open ? (
     <OpenedCard
-      key={open.id}
+      // One panel while the card goes to another computer and gets its new id there.
+      key={props.openCard}
       card={open}
       projectName={names.get(open.project_id) ?? projectOf(open)?.name ?? ''}
       projectRoot={projectOf(open)?.root ?? null}
@@ -692,7 +680,12 @@ export function BoardPage(props: BoardPageProps) {
       onMove={async (change, fromMenu) => void (await move(open, change, fromMenu, undefined, farMachine(open) === null ? columns.layout.laneOf(open)?.id : undefined))}
       onLane={(lane) => void moveToLane(open, lane)}
       dropAsk={dropAsk?.id === open.id ? dropAsk.n : 0}
-      onSend={() => openSend(open)}
+      hereSessions={sessions}
+      machines={props.machines?.all ?? NO_VIEWS}
+      lastSent={props.lastSent ?? null}
+      onSent={(session) => props.onSent?.(session)}
+      home={props.home}
+      local={props.localWindow === true}
       onChanged={props.onChanged}
       onOpenThread={(threadId) => props.onOpenThread(open, threadId)}
       // A linked machine's card: compose opens with To empty, its folder menu offering that machine's agents.
@@ -709,7 +702,6 @@ export function BoardPage(props: BoardPageProps) {
       <BoardColumnsContext.Provider value={columns.layout}>
         <section className="ib-bpage ib-bpage-card" aria-label={`Card: ${open!.title}`} data-board-page="" data-board-view="card">
           {panel}
-          {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
         </section>
       </BoardColumnsContext.Provider>
     );
@@ -853,43 +845,9 @@ export function BoardPage(props: BoardPageProps) {
         />
       )}
       {intro && <BoardIntro mcpCommand={props.mcpCommand} phone={phone} onClose={() => setIntro(false)} />}
-      {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
       {select.sheet}
     </section>
     </BoardColumnsContext.Provider>
-  );
-}
-
-/** Send to an agent from the opened card: New card's dialog, its text already the card's, only the agent to pick. */
-function SendDialog({
-  card,
-  sessions,
-  projects,
-  home,
-  phone,
-  onClose,
-  onSend,
-}: {
-  card: InboxCardWire;
-  sessions: ComposeSessionsModel | null;
-  projects: readonly ProjectFolder[];
-  home: string | null;
-  phone: boolean;
-  onClose: () => void;
-  onSend: (card: InboxCardWire, input: NewCardInput) => Promise<string | null>;
-}) {
-  return (
-    <NewCardDialog
-      projects={projects}
-      defaultProject={card.project_id}
-      sessions={sessions}
-      home={home}
-      phone={phone}
-      initialMode="send"
-      fixed={{ title: card.title, notes: card.notes }}
-      onClose={onClose}
-      onCreate={(input) => onSend(card, input)}
-    />
   );
 }
 

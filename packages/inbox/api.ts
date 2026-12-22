@@ -102,6 +102,7 @@ import type {
   InboxCardColumn,
   InboxCardHistoryEntry,
   InboxCardRef,
+  InboxCardRouteTo,
   InboxCardWire,
   InboxStepsWire,
   InboxThreadPullsAnswer,
@@ -1613,6 +1614,14 @@ export const inboxApi = {
     thread_id?: string;
     idempotency_key?: string;
   }, machine?: string | null, initiative?: string | null | { name: string }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards', undefined, machine), { ...input, initiative }),
+  /** A card sent to an agent on another computer, made there (mark `card-take`): `GET /cards/<id>`'s words, its history, and who it goes to. */
+  takeCard: (input: Record<string, unknown>, machine: string | null) =>
+    post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards', undefined, machine), input).then((answer) => {
+      rememberMachine([answer.card.id, answer.card.project_id], machine);
+      return answer;
+    }),
+  /** The card is on `machine` now, as `card`: it leaves its Board. `was` (inboxCardCarried): refused `card_changed` when it changed since. */
+  retireCard: (id: string, input: { machine: string; machine_name: string; card: string; was: string }) => post<{ card: InboxCardWire }>(cardUrl(id, '/moved'), input),
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
   setCardInitiative: (id: string, initiative: string | null | { name: string }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), initiative !== null && typeof initiative === 'object' ? { op: 'initiative', name: initiative.name } : { op: 'initiative', initiative }),
@@ -1625,7 +1634,7 @@ export const inboxApi = {
   moveCard: (id: string, change: { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardWire['priority'] }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), change),
   /** The opened card's edits: title, notes; a link (a thread, an issue or PR) added, or one removed (by its URL); sent to an agent (the thread just started). */
-  editCard: (id: string, change: { op: 'edit'; title?: string; notes?: string | null } | { op: 'link'; thread_id?: string; ref?: string } | { op: 'unlink'; url: string } | { op: 'send'; thread_id: string }) =>
+  editCard: (id: string, change: { op: 'edit'; title?: string; notes?: string | null } | { op: 'link'; thread_id?: string; ref?: string } | { op: 'unlink'; url: string } | { op: 'send'; thread_id: string } | { op: 'unsend'; sent: string } | { op: 'route'; route: { to: InboxCardRouteTo; machine?: string; machine_name?: string; sent?: string } | null }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), change),
   /** The opened card: the card and its history, newest first, and its project's repo (absent from an older Inbox). */
   card: (id: string) => get<{ card: InboxCardWire; history: InboxCardHistoryEntry[]; repo?: InboxProjectRepo | null }>(cardUrl(id)),

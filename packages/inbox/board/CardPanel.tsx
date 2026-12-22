@@ -22,7 +22,8 @@ import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/
 import { useMentionLink } from '../mentionLinks';
 import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { fullTime, whenTime } from '../format';
-import { AuthorMark, Icon } from '../icons';
+import { Icon } from '../icons';
+import { StartCardButton, type useCardAgent } from './CardAgent';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
 import { useInboxTypeKey } from '../inboxFont';
@@ -43,8 +44,13 @@ export interface CardPanelProps {
   projectName: string;
   /** The card's own project's repo: bare `#123` in its text links there (null: unknown, or not read yet). */
   repo?: InboxProjectRepo | null;
-  /** The agent's session now: working, idle, ended (not live), or unknown (null: no agent, or not read yet). */
-  state: 'working' | 'idle' | 'ended' | null;
+  /** Start shows (cardWaits). */
+  waits: boolean;
+  /** Who Start sends the card to; null once it is with an agent. */
+  agent: ReturnType<typeof useCardAgent> | null;
+  /** The who line's agent (the menu, or who has the card), and what goes under the line. */
+  who: ReactNode;
+  under: ReactNode;
   /** Whether "Ask for an update" and "Create thread" have a live session to go to (the card's agent, else one in its project). */
   canAsk: boolean;
   /** Said with "Ask for an update" when it goes to another session (the card's own agent ended). */
@@ -64,9 +70,6 @@ export interface CardPanelProps {
    * takes focus (over the title, when the card opens for it).
    */
   dropAsk?: number;
-  onSend: () => void;
-  /** Start: tell the card's agent (or a live session in its project) to begin; an error to say, or null. */
-  onStart: () => Promise<string | null>;
   onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
   onLink: (ref: string) => Promise<string | null>;
@@ -95,7 +98,7 @@ export interface CardPanelProps {
  * thread in the Inbox, with a way back); links (PRs, issues), their live
  * state read when the card opens and never acted on; history, with a quiet
  * "Ask for an update"; and at the foot Mark done · Cancel… (with a reason),
- * Send to an agent for a Backlog or Todo card nobody was asked about,
+ * Start for a Backlog or Todo card (its line's menu says who gets it),
  * Restore on a Cancelled card.
  */
 export function CardPanel(props: CardPanelProps) {
@@ -128,7 +131,7 @@ export function CardPanel(props: CardPanelProps) {
   const body = useRef<HTMLDivElement>(null);
   const refCard = useRefHoverCards(body);
   const text = (words: string) => <CardText text={words} repo={props.repo ?? null} />;
-  const foot = cardFoot(card);
+  const foot = cardFoot(card, props.waits);
   const sent = sentTo(card);
   const refs = inboxCardRefsOf(card);
   // A link removed: its row goes, and focus goes to the field that adds one (never lost with the row).
@@ -141,7 +144,6 @@ export function CardPanel(props: CardPanelProps) {
   };
   const agent = card.agent?.kind === 'agent' ? card.agent : null;
   const liveInitiatives = (props.initiatives ?? []).filter((i) => i.deleted_at === null);
-  const notSent = card.column === 'backlog' && !agent && !card.sent;
   // What the person owes, and the thread where they make that call (the lane card's "You: …" goes there too).
   const you = cardYou(card);
   const threadAt = youThread(card, props.rowOf);
@@ -227,32 +229,12 @@ export function CardPanel(props: CardPanelProps) {
           {card.title}
         </h2>
         <div className="ib-crdp-who">
-          {agent ? (
+          {props.who}
+          {(props.agent ? !props.agent.startsHere : !agent) && (
             <>
-              <AuthorMark author={agent} />
-              <b>{inboxAgentName(agent)}</b>
-              <span className="ib-tdot" aria-hidden="true" />
-              <span dir="auto">{props.projectName}</span>
-              {props.state && (
-                <>
-                  <span className="ib-tdot" aria-hidden="true" />
-                  <span className="ib-crdp-state" data-agent-state={props.state}>
-                    <span className="ib-crdp-sdot" aria-hidden="true" />
-                    {props.state}
-                  </span>
-                </>
-              )}
-            </>
-          ) : (
-            <>
+              {props.who && <span className="ib-tdot" aria-hidden="true" />}
               <Icon name="folder" size={15} />
               <span dir="auto">{props.projectName}</span>
-              {notSent && (
-                <>
-                  <span className="ib-tdot" aria-hidden="true" />
-                  <span>Not sent</span>
-                </>
-              )}
             </>
           )}
           {props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative) && (
@@ -268,6 +250,7 @@ export function CardPanel(props: CardPanelProps) {
             </>
           )}
         </div>
+        {props.under}
         {you && (
           <p className="ib-crdp-you" data-card-you="" id={`${headingId}-you`}>
             <b>You:</b> {text(you)}
@@ -418,18 +401,17 @@ export function CardPanel(props: CardPanelProps) {
         </form>
       ) : (
         <div className="ib-crdp-foot">
-          {foot.primary === 'send' && (
-            <button type="button" className="ib-btn ib-pri" onClick={props.onSend} data-card-send="">
-              <Icon name="send" size={15} />
-              Send to an agent
-            </button>
+          {props.agent?.error && (
+            <p className="ib-error ib-crdp-err" role="alert" data-card-start-error="">
+              {props.agent.error}
+            </p>
           )}
-          {foot.primary === 'start' && (
-            <StartButton
-              disabled={!props.canAsk}
-              onStart={async () => {
-                const failed = await props.onStart();
-                setSaid(failed ?? `Asked ${agent ? inboxAgentName(agent) : 'an agent'} to start “${card.title}”.`);
+          {foot.primary === 'start' && props.agent && (
+            <StartCardButton
+              agent={props.agent}
+              onStart={() => {
+                const start = props.agent!.start;
+                void start().then((sent) => sent && setSaid(`Sent “${card.title}”.`));
               }}
             />
           )}
@@ -520,27 +502,6 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
       </Menu.Portal>
     </Menu.Root>
   );
-}
-
-function StartButton({ disabled, onStart }: { disabled: boolean; onStart: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const button = (
-    <button
-      type="button"
-      className="ib-btn ib-pri"
-      disabled={disabled || busy}
-      data-card-start=""
-      onClick={async () => {
-        setBusy(true);
-        await onStart();
-        setBusy(false);
-      }}
-    >
-      <Icon name="play" size={15} />
-      Start
-    </button>
-  );
-  return disabled ? <Tip content="No agent is running in this project.">{button}</Tip> : button;
 }
 
 /**

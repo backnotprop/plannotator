@@ -65,7 +65,6 @@ export function NewCardDialog({
   home,
   phone,
   initialMode = 'backlog',
-  fixed = null,
   initiatives = [],
   defaultInitiative = null,
   onClose,
@@ -75,12 +74,10 @@ export function NewCardDialog({
   initiatives?: readonly InboxInitiative[];
   /** The initiative the Board is filtered to: the card starts in it (the × takes it out). */
   defaultInitiative?: string | null;
-  /** Sending a card that exists (the opened card's Send to an agent): its title and notes, shown and not edited; only the agent is picked. */
-  fixed?: { title: string; notes: string | null } | null;
   projects: readonly ProjectFolder[];
   defaultProject: string | null;
   sessions: ComposeSessionsModel | null;
-  /** This computer and the linked ones, for a new card. A card that exists stays with its own computer's agents. */
+  /** This computer and the linked ones, for a new card. */
   machines?: readonly MachineView[];
   home: string | null;
   phone: boolean;
@@ -89,8 +86,8 @@ export function NewCardDialog({
   /** Resolves to an error to show, or null when the card was made. */
   onCreate: (input: NewCardInput) => Promise<string | null>;
 }) {
-  const [title, setTitle] = useState(fixed?.title ?? '');
-  const [notes, setNotes] = useState(fixed?.notes ?? '');
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
   const [links, setLinks] = useState('');
   const [mode, setMode] = useState<NewCardMode>(initialMode);
   const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
@@ -106,16 +103,16 @@ export function NewCardDialog({
   const toRef = useRef<HTMLButtonElement>(null);
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   // `#` in the title or notes picks the card's initiative (approval "board-hashtags"): the token below says it, and
-  // the tag leaves the text (cards show no mark, so a title carries none). A card sent as it is (`fixed`) has none.
+  // the tag leaves the text (cards show no mark, so a title carries none).
   const known = useInitiativeTags();
-  const tags = useMemo(() => ({ ...known, initiatives: fixed ? [] : initiatives }), [fixed, initiatives, known]);
+  const tags = useMemo(() => ({ ...known, initiatives }), [initiatives, known]);
   const pickInitiative = (picked: InboxInitiative) => setInitiative(picked.id);
   const titleHash = useHashtagPicker({ text: title, setText: setTitle, fieldRef: titleRef, tags, onPick: pickInitiative, bareEscapeDismisses: true });
   const notesHash = useHashtagPicker({ text: notes, setText: setNotes, fieldRef: notesRef, tags, onPick: pickInitiative, bareEscapeDismisses: true });
   useEffect(() => titleRef.current?.focus(), []);
   const projectRow = projects.find((p) => p.id === project) ?? null;
   const groups = useMemo(() => composeGroups(sessions?.projects ?? [], projectRow ? { id: projectRow.id, root: projectRow.root } : null), [sessions, projectRow]);
-  const { target, targetOn, targetMachineName, targetApart: apart, machines, anyLive, settled } = useToSessions({ active: fixed === null, mark: 'card-create', all: allMachines, sessions, groups, home, chosen });
+  const { target, targetOn, targetMachineName, targetApart: apart, machines, anyLive, settled } = useToSessions({ active: true, mark: 'card-create', all: allMachines, sessions, groups, home, chosen });
   const targetName = target && !phone ? nameOf(target) : null;
   // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
   const targetApart = targetName ? apart : null;
@@ -139,7 +136,7 @@ export function NewCardDialog({
     }
     setBusy(true);
     setError(null);
-    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' && target ? { ...target, machine: targetOn } : null, initiative: fixed ? null : initiative });
+    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' && target ? { ...target, machine: targetOn } : null, initiative });
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -179,7 +176,7 @@ export function NewCardDialog({
               Cancel
             </button>
           )}
-          <h2 id={`ib-ncd-t-${uid}`}>{fixed ? 'Send to an agent' : 'New card'}</h2>
+          <h2 id={`ib-ncd-t-${uid}`}>New card</h2>
           {phone ? (
             <button type="submit" className="ib-ncd-bar ib-strong" disabled={busy} data-new-card-add="">
               {mode === 'send' ? 'Send' : 'Add'}
@@ -212,7 +209,6 @@ export function NewCardDialog({
               onKeyDown={(event) => {
                 if (titleHash.onKeyDown(event)) event.stopPropagation();
               }}
-              readOnly={fixed !== null}
               role={titleHash.menu ? 'combobox' : undefined}
               aria-expanded={titleHash.menu ? true : undefined}
               aria-controls={titleHash.menu ? `ib-ncd-hash-t-${uid}` : undefined}
@@ -239,7 +235,6 @@ export function NewCardDialog({
               onKeyDown={(event) => {
                 if (notesHash.onKeyDown(event)) event.stopPropagation();
               }}
-              readOnly={fixed !== null}
               role={notesHash.menu ? 'combobox' : undefined}
               aria-expanded={notesHash.menu ? true : undefined}
               aria-controls={notesHash.menu ? `ib-ncd-hash-n-${uid}` : undefined}
@@ -247,7 +242,6 @@ export function NewCardDialog({
               data-new-card-notes=""
             />
           </div>
-          {fixed === null && (
           <label className="ib-ncd-links">
             <Icon name="link" size={15} />
             <span className="ib-sr">Links</span>
@@ -260,7 +254,6 @@ export function NewCardDialog({
               data-new-card-links=""
             />
           </label>
-          )}
         </div>
         <div className="ib-ncd-row">
           {mode === 'send' ? (
@@ -298,7 +291,7 @@ export function NewCardDialog({
               <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
             </>
           )}
-          {fixed === null && initiativeName && (
+          {initiativeName && (
             // Made on a Board filtered to an initiative: the card starts in it; × takes it out.
             <span className="ib-bflt-tok ib-ncd-ini" data-new-card-initiative={initiative ?? ''}>
               <Icon name="hash" size={13} />
@@ -340,12 +333,10 @@ export function NewCardDialog({
           </p>
         )}
         <div className="ib-ncd-foot">
-          {fixed === null && (
-            <div className="ib-ncd-modes" role="radiogroup" aria-label="Where it goes">
-              {modeButton('backlog', 'board', 'Backlog', 'Backlog')}
-              {modeButton('send', 'send', 'Send to an agent', 'Agent')}
-            </div>
-          )}
+          <div className="ib-ncd-modes" role="radiogroup" aria-label="Where it goes">
+            {modeButton('backlog', 'board', 'Backlog', 'Backlog')}
+            {modeButton('send', 'send', 'Send to an agent', 'Agent')}
+          </div>
           {!phone && (
             <>
               <span className="ib-bsp" />

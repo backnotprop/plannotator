@@ -66,6 +66,7 @@ import {
   INBOX_CARD_AUTO_SHIP_COLUMNS,
   inboxCardAutoShip,
   inboxCardColumnOf,
+  inboxCardOldIds,
   inboxCardRefsOf,
   inboxCardShipPrs,
   inboxCardMarkRef,
@@ -1178,6 +1179,11 @@ const ERROR_STATUS: Record<string, number> = {
   validation_error: 422,
   project_unresolved: 503,
   owner_only: 403,
+  card_moved: 409,
+  card_changed: 409,
+  card_sent: 409,
+  card_not_startable: 409,
+  card_exists: 409,
   // Ask AI: only the person's own window asks or reads (inbox-ask.ts).
   window_only: 403,
   // Ask AI: no agent owns the thread, so nobody can answer.
@@ -3426,12 +3432,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     let droppedUnseen = own.dropped_unseen;
     const initiatives = [...own.initiatives];
     const listed = new Set(cards.map((card) => card.id));
+    // A card on its way between two computers is on both until the first lets it go: only the later one shows.
+    const old = new Set([...own.cards, ...far.flatMap(({ cards: board }) => board.cards)].flatMap((card) => inboxCardOldIds(card)));
     for (const { machine, cards: board } of far) {
       seen[machine] = { cursor: board.cursor, seen_seq: board.seen_seq };
       // Its live tags are the list's merged ones; a deleted one (or one no merged tag names) stays for its cards' history.
       for (const tag of board.initiatives) if (tag.deleted_at !== null || !merged.idOn(machine, tag.id)) initiatives.push(tag);
       for (const card of board.cards) {
-        if (listed.has(card.id) || store.card(card.id) || store.project(card.project_id)) continue;
+        if (listed.has(card.id) || old.has(card.id) || store.card(card.id) || store.project(card.project_id)) continue;
         if (project && card.project_id !== project) continue;
         if (isInboxCardDropUnseen(card)) droppedUnseen += 1;
         if (columns && !columns.has(card.column)) continue;
@@ -3439,6 +3447,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const initiative = card.initiative ? (merged.idOn(machine, card.initiative) ?? card.initiative) : null;
         cards.push({ ...card, initiative, machine });
         for (const id of card.threads) if (!(id in threads) && !store.message(id)) threads[id] = board.threads[id] ?? null;
+      }
+    }
+    if (old.size > 0) {
+      for (let i = cards.length - 1; i >= 0; i -= 1) if (old.has(cards[i]!.id)) cards.splice(i, 1);
+      // The threads a card linked before it came from another computer, on the one that holds each.
+      for (const card of cards) for (const { id } of card.moved_from?.threads ?? []) {
+        if (id in threads) continue;
+        if (store.message(id)) threads[id] = store.listRow(id);
+        else for (const { cards: board } of far) if (board.threads[id]) threads[id] = board.threads[id];
       }
     }
     cards.sort((a, b) => inboxCardColumnIndex(a.column) - inboxCardColumnIndex(b.column) || b.moved_at.localeCompare(a.moved_at) || a.id.localeCompare(b.id));
@@ -3479,6 +3496,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "send":
         // Sent to an agent: `thread_id` is the thread the window just started for it (compose's Send).
         return store.sendCard(id, { thread_id: body.thread_id });
+      case "unsend":
+        // Start again on a card whose message did not reach its agent: that message is taken back first.
+        return store.unsendCard(id, body.sent, by);
+      case "route": {
+        // Who Start sends it to, as the opened card's agent line shows it: `route` { to, machine?, machine_name? }, or null.
+        const route = body.route as { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown } | null | undefined;
+        if (route !== null && typeof route !== "object") throw new InboxError("validation_error", "route: who the card goes to, or null.", { field: "route" });
+        // A linked machine's window names this computer by its id: its agents are the card's own computer's.
+        return store.setCardRoute(id, route && route.machine === machines.selfId ? { to: route.to, sent: route.sent } : route, by);
+      }
       case "initiative":
         // The card's initiative (approval "board-initiatives"): an `ini_` id, or null for none. A linked machine's
         // window names it by `name` instead: the live tag of that name here, made when none is.
@@ -3489,7 +3516,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.priority === undefined) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
         return store.setCardPriority(id, body.priority, by);
       default:
-        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send, initiative or priority.", { field: "op" });
+        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send, unsend, route, initiative or priority.", { field: "op" });
     }
   };
 
@@ -11885,6 +11912,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // that thread's project, sent, in Todo.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        // A card of a linked machine, sent to an agent here (mark `card-take`).
+        if (body.moved_from !== undefined) {
+          const thread = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
+          if (body.thread_id && !thread) throw new InboxError("thread_not_found", `No thread ${String(body.thread_id)}.`);
+          const { card, replayed } = store.takeCard({ ...body, project_id: String(thread?.project_id ?? body.project), send_thread_id: body.thread_id });
+          return json({ card: store.cardWire(card), replayed });
+        }
         const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
         if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
         const column = asked === "icebox" ? "backlog" : asked;
@@ -12094,6 +12128,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const card = store.card(refsMatch[1]!);
         if (!card) throw new InboxError("card_not_found", `No card ${refsMatch[1]}.`);
         return json({ serverSession, refs: await resolveInboxCardRefs(inboxCardRefsOf(card), cardRefResolvers) });
+      }
+      // The card went to a linked machine, where `card` is it now: it leaves this Board (store.retireCard).
+      const movedMatch = /^\/api\/inbox\/cards\/([A-Za-z0-9_]+)\/moved$/.exec(path);
+      if (movedMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        return json({ card: store.cardWire(store.retireCard(movedMatch[1]!, body, commandAuthorOf(body) ?? { kind: "person" })) });
       }
       const cardMatch = /^\/api\/inbox\/cards\/([A-Za-z0-9_]+)$/.exec(path);
       if (cardMatch && req.method === "GET") {

@@ -46,6 +46,7 @@ import { cardInTag, projectTagMap } from '../projectTags';
 import type { ProjectFolder } from '../api';
 import type { TagsAcross } from '../tagsAcross';
 import { byPriority, priorityLabel, priorityLabelPart } from './cardPriority';
+import { cardWaits } from './cardRoute';
 import { DEFAULT_BOARD_LAYOUT, type BoardColumnsLayout } from './boardColumnsModel';
 import type { InboxBoardColumnColour } from '@plannotator/core/inbox-types';
 /** The projects as the list gives them, for their tags (projectTags.ts). */
@@ -446,17 +447,13 @@ export function sentTo(card: InboxCardWire): string | null {
 }
 
 /**
- * The opened card's foot: Send to an agent for a card nobody was asked about
- * (no agent, never sent), Start for a Backlog or Todo card that has an agent
- * and is not waiting on a send, Restore for a cancelled card, else Mark done;
+ * The opened card's foot: Start for a Backlog or Todo card that is not
+ * waiting on a send (its line says who gets it), Restore for a cancelled card, else Mark done;
  * Cancel… beside it where it applies.
  */
-export function cardFoot(card: InboxCardWire): { primary: 'send' | 'start' | 'ship' | 'restore' | null; drop: boolean } {
+export function cardFoot(card: InboxCardWire, waits: boolean = cardWaits(card, null)): { primary: 'start' | 'ship' | 'restore' | null; drop: boolean } {
   if (card.column === 'dropped') return { primary: 'restore', drop: false };
-  const waiting = card.column === 'backlog' || card.column === 'todo';
-  if (waiting && card.agent === null && card.sent === null) return { primary: 'send', drop: true };
-  // Not started, with an agent (not just sent to it): Start tells that agent to begin (owner's note).
-  if (waiting && card.agent !== null && !isInboxCardSentWaiting(card)) return { primary: 'start', drop: true };
+  if (waits) return { primary: 'start', drop: true };
   return { primary: card.column === 'done' ? null : 'ship', drop: true };
 }
 
@@ -492,7 +489,7 @@ export function columnChoiceGroups<T extends { column: InboxCardColumn }>(choice
  * person's typing, so their pictures are not read from this computer): what a card sent to an agent says, "Ask for
  * an update", and Start.
  */
-export { inboxCardMessageBody as cardMessageBody, inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
+export { inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
 
 /** An idempotency key for one message a dialog sends: its key, the session and the words, so a retry with the same words replays and a changed one is a new message. */
 export function messageKey(key: string, session: string, body: string): string {
@@ -540,6 +537,8 @@ export function historyWords(
       if (priority) return { before: 'Priority: ', bold: priorityLabel(priority), after: ` by ${by}`, quote: null };
       return { before: `Changed by ${by}`, bold: null, after: '', quote: null };
     }
+    case 'moved_here':
+      return { before: 'Moved from ', bold: entry.machine_name, after: '', quote: null };
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':

@@ -6,7 +6,7 @@ import { expect } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { INBOX_BRIDGE_POLL_PATH, INBOX_TAGS_POLL_FIELD } from '../../packages/shared/inbox/connection';
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_TAGS_POLL_FIELD } from '../../packages/shared/inbox/connection';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -19,9 +19,10 @@ export interface Computer { name: string; root: string; dataDir: string; env: Re
 export interface Session { session: string; host: string; project: string; label: string }
 
 const running: { stop: () => Promise<void> }[] = [];
-/** A live session on `computer`: the bridge's own long-poll, until `stopComputers`. */
-export function poll(computer: Computer, one: Session, minutes: number): void {
+/** A live session on `computer`: the bridge's own long-poll, until `stop` or `stopComputers`. `deliver`: it takes that message. */
+export function poll(computer: Computer, one: Session, minutes: number): { stop: () => Promise<void>; deliver: (id: string) => Promise<number>; now: { busy: boolean } } {
   let stopped = false;
+  const now = { busy: false };
   const startedAt = Date.now() - minutes * 60_000;
   const projectPath = scratchProject(join(computer.root, 'code'), one.project);
   const loop = (async () => {
@@ -30,13 +31,20 @@ export function poll(computer: Computer, one: Session, minutes: number): void {
       const response = await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_POLL_PATH}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ session: one.session, host: one.host, waitMs: 1_000, [INBOX_TAGS_POLL_FIELD]: true, project_path: projectPath, label: one.label, started_at: startedAt, busy: false, idle_since: startedAt }),
+        body: JSON.stringify({ session: one.session, host: one.host, waitMs: 1_000, [INBOX_TAGS_POLL_FIELD]: true, project_path: projectPath, label: one.label, started_at: startedAt, ...now, ...(now.busy ? {} : { idle_since: startedAt }) }),
       }).catch(() => null);
       await response?.text().catch(() => '');
       if (!response) await new Promise((done) => setTimeout(done, 200));
     }
   })();
-  running.push({ stop: () => ((stopped = true), loop) });
+  const stop = () => ((stopped = true), loop);
+  running.push({ stop });
+  const deliver = async (id: string) => {
+    const { port, token } = JSON.parse(readFileSync(join(computer.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+    const body = JSON.stringify({ session: one.session, host: one.host, type: 'delivered', id });
+    return (await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_EVENT_PATH}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body })).status;
+  };
+  return { stop, deliver, now };
 }
 
 export const base = (c: Computer) => new URL(c.url).origin;
@@ -52,7 +60,7 @@ export const cli = (c: Computer, ...args: string[]): string => {
   return run.stdout.trim();
 };
 
-export async function computer(name: string, seed: { project: string; subject: string; body: string }): Promise<Computer> {
+export async function computer(name: string, seed: { project: string; subject: string; body: string }, before?: (c: { root: string; dataDir: string }) => void): Promise<Computer> {
   const root = inboxScratch(`plannotator-to-linked-${name.toLowerCase()}-`);
   const dataDir = join(root, 'data');
   const bin = join(root, 'bin');
@@ -73,6 +81,7 @@ export async function computer(name: string, seed: { project: string; subject: s
       PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1',
     },
   };
+  before?.(c);
   c.url = cli(c, '--background');
   rememberInboxOf(dataDir);
   c.id = (await read<{ inbox_id: string }>(c, '/api/inbox/health')).inbox_id;
