@@ -314,7 +314,7 @@ export function useCardAgent(input: CardAgentInput) {
     </>
   );
 
-  return { agent, line, lists, error, clearError: () => setError(null), start, busy, trust, trustFolder: trust ? tildePath(trust.folder, launchHome) : '', nobody: settled && !canPick && !agent, startsHere: launch?.project.id === card.project_id };
+  return { agent, line, lists, error, clearError: () => setError(null), start, busy, trust, trustFolder: trust ? tildePath(trust.folder, launchHome) : '', nobody: settled && !canPick && !agent, reading: !agent && sessionsOn(from) === null, startsHere: launch?.project.id === card.project_id };
 }
 
 /** Who, as New message's To names it: the mark, the session's own name, then its agent, project and computer. */
@@ -349,7 +349,7 @@ export function StartCardButton({ agent, onStart }: { agent: ReturnType<typeof u
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [open]);
   const button = (
-    <button type="button" className="ib-btn ib-pri" disabled={agent.nobody || agent.busy} data-card-start="" onClick={onStart}>
+    <button type="button" className="ib-btn ib-pri" disabled={agent.nobody || agent.busy || agent.reading} data-card-start="" onClick={onStart}>
       <Icon name="play" size={15} />
       {agent.trust ? 'Trust and start' : 'Start'}
     </button>

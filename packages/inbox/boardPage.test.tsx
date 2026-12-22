@@ -124,7 +124,7 @@ function scriptFetch(sessions: unknown[] = []) {
       // The agent's last word is in the opened card's history.
       return json({ card: found, history: [...(found?.said ? [{ kind: 'said', at: NEW, by: CLAUDE, text: found.said }] : []), { kind: 'created', at: OLD, by: CLAUDE }] });
     }
-    if (one && method === 'POST') return json({ card: { ...[...CARDS, ...YOU_CARDS].find((c) => c.id === one[1])!, sent: body?.op === 'send' ? { at: NEW, to: CLAUDE, thread_id: body.thread_id } : null } });
+    if (one && method === 'POST') return json({ card: { ...[...CARDS, ...YOU_CARDS].find((c) => c.id === one[1])!, sent: body?.op === 'send' ? { at: NEW, to: CLAUDE, thread_id: body.thread_id } : null, ...(body?.op === 'route' ? { route: { key: 'k1', at: NEW, to: (body.route as { to: unknown }).to } } : {}) } });
     if (url.pathname === '/api/inbox/cards') return json({ card: card('crd_new', { title: String(body?.title), agent: null, notes: (body?.notes as string) ?? null }) });
     if (/^\/api\/inbox\/threads\/[^/]+\/message$/.test(url.pathname)) return json({ message: { id: 'msg_start' }, replayed: false });
     return json({ error: 'not scripted' }, 404);
@@ -393,12 +393,12 @@ test.if(hasDom)('Start on an agent’s Todo card tells its live agent in the car
   const message = calls.find((c) => c.path === '/api/inbox/threads/msg_auto/message')!;
   expect(message.body).toMatchObject({ session: 'ses_claude' });
   expect(String(message.body!.body)).toContain('Auto-update for users');
-  expect(calls.find((c) => c.path === '/api/inbox/cards/crd_auto' && c.method === 'POST')!.body).toMatchObject({ op: 'send', thread_id: 'msg_start' });
+  expect(calls.findLast((c) => c.path === '/api/inbox/cards/crd_auto' && c.method === 'POST')!.body).toMatchObject({ op: 'send', thread_id: 'msg_start' });
   expect(drawn.moves).toEqual([]);
   expect(drawn.changed).toBe(1);
 });
 
-test.if(hasDom)('a card the person made gets Send to an agent, not Start; no live agent leaves Start off', async () => {
+test.if(hasDom)('no live agent and none to start leaves Start off, on an agent’s card and the person’s own', async () => {
   scriptFetch();
   draw({ openCard: 'crd_auto' });
   await settle();
@@ -408,9 +408,7 @@ test.if(hasDom)('a card the person made gets Send to an agent, not Start; no liv
   document.body.innerHTML = '';
   draw({ openCard: 'crd_poly' });
   await settle();
-  // The person's own Backlog idea: Send to an agent, no Start.
-  expect($('[data-card-start]')).toBeNull();
-  expect($('[data-card-panel="crd_poly"] [data-card-send]')).not.toBeNull();
+  expect(($('[data-card-panel="crd_poly"] [data-card-start]') as HTMLButtonElement).disabled).toBe(true);
 });
 
 test.if(hasDom)('New card into Backlog with its notes', async () => {

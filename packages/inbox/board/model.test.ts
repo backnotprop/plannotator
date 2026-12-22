@@ -14,7 +14,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxCardWire, InboxInitiative } from '@plannotator/core/inbox-types';
-import { boardCounts, boardFilterHash, boardLookOf, boardProjectNames, boardInitiativeOf, cardsInInitiative, initiativeCounts, liveInitiatives, newCardInitiative, boardLanes, boardViewOf, boardProjects, cardAge, cardsInProject, newCardProject, cardFoot, cardLine, cardMenuItems, cardMenuToast, cardMessageBody, cardUndoStillApplies, cardShowsUnread, columnChoices, historyWords, messageKey, refState, sentTo, shortRef, unseenDrops, waitingThread, youLinkLabel, youThread, type CardMenuItem } from './model';
+import { boardCounts, boardFilterHash, boardLookOf, boardProjectNames, boardInitiativeOf, cardsInInitiative, initiativeCounts, liveInitiatives, newCardInitiative, boardLanes, boardViewOf, boardProjects, cardAge, cardsInProject, newCardProject, cardFoot, cardLine, cardMenuItems, cardMenuToast, cardUndoStillApplies, cardShowsUnread, columnChoices, historyWords, messageKey, refState, sentTo, shortRef, unseenDrops, waitingThread, youLinkLabel, youThread, type CardMenuItem } from './model';
 
 const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 's1', name: 'Claude Code' };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -150,9 +150,7 @@ test("the Board's project names: a linked machine's carry its name; one name on 
   expect(boardProjectNames(projects.slice(0, 1), new Map())).toEqual(new Map([['prj_a', 'web']]));
 });
 
-test('a card message names the card; a message key replays the same words and not changed ones', () => {
-  expect(cardMessageBody('Roadmap', 'One page.', 'crd_1')).toBe('One page.\n\n(This is “Roadmap” on my Board, card crd_1. It is yours now: move it there as the work goes.)');
-  expect(cardMessageBody('Roadmap', null, null)).toContain('(This is “Roadmap” on my Board. It is yours now');
+test('a message key replays the same words and not changed ones', () => {
   expect(messageKey('k', 'ses_a', 'hello')).toBe(messageKey('k', 'ses_a', 'hello'));
   expect(messageKey('k', 'ses_a', 'hello')).not.toBe(messageKey('k', 'ses_a', 'hello!'));
   expect(messageKey('k', 'ses_a', 'hello')).not.toBe(messageKey('k', 'ses_b', 'hello'));
@@ -180,8 +178,8 @@ test('an agent’s drops show until the person has looked, newest first', () => 
   expect(unseenDrops([older, newer, seen, theirs]).map((c) => c.id)).toEqual(['newer', 'older']);
 });
 
-test('the opened card’s foot: Send for a card nobody was asked about, Start for an agent’s card not started, Restore when cancelled, Mark done otherwise', () => {
-  expect(cardFoot(card('mine', { agent: null })).primary).toBe('send');
+test('the opened card’s foot: Start for a card not started, Restore when cancelled, Mark done otherwise', () => {
+  expect(cardFoot(card('mine', { agent: null })).primary).toBe('start');
   expect(cardFoot(card('theirs')).primary).toBe('start');
   expect(cardFoot(card('asked', { column: 'todo' })).primary).toBe('start');
   expect(cardFoot(card('sent', { column: 'todo', sent: { at: '2026-10-20T11:00:00.000Z', to: CLAUDE, thread_id: 'msg_1' } })).primary).toBe('ship');

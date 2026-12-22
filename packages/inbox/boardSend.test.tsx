@@ -48,7 +48,7 @@ let savedFetch: typeof fetch;
 let reader: ReadableStreamDefaultReader<Uint8Array>;
 let buffered = '';
 /** The next request whose answer the test throws away after the server handled it (a lost answer). */
-let loseAnswerOf: { method: string; path: RegExp } | null = null;
+let loseAnswerOf: { method: string; path: RegExp; op?: string | null } | null = null;
 /** The next request that fails before it reaches the server (nothing happens there). */
 let failBeforeOf: { method: string; path: RegExp } | null = null;
 /** Whether the window's read of the live sessions has been answered in this test. */
@@ -132,7 +132,7 @@ beforeEach(() => {
     }
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     if (method === 'GET' && path.startsWith('/api/inbox/sessions')) sessionsAnswered = true;
-    if (loseAnswerOf && loseAnswerOf.method === method && loseAnswerOf.path.test(path)) {
+    if (loseAnswerOf && loseAnswerOf.method === method && loseAnswerOf.path.test(path) && (!loseAnswerOf.op || String(init?.body).includes(`"op":"${loseAnswerOf.op}"`))) {
       loseAnswerOf = null;
       throw new TypeError('Failed to fetch');
     }
@@ -202,13 +202,13 @@ test.if(hasDom)('Start tells the card’s live agent once, in the card’s threa
   const { carded } = (await ask({ card: { project: world.project, session, title: 'Retry budget', say: 'Not started', thread: world.stopped } })) as { carded: string };
   await drawBoard(carded);
   await until(() => !!document.querySelector<HTMLButtonElement>('[data-card-start]:not([disabled])'), 'Start, with the agent live');
-  // The send's answer is lost: the window says so, the server has done it.
-  loseAnswerOf = { method: 'POST', path: new RegExp(`^/api/inbox/cards/${carded}$`) };
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-card-start]')!.click());
-  await until(() => !document.querySelector('[data-card-start][disabled]'), 'Start done');
-  // The answer was lost (the server sent the message and marked the card), so the window tries again.
-  expect(loseAnswerOf).toBeNull();
-  // Press it again: the same message and the same send replay.
+  // Each step's answer is lost once (the choice, the message, the send) though the server did it: the person presses again.
+  for (const [op, path] of [['route', `^/api/inbox/cards/${carded}$`], [null, `^/api/inbox/threads/${world.stopped}/message$`], ['send', `^/api/inbox/cards/${carded}$`]] as const) {
+    loseAnswerOf = { method: 'POST', path: new RegExp(path), op };
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-card-start]')!.click());
+    await until(() => loseAnswerOf === null, `the ${op ?? 'message'} answer lost`);
+    await until(() => !!document.querySelector('[data-card-start]:not([disabled])'), 'Start again');
+  }
   await act(async () => document.querySelector<HTMLButtonElement>('[data-card-start]')?.click());
   await until(async () => (await cardsTitled('Retry budget'))[0]?.sent !== null, 'the card sent');
   const [card] = await cardsTitled('Retry budget');

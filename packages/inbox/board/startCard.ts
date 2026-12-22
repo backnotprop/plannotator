@@ -34,6 +34,16 @@ const TRIES = 5;
  * (refused if it changed on the way: carried again), and only then sent. If the send fails it waits there, not sent.
  */
 export async function startCard(input: StartCardInput): Promise<InboxCardWire> {
+  try {
+    return await started(input);
+  } catch (cause) {
+    // Sent already: by this press before its answer was lost, or in another window. The card says to whom.
+    if (cause instanceof InboxApiError && cause.code === 'card_sent') return (await inboxApi.card(input.card.id)).card;
+    throw cause;
+  }
+}
+
+async function started(input: StartCardInput): Promise<InboxCardWire> {
   const { agent, onCard } = input;
   const from = farMachine(input.card);
   const across = agent.machine !== from;
