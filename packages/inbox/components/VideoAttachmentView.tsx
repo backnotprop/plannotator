@@ -24,7 +24,7 @@ import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
 import { FilmCards } from './FilmCards';
-import { captureVideoFrame, frameAt, frameOf, type Frame } from './filmFrame';
+import { captureVideoFrame, frameAt, frameOf, type Frame, useStuckFilm } from './filmFrame';
 import { RecordingStage } from './RecordingStage';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
 import { InboxComposerField } from './ComposerField';
@@ -209,6 +209,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     played.current = false;
     setAgain((count) => count + 1);
   };
+  useStuckFilm(videoRef, address, version === 'current' ? (attachment.current?.size ?? attachment.size) : attachment.size, loadAgain, failed);
   const sha = version === 'current' ? attachment.current?.sha256 : undefined;
   const shownSha = useRef(sha);
   useEffect(() => {

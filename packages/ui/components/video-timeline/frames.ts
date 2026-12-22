@@ -83,6 +83,7 @@ export class FilmFrames {
   /** This browser says which frame it shows. */
   private says = false;
   private lastShown = true;
+  private missed = 0;
   /** The browser draws a film only while it is in the page (some builds of Safari's engine): the reader's is, out of sight. */
   private inPage = false;
   /** No frame can be read (its codec, its origin): the timeline goes on without them. */
@@ -261,6 +262,7 @@ export class FilmFrames {
     if (job.peek || !this.lastShown) {
       if (job.peek) this.options.onPeek(job.time, this.lastShown ? film : null);
       if (!this.lastShown) this.options.onFrame();
+      if (!this.lastShown && this.count === 0 && ++this.missed >= COARSE) return false;
       return true;
     }
     const height = Math.round(this.options.height);
