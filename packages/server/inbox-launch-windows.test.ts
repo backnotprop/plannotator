@@ -29,6 +29,7 @@ import {
   hiddenByAttributes,
   powerShellCommandLine,
   powerShellInFolder,
+  powerShellLiteral,
   windowsAttributesOf,
   windowsFolderHidden,
   windowsFolderRefusal,
