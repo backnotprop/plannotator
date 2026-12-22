@@ -360,6 +360,20 @@ test("a message long after the sign-in was given up reaches a process started af
   expect(saysSignIn(w, first.id)).toHaveLength(1);
 }, 60_000);
 
+test("the process with the old sign-in is gone: the next message resumes the same conversation in a new one, told once", async () => {
+  const { w, first } = await idleAgent();
+  w.set({ revokedBefore: Date.now() });
+  process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  await until("gone", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
+  reply(w, first.id, "Did the tests pass?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(new Set(w.stream.turns().map((t) => t.session)).size).toBe(1);
+  expect(timesTold(w, "Did the tests pass?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
+}, 60_000);
+
 test("Stop while it waits for the sign-in ends the wait: nothing starts after it, and the next reply does", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
