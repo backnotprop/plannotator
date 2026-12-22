@@ -2815,7 +2815,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const withSnooze = (row: InboxListRow, byThread = snoozesById(), now = new Date()): InboxListRow => {
     const snooze = byThread.get(row.thread_id);
-    return snooze ? inboxRowAsOf({ ...row, snoozed: { until: snooze.until, at: snooze.at } }, now) : row;
+    if (snooze) return inboxRowAsOf({ ...row, snoozed: { until: snooze.until, at: snooze.at } }, now);
+    const back = store.snoozeBacks().get(row.thread_id);
+    return back !== undefined && back > row.last_at ? { ...row, last_at: back } : row;
   };
 
   /**

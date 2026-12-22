@@ -230,7 +230,7 @@ import { checkInboxPinOrder, checkInboxPinRestore, readInboxPins, writeInboxPins
 import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } from "./artifact-pins";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
-import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
+import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes, type InboxSnoozeBacks } from "./snoozes";
 import { checkInboxPriorityRestore, compareRanked, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
@@ -1413,6 +1413,7 @@ const INDEX_SKIP = new Set([
   "pinList",
   "artifactPinList",
   "snoozeList",
+  "snoozeBackAt",
   "priorityState",
   "threadTagMarks",
   "tagColourState",
@@ -1730,6 +1731,7 @@ export class InboxStore {
    * an agent; `listRow` never carries it (the server's list model does).
    */
   private snoozeList: InboxSnooze[] = [];
+  private snoozeBackAt: InboxSnoozeBacks = new Map();
   /** Told when the snoozes change (no store line is written for them). */
   private readonly snoozeListeners = new Set<() => void>();
   /**
@@ -3265,12 +3267,14 @@ export class InboxStore {
   private loadSnoozes(): void {
     const before = this.snoozeList;
     const read = readInboxSnoozes(this.dir);
-    const kept = read.filter((snooze) => this.isThreadRoot(snooze.thread_id));
+    const kept = read.snoozes.filter((snooze) => this.isThreadRoot(snooze.thread_id));
+    const back = new Map([...read.back].filter(([threadId]) => this.isThreadRoot(threadId)));
     this.snoozeList = kept;
-    if (kept.length !== read.length) {
+    this.snoozeBackAt = back;
+    if (kept.length !== read.snoozes.length || back.size !== read.back.size) {
       this.writeAfterLoad(() => {
         try {
-          writeInboxSnoozes(this.dir, kept);
+          writeInboxSnoozes(this.dir, kept, back);
         } catch {
           // Best effort: the next load prunes it again.
         }
@@ -3290,9 +3294,17 @@ export class InboxStore {
     return new Set(this.snoozeList.filter((entry) => inboxSnoozeRunning(entry.until, now)).map((entry) => entry.thread_id));
   }
 
-  private commitSnoozes(next: InboxSnooze[]): void {
-    writeInboxSnoozes(this.dir, next);
+  /** When each thread whose snooze is over came back: the list places it by that, read or not. */
+  snoozeBacks(): InboxSnoozeBacks {
+    return this.snoozeBackAt;
+  }
+
+  private commitSnoozes(next: InboxSnooze[], back: InboxSnoozeBacks = this.snoozeBackAt): void {
+    // Written in since, a thread is placed by that.
+    const standing = new Map([...back].filter(([threadId, at]) => (this.listRow(threadId)?.last_at ?? "") < at));
+    writeInboxSnoozes(this.dir, next, standing);
     this.snoozeList = next;
+    this.snoozeBackAt = standing;
     this.snoozesChanged();
   }
 
@@ -3330,10 +3342,17 @@ export class InboxStore {
     return null;
   }
 
-  /** Unsnooze: the snooze ends, and with it a return's mark. A thread with none changes nothing. */
-  clearSnooze(threadId: string): void {
-    if (!this.snoozeList.some((entry) => entry.thread_id === threadId)) return;
-    this.commitSnoozes(this.snoozeList.filter((entry) => entry.thread_id !== threadId));
+  /** Unsnooze: the snooze ends, and with it a return's mark. A thread with none changes nothing. `undo`: as if it was never snoozed. */
+  clearSnooze(threadId: string, undo = false): void {
+    this.dropSnooze(threadId, undo ? null : this.now().toISOString());
+  }
+
+  /** `cameBack`: when a snooze still running ends so; null, it did not come back. One past its time came back then, unless `reopened`. */
+  private dropSnooze(threadId: string, cameBack: string | null, reopened = false): void {
+    const snooze = this.snoozeList.find((entry) => entry.thread_id === threadId);
+    if (!snooze) return;
+    const at = inboxSnoozeRunning(snooze.until, this.now()) ? cameBack : reopened ? null : snooze.until;
+    this.commitSnoozes(this.snoozeList.filter((entry) => entry !== snooze), at === null ? undefined : new Map(this.snoozeBackAt).set(threadId, at));
   }
 
   /**
@@ -3341,9 +3360,9 @@ export class InboxStore {
    * read, Archive. The act already stands, so a file that cannot be written
    * never fails it; the snooze then runs out by itself.
    */
-  endSnooze(threadId: string): void {
+  endSnooze(threadId: string, reopened = false): void {
     try {
-      this.clearSnooze(threadId);
+      this.dropSnooze(threadId, null, reopened);
     } catch {
       // See above.
     }
@@ -3354,9 +3373,9 @@ export class InboxStore {
    * was reopened, which brings it back for that reason and not as a return, so
    * no clock and no "Back from snooze". A snooze still running stays.
    */
-  private endLapsedSnooze(threadId: string): void {
+  private endLapsedSnooze(threadId: string, reopened = false): void {
     const snooze = this.snoozeList.find((entry) => entry.thread_id === threadId);
-    if (snooze && !inboxSnoozeRunning(snooze.until, this.now())) this.endSnooze(threadId);
+    if (snooze && !inboxSnoozeRunning(snooze.until, this.now())) this.endSnooze(threadId, reopened);
   }
 
   // ─────────────────────────── priority ───────────────────────────
@@ -9702,7 +9721,7 @@ export class InboxStore {
     }
     if (resolved && by === "person") this.endSnooze(root.id);
     if (resolved && !isResolved) this.endPriority(root.id);
-    if (!resolved && isResolved) this.endLapsedSnooze(root.id);
+    if (!resolved && isResolved) this.endLapsedSnooze(root.id, true);
     return this.threadSummary(root.id)!;
   }
 
@@ -11369,7 +11388,7 @@ export class InboxStore {
     const held = (list: readonly { thread_id: string }[]) => list.some((entry) => gone.has(entry.thread_id));
     if (held(this.pinList)) this.loadPins();
     if (held(this.artifactPinList)) this.loadArtifactPins();
-    if (held(this.snoozeList)) this.loadSnoozes();
+    if (held(this.snoozeList) || [...gone].some((id) => this.snoozeBackAt.has(id))) this.loadSnoozes();
     if (held(this.priorityState.threads) || held(this.priorityState.off) || held(this.priorityState.items)) this.loadPriority();
     if ([...gone].some((id) => this.threadTagMarks.has(id))) this.loadThreadTags();
   }
