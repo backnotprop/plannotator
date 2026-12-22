@@ -39,6 +39,7 @@ import {
 import { launchChoiceArgs } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild } from "./child-input";
+import { powerShellLiteral } from "./inbox-launch-windows";
 import type { BoatSeat } from "./inbox-launch-boat";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
 import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchPermissionContext, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
@@ -839,7 +840,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     /** No Claude Code on this computer has the session: no command for a terminal (as Codex on boat). */
     attach: () => null,
     takeUpAgain: () => again(),
-    terminal: (launch: InboxLaunchRecord) => `cd '${launch.folder.replace(/'/g, `'\\''`)}'`,
+    terminal: (launch: InboxLaunchRecord) => (ctx.platform === "win32" ? `Set-Location -LiteralPath ${powerShellLiteral(launch.folder)}` : `cd '${launch.folder.replace(/'/g, `'\\''`)}'`),
     processEnded: (ref: string) => !running(ref) && !spawning.has(ref),
 
     /** Its questions come on the stream: asked as the hook's are, answered on the process that asked. */
