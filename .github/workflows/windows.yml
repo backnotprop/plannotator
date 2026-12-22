@@ -239,6 +239,9 @@ jobs:
       - name: Run Inbox launch Windows tests
         run: bun test packages/server/inbox-launch-windows.test.ts
 
+      - name: Run the old-process check of a turn an Inbox restart cut
+        run: bun test packages/server/inbox-windows-process.test.ts
+
       # #1893: openBrowser from inside a host's process leaves its console,
       # output and screen alone. A compiled stand-in is the browser (never a
       # real one), reached through a made-up URL scheme it registers for the
