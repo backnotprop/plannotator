@@ -260,6 +260,10 @@ describe("snooze", () => {
     const until = new Date(Date.now() + 300).toISOString();
     await snooze(server, a.thread_id, until);
     await Bun.sleep(400);
+    // Snoozed again before it is read, then Undo.
+    await snooze(server, a.thread_id, later(3_600_000));
+    await post(server, `/api/inbox/threads/${a.thread_id}/snooze`, { until: null, undo: true });
+    expect((await row()).last_at).toBe(until);
     await post(server, `/api/inbox/threads/${a.thread_id}/seen`, {});
     expect(await row()).toMatchObject({ unread: false, last_at: until });
     expect((await row()).snooze_back ?? null).toBeNull();

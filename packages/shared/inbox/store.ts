@@ -3324,7 +3324,9 @@ export class InboxStore {
       throw new InboxError("validation_error", "at: an ISO time, not after now.", { field: "at" });
     }
     const snooze: InboxSnooze = { thread_id: threadId, until: new Date(until as string).toISOString(), at: at === undefined ? now.toISOString() : new Date(at as string).toISOString() };
-    this.commitSnoozes([...this.snoozeList.filter((entry) => entry.thread_id !== threadId), snooze]);
+    // Over a return not read yet: Undo puts the thread back where that return had it.
+    const lapsed = this.snoozeList.find((entry) => entry.thread_id === threadId && !inboxSnoozeRunning(entry.until, now));
+    this.commitSnoozes([...this.snoozeList.filter((entry) => entry.thread_id !== threadId), snooze], lapsed && new Map(this.snoozeBackAt).set(threadId, lapsed.until));
     return snooze;
   }
 
