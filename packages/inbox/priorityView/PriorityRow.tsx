@@ -123,7 +123,7 @@ function WhyHere({ info }: { info: PriorityInfo }) {
   return (
     <p>
       {info.place === null ? (
-        'Pinned by you.'
+        `${info.yours ? 'Pinned by you' : 'Pinned'}.`
       ) : (
         <>
           Ranked <b>#{info.place}</b>.

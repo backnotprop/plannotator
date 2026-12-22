@@ -45,7 +45,7 @@ export const INBOX_PRIORITY_OUT_TEXT = " Out of the person's Priority.";
 export function applyAgentPriority(store: InboxStore, threadId: string, priority: boolean | undefined): boolean | null {
   if (priority === undefined) return null;
   try {
-    store.setPriority(threadId, priority);
+    store.setPriority(threadId, priority, null);
     return priority;
   } catch {
     return null;
@@ -59,6 +59,10 @@ export function priorityLine(priority: boolean | null): string {
   return "";
 }
 
+/** What taking an item back did: a pin, the person's or one an agent made before the ranking, keeps the thread there. */
+export const unrankedLine = ({ had, pinned }: { had: boolean; pinned: boolean }): string =>
+  `${had ? "Your item is out of the Priority list." : "You had no item in the Priority list."}${pinned ? " The thread is still pinned there; only the person can take that out." : ""}`;
+
 /** The ranking's side of a send: the item written or taken back, and the result's line. The message itself already went through. */
 export function applyPriorityItem(store: InboxStore, message: InboxMessage, priority: boolean | InboxPriorityItemInput): { priority: boolean | null; line: string } {
   const threadId = message.thread_id;
@@ -66,14 +70,13 @@ export function applyPriorityItem(store: InboxStore, message: InboxMessage, prio
   const by: InboxLineBy = { ...(host ? { host } : {}), ...(session ? { session } : {}), ...(name ? { name } : {}), ...(machine_name ? { computer: machine_name } : {}) };
   try {
     if (priority === false) {
-      store.unrankPriority(threadId);
-      return { priority: false, line: " Your item is out of the Priority list." };
+      return { priority: false, line: ` ${unrankedLine(store.unrankPriority(threadId, by))}` };
     }
     store.rankPriority(threadId, priority === true ? {} : checkPriorityItem(priority), by, message.id);
     const place = store.priorityRanking().findIndex((row) => row.thread_id === threadId) + 1;
     return { priority: true, line: place > 0 ? ` In the Priority list, place ${place} on this computer.` : " In the Priority list." };
   } catch (error) {
-    return { priority: null, line: ` Not in the Priority list: ${error instanceof InboxError ? error.message : "it could not be written."}` };
+    return { priority: null, line: ` ${priority === false ? "Still" : "Not"} in the Priority list: ${error instanceof InboxError ? error.message : "it could not be written."}` };
   }
 }
 
@@ -81,7 +84,7 @@ type Row = InboxRankedThread & { yours?: true; machine?: FarMachine };
 
 function rowText(row: Row, place: number): string {
   const who = row.by ? (row.by.name ?? (row.by.host ? INBOX_HOST_NAMES[row.by.host] : undefined) ?? "an agent") : null;
-  const parts = [`${place}. ${row.thread_id} ${JSON.stringify(row.name)}`, row.machine ? `on ${row.machine.name}` : "", `in ${row.project}`, row.pinned ? "the person put it here" : "", row.urgency ?? "", `since ${shortTime(row.since)}`, who ? `by ${who}${row.yours ? " (you)" : ""}` : ""];
+  const parts = [`${place}. ${row.thread_id} ${JSON.stringify(row.name)}`, row.machine ? `on ${row.machine.name}` : "", `in ${row.project}`, row.pinned ? (row.by_person ? "the person put it here" : "pinned") : "", row.urgency ?? "", `since ${shortTime(row.since)}`, who ? `by ${who}${row.yours ? " (you)" : ""}` : ""];
   const lines = [parts.filter(Boolean).join(" · ")];
   if (row.why) lines.push(`   Why: ${row.why}`);
   if (row.blocks.length > 0) lines.push(`   Blocks: ${row.blocks.join("; ")}`);
@@ -94,5 +97,5 @@ export async function readPriorityList(context: InboxMcpContext, session: string
   const far = await farPriority(context);
   const rows: Row[] = [...context.store.priorityRanking(), ...(far?.rows ?? [])].sort(compareRanked).map((row) => (session && row.by?.session === session ? { ...row, yours: true as const } : row));
   const head = rows.length > 0 ? `${rows.length} in Priority, most pressing first.` : "Nothing is in Priority.";
-  return okComplete([head, ...rows.map((row, i) => rowText(row, i + 1)), ...(far?.lines ?? [])].join("\n"), { priority: rows, ...(far?.lines.length ? { not_listed: far.lines } : {}) });
+  return okComplete([head, ...rows.map((row, i) => rowText(row, i + 1)), ...(far?.lines ?? [])].join("\n"), { priority: rows, ...(far?.lines.length ? { not_listed: far.lines } : {}), ...(far?.notRead.length ? { not_read: far.notRead } : {}) });
 }

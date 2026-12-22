@@ -16,6 +16,7 @@ const { useListShown } = (hasDom ? await import('../app/useListView') : {}) as t
 const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as typeof import('../components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { listGroups } = await import('../held');
+const { ListFilterEmpty, PriorityViewEmpty, clearedFrom } = (hasDom ? await import('../components/ListFilter') : {}) as typeof import('../components/ListFilter');
 const { LIST_FILTER_COOKIE, NO_LIST_FILTER, resetListFilterForTests, writeListFilter } = await import('../listFilter');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
@@ -52,7 +53,8 @@ function Harness({ latest, shown, sort, marks, opened = [] }: World) {
   return (
     <>
       <output data-new={s.notice?.count ?? 0} />
-      <InboxList title="Inbox" path={null} sections={s.listSections ?? []} sort={s.listSortShown} filtered={false} narrow={false} phone={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} />
+      <InboxList title="Inbox" path={null} sections={s.listSections ?? []} sort={s.listSortShown} filtered={false} narrow={false} phone={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}}
+        empty={s.priorityEmpty ? <PriorityViewEmpty /> : s.listFilterEmpty ? <ListFilterEmpty onClear={() => s.setListFilter(clearedFrom(s.listFilterPicks, s.listFilterScoped))} /> : null} />
     </>
   );
 }
@@ -100,7 +102,8 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     // What 0.29.51 says of itself.
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null }, marks: ['priority', 'priority-items'] });
     expect(rowIds()).toEqual(['pin', 'wait']);
-    expect(host!.querySelector('[data-thread-id="pin"]')!.textContent).toContain('Pinned by you');
+    expect(host!.querySelector('[data-thread-id="pin"]')!.textContent).toContain('Pinned');
+    expect(host!.querySelector('[data-thread-id="pin"]')!.textContent).not.toContain('Pinned by you');
     // One that sends a ranking says there which are the person's: a command's add is not.
     draw({ latest: world, shown: world, sort: { epoch: 2, keep: null }, marks: ['priority', 'priority-items', 'ranking'] });
     expect(rowIds()).toEqual(['wait', 'pin']);
@@ -123,6 +126,24 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(world([a, b, p, q, far('x', 3), far('y', 2)], [pin('q'), pin('p'), ranked('b'), ranked('a')])).toEqual(first);
     // A message in the older computer's pin.
     expect(world([a, b, p, q, far('y', 12), far('x', 3)], [pin('p'), pin('q'), ranked('b'), ranked('a')])).toEqual(first);
+  });
+
+  test('a filter that hides every waiting thread says so, and Clear filters brings them back to Priority', () => {
+    const world = model([row('wait', 9), row('read', 8, 'quiet', { project: { id: 'prj_other', name: 'other' } })], []);
+    act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
+    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual([]);
+    expect(host!.textContent).not.toContain('Nothing waits on you.');
+    act(() => host!.querySelector<HTMLElement>('[data-list-filter-empty-clear]')!.click());
+    expect(rowIds()).toEqual(['wait']);
+    expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
+  });
+
+  test('a ranked thread that is shipping keeps its place among the ranked', () => {
+    const world = model([row('a', 9), row('ship', 8, 'quiet', { ship_it: { at: T(1) } }), row('b', 7)], [ranked('a'), ranked('ship'), ranked('b')]);
+    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect([...host!.querySelectorAll('[data-priority-place]')].map((n) => n.getAttribute('data-priority-place'))).toEqual(['1', '2', '3']);
+    expect(rowIds()).toEqual(['a', 'ship', 'b']);
   });
 
   test('a thread opened here that an agent asked in since, already read elsewhere, is said to be new', () => {

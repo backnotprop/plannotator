@@ -5427,6 +5427,10 @@
             }
           ]
         },
+        "ranked": {
+          "type": "boolean",
+          "const": true
+        },
         "snooze_back": {
           "anyOf": [
             {
@@ -8223,6 +8227,10 @@
         },
         "pinned": {
           "type": "boolean"
+        },
+        "by_person": {
+          "type": "boolean",
+          "const": true
         },
         "since": {
           "type": "string"

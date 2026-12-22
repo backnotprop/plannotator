@@ -229,9 +229,29 @@ test("with the Priority ranking on, an agent's priority is sent as its item, and
     const ctx = { self: "plannotator", again: "again", by: { host: "codex" }, post: async (_ref: unknown, body: unknown) => (sent.push(body), {}) };
     return command.run({ refs: [ref], words: [word], flags: new Map([["--urgency", "high"], ["--blocks", "docs; deploy"]]) } as never, ctx as never);
   };
-  await run("on", ["priority-items"]);
-  await run("off", ["priority-items"]);
+  await run("on", ["priority-items", "ranking"]);
+  await run("off", ["priority-items", "ranking"]);
   expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"] } }, { item: true, priority: false }]);
   await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
   expect(sent).toHaveLength(2);
+});
+
+test("a re-rank by command on an older linked computer sends every field, and nothing when its item cannot be read", async () => {
+  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const sent: any[] = [];
+  const was = { thread_id: "msg_far1", why: "Codex waits", urgency: "high", blocks: ["docs"], blocked_by: ["the audit"], by: { session: "ses_b" } };
+  const run = (word: string, marks: string[], list: () => Record<string, unknown>, flags: [string, string][] = [["--urgency", "urgent"]]) => {
+    const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks, version: "0.29.51" } };
+    const ctx = { self: "plannotator", again: "again", by: { host: "codex", session: "ses_a" }, tool: async () => list(), post: async (_ref: unknown, body: any) => (sent.push(body.priority), {}) };
+    return command.run({ refs: [ref], words: [word], flags: new Map(flags) } as never, ctx as never);
+  };
+  const older = ["priority", "priority-items"];
+  await run("on", older, () => ({ priority: [was] }));
+  await run("on", older, () => ({ priority: [], not_read: ["ibx_other"] }));
+  await run("on", [...older, "ranking"], () => ({ priority: [was] }));
+  expect(sent).toEqual([{ why: "Codex waits", urgency: "urgent", blocks: ["docs"], blocked_by: ["the audit"] }, { urgency: "urgent" }, { urgency: "urgent" }]);
+
+  for (const unread of [() => ({ priority: [], not_read: [FAR] }), () => { throw new Error("asleep"); }]) await expect(run("on", older, unread)).rejects.toMatchObject({ refusal: { code: "update_needed" } });
+  await expect(run("off", older, () => ({ priority: [was] }))).rejects.toMatchObject({ refusal: { code: "priority_not_yours" } });
+  expect(sent).toHaveLength(3);
 });

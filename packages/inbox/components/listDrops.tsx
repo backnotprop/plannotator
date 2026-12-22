@@ -53,7 +53,8 @@ export interface DropRules {
 export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Record<EdgePlace, PlaceAnswer> {
   const many = rows.length > 1;
   const first = rows[0];
-  const priority = rows.filter((row) => rules.prioritizes(row) && priorityAction(row) === 'priority-add');
+  // An agent's item is no pin: the drop puts it at the top.
+  const priority = rows.filter((row) => rules.prioritizes(row) && priorityAction({ ...row, ranked: undefined }) === 'priority-add');
   const read = rules.canMarkRead ? rows.filter((row) => rules.drawn(row) !== 'archived' && offersRowMarkRead(row, rules.drawn(row))) : [];
   const archive = rows.filter((row) => row.resolved_at === null);
   // A place that takes the drop is its name alone (the owner, 2026-11-16: no description lines); Mark read's own

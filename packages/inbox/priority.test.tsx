@@ -4,6 +4,7 @@
  * tests/helpers/inbox-dom-server.ts). What is proved: Add to Priority in the
  * row menu pins the row in the Priority view, with its toast and live line, and
  * Undo takes the pin off; Remove's Undo puts back the first time of the add; an
+ * thread an agent ranked offers Remove too; an
  * archive drops the add and Archive's Undo brings it back; an older Inbox (rows
  * without a `priority` key) offers no item and its thread still shows.
  *
@@ -70,7 +71,7 @@ function withoutPriority(value: unknown): unknown {
   return out;
 }
 
-const TESTS = 4;
+const TESTS = 5;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -232,6 +233,21 @@ test.skipIf(!hasDom)('Remove from Priority names the thread; its Undo puts back 
   await until(async () => (await serverRow(ids.waiting))!.priority !== null, 'the pin back');
   expect((await serverRow(ids.waiting))!.priority).toEqual({ person: true, at: first, ask: null });
   await until(() => live().includes('Back in Priority.'), 'the live line');
+});
+
+test.skipIf(!hasDom)('Remove from Priority is offered on a thread an agent ranked, and takes it out of the ranking; Undo ranks it again', async () => {
+  const { serverSession } = await serverList();
+  expect((await loopback(`/api/inbox/threads/${ids.waiting}/priority`, 'POST', JSON.stringify({ serverSession, item: true, priority: { why: 'Holds up the release' } }))).status).toBe(200);
+  const ranked = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
+  await renderApp();
+  await openMenu(ids.waiting);
+  expect(items()).toContain('Remove from Priority');
+  expect(items()).not.toContain('Add to Priority');
+  await choose('priority-remove');
+  await until(async () => !(await ranked()).includes(ids.waiting), 'it out of the ranking');
+  await until(() => toast()?.querySelector('[data-toast-undo]') != null, 'the toast');
+  await undo();
+  await until(async () => (await ranked()).includes(ids.waiting), 'it ranked again');
 });
 
 test.skipIf(!hasDom)("an archive drops the add; Archive's Undo brings it back with its first time", async () => {

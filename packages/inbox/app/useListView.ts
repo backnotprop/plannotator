@@ -199,11 +199,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     if (lastSent.held) return lastSent.sort;
     return priority ? { ...priority.sort, priority: priority.infos(listSections ?? []) } : recent.sort;
   }, [lastSent, priority, recent.sort, listSections]);
-  /** The filter's picks alone, before Recent activity's view (null while it is off: `listSections` is that). */
+  /** The filter's picks alone, before Recent activity's view or Last sent's (null while neither is on). */
   const pickedSections = useMemo(() => {
     const drawn = listShown ?? shown;
-    return (recentView || sentView || priority) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
-  }, [recentView, sentView, priority, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
+    return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
+  }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
   /** The filter left no row where the list holds some (the Snoozed band aside): "No threads match". */
   const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
   /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */

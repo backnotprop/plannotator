@@ -16,7 +16,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { INBOX_UPLOAD_MAX_BYTES, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { INBOX_UPLOAD_MAX_BYTES, type InboxAttachment, type InboxRankedThread } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
@@ -27,7 +27,8 @@ import { checkOutboxFiles, holdOutboxFiles, outboxFileTooLarge, type OutboxFile 
 import type { PeerLink } from "./inbox-peer-link";
 import { FAR_AGENT_REPLY_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
 import { farReplyRefusal } from "./inbox-mcp-far-read";
-import { PRIORITY_ITEMS_MARK } from "./inbox-machine-agent-find";
+import { PRIORITY_ITEMS_MARK, RANKING_MARK, type MachineAgentFind } from "./inbox-machine-agent-find";
+import { checkPriorityItem, INBOX_PRIORITY_NOT_YOURS, priorityLeavesOut, wholePriorityItem } from "@plannotator/shared/inbox/priority";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { inboxMessageShownFileRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
@@ -52,8 +53,11 @@ export interface FarReplyDeps {
   /** Whether that computer's list says it takes an agent's answer (mark `tag-across`); null while this Inbox holds no list of it. */
   takes: (machine: string) => boolean | null;
   answersInReply?: (machine: string) => boolean;
-  /** While the Priority ranking is on here (`on`): whether that computer keeps items (mark `priority-items`). */
-  ranks?: { on: () => boolean; takes: (machine: string) => boolean };
+  /**
+   * While the Priority ranking is on here (`on`): whether that computer keeps items (mark `priority-items`); whether it
+   * keeps what a re-rank leaves out and another agent's item from an `off` (`whole`, mark `ranking`); and its item now (null: not read).
+   */
+  ranks?: { on: () => boolean; takes: (machine: string) => boolean; whole: (machine: string) => boolean; itemOf: (machine: string, threadId: string) => Promise<{ item: InboxRankedThread | null } | null> };
   holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own?: { notify?: boolean; files?: readonly OutboxFile[] }) => Promise<OutboxEntry | null> | null;
   /** A held write of this Inbox's own, by its key (null: never held). */
   heldWrite: (key: string) => OutboxEntry | null;
@@ -89,6 +93,7 @@ interface FarReplyMachines {
   holdWrite: FarReplyDeps["holdWrite"];
   heldWrite: FarReplyDeps["heldWrite"];
   dismissHeld: FarReplyDeps["dismissHeld"];
+  agentFind: Pick<MachineAgentFind, "rankedOn">;
   readThread: (ask: { thread_id?: string; message_id?: string; limit?: number }) => Promise<{ machine: string; answer: { thread_id: string } } | null>;
 }
 
@@ -116,7 +121,12 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
       return link.list ? link.list.marks.includes(TAG_ACROSS_MARK) : null;
     },
     answersInReply: (machine) => peer(machine)?.list?.marks.includes(ANSWERED_IN_REPLY_MARK) ?? false,
-    ranks: { on: rankingOn, takes: (machine) => peer(machine)?.list?.marks.includes(PRIORITY_ITEMS_MARK) ?? false },
+    ranks: {
+      on: rankingOn,
+      takes: (machine) => peer(machine)?.list?.marks.includes(PRIORITY_ITEMS_MARK) ?? false,
+      whole: (machine) => peer(machine)?.list?.marks.includes(RANKING_MARK) ?? false,
+      itemOf: (machine, threadId) => machines.agentFind.rankedOn(machine, threadId),
+    },
     holdWrite: machines.holdWrite,
     heldWrite: machines.heldWrite,
     dismissHeld: machines.dismissHeld,
@@ -132,10 +142,23 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
 export const FAR_REPLY_WORDS = {
   held: (thread: string, machine: string) => `Waiting for ${machine}: your message goes into thread ${thread} when ${machine} is back.`,
   notRanked: (machine: string) => `Not in the Priority list: ${machine}, which holds this thread, does not keep one yet.`,
+  rankNotRead: (machine: string) => `The Priority list is as it was: ${machine}, which holds this thread, runs an older Plannotator, and the item there could not be read.`,
+  notYours: `Still in the Priority list: ${INBOX_PRIORITY_NOT_YOURS}`,
   notMarked: (machine: string) => `No question was marked answered: ${machine}, which holds this thread, runs an older Plannotator, so the card stays open there.`,
 };
 
 export const ANSWERED_IN_REPLY_MARK = "answered-in-reply";
+
+/** The `priority` to send a computer that keeps items: whole for an older one. `not`: why none goes there. */
+async function farItem(ranks: NonNullable<FarReplyDeps["ranks"]>, place: { machine: string; thread_id: string }, priority: unknown, session: string, name: string): Promise<{ priority: unknown } | { not: string }> {
+  const given = priority === false ? null : priority === true ? {} : checkPriorityItem(priority);
+  if (ranks.whole(place.machine) || (given && !priorityLeavesOut(given))) return { priority };
+  const read = await ranks.itemOf(place.machine, place.thread_id);
+  if (!read) return { not: FAR_REPLY_WORDS.rankNotRead(name) };
+  if (given) return { priority: wholePriorityItem(given, read.item) };
+  const owner = read.item?.by?.session;
+  return owner !== undefined && owner !== session ? { not: FAR_REPLY_WORDS.notYours } : { priority };
+}
 
 /** A branch report's head and remote, read from this computer's git where the agent works, when it did not name them. */
 function branchHere(value: unknown, folder: string | undefined): unknown {
@@ -210,10 +233,15 @@ export async function farAgentReply(
   }
   // An older Plannotator there would take an item as the person's own Priority: it is left out.
   const ranking = input.priority !== undefined && !!deps.ranks?.on();
-  const unranked = ranking && (was ? was.priority_item !== true : !deps.ranks!.takes(place.machine));
+  let unranked: string | null = null;
   if (ranking) {
     const { priority, ...without } = input;
-    input = (unranked ? without : { ...without, priority, priority_item: true }) as typeof input;
+    const takes = deps.ranks!.takes(place.machine);
+    const item = was
+      ? was.priority_item === true ? { priority: was.priority } : { not: takes ? FAR_REPLY_WORDS.rankNotRead(name) : FAR_REPLY_WORDS.notRanked(name) }
+      : takes ? await farItem(deps.ranks!, place, priority, session, name) : { not: FAR_REPLY_WORDS.notRanked(name) };
+    if ("not" in item) unranked = item.not;
+    input = ("not" in item ? without : { ...without, priority: item.priority, priority_item: true }) as typeof input;
   }
   if (before && !sameInboxSend(farCall(was ?? {}), farCall({ ...input, body: pictures.body, reply_to: replyTo }))) {
     throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.");
@@ -247,7 +275,7 @@ export async function farAgentReply(
   );
   if (!held) return null;
   const entry = await held;
-  const notes = `${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${unranked ? `${FAR_REPLY_WORDS.notRanked(name)}\n` : ""}`;
+  const notes = `${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${unranked ? `${unranked}\n` : ""}`;
   const machine = { id: place.machine, name };
   if (entry?.state === "delivered") {
     // That computer's own send_message answer: its words and its fields, as a local send's.
