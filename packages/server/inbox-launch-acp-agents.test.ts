@@ -179,7 +179,7 @@ for (const { host: agent, name } of INBOX_ACP_TABLE_AGENTS) {
       await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
       expect(t.store.message(root.id)!.delivery).toMatchObject({ host: agent, session: to.session });
       expect(t.fake.rpc("session/prompt")[0]!.params.sessionId).toBe(ref);
-      expect(acpTableAttachCommand(agent, "/w/harbor", ref)).toBe(ATTACH[agent](ref));
+      expect(acpTableAttachCommand(agent, "/w/harbor", ref, "darwin")).toBe(ATTACH[agent](ref));
     });
 
     test("a reply wakes it; Stop cancels then closes stdin; the next reply loads the session with the same identity", async () => {

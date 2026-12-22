@@ -168,7 +168,7 @@ describe("Grok Build through the launch engine, against the fake grok", () => {
     await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "grok", session: to.session });
     expect(t.fake.rpc("session/prompt")[0]!.params.sessionId).toBe(ref);
-    expect(grokAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && grok --resume ${ref}`);
+    expect(grokAttachCommand("/w/harbor", ref, "darwin")).toBe(`cd '/w/harbor' && grok --resume ${ref}`);
   });
 
   test("authenticate: Grok's default method unless it is the browser sign-in, else xAI's example (the API key method when XAI_API_KEY is set and offered); none that fits, none sent and it still starts", async () => {

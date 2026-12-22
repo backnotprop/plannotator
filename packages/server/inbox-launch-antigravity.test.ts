@@ -18,13 +18,13 @@
  * No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
-import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
 import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf } from "./inbox-launch-antigravity";
@@ -57,7 +57,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchValue?: string; login?: Record<string, string>; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  cleanup.push(() => removeOnceFree(root));
   // The off switch (antigravityLaunchOn): unset unless a test sets a value, read when To asks.
   const switchBefore = process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
   if (options.switchValue === undefined) delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
@@ -366,7 +366,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }).agents;
     expect(listed.map((a) => [a.session, a.title])).toEqual([[to.session, "Tidy the release notes"]]);
     // Copy attach command, once it ended: agy's own resume, on the conversation (assumed to be the session id).
-    expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
+    expect(antigravityAttachCommand("/w/harbor", ref, "darwin")).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
 
   test("model and thinking: agy's own lists from a session it makes and never prompts; a pick is set on the session before its first prompt, and again on a load that lost it", async () => {

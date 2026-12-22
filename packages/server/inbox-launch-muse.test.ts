@@ -175,8 +175,8 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "muse", session: to.session });
     expect(t.fake.rpc("session/prompt")[0]!.params.sessionId).toBe(ref);
-    expect(museAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && muse resume --session-id ${ref}`);
-    expect(museAttachCommand("/w/harbor", "a b';x")).toBe(`cd '/w/harbor' && muse resume --session-id 'a b'\\'';x'`);
+    expect(museAttachCommand("/w/harbor", ref, "darwin")).toBe(`cd '/w/harbor' && muse resume --session-id ${ref}`);
+    expect(museAttachCommand("/w/harbor", "a b';x", "darwin")).toBe(`cd '/w/harbor' && muse resume --session-id 'a b'\\'';x'`);
   });
 
   test("a reply wakes it; Stop cancels then closes stdin; the next reply loads the session with the same identity", async () => {

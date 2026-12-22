@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { foldEnvPath } from "./env-path";
 import { antigravityHandoffCommand } from "./inbox-launch-antigravity";
 import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import { museArgv } from "./inbox-launch-muse";
@@ -55,7 +56,8 @@ describe.skipIf(process.platform !== "win32")("on Windows", () => {
     const bin = tempDir("bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "agy.cmd"), "@echo off\r\necho %CD%^|%*\r\n");
-    const run = Bun.spawnSync([Bun.which("powershell.exe")!, "-NoProfile", "-Command", antigravityHandoffCommand(folder, "c-1", 4_194_300, "win32")], { env: { ...process.env, PATH: `${bin};${dirname(node())};${process.env.SystemRoot}\\System32` }, windowsHide: true });
-    expect(run.stdout.toString().trim()).toBe(`${folder}|--conversation c-1`);
+    const env = foldEnvPath({ ...process.env, PATH: `${bin};${process.env.SystemRoot}\\System32` }, "win32");
+    const run = Bun.spawnSync([Bun.which("powershell.exe")!, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", antigravityHandoffCommand(folder, "c-1", 4_194_300, "win32")], { env, windowsHide: true });
+    expect([run.stdout.toString().trim(), run.stderr.toString().trim()]).toEqual([`${folder}|--conversation c-1`, ""]);
   });
 });
