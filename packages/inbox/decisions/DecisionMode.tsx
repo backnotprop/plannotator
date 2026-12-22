@@ -21,6 +21,7 @@
  * Keys: 1–9 pick and Enter sends or accepts the recommended choice (decisionKeys.ts); Tab, Space, the arrows inside a
  * choice group, and Escape, which walks out one layer at a time (a field, the overview, then the dialog).
  */
+import type { PrototypePress } from '../prototypes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -245,7 +246,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [busy, setBusy] = useState<Map<string, boolean>>(new Map());
   const [lightbox, setLightbox] = useState<LightboxPictures | null>(null);
   /** The question whose prototypes are open over the dialog (`<message id>/<key>`). */
-  const [proto, setProto] = useState<{ messageId: string; key: string } | null>(null);
+  const [proto, setProto] = useState<PrototypePress | null>(null);
   /** An action item's marks on their way, in order (a pick's answers go through `saves`). */
   const pickChain = useRef<Promise<void>>(Promise.resolve());
   /** Each decision's revision as the projection last said. */
@@ -1299,9 +1300,9 @@ export function DecisionMode(props: DecisionModeProps) {
               onImage={(pictures, index) => setLightbox({ pictures, index })}
               onPicture={(fileId, focus, set) => openPicture(current, fileId, set, focus ?? null)}
               onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
-              onTryPrototype={(key) => {
+              onTryPrototype={(key, question) => {
                 flushTyped();
-                setProto({ messageId: current.message.id, key });
+                setProto({ messageId: current.message.id, key, question });
               }}
             />)}
           </div>

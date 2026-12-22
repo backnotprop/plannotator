@@ -1076,6 +1076,16 @@ const store = new ChatWindowStore({ initialGeometry: saved, onGeometryChange: sa
 - **Name row.** `agentBadge` draws after the name on the agent's turns, before the Stopped label. `ChatPendingTurn` does not draw it.
 - **Styles.** Nine tokens are not in `theme.css`; `components/chat/index.ts` lists them, and a host defines them in its own `@theme`. Add this folder and `components/ui/{button,textarea}.tsx` to your `@source`. Recipes live in `chatRecipes.tsx` so a `*.tsx` glob reaches them.
 
+### Video viewer (`components/video-timeline`; next ui)
+
+`VideoPlayer` is a film over its timeline: controls, ruler, a strip of the film's frames, comments at their moments and stretches. `VideoTimeline` is the timeline alone, under a `<video>` of the host's own. Props are plain data; nothing is fetched but the film at `src`, read again by a second muted `<video>` for the strip.
+
+- `fit="fill"` needs a parent with a height; `fit="flow"` takes the film's own, up to `tallest`. `VideoPlayerShell` is the same shape before there is a film.
+- Pass `frameKey` when the address can stay while the film changes: frames are kept under it (24 MB in all, `FRAMES_MAX_BYTES`).
+- `comments` and `onComment`, `draft` and `onStretch` (absent: no stretches), `onScrub`; `seekFilm` and `playStretch` to open one.
+- The film's address needs HTTP Range. One the page may not read pixels from still shows its frames.
+- Styles are Tailwind classes in the `.tsx` files: the host's `@source` for `components/**/*.tsx` covers them.
+
 ### Inbox thread parts (`components/inbox-thread`; ui 0.56.0, in progress)
 
 The Plannotator Inbox's thread display parts, moved here unchanged so the Inbox and Workspaces draw the same thread. They move in small steps, so treat these imports as unstable until the set is complete.

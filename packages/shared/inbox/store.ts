@@ -139,6 +139,7 @@ import {
   isInboxTagSessionId,
   type InboxParticipant,
   type InboxSentRecipient,
+  type InboxRecipientTag,
   type InboxTag,
   inboxAskingMessage,
   inboxDefaultSkip,
@@ -206,6 +207,7 @@ import {
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
   readInboxDiagramId,
+  readInboxVideoEnd,
   readInboxVideoTime,
   readInboxVideoMark,
   type InboxAnnotationRecord,
@@ -526,6 +528,8 @@ export interface InboxReplyInput {
    * (it gets the reply anyway). Absent or empty: nobody is tagged.
    */
   tags?: unknown;
+  /** The reply's own agent, picked with `@` too (`InboxMessage.recipient_tag`). A malformed one is left out, never refused. */
+  recipient_tag?: unknown;
   /**
    * "Hand off instead" (approval "inbox-tag-handoff", A2): this reply hands
    * the thread to `to` (a live session the server checked), which then owns
@@ -817,6 +821,18 @@ function newMessageTags(tags: readonly InboxTag[] | undefined, to: string): { ta
   return kept.length > 0 ? { tags: kept } : {};
 }
 
+/** The first of `picked` that names one of `agents` with a label the message can keep. */
+function recipientTagOf(picked: readonly unknown[], agents: readonly ({ host?: string | null; session?: string | null } | null | undefined)[]): { recipient_tag?: InboxRecipientTag } {
+  for (const one of picked) {
+    if (!one || typeof one !== "object") continue;
+    const { session, label } = one as Record<string, unknown>;
+    const agent = typeof session === "string" && session ? agents.find((a) => a?.session === session) : undefined;
+    if (!agent || typeof label !== "string" || !label.trim() || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label)) continue;
+    return { recipient_tag: { host: agent.host ?? null, session: agent.session!, label: label.trim() } };
+  }
+  return {};
+}
+
 /**
  * A reply as it is delivered: a saved reply's Resume that failed goes (`inboxSavedResume`): the reply arrived (the
  * session came back by itself), so nothing failed any more, and no run line says it didn't start.
@@ -937,6 +953,8 @@ export interface InboxDeliveryPresence {
   connection(session: string): InboxDeliveryConnection | null;
   /** The host a live session said it is (its poll, or an MCP call that named one). Absent or null: not known. */
   hostOf?(session: string): string | null;
+  /** The host a linked computer lists a session of its own with. Absent or null: not known. */
+  farHostOf?(session: string): string | null;
   /** Whether the session that asked is still there, with the sessions route's grace (`askerLive`). */
   askerLive(session: string): boolean;
   /** Whether a reply to this session starts it again (a launched thread's own session): it has not ended. Absent: never. */
@@ -6959,7 +6977,7 @@ export class InboxStore {
     const standing = inboxRemovedNow(messages).get(session);
     if (standing) return { removal: standing, root };
     // A swarm's member counts as in its thread, though it never wrote there (a sub-agent that joined).
-    const joined = this.swarmsByThread.get(threadId)?.members.find((m) => m.session === session);
+    const joined = this.swarmOf(threadId)?.members.find((m) => m.session === session);
     const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : undefined);
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
@@ -7029,6 +7047,7 @@ export class InboxStore {
       const known = out.get(session);
       if (known && known.machine !== machine) clash.add(session);
       else if (!known) out.set(session, { machine, host: host ?? null });
+      else known.host ??= host ?? null;
     };
     for (const message of this.threadMessages(threadId)) {
       if (message.author.kind === "agent") {
@@ -7257,6 +7276,10 @@ export class InboxStore {
         // A skill emoji's reply reads as its body to an agent (the `/<skill>` reply it is); the emoji is the window's.
         if (message.skill_reaction) {
           const { skill_reaction: _skill, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
+        if (message.recipient_tag) {
+          const { recipient_tag: _picked, ...rest } = out;
           out = rest as InboxMessageWire;
         }
         // A Grid nudge reads as its words to an agent: the mark is the window's.
@@ -9227,6 +9250,7 @@ export class InboxStore {
       ...(input.to && input.launch ? { launch: input.launch } : {}),
       ...(attachments.length > 0 ? { attachments: attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
       ...(tags.length > 0 ? { tags } : {}),
+      ...recipientTagOf([input.recipient_tag, ...(Array.isArray(input.tags) ? input.tags : [])], [to ?? (message.author.kind === "agent" ? message.author : null), handoff?.from]),
       ...(handoff
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
@@ -10153,6 +10177,10 @@ export class InboxStore {
       }
       if (readInboxVideoTime(annotation) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.time: the moment in seconds from the start (a number, 0 or more).", { field: "annotation.inboxVideo" });
+      }
+      const end = (annotation as { inboxVideo?: { end?: unknown } }).inboxVideo?.end;
+      if (end !== undefined && readInboxVideoEnd(annotation) === null) {
+        throw new InboxError("validation_error", "annotation.inboxVideo.end: where the stretch ends, in seconds, after its time.", { field: "annotation.inboxVideo" });
       }
       const mark = (annotation as { inboxVideo?: { mark?: unknown } }).inboxVideo?.mark;
       if (mark !== undefined && readInboxVideoMark(mark) === null) {
@@ -12479,6 +12507,8 @@ export class InboxStore {
      * to each of these, each with its own delivery, as a reply's tags are. `to`'s own session is never one of them.
      */
     tags?: InboxTag[];
+    /** `to`'s own session, picked with `@` too (`InboxMessage.recipient_tag`). */
+    recipient_tag?: unknown;
     /** Launch: the agent the Inbox starts for this thread (the server's record; `to` is then its placeholder). */
     launch?: InboxLaunchRecord;
     review_live?: InboxReviewLive;
@@ -12535,6 +12565,7 @@ export class InboxStore {
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
       ...(input.own_words === "" ? { own_words: "" } : {}),
       ...newMessageTags(input.tags, input.to.session),
+      ...recipientTagOf([input.recipient_tag], [input.to]),
       ...(input.launch ? { launch: input.launch } : {}),
       ...(input.review_live ? { review_live: input.review_live } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
@@ -13624,14 +13655,33 @@ export class InboxStore {
   // root carries `ghost_of`; it is never a row (`listRow`), and an agent's words reach other agents only there
   // (`isGhostSay`, `pendingFor`). The rules (who joins, what is said to whom) are packages/shared/inbox/swarm.ts's.
 
+  /**
+   * The host this Inbox knows `session` by: its connection's, else the one its messages, or a person's to it, last
+   * named, else its linked computer's list's; null when nothing names one. A sub-agent kept under its parent's session
+   * (`<session>~<n>`, swarm.ts) has its parent's.
+   */
+  hostOfSession(session: string): string | null {
+    const presence = this.deliveryPresence;
+    const known = (id: string) => presence?.hostOf?.(id) || this.messageIndexes.sessionHosts.get(id) || presence?.farHostOf?.(id) || null;
+    const parent = session.replace(/~\d+$/, "");
+    return known(session) ?? (parent !== session ? known(parent) : null);
+  }
+
+  /** A member that joined from a shell that named no host reads as the host its session is known by. */
+  private withKnownHosts(swarm: InboxSwarmRecord): InboxSwarmRecord {
+    if (swarm.members.every((member) => member.host)) return swarm;
+    return { ...swarm, members: swarm.members.map((member) => (member.host ? member : { ...member, host: this.hostOfSession(member.session) })) };
+  }
+
   /** A thread's swarm, or null. */
   swarmOf(threadId: string): InboxSwarmRecord | null {
-    return this.swarmsByThread.get(threadId) ?? null;
+    const swarm = this.swarmsByThread.get(threadId);
+    return swarm ? this.withKnownHosts(swarm) : null;
   }
 
   /** Every thread's swarm. */
   allSwarms(): InboxSwarmRecord[] {
-    return [...this.swarmsByThread.values()];
+    return [...this.swarmsByThread.values()].map((swarm) => this.withKnownHosts(swarm));
   }
 
   /** The thread a ghost thread belongs to; null when `threadId` is not a ghost thread. */
@@ -13818,9 +13868,16 @@ export class InboxStore {
     return message;
   }
 
-  /** A ghost thread's messages, oldest first, its root left out. */
+  /** A ghost thread's messages, oldest first, its root left out. An author with no host reads as its member does. */
   ghostMessages(ghostId: string): InboxMessage[] {
-    return this.ghostParents.has(ghostId) ? this.threadMessages(ghostId).filter((message) => message.id !== ghostId) : [];
+    if (!this.ghostParents.has(ghostId)) return [];
+    return this.threadMessages(ghostId)
+      .filter((message) => message.id !== ghostId)
+      .map((message) => {
+        const author = message.author;
+        const host = author.kind === "agent" && !author.host && author.session ? this.hostOfSession(author.session) : null;
+        return host ? { ...message, author: { ...author, host } as InboxMessage["author"] } : message;
+      });
   }
 
   /** A PR record's latest line in memory (its event, if any, is `apply`'s: `pullEventOf`). */

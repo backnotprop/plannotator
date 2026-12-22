@@ -13,7 +13,7 @@ import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
 import { PrototypeWindow } from '../components/prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from '../components/prototypeOptions';
-import { questionPrototypePages } from '../prototypes';
+import { pressedQuestion, questionPrototypePages, type PrototypePress } from '../prototypes';
 import { choiceLetters } from '../optionSets';
 import { emptyAnswerFor } from '../thread/helpers';
 import { readWithRetries } from './readRetry';
@@ -55,7 +55,7 @@ export function DecisionPrototype({
   onPick,
   onClose,
 }: {
-  proto: { messageId: string; key: string };
+  proto: PrototypePress;
   held: HeldThread | null;
   /** The question's answer now (its draft, or one on its way). */
   answers: QuestionAnswer | null;
@@ -66,16 +66,17 @@ export function DecisionPrototype({
   const { model: files, patch } = useThreadAttachments(thread?.thread_id ?? '', null, 0);
   const allFiles = useMemo(() => [...(files?.attachments ?? []), ...(files?.inline_images ?? [])], [files]);
   const message = thread?.messages.find((m) => m.id === proto.messageId);
-  const q = message?.questions?.find((x) => x.key === proto.key);
-  if (!thread || !message || !q) return null;
-  const letters = choiceLetters(q.choices.map((c) => c.label));
-  const { pages, shared } = questionPrototypePages(q, message, thread.project.root);
-  const options: PrototypeOption[] = q.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: c.recommended, page: pages[i] ?? null }));
+  const q = message && pressedQuestion(message.questions, proto);
+  const shown = q ?? proto.question;
+  if (!thread || !message || !shown) return null;
+  const letters = choiceLetters(shown.choices.map((c) => c.label));
+  const { pages, shared } = questionPrototypePages(shown, message, thread.project.root);
+  const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null }));
   if (!options.some((o) => o.page)) return null;
-  const locked = !isAgentAuthor(message.author) || !inboxStillAnswerable(q);
+  const locked = !q || !isAgentAuthor(message.author) || !inboxStillAnswerable(q);
   return (
     <PrototypeWindow
-      key={`${message.id}/${q.key}`}
+      key={`${message.id}/${proto.key}`}
       threadId={thread.thread_id}
       options={options}
       start={openingOption(options)}
@@ -86,6 +87,7 @@ export function DecisionPrototype({
       attachments={allFiles}
       onSaved={(record) => patch((list) => [...list.filter((r) => r.id !== record.id), record])}
       onPick={(label) => {
+        if (!q) return;
         const base = answers ?? emptyAnswerFor(message, { key: q.key, prompt: q.prompt, question: q });
         // Pick one: the option alone (no Other); pick any: added to what is ticked. Never a skip.
         const { other, skipped: _skipped, ...rest } = base;

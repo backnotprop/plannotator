@@ -27,6 +27,8 @@ const LOCAL_WINDOW_WRITES: readonly string[] = ["POST projects/:id/name", "POST 
 const OWN_COMMANDS: Readonly<Record<string, string>> = {
   // inbox-approvals-command.ts
   "POST messages/:id/approval": "inbox approvals link | add | out",
+  // card-command.ts
+  "POST cards": "card create",
 };
 
 const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
