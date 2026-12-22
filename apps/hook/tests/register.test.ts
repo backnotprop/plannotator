@@ -1719,7 +1719,7 @@ describe('register', () => {
       const calls: { url: string; body: any }[] = []
       let delivered = false
       const words = '/mattpocock-skills:grill-me the release plan'
-      const reply = { type: 'reply', id: 'msg_reply', thread_id: 'msg_1', reply_to: 'msg_1', subject: 'Ship it?', body: words, words_length: words.length, url: 'http://localhost:5150/#thread=msg_1' }
+      const reply = { type: 'reply', id: 'msg_reply', thread_id: 'msg_1', reply_to: 'msg_1', subject: 'Ship it?', body: words, slash: { name: 'mattpocock-skills:grill-me', args: 'the release plan', body: '' }, url: 'http://localhost:5150/#thread=msg_1' }
       const w = world(on, {
         files: withRegistry(),
         env,

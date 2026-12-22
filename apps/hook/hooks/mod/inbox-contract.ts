@@ -1791,6 +1791,13 @@ export function parseInboxRegistry(text: string | null | undefined): InboxRegist
   return null
 }
 
+/** `InboxReplyCommand.slash`. */
+export interface InboxSlash {
+  name: string
+  args: string
+  body: string
+}
+
 /**
  * One thing the person sent the polling session: a `reply` to a message it
  * sent, or a `message` the person wrote to it with New message (plan step 8),
@@ -1866,15 +1873,15 @@ export interface InboxReplyCommand {
    */
   now?: boolean
   /**
-   * How much of `body`, from its start, is the person's own words as they
-   * wrote them (the composer's skills block included); the rest is what the
-   * Inbox adds under them (where they wrote it, attached files, a quoted
-   * review, a swarm's join line). The Claude Code mod runs a slash command
-   * from these words alone (`inbox-commands.ts`). Absent when the body is not
-   * the person's words: a Tidy, a 👍, a notice, a coordinator's message, a
-   * reply with no words; an older Inbox never sends it.
+   * The person's own words are a slash command (`/name args`), read by the
+   * Inbox from those words alone. `body`: what of the wake still goes to the
+   * agent when the command runs (their answers, files, a quote, where they
+   * wrote it). The Claude Code mod runs it when its session has a command of
+   * that name (`inbox-commands.ts`); every other connection, and one without
+   * the command, words `InboxReplyCommand.body` as before. An older Inbox
+   * never sends it.
    */
-  words_length?: number
+  slash?: InboxSlash
   /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they
@@ -2716,19 +2723,17 @@ function inboxPlainCommand(command: InboxReplyCommand): boolean {
  * The messages that go in with `first`, as one turn (owner, 2026-12-14: "When it finishes, all together"): the plain
  * ones waiting after it in the same thread, in the order they were written, up to the first that needs a wake of its
  * own. `first` leads the answer. `urgent` (Send now): only up to the newest one the person sent now, so a message
- * written after the press still waits. Another thread's messages never share the turn. `alone`: the host's own
- * "needs a turn of its own" (the Claude Code mod's slash command), held like a note: the group stops before it.
+ * written after the press still waits. Another thread's messages never share the turn.
  */
-export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false, alone: (command: InboxReplyCommand) => boolean = () => false): InboxReplyCommand[] {
-  const plain = (command: InboxReplyCommand) => inboxPlainCommand(command) && !alone(command)
+export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false): InboxReplyCommand[] {
   const at = waiting.findIndex((command) => command.id === first.id)
-  if (at < 0 || !plain(first)) return [first]
+  if (at < 0 || !inboxPlainCommand(first)) return [first]
   const group = [first]
   let chars = first.body.length
   for (const command of waiting.slice(at + 1)) {
     if (command.thread_id !== first.thread_id) continue
     chars += command.body.length
-    if (!plain(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
+    if (!inboxPlainCommand(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
     group.push(command)
   }
   if (!urgent) return group

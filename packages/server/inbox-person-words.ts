@@ -1,22 +1,34 @@
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 
-/**
- * `words_length` (connection.ts): how much of the finished wake's body, from its start, is the person's own words.
- * Undefined unless the person wrote it (not an agent, a coordinator, Ship, or one of the Inbox's own notes), with words,
- * and the body starts with them. Decided once on the finished wake (inbox.ts `replyCommandWorded`): the Inbox only adds
- * its own lines AFTER the person's words (where they wrote it, files, a quoted review, a swarm's join line, a step
- * notice), so whatever it added, the words are still the body's start.
- */
-export function personWordsLength(reply: InboxMessage, command: InboxReplyCommand): number | undefined {
-  if (reply.author.kind !== "person" || reply.coordinator_note || reply.ship_note) return undefined;
-  if (command.ack_of || command.moved || command.tidy || command.handed_away || command.notice || command.note) return undefined;
-  if (reply.body.trim() === "" || !command.body.startsWith(reply.body)) return undefined;
-  return reply.body.length;
+/** `/name args`: the name, then everything after it (later lines included). */
+const SLASH_RE = /^\/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/;
+
+/** The person's own words, apart from everything the Send and the Inbox add; "" when the message is not theirs. */
+function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
+  if (reply.author.kind !== "person" || reply.coordinator_note || reply.ship_note) return "";
+  if (command.ack_of || command.moved || command.tidy || command.handed_away || command.notice || command.note) return "";
+  // Worded as something else than the person's words to this session: never run there.
+  if (command.reask || command.handoff || command.subagent) return "";
+  // A thread's first message is their words and the skills block; any other keeps them apart (`own_words`).
+  return (reply.own_words ?? (reply.started_by_person ? withoutInboxSkillsBlock(reply.body) : "")).trim();
 }
 
-/** The finished wake with `words_length` when the person's words start its body (`personWordsLength`). */
-export function withPersonWords(reply: InboxMessage, command: InboxReplyCommand): InboxReplyCommand {
-  const words = personWordsLength(reply, command);
-  return words === undefined ? command : { ...command, words_length: words };
+/**
+ * The finished wake with `slash` (connection.ts) when the person's own words are a slash command: its name and
+ * arguments read from those words alone, and `body`, what of the wake still goes to the agent once the command runs
+ * (their answers, files, a quote, where they wrote it, the other skills they picked).
+ */
+export function withSlash(reply: InboxMessage, command: InboxReplyCommand): InboxReplyCommand {
+  const words = personWords(reply, command);
+  const [, name, args = ""] = SLASH_RE.exec(words) ?? [];
+  if (!name) return command;
+  // Without the still-open sentence, as the wake leaves it out. The words are paragraphs of their own there.
+  const wake = `\n\n${inboxWakeCommand(command).body}\n\n`;
+  const at = wake.indexOf(`\n\n${words}\n\n`);
+  if (at < 0) return command;
+  const before = wake.slice(0, at).trim();
+  const after = withoutInboxSkill(wake.slice(at + words.length + 2).trim(), name);
+  return { ...command, slash: { name, args, body: [before, after].filter(Boolean).join("\n\n") } };
 }

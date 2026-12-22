@@ -281,7 +281,7 @@ import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
-import { withPersonWords } from "./inbox-person-words";
+import { withSlash } from "./inbox-person-words";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
@@ -6075,7 +6075,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const author = store.message(messageId)?.author;
     return author?.kind === "agent" && author.session === session;
   };
-  const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
+  /** The wake, with the slash command the person's words are (inbox-person-words.ts), read once everything is in it. */
+  const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => withSlash(reply, replyCommandInWords(reply, sendNow, session));
+  const replyCommandInWords = (reply: InboxMessage, sendNow: boolean, session: string | null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
     const receiver = session ?? store.recipientOf(reply)?.session ?? null;
     const wake = swarmWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn());
@@ -6083,8 +6085,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A coordinator's tell, answer or plan is itself a notice (moved). It too starts the worker's next turn.
     const body = receiver && !one && !wake.tidy && !wake.ack_of && !wake.handed_away && (!wake.moved || reply.coordinator_note) && agentStepsOn()
       ? store.withStepNotice(reply, receiver, wake.body) : wake.body;
-    // Where the person's words end (inbox-person-words.ts): every line the Inbox adds goes under them, so decided here.
-    const command = withPersonWords(reply, body === wake.body ? wake : { ...wake, body });
+    const command = body === wake.body ? wake : { ...wake, body };
     // A Tidy body is written when the run starts: with steps turned off since, it goes without its steps lines.
     if (command.tidy && !stepsOn()) return { ...command, body: inboxTidyBodyStepsOff(command.body) };
     // Never on a Tidy, a 👍, a hand-off notice or the note that questions moved: those are not about the thread's work.

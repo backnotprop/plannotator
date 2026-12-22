@@ -369,6 +369,18 @@ test("an answer to a subagent's question wakes its session with who asked, even 
   expect(inboxWakeReplyingLine(command!.context.replying_to, Date.now())).toContain('your subagent "Job a1" (agent a1)');
 });
 
+// Catches: the session running a command the person wrote to one of its subagents.
+test("a slash command written to a subagent is words for it; written to the session, it is the session's to run", async () => {
+  const { server, base, id, bridge } = await inbox(true);
+  const poll = async () => (await bridge(INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: "/tmp", started_at: 1, busy: true, [INBOX_SUBAGENTS_DO_FIELD]: true })).commands as InboxReplyCommand[];
+  await poll();
+  const send = (key: string, more: object) =>
+    fetch(`${base}/api/inbox/messages/${id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, words: "/grill-me now", idempotency_key: key, ...more }) });
+  await send("s1", { subagent: "sess-1.a1" });
+  await send("s2", {});
+  expect((await poll()).map((command) => [command.subagent?.id, command.slash?.name])).toEqual([["a1", undefined], [undefined, "grill-me"]]);
+});
+
 test("the person writes to one subagent, answers its question, or stops it: each goes to that one, and an unknown one is refused", async () => {
   const { server, base, id, call, bridge, get } = await inbox(true);
   const press = async (path: string, body: object) => {

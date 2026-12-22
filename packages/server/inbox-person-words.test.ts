@@ -1,32 +1,25 @@
 /**
- * `words_length` on a wake (inbox-person-words.ts): where the person's own words end in the body, so the Claude Code
- * mod runs a slash command from those words alone (apps/hook/hooks/mod/inbox-commands.ts). Proved through a running
- * Inbox (temp data dir, loopback): the person's reply, the connection's poll. The Inbox only adds its own lines after
- * the person's words; whatever it adds, the words are still the body's start.
+ * `slash` on a wake (inbox-person-words.ts): the slash command the person's own words are, which the Claude Code mod
+ * runs (apps/hook/hooks/mod/inbox-commands.ts). Proved through a running Inbox (temp data dir, loopback): the person's
+ * reply, the connection's poll. Whatever the Send and the Inbox add around the words goes to Claude, never into the
+ * command's arguments.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
-import { composeInboxSkillsBlock, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
+import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose";
+import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
-import { SWARM_SKILL, swarmJoinLine } from "@plannotator/core/swarm-skill";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { personWordsLength } from "./inbox-person-words";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
 const clients: Client[] = [];
-const experimental = process.env.PLANNOTATOR_EXPERIMENTAL;
 
 afterEach(async () => {
-  if (experimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
-  else process.env.PLANNOTATOR_EXPERIMENTAL = experimental;
   for (const client of clients.splice(0)) await client.close().catch(() => {});
   for (const server of servers.splice(0)) server.stop();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -34,9 +27,10 @@ afterEach(async () => {
 
 const OWNER = "cc-owner";
 const OTHER = "cc-other";
+const ASK = "Which page first?\n\n:::question\nWhich?\n- [ ] Red\n- [ ] Blue\n:::";
 const WORDS = "/grill-me the plan for the pricing page";
 
-async function world(options: { setAsideDelayMs?: number } = {}) {
+async function world({ ask = "Which page first?", ...options }: { ask?: string; setAsideDelayMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-person-words-")));
   roots.push(root);
   const project = join(root, "harbor");
@@ -65,94 +59,137 @@ async function world(options: { setAsideDelayMs?: number } = {}) {
   };
   const result = await client.callTool({
     name: "send_message",
-    arguments: { body: "Which page first?", project_path: project, agent_session: OWNER, agent_host: "claude-code", agent_name: "Claude Code" },
+    arguments: { body: ask, project_path: project, agent_session: OWNER, agent_host: "claude-code", agent_name: "Claude Code" },
     _meta: { [INBOX_WAKES_META_KEY]: true },
   });
-  const asked = result.structuredContent as { message_id: string; thread_id: string };
+  const asked = result.structuredContent as { message_id: string; thread_id: string; questions: { key: string }[] };
   await poll(OWNER);
   await poll(OTHER, other);
   const reply = (words: string, extra: Record<string, unknown> = {}) =>
     post(`/api/inbox/messages/${asked.message_id}/reply`, { idempotency_key: `k-${Math.random()}`, words, ...extra }).then((r) => r.reply as { id: string });
-  return { server, project, other, asked, poll, post, reply };
+  /** The person's answer to `ASK`. */
+  const blue = () => ({ key: asked.questions[0]!.key, revision: 0, answer: { v: 1, key: asked.questions[0]!.key, kind: "single", prompt: "Which?", selected: ["Blue"] } });
+  return { blue, server, project, other, asked, poll, post, reply };
 }
 
-/** The person's words as the connection reads them: the body's start, `words_length` long. */
-const wordsOf = (command: InboxReplyCommand | undefined) => (command && typeof command.words_length === "number" ? command.body.slice(0, command.words_length) : null);
+/** The command those words are, with nothing left for the agent beside it. */
+const SLASH = { name: "grill-me", args: "the plan for the pricing page", body: "" };
 
-// Catches: a slash command in a plain reply to the thread's owner never running (no `words_length` on the owner's wake).
-test("the owner's wake says where the person's words end", async () => {
+// Catches: a slash command in a plain reply to the thread's owner never running (no `slash` on the owner's wake).
+test("the owner's wake carries the command the words are", async () => {
   const w = await world();
   const sent = await w.reply(WORDS);
   const command = (await w.poll(OWNER)).find((c) => c.id === sent.id);
-  expect(wordsOf(command)).toBe(WORDS);
+  expect(command?.slash).toEqual(SLASH);
+});
+
+// Catches: later lines dropped from the arguments, a name cut at `:` or `-`, or a command started by words that only mention one.
+test("the first word is the name and all the rest its arguments; words that only mention a command are words", async () => {
+  const w = await world();
+  const read = async (words: string) => {
+    const sent = await w.reply(words);
+    return (await w.poll(OWNER)).find((c) => c.id === sent.id)!.slash ?? null;
+  };
+  expect(await read("/mattpocock-skills:implement 55\nKeep the old API.\n\nStop after step 1.")).toEqual({ name: "mattpocock-skills:implement", args: "55\nKeep the old API.\n\nStop after step 1.", body: "" });
+  expect(await read("/radar")).toEqual({ name: "radar", args: "", body: "" });
+  for (const words of ["please run /implement 3", "/home/ml/x is broken", "/ what now"]) expect([words, await read(words)]).toEqual([words, null]);
+});
+
+// Catches: the answers the Send adds under the words becoming the command's arguments, or lost to Claude.
+test("a reply that also answers a question: the arguments are the words alone, the answer still goes to Claude", async () => {
+  const w = await world({ ask: ASK });
+  const sent = await w.reply(WORDS, { questions: [w.blue()] });
+  const command = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(command.slash).toMatchObject({ name: "grill-me", args: "the plan for the pricing page" });
+  expect(command.slash!.body).toContain("Blue");
+  expect(command.slash!.body).not.toContain("the plan for the pricing page");
+});
+
+/** The block the composer puts under the words for the skills picked there, each with its instructions. */
+const pickedBlock = (...names: string[]) => {
+  const refs = names.map((name) => ({ name, root: "claude", humanOnly: true }) as SkillCatalogEntry);
+  const contents = new Map(names.map((name) => [name, { content: `STEPS OF ${name}`, truncated: false, dir: `/skills/${name}`, path: `/skills/${name}/SKILL.md` }]));
+  return composeInboxSkillsBlock(refs, contents, INBOX_REPLY_SKILL_AUDIENCE);
+};
+
+// Catches: the picked skills' SKILL.md handed to the command as its arguments, the command's own SKILL.md read twice,
+// or the other picked skills and the answers after the block lost.
+test("with skills picked and a question answered: Claude still gets the other skills and the answer, not the command's own instructions", async () => {
+  const w = await world({ ask: ASK });
+  const sent = await w.reply(`${WORDS}\n\n${pickedBlock("grill-me", "tdd")}`, { questions: [w.blue()] });
+  const { slash } = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(slash).toMatchObject({ name: SLASH.name, args: SLASH.args });
+  expect(slash!.body).not.toContain("STEPS OF grill-me");
+  expect(slash!.body).not.toContain("- `grill-me`");
+  // The Inbox's own note about grill-me (where the interview asks) stays true for the command's turn.
+  expect(slash!.body).toContain("BEGIN PLANNOTATOR NOTE: grill-me");
+  expect(slash!.body).toContain("- `tdd`");
+  expect(slash!.body).toContain("STEPS OF tdd");
+  expect(slash!.body).toContain("Blue");
+});
+
+// Catches: an empty "Skills referenced" heading left for Claude when the command was the only skill picked.
+test("the command the only skill picked: nothing of the block is left", async () => {
+  const w = await world();
+  const sent = await w.reply(`/tdd add parsing\n\n${pickedBlock("tdd")}`);
+  expect((await w.poll(OWNER)).find((c) => c.id === sent.id)!.slash).toEqual({ name: "tdd", args: "add parsing", body: "" });
+});
+
+// Catches: a command under a quoted message read as words (the quote opens the body), or the quote lost to Claude.
+test("a reply that quotes a message: the command runs with its arguments, the quote goes to Claude", async () => {
+  const w = await world();
+  const sent = await w.reply(WORDS, { quote: { of: w.asked.message_id } });
+  const { slash } = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(slash).toMatchObject({ name: SLASH.name, args: SLASH.args });
+  expect(slash!.body).toContain("Which page first?");
+});
+
+// Catches: an attached file's path in the arguments, or the file lost to Claude.
+test("a reply with a file: the file goes to Claude, not into the arguments", async () => {
+  const w = await world();
+  const upload = await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/uploads?name=prices.csv&serverSession=${w.server.serverSession}`, { method: "POST", headers: { "Content-Type": "text/csv" }, body: "a,b" });
+  const { upload: file } = (await upload.json()) as { upload: { upload_id: string } };
+  const sent = await w.reply(WORDS, { uploads: [file.upload_id] });
+  const { slash } = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(slash).toMatchObject({ name: SLASH.name, args: SLASH.args });
+  expect(slash!.body).toContain("prices.csv");
+});
+
+// Catches: a command that opens a new thread (its words are kept in the body alone) never running, or run with the skills block.
+test("a New message: the same, read from the thread's first message", async () => {
+  const w = await world();
+  const { message } = (await w.post("/api/inbox/messages", { to: { session: OWNER }, body: `/tdd add parsing\n\n${pickedBlock("tdd")}`, idempotency_key: "new-1" })) as { message: { id: string } };
+  expect((await w.poll(OWNER)).find((c) => c.id === message.id)!.slash).toEqual({ name: "tdd", args: "add parsing", body: "" });
 });
 
 // Catches: a slash command in a reply that tags another session never running there (the tag path's wake).
-test("a tagged session's wake says where the person's words end", async () => {
+test("a tagged session's wake carries the command the words are", async () => {
   const w = await world();
   const sent = await w.reply(WORDS, { tags: [{ host: "claude-code", session: OTHER, label: "Claude Code (docs)" }] });
   const command = (await w.poll(OTHER, w.other)).find((c) => c.id === sent.id);
   expect(command?.tagged).toBeDefined();
-  expect(wordsOf(command)).toBe(WORDS);
+  expect(command?.slash).toEqual(SLASH);
 });
 
-// Catches: the step notice the Inbox adds under the words turning them into the command's arguments, or dropping the
-// field because the body grew.
-test("a step notice added under the words leaves them where they were", async () => {
+// Catches: the step notice the Inbox adds under the words becoming the command's arguments, or lost to Claude.
+test("a step notice added under the words still goes to Claude, never into the arguments", async () => {
   const w = await world();
   const agent = { kind: "agent" as const, host: "claude-code", session: OWNER, name: "Claude Code" };
   w.server.store.setThreadSteps({ thread_id: w.asked.thread_id, agent, steps: [{ step: "Draft", status: "doing" }] });
   w.server.store.setThreadSteps({ thread_id: w.asked.thread_id, agent, steps: [{ step: "Draft", status: "done" }], correction: { by: "Coordinator", why: "It shipped." } });
   const sent = await w.reply(WORDS);
   const command = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
-  expect(command.body).toContain("It shipped.");
-  expect(wordsOf(command)).toBe(WORDS);
-});
-
-// Catches: a swarm's join line under the words reaching the command's arguments.
-test("a swarm's join line added under the words leaves them where they were", async () => {
-  process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
-  const w = await world();
-  const ref = { name: SWARM_SKILL.name, root: INBOX_BUILTIN_SKILL_ROOT, humanOnly: true } as SkillCatalogEntry;
-  const block = composeInboxSkillsBlock([ref], new Map([[SWARM_SKILL.name, inboxBuiltinSkillContent(ref, false)!]]), INBOX_MESSAGE_SKILL_AUDIENCE);
-  const words = `Add per-berth pricing. /swarm\n\n${block}`;
-  const project = w.server.store.ensureProject({ name: "harbor", root: w.project });
-  const root = w.server.store.startPersonThread({ project_id: project.id, body: words, idempotency_key: "k-swarm", to: { host: "claude-code", session: OWNER } }).message;
-  const command = (await w.poll(OWNER)).find((c) => c.id === root.id)!;
-  expect(command.body.endsWith(swarmJoinLine(root.id))).toBe(true);
-  expect(wordsOf(command)).toBe(words);
+  expect(command.slash).toMatchObject({ name: SLASH.name, args: SLASH.args });
+  expect(command.slash!.body).toContain("It shipped.");
 });
 
 // Catches: the person's 👍 (a wake the Inbox words itself) being read as their words, so a body that starts with `/`
 // would run a command.
-test("a 👍 says no words", async () => {
+test("a 👍 is no command", async () => {
   const w = await world({ setAsideDelayMs: 50 });
   await w.post(`/api/inbox/messages/${w.asked.message_id}/ack`, {});
   await new Promise((r) => setTimeout(r, 200));
   const command = (await w.poll(OWNER)).find((c) => c.ack_of);
   expect(command).toBeDefined();
-  expect(command!.words_length).toBeUndefined();
-});
-
-const person = { kind: "person" } as InboxMessage["author"];
-const message = (extra: Partial<InboxMessage>): InboxMessage => ({ id: "msg_1", thread_id: "msg_0", author: person, body: WORDS, ...extra }) as InboxMessage;
-const wake = (extra: Partial<InboxReplyCommand> = {}): InboxReplyCommand => ({ type: "reply", id: "msg_1", thread_id: "msg_0", reply_to: "msg_0", subject: null, body: `${WORDS}\n\nadded`, url: "", ...extra });
-
-// Catches: one of the Inbox's own notes (written in the person's name or not) being read as the person's words.
-test("the Inbox's own notes, an agent's words and a body that does not start with the words say no words", () => {
-  expect(personWordsLength(message({}), wake())).toBe(WORDS.length);
-  const none: [string, InboxMessage, InboxReplyCommand][] = [
-    ["an agent's message", message({ author: { kind: "agent", host: "claude-code", session: "s" } as InboxMessage["author"] }), wake()],
-    ["a coordinator's message", message({ coordinator_note: { kind: "tell" } } as Partial<InboxMessage>), wake()],
-    ["Ship's note", message({ ship_note: {} } as Partial<InboxMessage>), wake()],
-    ["a Tidy", message({}), wake({ tidy: true })],
-    ["a 👍", message({}), wake({ ack_of: "msg_0" })],
-    ["moved questions", message({}), wake({ moved: true })],
-    ["a notice", message({}), wake({ notice: "Ghost thread" } as Partial<InboxReplyCommand>)],
-    ["a hand-off notice", message({}), wake({ handed_away: { to: "Pi" } })],
-    ["the Inbox's own note", message({}), wake({ note: true } as Partial<InboxReplyCommand>)],
-    ["no words", message({ body: "  " }), wake({ body: "  \n\nadded" })],
-    ["words not at the start", message({}), wake({ body: `before\n\n${WORDS}` })],
-  ];
-  for (const [what, reply, command] of none) expect([what, personWordsLength(reply, command)]).toEqual([what, undefined]);
+  expect(command!.slash).toBeUndefined();
 });

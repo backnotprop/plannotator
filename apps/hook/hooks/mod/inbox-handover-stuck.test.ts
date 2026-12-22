@@ -331,7 +331,7 @@ describe('slash commands across a hand-over that never lands', () => {
   // Catches: the next slash command's run replacing the stuck one's, so the stuck one's note says "starts next" when it
   // lands late and nothing runs.
   test('two slash commands, the first stuck: each runs after its own turn, the late one too', async () => {
-    const slash = (id: string, body: string): InboxReplyCommand => ({ ...reply(id, body), words_length: body.length }) as InboxReplyCommand
+    const slash = (id: string, body: string): InboxReplyCommand => ({ ...reply(id, body), slash: { name: 'mattpocock-skills:grill-me', args: body.split(' ').slice(1).join(' '), body: '' } })
     const first = slash('msg_slash1', '/mattpocock-skills:grill-me the plan')
     const second = slash('msg_slash2', '/mattpocock-skills:grill-me the rollout')
     const { host, link, delivered } = world([first, second])
@@ -348,15 +348,15 @@ describe('slash commands across a hand-over that never lands', () => {
     await ticks(host, 75)
     // The first is stuck; the second goes in, and its turn runs its own command.
     expect(delivered).toEqual([second.id])
-    link.slashCommands.turnStarted('turn-2', wakeOf(second.id))
-    link.slashCommands.turnEnded('turn-2', false)
+    link.onMainTurnStart('turn-2', wakeOf(second.id))
+    link.onMainTurnComplete('turn-2', false)
     await ticks(host, 1)
     expect(ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the rollout' }])
     // The first lands late: its turn runs its command.
     land!()
     await ticks(host, 3)
-    link.slashCommands.turnStarted('turn-1', wakeOf(first.id))
-    link.slashCommands.turnEnded('turn-1', false)
+    link.onMainTurnStart('turn-1', wakeOf(first.id))
+    link.onMainTurnComplete('turn-1', false)
     await ticks(host, 1)
     expect(ran).toEqual([
       { command: 'mattpocock-skills:grill-me', args: 'the rollout' },

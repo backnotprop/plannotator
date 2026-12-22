@@ -182,32 +182,22 @@ describe('a slash command sent from the Inbox', () => {
     expect(session.host.toasts[0]).toContain('unknown command')
   }, 40_000)
 
-  // Catches: an Inbox message resetting or reconfiguring the session.
-  test('a built-in never runs: its words go in as words', async () => {
+  // Catches: an Inbox message resetting the session (`/clear`), running a bundled skill or an MCP prompt, or one of
+  // these running because a command of the person's shares its name.
+  test("a built-in, one of Claude Code's own plugins' commands and an MCP prompt never run: their words go in as words", async () => {
     const { session, reply } = await world()
-    const id = await reply('k1', '/clear')
-    const wake = await wakeOf(session, id)
-    expect(wake).toContain('\n\n/clear\n\n')
-    await Bun.sleep(500)
-    expect(session.host.ran).toEqual([])
-  }, 40_000)
-
-  // Catches: a bundled skill the person also has a skill or command for (`/loop`) running from the Inbox.
-  test("a built-in's name never runs, even when a command of the person's has it too", async () => {
-    const { session, reply } = await world()
-    session.host.commands = [...COMMANDS, { name: 'loop', source: 'user' }, { name: 'loop', source: 'builtin' }]
-    const id = await reply('k1', '/loop 5m check the deploy')
-    expect(await wakeOf(session, id)).toContain('\n\n/loop 5m check the deploy\n\n')
-    await Bun.sleep(500)
-    expect(session.host.ran).toEqual([])
-  }, 40_000)
-
-  // Catches: one of Claude Code's own commands that it ships as a plugin (`/diff`, as `$.command.list` gives it on 2.1.355) run from the Inbox.
-  test("a command Claude Code ships as its own plugin never runs", async () => {
-    const { session, reply } = await world()
-    session.host.commands = [...COMMANDS, { name: 'diff', source: 'plugin', plugin: 'cc-plugin-diff' }]
-    const id = await reply('k1', '/diff')
-    expect(await wakeOf(session, id)).toContain('\n\n/diff\n\n')
+    // Sources and plugin names as `$.command.list` gives them on Claude Code 2.1.355.
+    session.host.commands = [
+      ...COMMANDS,
+      { name: 'loop', source: 'user' },
+      { name: 'loop', source: 'builtin' },
+      { name: 'diff', source: 'plugin', plugin: 'cc-plugin-diff' },
+      { name: 'srv:summarize', source: 'mcp' },
+    ]
+    for (const words of ['/clear', '/loop 5m check the deploy', '/diff', '/srv:summarize', '/unknown one']) {
+      const id = await reply(words, words)
+      expect(await wakeOf(session, id)).toContain(`\n\n${words}\n\n`)
+    }
     await Bun.sleep(500)
     expect(session.host.ran).toEqual([])
   }, 40_000)
@@ -271,7 +261,7 @@ describe('a slash command sent from the Inbox', () => {
 })
 
 describe('next to replies for a subagent', () => {
-  const said = (id: string, body: string, more: Record<string, unknown> = {}) => ({ type: 'reply', id, thread_id: 'msg_t1', reply_to: 'msg_q1', subject: 'Release', body, words_length: body.length, url: 'http://127.0.0.1:4100/', ...more })
+  const said = (id: string, body: string, more: Record<string, unknown> = {}) => ({ type: 'reply', id, thread_id: 'msg_t1', reply_to: 'msg_q1', subject: 'Release', body, ...(body.startsWith('/') ? { slash: { name: body.slice(1).split(' ')[0], args: body.split(' ').slice(1).join(' '), body: '' } } : {}), url: 'http://127.0.0.1:4100/', ...more })
   const FOR_ONE = { subagent: { id: 'a1', name: 'Job 1' } }
 
   /** A memory host: the long poll lists `first`, every later look `then`, less what was delivered. */
@@ -312,10 +302,8 @@ describe('next to replies for a subagent', () => {
     await ticks(12)
     const submits = host.submits.map(String)
     submits.forEach((text, n) => {
-      link.onMainTurnStart()
-      link.slashCommands.turnStarted(`turn-${n}`, text)
-      link.onMainTurnComplete(`turn-${n}`)
-      link.slashCommands.turnEnded(`turn-${n}`, false)
+      link.onMainTurnStart(`turn-${n}`, text)
+      link.onMainTurnComplete(`turn-${n}`, false)
     })
     await ticks(1)
     return { submits, told, ran, listed }
@@ -329,16 +317,6 @@ describe('next to replies for a subagent', () => {
     expect(submits).toHaveLength(1)
     for (const id of ['msg_r1', 'msg_r2', 'msg_r3']) expect(submits[0]).toContain(`(${id})`)
     expect(listed.count).toBe(1)
-  })
-
-  // Catches: the session running a command the person wrote to one of its subagents.
-  test('a command for a subagent that could not be handed to it is passed on as words, never run by the session', async () => {
-    const reply = said('msg_r1', '/mattpocock-skills:grill-me now', FOR_ONE)
-    const { submits, ran } = await linkWorld([reply], [reply], false)
-    expect(submits).toHaveLength(1)
-    expect(submits[0]).toContain('[This is for your subagent "Job 1" (agent a1)')
-    expect(submits[0]).toContain('\n\n/mattpocock-skills:grill-me now\n\n')
-    expect(ran).toEqual([])
   })
 
   // Catches: a group that swallows the subagent's reply, or the command, that came in while it was put together.

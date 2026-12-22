@@ -23,7 +23,7 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
-import type { OutboxEntry } from "./inbox-outbox";
+import { OUTBOX_MAX_BODY_BYTES, type OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
 
@@ -41,6 +41,8 @@ const FAR_AGENTS_FRESH_MS = 5_000;
 const FAR_AGENTS_WAIT_MS = 1_500;
 const FAR_AGENTS_MAX = 60;
 const FAR_REPLY_BODY_MAX = 200_000;
+/** Room for the write's own fields (ids, session, host) beside its command in what one held write may be. */
+const FAR_WAKE_FIELDS_BYTES = 4 * 1024;
 
 export interface FarTagsDeps {
   store: InboxStore;
@@ -249,6 +251,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return [...near, ...far].sort((a, b) => order.indexOf(a.session) - order.indexOf(b.session));
   };
 
+  /** The wake, its slash command left out when saying it beside the words would make it too big to hold: the words go in. */
+  const commandFor: FarTagsDeps["commandFor"] = (reply, session, now) => {
+    const command = deps.commandFor(reply, session, now);
+    return command.slash && JSON.stringify(command).length > OUTBOX_MAX_BODY_BYTES - FAR_WAKE_FIELDS_BYTES ? { ...command, slash: undefined } : command;
+  };
+
   const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
@@ -266,7 +274,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, command: commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -283,7 +291,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = farWakeKey(reply.id, session);
         if (deps.heldWrite(key)) continue;
         try {
-          const command = deps.commandFor(reply, session, false);
+          const command = commandFor(reply, session, false);
           void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.

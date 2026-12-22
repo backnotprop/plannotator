@@ -295,7 +295,7 @@ describe("a main turn aborted: the person's stop or the mod's own", () => {
   test('a main turn start lifts the stop', async () => {
     const w = world([reply(1)])
     await w.link.onMainTurnAborted()
-    w.link.onMainTurnStart()
+    w.link.onMainTurnStart('turn-1', '')
     w.refuse(LEFT_QUEUE)
     w.link.start()
     await ticks(w.host, 3)

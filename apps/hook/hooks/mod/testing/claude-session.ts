@@ -19,7 +19,7 @@ import { submitOrThrow, type Host, type HttpResult, type ProcessResult } from '.
 import { discoverInboxTools } from '../inbox'
 import { disposesOnSessionEnd, healAction } from '../self-heal'
 import type { InboxToolInfo } from '../inbox-contract'
-import type { CommandRun, ListedCommand } from '../inbox-commands'
+import type { ListedCommand } from '../inbox-commands'
 
 /** What Claude Code's `$.prompt.submit` resolves `{ drop }` with after the person stopped the session. */
 export const STOPPED_DROP_REASON = 'the session was stopped and nobody has sent input since'
@@ -59,7 +59,7 @@ export interface RealHost extends Host {
   /** What `$.command.list()` answers. */
   commands: ListedCommand[]
   /** The commands `$.command.run` was asked to run, in order. */
-  ran: CommandRun[]
+  ran: { command: string; args: string }[]
   /** What `$.command.run` resolves with (a throw: the engine refused it). */
   onRunCommand: (command: string, args: string) => Promise<unknown>
 }
