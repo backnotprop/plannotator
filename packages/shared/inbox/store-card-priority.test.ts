@@ -95,4 +95,29 @@ describe("card priority: the store", () => {
     ]);
     expect(readFileSync(file, "utf8")).toContain('"priority":null');
   });
+
+  test("a card made with one has it in its first line: no separate priority entry, an invalid or an agent's priority is refused, and the key replays that card", () => {
+    const { dir, store, project } = world();
+    const made = store.createCard({ project_id: project.id, by: PERSON, title: "Made with High", priority: "high", idempotency_key: "made-with-high" });
+    expect(made.card.priority).toBe("high");
+    expect(store.cardWire(made.card).priority).toBe("high");
+    // The card's first snapshot holds it, so history has its created line and no priority change.
+    expect(store.cardHistory(made.card.id).map((entry) => entry.kind)).toEqual(["created"]);
+    expect(store.cardHistory(made.card.id).some((entry) => entry.kind === "priority")).toBe(false);
+    // Absent or null: no priority, and no key written for it.
+    for (const priority of [undefined, null]) {
+      const plain = store.createCard({ project_id: project.id, by: PERSON, title: `Plain ${String(priority)}`, ...(priority === undefined ? {} : { priority }) });
+      expect(plain.card.priority ?? null).toBeNull();
+      expect(InboxStore.open(dir).card(plain.card.id)!.priority ?? null).toBeNull();
+    }
+    expect(refusal(() => store.createCard({ project_id: project.id, by: PERSON, title: "Critical", priority: "critical" }))).toBe("validation_error");
+    expect(refusal(() => store.createCard({ project_id: project.id, by: AGENT, title: "By an agent", priority: "high" }))).toBe("card_person_only");
+    // The same key, whatever priority it now names, answers the card it made: nothing is made or rewritten.
+    const replay = store.createCard({ project_id: project.id, by: PERSON, title: "Made with High", priority: "low", idempotency_key: "made-with-high" });
+    expect(replay.replayed).toBe(true);
+    expect(replay.card.id).toBe(made.card.id);
+    expect(replay.card.priority).toBe("high");
+    expect(InboxStore.open(dir).card(made.card.id)!.priority).toBe("high");
+    expect(store.cardHistory(made.card.id).filter((entry) => entry.kind === "priority")).toEqual([]);
+  });
 });
