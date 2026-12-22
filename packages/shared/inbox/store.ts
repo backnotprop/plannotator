@@ -1470,6 +1470,13 @@ interface InboxForgottenThread {
   questions: InboxQuestionRecord[];
 }
 
+/** Put a map's entries in the order of `rank`, in place. */
+function reorder<V>(map: Map<string, V>, rank: (key: string, value: V) => number): void {
+  const entries = [...map].sort(([a, x], [b, y]) => rank(a, x) - rank(b, y));
+  map.clear();
+  for (const [key, value] of entries) map.set(key, value);
+}
+
 /** The highest-ranked thing `read` finds in `threads`; `bound` is never below a rank in its thread, so few are read. */
 function highest<T extends { rank: number }>(threads: readonly string[], bound: (threadId: string) => number, read: (threadId: string) => T | null): T | null {
   let best: T | null = null;
@@ -1820,6 +1827,8 @@ export class InboxStore {
    * message. A re-read builds it again.
    */
   private readonly latestAgentIds = new Map<string, string>();
+  /** The first seq of the first message each session wrote: `latestAgentIds` is in this order. */
+  private readonly firstWroteSeq = new Map<string, number>();
   /** Each session's first message id (by its first line's seq): one it wrote, or a person's addressed to it. `firstThreadsBySession`. */
   private readonly firstSessionIds = new Map<string, string>();
   /** The `created_at` of each message `firstSessionIds` names, as its latest line says. */
@@ -10840,6 +10849,7 @@ export class InboxStore {
     const messages = threads.flatMap((thread) => thread.messages);
     const latestOf = new Set<string>();
     const firstOf = new Set<string>();
+    const wroteFirst = new Set<string>();
     const hosts = new Set<string>();
     /** Messages elsewhere that only a deleted question named, and questions elsewhere that named a deleted message. */
     const refs = new Set<string>(messages.map((m) => m.id));
@@ -10848,6 +10858,8 @@ export class InboxStore {
     for (const message of messages) {
       const latest = this.latestAgentOwners.get(message.id);
       if (latest !== undefined) latestOf.add(latest);
+      const wrote = isAgentAuthor(message.author) ? message.author.session : null;
+      if (wrote && this.firstWroteSeq.get(wrote) === this.messageSeq.get(message.id)) wroteFirst.add(wrote);
       const first = message.author.kind === "agent" ? message.author.session : this.firstAddressed.has(message.id) ? this.firstAddressed.get(message.id) : message.to?.session;
       if (first && this.firstSessionIds.get(first) === message.id) firstOf.add(first);
       if (message.author.kind === "agent" && message.author.host && message.created_at === this.messageIndexes.agentHostsLastAt.get(message.author.host)) hosts.add(message.author.host);
@@ -10898,8 +10910,11 @@ export class InboxStore {
     }
 
     this.forgetReferences(refs, goneQuestions);
+    for (const session of wroteFirst) this.findFirstWrote(session);
     for (const session of latestOf) this.findLatestOf(session);
+    if (wroteFirst.size > 0 || latestOf.size > 0) reorder(this.latestAgentIds, (session) => this.firstWroteSeq.get(session)!);
     for (const session of firstOf) this.findFirstOf(session);
+    if (firstOf.size > 0) reorder(this.firstSessionIds, (_session, id) => this.messageSeq.get(id)!);
     for (const host of hosts) this.findHostLastAt(host);
   }
 
@@ -10965,6 +10980,17 @@ export class InboxStore {
       return message ? { rank: this.messageSeq.get(message.id)!, message } : null;
     });
     if (found) this.noteAgentMessage(found.message, found.rank);
+  }
+
+  /** The same for the first message the session wrote. */
+  private findFirstWrote(session: string): void {
+    this.firstWroteSeq.delete(session);
+    const threads = [...this.threadsSessionWroteIn(session)].filter((id) => !this.ghostParents.has(id));
+    const found = highest(threads, (id) => -(this.messageSeq.get(this.memberIds(id)[0]!) ?? 0), (id) => {
+      const message = this.peekThread(id).find((m) => isAgentAuthor(m.author) && m.author.session === session);
+      return message ? { rank: -this.messageSeq.get(message.id)! } : null;
+    });
+    if (found) this.firstWroteSeq.set(session, -found.rank);
   }
 
   /** The same for the session's first message: one it wrote, or one whose first line the person addressed to it. */
@@ -11170,6 +11196,7 @@ export class InboxStore {
   /** Forget every record and what was derived from them, before reading the log again. */
   private clearRecords(): void {
     this.latestAgentIds.clear();
+    this.firstWroteSeq.clear();
     this.firstSessionIds.clear();
     this.firstSessionAt.clear();
     this.firstAddressed.clear();
@@ -13088,6 +13115,7 @@ export class InboxStore {
     if (!isAgentAuthor(message.author) || !message.author.session) return;
     const session = message.author.session;
     const known = this.latestAgentIds.get(session);
+    if (!this.firstWroteSeq.has(session)) this.firstWroteSeq.set(session, seq);
     if (known === undefined || (this.messageSeq.get(known) ?? 0) < seq) {
       if (known !== undefined) this.latestAgentOwners.delete(known);
       this.latestAgentIds.set(session, message.id);
