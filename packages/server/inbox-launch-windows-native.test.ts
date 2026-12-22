@@ -112,7 +112,7 @@ test.skipIf(!isWindows)("native Windows launch from either linked Inbox, with a 
     expect({ code: version.exitCode, out: version.stdout.toString(), err: version.stderr.toString() }).toEqual({ code: 0, out: "codex-cli 0.165.0\n", err: "" });
     const unknown = join(bin, "unrecognized.cmd");
     writeFileSync(unknown, "@echo off\r\nexit /b 0\r\n");
-    expect(() => launchCliArgv([unknown], "win32", () => node)).toThrow(/expected an npm CLI shim/);
+    expect(() => launchCliArgv([unknown], "win32", () => node)).toThrow(/can't tell which program/);
 
     let a = await start(dataA);
     let b = await start(dataB);
