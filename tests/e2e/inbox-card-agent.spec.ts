@@ -101,8 +101,10 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   const WORDY: Session = { session: 'ses-laptop-wordy', host: 'claude-code', project: 'fern-api', label: 'Reconcile settlement exports with the ledger’s month-end statement totals' };
   const studio = await computer('Studio', { project: 'ledger', subject: 'Import page keeps its filters', body: 'Done, with a test.' }, (c) => {
     // OpenCode with a provider on this computer beside a cloud one.
-    mkdirSync(join(c.root, '.config', 'opencode'), { recursive: true });
-    writeFileSync(join(c.root, '.config', 'opencode', 'opencode.json'), JSON.stringify({ plugins: ['@plannotator/opencode'] }));
+    for (const home of [c.root, join(c.dataDir, 'agents-home')]) {
+      mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
+      writeFileSync(join(home, '.config', 'opencode', 'opencode.json'), JSON.stringify({ plugins: ['@plannotator/opencode'] }));
+    }
     installFakeOpenCodeLaunch(c.root, { models: [{ providerID: 'opencode', id: 'big-pickle', variants: [] }, { providerID: 'ollama', id: 'qwen2.5-coder:32b', variants: [] }, { providerID: 'ollama', id: 'gpt-oss:120b', variants: [] }] });
     board([
       { title: COLUMNS, project: 'ledger', notes: 'The file’s own order wins. See https://github.com/acme/ledger/pull/212 for the parser.', by: IMPORT },
@@ -276,7 +278,8 @@ test('its agent went before it took the card: Start takes the message back, and 
   await open(page, studio, RACE);
   await choose(page, IMPORT);
   const back = poll(studio, BERTH, 1);
-  await Promise.all([start(page).click(), back.deliver(ids[1]!)]);
+  // Start may be gone before the press lands: the first one has the card, and the line says so.
+  await Promise.all([start(page).click({ timeout: 3_000 }).catch(() => {}), back.deliver(ids[1]!)]);
   await expect(start(page)).toHaveCount(0, { timeout: 20_000 });
   const holder = (await titled(studio, RACE))[0]!.sent?.to.session;
   const { thread } = await read<{ thread?: { messages: { id: string; delivery?: unknown; taken_back_at?: string | null }[] } }>(studio, `/api/inbox/threads/${ids[1]}`);
