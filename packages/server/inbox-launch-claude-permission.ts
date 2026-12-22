@@ -126,6 +126,7 @@ export function claudePermissionTerms(
 
 type HostSession = ReturnType<LaunchPermissionContext["host"]["stateOf"]>;
 const wentOn = (state: HostSession): boolean => state !== null && state !== "absent" && state.status !== "waiting" && state.state !== "stopped" && state.state !== "done";
+const refusedAround = (lease: Lease) => lease.askedAt + CLAUDE_SAFETY_LIMIT_MS - HOST_SETTLE_MS;
 const limitOf = (lease: Lease) => lease.askedAt + CLAUDE_SAFETY_LIMIT_MS + SAFETY_LIMIT_GRACE_MS;
 
 interface Lease {
@@ -201,7 +202,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const refusedByItself = (lease: Lease, session: string | null, t: number): boolean => {
     const safety = lease.safety;
     if (!safety || lease.holding === 0 || t < limitOf(lease)) return false;
-    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety?.agent === safety.agent && next.askedAt >= lease.askedAt + CLAUDE_SAFETY_LIMIT_MS);
+    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety?.agent === safety.agent && next.askedAt >= refusedAround(lease));
     return askedAgain || (safety.agent === null && options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(session)));
   };
 
@@ -301,7 +302,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
         // holds is, however the hook keeps calling. An ended hook (the person answered in Terminal) goes on to the rule below.
         if (lease.holding > 0) {
-          if (t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
+          if (t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
           continue;
         }
         const state = options.host.stateOf(root.launch!.session_ref);

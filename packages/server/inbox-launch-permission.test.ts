@@ -682,6 +682,15 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
       await first.held;
     });
 
+    test("the turn ended with that refusal, so the session is idle: the card still says why", async () => {
+      const { t, first, stateOf } = await asked(120);
+      t.live.value = { busy: false };
+      t.permissions.sweep();
+      expect(stateOf(first.id)).toBe("superseded");
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
+      await first.held;
+    });
+
     test("before the 2 minutes it stays, whatever the host says", async () => {
       const { t, first, look, stateOf } = await asked(100);
       look(WENT_ON);
