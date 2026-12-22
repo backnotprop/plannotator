@@ -5,6 +5,8 @@
  * `SAVE_SEQS` were written after the last one, when the store has been quiet `QUIET_TICKS` minutes with anything
  * written since, and `AFTER_STALE_MS` after its files were compacted or a thread deleted (`stale`: a swapped file is
  * never read from an index, so a restart before the next save reads every line). Never at stop: a restart replays the lines after the last one.
+ * And at once when an update is installed (`installed`): the child is the binary on disk, so the new version writes the
+ * index it will start from while this Inbox still runs. A restart before it is done reads every line, as without it.
  * One child at a time; after a save that fails, the next waits `RETRY_MS`, doubling each failure to `RETRY_MAX_MS`.
  */
 import { setPriority, constants as osConstants } from "node:os";
@@ -35,8 +37,8 @@ export interface InboxIndexSavesOptions {
   now?: () => number;
 }
 
-/** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted) and `stop` (a child running is killed). */
-export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "noteIndexWritten">, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; stop: () => void } {
+/** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted), `installed` (another version is on disk) and `stop` (a child running is killed). */
+export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "noteIndexWritten">, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; installed: () => void; stop: () => void } {
   const run = options.run ?? ((dir, signal) => runInChild(dir, signal, options.invocation ?? updatePrepareInvocation()));
   const now = options.now ?? Date.now;
   const abort = new AbortController();
@@ -94,6 +96,12 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
     stale: () => {
       stale = true;
       saveSoon();
+    },
+    installed: () => {
+      failures = 0;
+      retryAt = 0;
+      stale = true;
+      void save();
     },
     stop: () => {
       abort.abort();
