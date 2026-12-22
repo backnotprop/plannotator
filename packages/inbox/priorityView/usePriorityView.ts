@@ -23,7 +23,7 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
   // A pin on a computer that sends no ranking (0.29.51 and before) is on its row alone.
   const old = useMemo(() => new Set(machines.linked.filter((machine) => !machine.marks?.includes(RANKING_MARK)).map((machine) => machine.id)), [machines]);
   const oldPins = useMemo(() => new Set(on && old.size > 0 ? [...rows.values()].flatMap((row) => (row.priority?.person && row.machine && old.has(row.machine) ? [row.thread_id] : [])) : []), [on, old, rows]);
-  const pins = on ? [...[...now.values()].flatMap((entry) => (entry.pinned ? [entry.thread_id] : [])), ...oldPins].join(' ') : '';
+  const pins = on ? [...[...now.values()].flatMap((entry) => (entry.pinned ? [entry.thread_id] : [])), ...oldPins].sort().join(' ') : '';
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const held = useMemo(() => now, [on, ranking === undefined, listSort.epoch, pins]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
