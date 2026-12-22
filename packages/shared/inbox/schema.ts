@@ -67,6 +67,8 @@ export const ARTIFACT_MARKS_FILE = "artifact-marks.jsonl";
  */
 export const INITIATIVES_FILE = "initiatives.jsonl";
 export const SEQ_FLOOR_FILE = "seq.json";
+/** Threads being deleted, until every file of theirs is rewritten (`store-log/jsonl-log.ts`). */
+export const DELETING_FILE = "deleting.json";
 /** Routines (inbox-scheduled-types.ts): one file in the inbox folder, like initiatives, so one with no project yet has a place. */
 export const SCHEDULED_FILE = "scheduled.jsonl";
 
