@@ -264,8 +264,8 @@ describe("claudeRestartCommand", () => {
       "cd ~/code/billing-api && claude --resume 6f2c9e14-8b0d-4c5a-9e27-1d3b7a0c4f81",
     );
     expect(claudeRestartCommand("~/my code/it's", "abc", "linux")).toBe("cd ~/'my code/it'\\''s' && claude --resume abc");
-    expect(claudeRestartCommand("~\\my [code]\\it's", "abc", "win32")).toBe("cd '~\\my `[code`]\\it''s'; if ($?) { claude --resume 'abc' }");
-    expect(claudeRestartCommand("/srv/a b", "x;rm")).toBe("cd '/srv/a b' && claude --resume 'x;rm'");
+    expect(claudeRestartCommand("~\\my [code]\\it's", "abc", "win32")).toBe("cd '~\\my `[code`]\\it''s'; if ($?) { claude --resume abc }");
+    expect(claudeRestartCommand("/srv/a b", "x;rm", "linux")).toBe("cd '/srv/a b' && claude --resume 'x;rm'");
   });
 });
 
