@@ -139,6 +139,7 @@ import {
   isInboxTagSessionId,
   type InboxParticipant,
   type InboxSentRecipient,
+  type InboxRecipientTag,
   type InboxTag,
   inboxAskingMessage,
   inboxDefaultSkip,
@@ -526,6 +527,8 @@ export interface InboxReplyInput {
    * (it gets the reply anyway). Absent or empty: nobody is tagged.
    */
   tags?: unknown;
+  /** The reply's own agent, picked with `@` too (`InboxMessage.recipient_tag`). A malformed one is left out, never refused. */
+  recipient_tag?: unknown;
   /**
    * "Hand off instead" (approval "inbox-tag-handoff", A2): this reply hands
    * the thread to `to` (a live session the server checked), which then owns
@@ -815,6 +818,18 @@ function intoTurnOf(by: InboxDeliverNowBy | null | undefined, intoTurn: boolean 
 function newMessageTags(tags: readonly InboxTag[] | undefined, to: string): { tags?: InboxTag[] } {
   const kept = (tags ?? []).filter((tag, i, all) => tag.session !== to && all.findIndex((t) => t.session === tag.session) === i);
   return kept.length > 0 ? { tags: kept } : {};
+}
+
+/** The first of `picked` that names one of `agents` with a label the message can keep. */
+function recipientTagOf(picked: readonly unknown[], agents: readonly ({ host?: string | null; session?: string | null } | null | undefined)[]): { recipient_tag?: InboxRecipientTag } {
+  for (const one of picked) {
+    if (!one || typeof one !== "object") continue;
+    const { session, label } = one as Record<string, unknown>;
+    const agent = typeof session === "string" && session ? agents.find((a) => a?.session === session) : undefined;
+    if (!agent || typeof label !== "string" || !label.trim() || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label)) continue;
+    return { recipient_tag: { host: agent.host ?? null, session: agent.session!, label: label.trim() } };
+  }
+  return {};
 }
 
 /**
@@ -7259,6 +7274,10 @@ export class InboxStore {
           const { skill_reaction: _skill, ...rest } = out;
           out = rest as InboxMessageWire;
         }
+        if (message.recipient_tag) {
+          const { recipient_tag: _picked, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
         // A Grid nudge reads as its words to an agent: the mark is the window's.
         if (message.nudge) {
           const { nudge: _nudge, ...rest } = out;
@@ -9227,6 +9246,7 @@ export class InboxStore {
       ...(input.to && input.launch ? { launch: input.launch } : {}),
       ...(attachments.length > 0 ? { attachments: attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
       ...(tags.length > 0 ? { tags } : {}),
+      ...recipientTagOf([input.recipient_tag, ...(Array.isArray(input.tags) ? input.tags : [])], [to ?? (message.author.kind === "agent" ? message.author : null), handoff?.from]),
       ...(handoff
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
@@ -12479,6 +12499,8 @@ export class InboxStore {
      * to each of these, each with its own delivery, as a reply's tags are. `to`'s own session is never one of them.
      */
     tags?: InboxTag[];
+    /** `to`'s own session, picked with `@` too (`InboxMessage.recipient_tag`). */
+    recipient_tag?: unknown;
     /** Launch: the agent the Inbox starts for this thread (the server's record; `to` is then its placeholder). */
     launch?: InboxLaunchRecord;
     review_live?: InboxReviewLive;
@@ -12535,6 +12557,7 @@ export class InboxStore {
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
       ...(input.own_words === "" ? { own_words: "" } : {}),
       ...newMessageTags(input.tags, input.to.session),
+      ...recipientTagOf([input.recipient_tag], [input.to]),
       ...(input.launch ? { launch: input.launch } : {}),
       ...(input.review_live ? { review_live: input.review_live } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),

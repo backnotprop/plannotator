@@ -119,6 +119,8 @@ export interface DoorReplyBody {
   /** `upl_` ids. */
   uploads?: string[];
   tags?: { host?: string; session: string; label?: string; mode?: 'add' | 'handoff' }[];
+  /** The agent the reply goes to anyway, when the person picked it with `@` too: kept on the reply, no second delivery. */
+  recipient_tag?: { host: string | null; session: string; label: string };
   /** One live session the reply goes to instead of the message's author (`409 session_not_live` when it is not). */
   to?: { host?: string; session: string };
   /**

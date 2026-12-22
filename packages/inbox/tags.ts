@@ -13,7 +13,7 @@
  */
 import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxRecipientTag, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -458,4 +458,20 @@ export function sendTagsByTarget(
   const modes = new Map<string, TagMode>([...(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const)), ...[...added].map((id) => [id, 'add'] as const)]);
   out.set(last.id, tagsToSend(ids, options, last.owner, modes));
   return out;
+}
+
+/**
+ * The last reply's own agent when the person picked it with `@` too, in the words or in any comment the Send carries:
+ * `sendTagsByTarget` leaves it out, since a tag there is a second delivery.
+ */
+export function recipientTag(
+  targets: readonly { id: string; owner: string | null }[],
+  wordTags: readonly string[],
+  commentTags: ReadonlyMap<string, readonly string[]>,
+  options: readonly TagOption[] | null,
+): { recipient_tag?: InboxRecipientTag } {
+  const owner = targets.at(-1)?.owner;
+  const option = owner ? options?.find((o) => o.id === owner) : undefined;
+  if (!option || ![...wordTags, ...targets.flatMap((t) => commentTags.get(t.id) ?? [])].includes(option.id)) return {};
+  return { recipient_tag: { host: option.host, session: option.id, label: option.label } };
 }
