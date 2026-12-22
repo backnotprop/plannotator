@@ -165,7 +165,8 @@ describe("threads by command", () => {
       ];
       const w = world(threads);
       for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        const r = await w.run(argv, true);
+        // An agent's `priority` is its item in the ranking; the person's own mark is what can be there already.
+        const r = await (argv[0] === "priority" ? world(threads, { by: { terminal: true } }) : w).run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
         expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
