@@ -626,7 +626,7 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
    * Groups or Simple list (a sort draws Simple list): a switch keeps the list's place. The Agents view draws no run.
    * Priority's rows are drawn unlike any other's, so a switch to or from it starts at the first rows.
    */
-  view: 'groups' | 'list' | 'agents' | 'priority';
+  view: 'list' | 'agents' | 'priority';
   /**
    * The typed words narrowing the rows ('' none, TitleFilter.tsx). While they do, a run emptied or cut short keeps its
    * count, and the narrowed runs start at their first rows: closed, every run draws what it drew, so the place comes back.

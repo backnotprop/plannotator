@@ -84,8 +84,10 @@ function refOf(ref: string, names: PriorityNames): PriorityRef {
 
 /** What a row of the view draws beyond its list row. */
 export interface PriorityInfo {
-  /** Null: the person's pin, above the ranking and unnumbered. */
+  /** Null: a pin, above the ranking and unnumbered. */
   place: number | null;
+  /** The pin is known to be the person's: else it says only that it is pinned. */
+  yours: boolean;
   tone: 'pin' | 'stop' | 'hold' | 'rest';
   /** Null: how long it has waited (`since`). */
   lead: string | null;
@@ -132,6 +134,7 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread | undef
   const agents = refCount(blocks, 'agent');
   const base = {
     place,
+    yours: entry?.by_person === true,
     since: entry && !entry.pinned ? entry.since : waitingFrom(row),
     why,
     ranked: entry !== undefined && entry.urgency !== null,
@@ -139,7 +142,7 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread | undef
     blockedBy: (entry?.blocked_by ?? []).map((ref) => refOf(ref, names)),
     rest: why ?? fact,
   };
-  if (place === null) return { ...base, tone: 'pin', lead: 'Pinned by you' };
+  if (place === null) return { ...base, tone: 'pin', lead: base.yours ? 'Pinned by you' : 'Pinned' };
   if (row.questions.stopped) return { ...base, tone: 'stop', lead: blocked ? `Stopped — blocks ${blocked}` : 'Stopped' };
   if (!base.ranked) {
     if (holds.length > 0) return { ...base, tone: 'rest', lead: askWords(row) ?? 'Decision needed', rest: `holds up ${holds.join(', ')}` };

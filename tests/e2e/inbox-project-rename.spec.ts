@@ -325,7 +325,6 @@ test('Reset name brings back "main", and the item goes until a name is set again
   await expect(page.locator('.ib-lhead-tt')).toHaveText('main');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Name reset to main.');
   await page.locator('.ib-nav', { hasText: 'Inbox' }).first().click();
-  // The feat-x thread was opened (the reply box case), so it sits in the folded Quiet section: the other two are drawn.
   for (const id of [threads.main, threads.fixY]) await expect.poll(() => rowProject(page, id)).toBe('main');
   await row(page, 'main').locator('.ib-proj').click({ button: 'right' });
   await expect(menu(page).getByRole('menuitem')).toHaveText(['Mark all as read', 'Archive all', 'Rename…']);

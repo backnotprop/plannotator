@@ -13,7 +13,7 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilter } from '../listFilter';
-import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, showLandsIn, waitingCount, type OpenThread } from '../held';
+import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -199,11 +199,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     if (lastSent.held) return lastSent.sort;
     return priority ? { ...priority.sort, priority: priority.infos(listSections ?? []) } : recent.sort;
   }, [lastSent, priority, recent.sort, listSections]);
-  /** The filter's picks alone, before Recent activity's view (null while it is off: `listSections` is that). */
+  /** The filter's picks alone, before Recent activity's view or Last sent's (null while neither is on). */
   const pickedSections = useMemo(() => {
     const drawn = listShown ?? shown;
-    return (recentView || sentView || priority) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
-  }, [recentView, sentView, priority, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
+    return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
+  }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
   /** The filter left no row where the list holds some (the Snoozed band aside): "No threads match". */
   const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
   /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
@@ -217,13 +217,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedInView, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
   const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, viewLatest: filterLatest, scope: scoped ? filterList : null, openedHere: openedHere.current, openedInView, open: heldOpen(), names: projectNames }) : null;
-  // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
       ? {
           count: heldNews?.text ? heldNews.count : 0,
           project: heldNews?.project ?? null,
-          lands: showLandsIn(filterShown(shown), filterLatest(noticeGroups)),
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
         }

@@ -235,7 +235,7 @@ describe("the person's Priority", () => {
     const added = await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: true, idempotency_key: "k1" } });
     expect(added.status).toBe(200);
     const first = (await doorRow()).priority!.at;
-    expect(server.store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first }]);
+    expect(server.store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
 
     const removed = (await (await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: false, idempotency_key: "k2" } })).json()) as Json;
     expect(removed.before.at).toBe(first);

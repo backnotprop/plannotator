@@ -459,7 +459,6 @@ import { createInboxPins } from "./inbox-pins";
 import { createInboxActedRoute } from "./inbox-acted";
 import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
-import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
 import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
@@ -1262,6 +1261,7 @@ const ERROR_STATUS: Record<string, number> = {
   priority_newer: 409,
   priority_nothing_waits: 409,
   priority_taken_out: 409,
+  priority_not_yours: 409,
   // Attachments and annotations (step 2).
   attachment_not_found: 404,
   attachment_missing: 404,
@@ -2827,7 +2827,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const withSnooze = (row: InboxListRow, byThread = snoozesById(), now = new Date()): InboxListRow => {
     const snooze = byThread.get(row.thread_id);
-    return snooze ? inboxRowAsOf({ ...row, snoozed: { until: snooze.until, at: snooze.at } }, now) : row;
+    if (snooze) return inboxRowAsOf({ ...row, snoozed: { until: snooze.until, at: snooze.at } }, now);
+    const back = store.snoozeBacks().get(row.thread_id);
+    return back !== undefined && back > row.last_at ? { ...row, last_at: back } : row;
   };
 
   /**
@@ -2962,10 +2964,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
     const addedAt = new Map(store.priorities().threads.map((entry) => [entry.thread_id, entry.at]));
+    const rankedIds = new Set(store.priorityRanking().map((entry) => entry.thread_id));
     // Every row of this Inbox carries the key: it is how a window knows this Inbox keeps priority.
     const withPriority = (row: InboxListRow): InboxListRow => {
       const at = addedAt.get(row.thread_id);
-      return { ...row, priority: at !== undefined && !inboxRowArchived(row) ? { person: true, at, ask: null } : null };
+      return { ...row, priority: at !== undefined && !inboxRowArchived(row) ? { person: true, at, ask: null } : null, ...(rankedIds.has(row.thread_id) ? { ranked: true as const } : {}) };
     };
     // Launched threads (only while launch is on): "Starting" / "Working", and a session blocked on a prompt in Stopped on you.
     // Resolved once per list: off, it is the identity and no row costs anything. Only this Inbox's own rows: a linked
@@ -4277,15 +4280,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   }
 
   /**
-   * The Inbox's start view (packages/inbox/simpleIntro.ts), stamped once, the first time this version runs: Simple list
-   * for an Inbox never used before, Smart groups for one already in use. Every browser and phone of it reads the same.
-   * A release build writes it, as the other start-time stamps here; a dev build writes nothing at start and reads it
-   * from this start (`listStart`).
-   */
-  if (normalizeStableVersion(version) !== null && loadConfig().inboxListStart === undefined) saveConfig({ inboxListStart: usedBefore ? "grouped" : "list" });
-  const listStart = (): "list" | "grouped" => loadConfig().inboxListStart ?? (usedBefore ? "grouped" : "list");
-
-  /**
    * The "themes" dialog (approval "inbox-theme-chooser"; `theme_chooser` in shared/inbox/reveals.ts, who it is for in
    * shared/inbox/theme-chooser.ts): decided at the first release start of the version that ships it, as the tab icon's
    * is. Someone on the default theme gets it due (config.json `inboxThemeChooser.dueAt`), a fresh install too, from its
@@ -4359,23 +4353,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const snoozeIntroState = (load: string | null = null) => ({
     due: revealNow(load) === "snooze",
   });
-  /**
-   * The Priority dialog (inbox-priority-intro.ts): open while the person never added a thread to Priority here, from
-   * the day after the first release start that knows it (stamped here, as the tab icon's is, for someone who could
-   * still get it; claims keep the stamp).
-   */
-  if (normalizeStableVersion(version) !== null && !loadConfig().inboxReveals?.priority?.dueAt && priorityIntroUnused(loadConfig().inboxPriorityIntro, store.priorities().threads.length)) {
-    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, priority: { ...loadConfig().inboxReveals?.priority, dueAt: new Date().toISOString() } } });
-  }
-  const priorityIntroIsOpen = () => {
-    const config = loadConfig();
-    return priorityIntroOpen(config.inboxPriorityIntro, store.priorities().threads.length, config.inboxReveals?.priority?.dueAt, new Date());
-  };
-  /** After any Priority change: an add standing is a use, kept once, so the dialog never shows. */
-  const markPriorityUsed = () => {
-    const next = priorityIntroUsed(loadConfig().inboxPriorityIntro, store.priorities().threads.length, new Date());
-    if (next) saveConfig({ inboxPriorityIntro: next });
-  };
   /** The person snoozed something: the dialog never shows. Once; a dev build marks too (only showing is release-only). */
   const markSnoozeUsed = () => {
     const saved = loadConfig().inboxSnoozeIntro;
@@ -4865,7 +4842,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // or Not now for it is refused, and its old `inboxReveals.steps` stamps are read by nothing.
     agent_rules: agentRulesUnset,
     personal_agents: noPersonalAgent,
-    priority: priorityIntroIsOpen,
     // Work and decisions (reveals.ts `thread_pane`): open while the person never set the switch, read live (config.json
     // `experimental.threadPane`; a flip on a linked computer is saved here too, inbox-capability-set.ts, so it closes),
     // and while no PLANNOTATOR_EXPERIMENTAL decides it. The page brings the moment: a thread that would fill the pane.
@@ -4881,12 +4857,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // "Which view do you prefer?" (reveals.ts `view_choice`) is retired (2026-12-16, Simple list's dialogs took its
     // place): closed, so it is never next or ahead. Listed so an older page's claim answers `show: false` rather than 422.
     view_choice: () => false,
-    // Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): the page decides who (the
-    // browser's view, the list's open threads); the Inbox keeps them off one another's day, and someone who saw the
-    // deep one is not asked again by the plain suggestion.
-    simple_intro: () => !shownToday("smart_suggest") && !shownToday("deep_inbox"),
-    smart_suggest: () => lineOfferSaved("deep_inbox")?.shownAt === undefined && !shownToday("simple_intro"),
-    deep_inbox: () => !shownToday("simple_intro") && !shownToday("smart_suggest"),
+    // Simple list's three dialogs and Priority's are retired (2026-12-21) with Smart groups and its Priority group.
+    simple_intro: () => false,
+    smart_suggest: () => false,
+    deep_inbox: () => false,
+    priority: () => false,
     // The "themes" dialog: due since the release start and still on the default theme, read live.
     theme_chooser: () => themeChooserUndecided(),
     // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
@@ -5256,8 +5231,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Code review only: no note is wanted, so the agent note's setup dialog never asks (inboxAgentWords `notes`).
       setup: reviewOnly.words().notes && revealLineFree("setup", state, now),
       line: snoozeIntroRelease,
-      // The view a browser that picked none draws (`inboxListStart`; packages/inbox/listView.ts).
-      list_start: listStart(),
       // How long until a date can change the line (reveals.ts `revealAgainAt`: the gap's end, a Not now's, a tenure),
       // null when none can: a page left loaded asks again once, then, and keeps no other timer for the line.
       // With `next` and the `ahead` offers waiting from this read on (`revealNow` has just kept them), so the end of
@@ -7965,9 +7938,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
     const addedAt = new Map(store.priorities().threads.map((entry) => [entry.thread_id, entry.at]));
+    const rankedIds = new Set(store.priorityRanking().map((entry) => entry.thread_id));
     const withPriority = (row: InboxListRow): InboxListRow => {
       const at = addedAt.get(row.thread_id);
-      return { ...row, priority: at !== undefined && !inboxRowArchived(row) ? { person: true, at, ask: null } : null };
+      return { ...row, priority: at !== undefined && !inboxRowArchived(row) ? { person: true, at, ask: null } : null, ...(rankedIds.has(row.thread_id) ? { ranked: true as const } : {}) };
     };
     const withPlanLimit = planLimitDecorator();
     const checklists = stepsOn() ? (onlyIds ? targetRows.flatMap((row) => store.threadSteps(row.thread_id)) : store.allSteps()) : null;
@@ -9196,7 +9170,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const listener of pinListeners) listener();
   });
   const stopPriorityEvents = store.onPriorityChange(() => {
-    markPriorityUsed();
     for (const listener of priorityListeners) listener();
   });
   const stopThreadTagEvents = store.onThreadTagsChange(() => {

@@ -167,6 +167,22 @@ test('the ranked list, a linked computer\'s rows in it, then what no agent ranke
   await expect(listRow(page, ids.palette).locator('[data-priority-details]')).toContainText('Preview environments: delete the old ones?');
 });
 
+test('Remove drops a ranked row that still asks at once, and Undo brings it back to its place, on a linked computer too', async ({ browser }) => {
+  const page = await open(browser);
+  const whole = [ids.pin, ids.stopped, ids.linked, ids.palette, ids.waits];
+  await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual(whole);
+  for (const id of [ids.stopped, ids.linked]) {
+    await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
+    await page.locator('[data-row-menu] [data-row-action="priority-remove"]').click();
+    await expect(page.locator('[data-inbox-toast]')).toContainText('Removed from Priority');
+    await expect.poll(async () => (await drawn(page)).slice(0, 3)).toEqual(whole.filter((one) => one !== id).slice(0, 3));
+    await expect(listRow(page, id)).toBeVisible();
+    if (id === ids.stopped) await page.screenshot({ path: join(shots, 'removed-rank.png') });
+    await page.locator('[data-inbox-toast] [data-toast-undo]').click();
+    await expect.poll(() => drawn(page)).toEqual(whole);
+  }
+});
+
 test('every width, light too: nothing spills, and a phone opens a row', async ({ browser }) => {
   for (const scheme of ['dark', 'light'] as const)
     for (const width of [320, 390, 700, 1024, 1440]) {

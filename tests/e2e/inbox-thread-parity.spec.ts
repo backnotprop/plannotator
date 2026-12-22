@@ -379,13 +379,7 @@ test('every seeded thread', async ({ page }, info) => {
 
   await step('list-end', async () => {
     await list(page, info, 'end');
-    // The Quiet band open (the 👍 thread), then each delivery tick's tooltip.
-    const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-    if ((await quiet.count()) > 0 && (await quiet.getAttribute('aria-expanded')) !== 'true') {
-      await quiet.click();
-      await page.mouse.move(0, 0);
-      await capture(page, info, 'list', 'end-quiet', '.ib-lbody');
-    }
+    // Each delivery tick's tooltip.
     if (hover) {
       const rowActionOff = await page.addStyleTag({ content: ROW_ACTION_OFF });
       await tooltips(page, info, 'list', LIST_TIPS);

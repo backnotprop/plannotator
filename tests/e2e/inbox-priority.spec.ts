@@ -4,11 +4,10 @@
  * (scripts/inbox-sim.ts):
  *
  * - desktop (Chromium, 1440 wide), light and dark: a right-click's Add to
- *   Priority moves the row into a Priority group drawn first, with its toast;
- *   Undo puts it back where it was; Remove from Priority says where it went
- *   back to, and its Undo brings it back;
+ *   Priority pins the row in the Priority view, with its toast; Undo takes the
+ *   pin off; Remove from Priority's Undo puts it back with its first time;
  * - an iPhone 15 (WebKit), light and dark: a finger held on a row opens the
- *   sheet, its Add to Priority moves the row, and the toast's Undo takes it out.
+ *   sheet, its Add to Priority pins the row, and the toast's Undo takes it out.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-priority.spec.ts`.
@@ -60,7 +59,12 @@ test.afterAll(async () => {
 
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
-const group = (page: Page, id: string) => body(page).locator(`.ib-group[data-section-id="${id}"]`);
+/** The row's pin in the Priority view. */
+const pin = (page: Page, id: string) => body(page).locator(`[data-priority-list] [data-thread-id="${id}"] [data-priority-place="pin"]`);
+async function priorityView(page: Page) {
+  await page.locator('[data-view-switch-to="priority"]').click();
+  await expect(body(page).locator('[data-priority-list]')).toBeVisible();
+}
 const menu = (page: Page) => page.locator('[data-row-menu]');
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
@@ -77,43 +81,43 @@ for (const scheme of ['light', 'dark'] as const)
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(world.url);
     await expect(row(page, world.ask)).toBeVisible();
-    await expect(group(page, 'priority')).toHaveCount(0);
+    await priorityView(page);
+    await expect(pin(page, world.ask)).toHaveCount(0);
 
     await row(page, world.ask).click({ button: 'right' });
     await expect(menu(page).getByRole('menuitem', { name: 'Add to Priority' })).toBeVisible();
     await page.screenshot({ path: join(shots, `desktop-${scheme}-menu.png`) });
     await menu(page).locator('[data-row-action="priority-add"]').click();
-    await expect(group(page, 'priority').locator(`[data-thread-id="${world.ask}"]`)).toBeVisible();
-    await expect(body(page).locator('.ib-group').first()).toHaveAttribute('data-section-id', 'priority');
+    await expect(pin(page, world.ask)).toBeVisible();
     await expect(toast(page)).toContainText('Added to Priority');
     await expect(toast(page)).toContainText('“Which search index should the docs use?”');
     await page.screenshot({ path: join(shots, `desktop-${scheme}-added.png`) });
 
     await toast(page).locator('[data-toast-undo]').click();
-    await expect(group(page, 'priority')).toHaveCount(0);
-    await expect(group(page, 'waiting').locator(`[data-thread-id="${world.ask}"]`)).toBeVisible();
+    await expect(pin(page, world.ask)).toHaveCount(0);
+    await expect(row(page, world.ask)).toBeVisible();
     expect(await priorityOnServer(page, world.ask)).toBeNull();
 
-    // Add again, then Remove: the toast names where the row went back to; Undo keeps the add's first time.
+    // Add again, then Remove: Undo keeps the add's first time.
     await row(page, world.ask).click({ button: 'right' });
     await menu(page).locator('[data-row-action="priority-add"]').click();
-    await expect(group(page, 'priority').locator(`[data-thread-id="${world.ask}"]`)).toBeVisible();
+    await expect(pin(page, world.ask)).toBeVisible();
     const first = (await priorityOnServer(page, world.ask))!.at;
     await row(page, world.ask).click({ button: 'right' });
     await expect(menu(page).getByRole('menuitem', { name: 'Remove from Priority' })).toBeVisible();
     await menu(page).locator('[data-row-action="priority-remove"]').click();
     await expect(toast(page)).toContainText('Removed from Priority');
-    await expect(toast(page)).toContainText('Back in Waiting on you');
-    await expect(group(page, 'waiting').locator(`[data-thread-id="${world.ask}"]`)).toBeVisible();
+    await expect(toast(page)).toContainText('“Which search index should the docs use?”');
+    await expect(row(page, world.ask)).toBeVisible();
     await page.screenshot({ path: join(shots, `desktop-${scheme}-removed.png`) });
     await toast(page).locator('[data-toast-undo]').click();
-    await expect(group(page, 'priority').locator(`[data-thread-id="${world.ask}"]`)).toBeVisible();
+    await expect(pin(page, world.ask)).toBeVisible();
     expect((await priorityOnServer(page, world.ask))!.at).toBe(first);
 
     // Leave the world as it began for the next run.
     await row(page, world.ask).click({ button: 'right' });
     await menu(page).locator('[data-row-action="priority-remove"]').click();
-    await expect(group(page, 'priority')).toHaveCount(0);
+    await expect(pin(page, world.ask)).toHaveCount(0);
     expect(errors).toEqual([]);
     await context.close();
   });
@@ -160,11 +164,12 @@ for (const scheme of ['light', 'dark'] as const)
       await page.screenshot({ path: join(shots, `iphone-${scheme}-sheet.png`) });
 
       await menu(page).locator('[data-row-action="priority-add"]').tap();
-      await expect(group(page, 'priority').locator(`[data-thread-id="${target}"]`)).toBeVisible();
+      await priorityView(page);
+      await expect(pin(page, target)).toBeVisible();
       await expect(toast(page)).toContainText('Added to Priority');
       await page.screenshot({ path: join(shots, `iphone-${scheme}-added.png`) });
       await toast(page).locator('[data-toast-undo]').tap();
-      await expect(group(page, 'priority')).toHaveCount(0);
+      await expect(pin(page, target)).toHaveCount(0);
       expect(await priorityOnServer(page, target)).toBeNull();
       expect(errors).toEqual([]);
       await context.close();

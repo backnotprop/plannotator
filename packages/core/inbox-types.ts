@@ -2987,6 +2987,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * (approval "inbox-linked-marks": the add lives on the thread's machine).
    */
   priority?: InboxRowPriority | null;
+  /** It has a place in the Priority ranking (`InboxRankedThread`), the person's add or not. Where `priority` is. */
+  ranked?: true;
   /**
    * The thread came back from a snooze at this time and has not been read
    * since: the row's small clock. Only on the list model, like `snoozed`.
@@ -3270,6 +3272,8 @@ export interface InboxPriorityEntry {
   at: string;
   /** An add an agent made by command (`plannotator inbox threads priority`): who. Absent on the person's own. */
   by?: InboxLineBy;
+  /** The person's own act. Absent with no `by`: written before this field, or by an agent's `priority: true`; who is not known. */
+  by_person?: true;
 }
 
 /**
@@ -3303,7 +3307,10 @@ export interface InboxPriorityItem {
   blocked_by: string[];
   /** What it waits for: open questions (`<message id>/<key>`), or the agent's message when it asked none. */
   waits: string[];
+  /** Who wrote it last. */
   by?: InboxLineBy;
+  /** The session that put it here, once another re-ranked it: only that one takes it back. */
+  owner?: string;
 }
 
 /** One place in the ranked list. `pinned`: the person put it there; the agent's fields are null or empty without an item. */
@@ -3312,6 +3319,8 @@ export interface InboxRankedThread {
   name: string;
   project: string;
   pinned: boolean;
+  /** The pin is known to be the person's own (`InboxPriorityEntry.by_person`). */
+  by_person?: true;
   since: string;
   why: string | null;
   urgency: InboxPriorityUrgency | null;
@@ -4685,9 +4694,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
 // 2026-12-17: one body text on every host (INBOX_BODY_GUIDE); bytes measured in the tests, tokens scaled from them.
 // 2026-12-18: the body's `Shows:` and name-the-subject sentences, +284 bytes as JSON on both; tokens scaled (3.72, 3.66).
 // 2026-12-19: send_message's `reason`, measured at 18,428 bytes in the steps test; the Board entry the same +878; tokens scaled (3.72, 3.66).
-const INBOX_TOOL_COST_NOW = { bytes: 18428, tokens: 4950 };
+// 2026-12-22: the Priority ranking's words, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 19620, tokens: 5270 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20403, tokens: 5570 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21532, tokens: 5880 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4964,7 +4974,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `priority-items`: it keeps agents' items of the Priority ranking for its threads (`threads/:id/priority` with `item`,
  * an agent's answer with `priority_item`) and lists them (`agent-threads?priority=1`). An older one would take an
  * agent's item as the person's own Priority, so it is sent none.
- * `ranking`: its list says the Priority ranking of its threads (`ranking`), the person's pins in it.
+ * `ranking`: its list says the Priority ranking of its threads (`ranking`), the person's pins in it; a re-rank there keeps
+ * what it leaves out, and an agent's `off` leaves another's item.
  * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
  * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
  * off the door answers 404 and nothing is said.
