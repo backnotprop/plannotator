@@ -502,7 +502,7 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
         const pressed = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/picks`, pick(`k-perm-press-${here.name}`));
         expect(pressed.status).toBe(200);
         const { revision } = ((await card())!.questions as Json[])[0]!;
-        const replied = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/reply`, { idempotency_key: `k-perm-reply-${here.name}`, words: "", questions: [{ key: question.key, revision }] });
+        const replied = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/reply`, { idempotency_key: `k-perm-reply-${here.name}`, words: "", questions: [{ key: question.key, revision }], seen_through_seq: (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).cursor });
         expect(replied.status).toBe(200);
         await waitFor(`the call ran on ${there.name}`, async () => there.fake.permissions().length > asked);
         expect(there.fake.permissions()[asked]).toMatchObject({ outcome: "ran", mode: "bypassPermissions", input: { command: "rm -rf logs/*/*" } });
