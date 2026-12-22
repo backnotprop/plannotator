@@ -1935,6 +1935,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       devices: () => phones?.devices.list() ?? [],
     },
   });
+  /** The installed version the saved index was last asked for. */
+  let indexedFor: string | null = null;
   const updates = createInboxUpdates({
     dataDir,
     version,
@@ -1953,6 +1955,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     installerPath: () => (launchReady ? launch.loginPath() : []),
     ...options.updates,
     onChange: () => {
+      const ready = updates.current();
+      if (ready?.state === "ready" && ready.version !== indexedFor) {
+        indexedFor = ready.version;
+        indexSaves.installed();
+      }
       if (statusListeners.size === 0) return;
       const restartAgents = live.restartAgents();
       for (const listener of statusListeners) listener(restartAgents);

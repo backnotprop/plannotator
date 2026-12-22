@@ -32,7 +32,7 @@ The same, with 5 ms added to each `openSync` (a stand-in for a busy disk; the di
 | 1,002 opens | the launch a coordinator's held thread follows (gone too: its threads now stay in memory) |
 | 256 writes and renames | `agents-first-seen.json`, written again on every list read past 1,000 sessions |
 
-The second one runs only when a live session has no known project folder (its folder is gone, or its connection sent none). The seed's folders do not exist, so here it always runs; on a real Inbox it depends on such a session being live.
+The second one runs only when a live session has no known project folder (its folder is gone, or its connection sent none). A quarter of the seed's sessions name a folder of another machine, so here it always runs; on a real Inbox it depends on such a session being live.
 
 ## First-seen alone
 

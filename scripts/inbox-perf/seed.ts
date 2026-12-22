@@ -32,6 +32,7 @@ import { inboxId, parseInboxThreadPullRefs, type InboxAttachment, type InboxAuth
 import { recordInboxAttachments } from "../../packages/shared/inbox/attachments";
 import { captureInboxInlineImages } from "../../packages/shared/inbox/inline-images";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { joinSwarm, saySwarm, startSwarm } from "../../packages/shared/inbox/swarm";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 
 export interface PerfPreset {
@@ -39,6 +40,8 @@ export interface PerfPreset {
   messages: number;
   agents: number;
   projects: number;
+  /** Lopsided, as months of use leave it: three threads in four in one project, a few very long threads, answers typed a few keys at a time, and messages nobody took. */
+  lopsided?: { longest: number; ghost: number; typed: number };
 }
 
 export const PERF_PRESETS = {
@@ -47,6 +50,7 @@ export const PERF_PRESETS = {
   large: { threads: 2_000, messages: 20_000, agents: 150, projects: 12 },
   busy: { threads: 2_000, messages: 20_000, agents: 120, projects: 12 },
   huge: { threads: 5_000, messages: 60_000, agents: 400, projects: 20 },
+  lopsided: { threads: 1_750, messages: 48_000, agents: 550, projects: 80, lopsided: { longest: 2_000, ghost: 810, typed: 24 } },
 } as const satisfies Record<string, PerfPreset>;
 
 export type PerfPresetName = keyof typeof PERF_PRESETS;
@@ -204,7 +208,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
   // A session in a project of another machine loaded its plugin there too (a folder this machine lacks).
   const sessions: (PerfSession & { project: (typeof projects)[number] })[] = Array.from({ length: shape.agents }, (_, i) => {
     const host = HOSTS[i % HOSTS.length]!;
-    const project = projects[i % projects.length]!;
+    const project = shape.lopsided && i % 4 !== 3 ? projects[0]! : projects[i % projects.length]!;
     const live = i % 3 === 0;
     const away = project.root.startsWith("/home/") ? "/home/ada-novak" : "/Users/bob-tully-elsewhere";
     const plugin = host !== "claude-code" ? null : project.exists ? { version: "0.28.60", root: pluginFolder("0.28.60") } : { version: "0.28.60", root: join(away, ".claude", "plugins", "cache", "plannotator", "plannotator", "0.28.60") };
@@ -275,6 +279,15 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
   const personReply = (to: { id: string }, owner: (typeof sessions)[number], recent: boolean) => {
     tick();
     const open = store.questionsOf(to.id).filter((q) => q.state === "open");
+    // The note typed a few keys at a time: each save is a line in the log.
+    for (const q of shape.lopsided && open.length > 0 ? open : []) {
+      const note = sentence(30);
+      for (let i = 1; i <= shape.lopsided!.typed; i++) {
+        const [saved] = store.savePicks(to.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [q.choices[0]!.label], note: note.slice(0, i * 6) } }]);
+        if (!saved) break;
+        q.revision = saved.revision;
+      }
+    }
     const questions = open.length > 0 && chance(0.7) ? open.map((q) => ({ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [q.choices[Math.floor(random() * q.choices.length)]?.label ?? ""] } })) : undefined;
     const other = pick(sessions);
     const tags = other.session !== owner.session && !other.launched && chance(0.05) ? [{ host: other.host, session: other.session, wakes: wakes(other.host) }] : undefined;
@@ -294,24 +307,25 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     if (handoff) counts.handoffs += 1;
     const deliveredTo = handoff ? other : owner;
     // Sessions were live when the person wrote: most replies went, even to sessions that ended since.
-    if (owner.launched || (!recent && !handoff && !chance(0.05))) {
+    if (owner.launched || (shape.lopsided ? owner.live || !chance(0.08) : !recent && !handoff && !chance(0.05))) {
       store.recordDelivery(reply.id, { host: deliveredTo.host, session: deliveredTo.session });
-      if (tags && chance(0.6)) store.recordDelivery(store.deliveryIdOf(reply, tags[0]!.session), { host: tags[0]!.host, session: tags[0]!.session });
+      if (tags && (chance(0.6) || (shape.lopsided && other.live))) store.recordDelivery(store.deliveryIdOf(reply, tags[0]!.session), { host: tags[0]!.host, session: tags[0]!.session });
     } else counts.pending += 1;
     return reply;
   };
 
   // Message counts per thread: one long thread, the rest spread around the mean (1 to about 3x).
-  const rest = shape.messages - LONG_THREAD_MESSAGES;
+  const longest = shape.lopsided?.longest ?? LONG_THREAD_MESSAGES;
+  const rest = shape.messages - longest;
   const mean = rest / (shape.threads - 1);
-  const sizes = Array.from({ length: shape.threads - 1 }, () => Math.max(1, Math.round(mean * (0.25 + random() * 1.5))));
+  const sizes = Array.from({ length: shape.threads - 1 }, () => Math.max(1, Math.round(shape.lopsided ? Math.min(900, 9 * Math.exp(1.39 * Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random()))) : mean * (0.25 + random() * 1.5))));
   let total = sizes.reduce((a, b) => a + b, 0);
   for (let i = 0; total !== rest; i = (i + 1) % sizes.length) {
     if (total > rest && sizes[i]! > 1) (sizes[i]! -= 1), (total -= 1);
     else if (total < rest) (sizes[i]! += 1), (total += 1);
   }
   const longAt = Math.floor(sizes.length * 0.9);
-  sizes.splice(longAt, 0, LONG_THREAD_MESSAGES);
+  sizes.splice(longAt, 0, longest);
 
   const threadIds: string[] = [];
   let longThread = "";
@@ -358,7 +372,7 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     }
     threadIds.push(root.id);
     counts.threads += 1;
-    if (count === LONG_THREAD_MESSAGES) longThread = root.id;
+    if (count === longest) longThread = root.id;
     // Read state, archive, snoozes, pins, tags.
     if (!recentThread && chance(0.8)) store.markSeen(root.id);
     if (!recentThread && chance(0.35)) {
@@ -368,6 +382,21 @@ export async function seedPerfInbox(options: { out: string; preset: PerfPresetNa
     if (chance(0.01)) store.setPinned(root.id, true);
     if (chance(0.12)) store.setThreadTag(root.id, pick(initiatives).id, true);
     if (t % 500 === 499) log(`  ${t + 1} threads, ${counts.messages} messages`);
+  }
+  if (shape.lopsided) {
+    const open = threadIds.filter((id) => id !== longThread && store.message(id)!.resolved_at === null);
+    // Swarms whose members ended: their words in the ghost threads tag sessions that never take them.
+    const gone = sessions.filter((s) => !s.live).slice(0, 27);
+    for (let g = 0; g < 3; g++) {
+      const parent = open[open.length - 1 - g]!;
+      startSwarm(store, parent);
+      const members = gone.slice(g * 9, g * 9 + 9).map((s) => ({ session: s.session, host: s.host, name: null }));
+      for (const member of members) joinSwarm(store, parent, member);
+      for (let i = 0; i < shape.lopsided.ghost / 3; i++) {
+        tick();
+        saySwarm(store, parent, members[i % 9]!, sentence(9));
+      }
+    }
   }
   // Hand-offs past their Undo window settle, as the Inbox's sweep does.
   store.settleHandoffs(0);
