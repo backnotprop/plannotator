@@ -7953,7 +7953,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * (archived ones included, so goals still see archived threads) receive full row decoration; `agents` still sees
    * every archived thread and every open thread's wait state identically to `listModel(..., "every")`.
    */
-  const coordinatorList = (onlyIds?: ReadonlySet<string>): { rows: InboxListRow[]; agents: InboxAgent[] } => {
+  const coordinatorList = (onlyIds?: ReadonlySet<string>) => launch.oneRead(() => readCoordinatorList(onlyIds));
+  const readCoordinatorList = (onlyIds?: ReadonlySet<string>): { rows: InboxListRow[]; agents: InboxAgent[] } => {
     const now = new Date();
     const baseRows = store.listRows();
     const decorate = launch.rowDecorator();
@@ -8111,7 +8112,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   // A command still on its way when the person ends its coordinator is taken back.
-  coordinators.subscribe(() => machines?.cancelCoordinatorLinked((id) => coordinators.list().some((c) => c.id === id && !c.ended_at)));
+  coordinators.subscribe(() => machines?.cancelCoordinatorLinked((id) => coordinators.readNow((all) => all.some((c) => c.id === id && !c.ended_at))));
   const linkedTimer = setInterval(() => syncSection("timer:linked-threads", () => void linkedThreads.tick()), 3_000);
   (linkedTimer as { unref?: () => void }).unref?.();
   /** This computer's reads, with those threads beside its own. */
@@ -8184,7 +8185,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!c.managed.some(isLiveEntry)) return {};
     // Several windows read the record again at the same moment: one list for all of them.
     return inCoordinatorPass(() => {
-      if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list(coordinatorWatchedThreadIds(coordinators.list())) };
+      if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list(coordinators.readNow(coordinatorWatchedThreadIds)) };
       return stuckThreadsOf(coordinatorShown(c, list ?? stuckList!.list), at);
     });
   };
@@ -8478,7 +8479,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
   });
   /** The linked computer of a thread a coordinator only follows. */
-  const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
+  const followedMachine = (threadId: string) => coordinators.readNow((all) => all.flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine);
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   /** The person's Rename…. A coordinator's chat: its own name from now on too, so what it sends its agents says it. */
   const renameForPerson = (threadId: string, name: unknown) => {
@@ -8664,7 +8665,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     items: coordinatorItems,
     onePass: inCoordinatorPass,
     // Built once per look for only the threads coordinators watch, follow, finish, or link to open goals.
-    look: () => withLinked(coordinatorReads).list(coordinatorWatchedThreadIds(coordinators.list())),
+    look: () => withLinked(coordinatorReads).list(coordinators.readNow(coordinatorWatchedThreadIds)),
     threads: (c, list) => {
       // One on a linked computer not read yet (it is away since this Inbox started) is no news: left out until it is.
       const live = c.managed.filter((m) => isLiveEntry(m) && (!m.machine || linkedThreads.get(m.thread_id)));
@@ -8688,8 +8689,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Done, its agent still live: read only for `idle`. A linked computer's is kept while its agent may run (inbox-coordinator-linked.ts).
     done: (c, list) => {
       const live = new Set(list.agents.filter((a) => a.live && a.state !== "ended" && a.launch?.run !== "stopped").map((a) => a.session));
-      const all = coordinators.list();
-      const done = c.managed.filter((m) => !!m.done_at && !m.released_at && !coordinatorHolding(all, m.thread_id) && (m.machine ? !!linkedThreads.get(m.thread_id) : live.has(threadAgents.now(m.thread_id)?.session ?? "")));
+      const done = coordinators.readNow((all) => c.managed.filter((m) => !!m.done_at && !m.released_at && !coordinatorHolding(all, m.thread_id) && (m.machine ? !!linkedThreads.get(m.thread_id) : live.has(threadAgents.now(m.thread_id)?.session ?? ""))));
       if (done.length === 0) return [];
       return done.map(coordinatorThreadReader(withLinked(coordinatorReads), list, c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)));
     },
