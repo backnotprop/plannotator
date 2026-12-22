@@ -132,6 +132,7 @@ import {
   type InboxAgentsGroup,
   type InboxListRow,
   type InboxMessage,
+  type InboxSlashOutcome,
   type InboxSentFrom,
   type InboxProject,
   type InboxProjectRepo,
@@ -281,7 +282,7 @@ import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
-import { withSlash } from "./inbox-person-words";
+import { slashOutcome, withSlash } from "./inbox-person-words";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
@@ -2595,8 +2596,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** A linked machine's thread for an id an agent has (a message's or a thread's), as send_message finds it; else the id as given. */
   const farThreadIdOf = async (id: string): Promise<string> => (machines ? ((await farReplyDeps(machines, farWakes, store.dir).placeOf(id.trim()).catch(() => null))?.thread_id ?? id) : id);
   /** A session took a far wake: the thread's computer is told through the outbox (`machines` is made further down). */
-  const tellFarDelivered = (far: FarWake, session: string) =>
-    void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}`, reply_id: far.reply_id, id: far.command.id, session }, far.thread_id, 0);
+  const tellFarDelivered = (far: FarWake, session: string, slash?: InboxSlashOutcome) =>
+    void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}${slash ? ":slash" : ""}`, reply_id: far.reply_id, id: far.command.id, session, ...(slash ? { slash } : {}) }, far.thread_id, 0);
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
   const spaceStore = SpaceStore.open(dataDir);
@@ -6450,10 +6451,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     live.steerDone(session);
     live.tookItem(session, body.id);
+    const slash = slashOutcome(body.slash);
     // A wake a linked computer handed it (inbox-far-wakes.ts): marked here, and that computer is told through the outbox.
     const far = store.message(body.id) ? null : farWakes.delivered(session, body.id);
     if (far) {
-      tellFarDelivered(far, session);
+      tellFarDelivered(far, session, slash);
       return json({ ok: true });
     }
     if (superThreads?.curateWakes.delivered(session, body.id)) {
@@ -6471,6 +6473,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const reply = store.recordDelivery(body.id, {
       host,
       session: acting,
+      slash,
       ...(intoTurn !== undefined ? { intoTurn } : {}),
       ...(typeof together === "number" && Number.isInteger(together) && together > 1 && together <= INBOX_TOGETHER_MAX ? { together } : {}),
     });

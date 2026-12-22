@@ -90,6 +90,7 @@ import {
   type InboxGuideRef,
   type InboxLine,
   type InboxMessage,
+  type InboxSlashOutcome,
   type InboxCombineLeft,
   type InboxMessageWire,
   type InboxPicker,
@@ -4131,7 +4132,7 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
+    // The person's own words and their press are the window's (`windowThread` adds them back): an agent reads the body.
     const { supersede_skipped: _skipped, own_words: _ownWords, pressed: _pressed, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
@@ -4485,6 +4486,8 @@ export class InboxStore {
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
+          // As the window's stream carries it (the stored message), so a read and the stream say the same.
+          ...(this.messages.get(message.id)?.pressed ? { pressed: true as const } : {}),
           // When the 👍 reached the agent: its note delivered as a turn, or an agent read it.
           ...(message.ack ? { ack: { ...message.ack, delivered_at: this.ackDeliveredAt(message.ack), ...this.ackNoteWire(message.ack) } } : {}),
         };
@@ -11567,9 +11570,10 @@ export class InboxStore {
    * tagged session), and, for the owner, the thread counts as read by the
    * agent up to it (the Sent band's "Delivered to <agent>, <time>"). A tagged
    * session's delivery marks nothing for the owner, and `markThrough` bounds
-   * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session.
+   * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session; `slash`, known only after the turn,
+   * is added once to the delivery already recorded.
    */
-  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; together?: number }): InboxMessage {
+  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; together?: number; slash?: InboxSlashOutcome }): InboxMessage {
     const noticeOf = inboxStopNoticeReply(deliveryId);
     const replyId = noticeOf ?? deliveryId;
     const reply = this.messages.get(replyId);
@@ -11581,12 +11585,18 @@ export class InboxStore {
     }
     if (!this.isOwner(reply, by.session)) {
       const tag = tagOf(reply, by.session)!;
-      if (tag.delivery) return reply;
+      const slash = by.slash ? { slash: by.slash } : {};
+      if (tag.delivery) {
+        if (!by.slash || tag.delivery.slash) return reply;
+        const told: InboxMessage = { ...reply, tags: reply.tags!.map((t) => (t.session === by.session ? { ...t, delivery: { ...tag.delivery!, ...slash } } : t)) };
+        this.appendMessage(told, this.stamp());
+        return told;
+      }
       const at = this.stamp();
       const delivered: InboxMessage = {
         ...reply,
         tags: reply.tags!.map((t) =>
-          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) } } : t,
+          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn), ...slash } } : t,
         ),
       };
       this.appendMessage(delivered, at);
@@ -11594,10 +11604,15 @@ export class InboxStore {
       this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
       return delivered;
     }
-    if (reply.delivery) return reply;
+    if (reply.delivery) {
+      if (!by.slash || reply.delivery.slash) return reply;
+      const told: InboxMessage = { ...reply, delivery: { ...reply.delivery, slash: by.slash } };
+      this.appendMessage(told, this.stamp());
+      return told;
+    }
     const at = this.stamp();
     const { t3_wait: _t3Wait, ...kept } = this.withSwitch(withoutFailedResume(reply), at);
-    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}) } };
+    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}), ...(by.slash ? { slash: by.slash } : {}) } };
     this.appendMessage(delivered, at);
     if (delivered.handoff && !reply.handoff) this.moveUnreadTo(delivered, delivered.handoff.from?.session ?? null);
     this.stepsDelivered(delivered, by.session);

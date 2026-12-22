@@ -27,6 +27,7 @@ import {
   type InboxDeliveryState,
   type InboxReloadRuntime,
   type InboxSessionOutdated,
+  type InboxSlashOutcome,
 } from './inbox-types';
 
 /** How the session the message goes to is connected now (the sessions route's `asker.connection`). */
@@ -339,6 +340,8 @@ export interface DeliveryLineInput {
   intoTurn?: boolean | null;
   /** How many messages went in as one turn with it (`delivery.together`): "… · 3 messages together". */
   together?: number | null;
+  /** What became of the slash command its words are (`delivery.slash`): "… · Started /x". */
+  slash?: InboxSlashOutcome | null;
   /** Override the connection's wait before it goes in by itself (null: never, e.g. a 👍 note while they wait for the turn). */
   autoSendAfterMs?: number | null;
   /** Who asked for it to go now (`deliver_now_by`), and when (`deliver_now_at`). */
@@ -392,7 +395,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
   const command = decision.reason === 'link' ? input.connection?.link_command : undefined;
   return {
     state: decision.state,
-    text: command ? inboxAntigravityLinkText(name) : text,
+    text: command ? inboxAntigravityLinkText(name) : decision.reason === 'delivered' ? withSlashOutcome(text, input.slash) : text,
     ...(command ? { command } : {}),
     ...(decision.reason === 'ended' ? { ended: true } : {}),
     ...(decision.reason === 'stuck' ? { stuck: true } : {}),
@@ -402,6 +405,12 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     ...(decision.autoAfterMin !== undefined && decision.reason === 'delivered' ? { autoAfterMin: decision.autoAfterMin } : {}),
     ...(decision.turnEnded ? { turnEnded: true } : {}),
   };
+}
+
+/** A delivered line, with what became of the slash command the message is ("Started": its own turn may still run). */
+export function withSlashOutcome(line: string, slash: InboxSlashOutcome | null | undefined): string {
+  if (!slash) return line;
+  return `${line} · ${slash.ran ? `Started /${slash.name}` : `/${slash.name} did not run`}`;
 }
 
 /** The words for each case of the rule: the thread's line, and the list row's tooltip. */

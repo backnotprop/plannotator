@@ -247,7 +247,7 @@ describe("the wake, on the agent's own computer", () => {
     const { far, store, asked, held } = studio([laptop.link]);
     await far.rows(asked.thread_id, null, new Set());
     const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
-    const send = (key: string, words: string) => far.onPersonMessage(store.sendReply(asked.id, { idempotency_key: key, words, tags: [tag] }).reply);
+    const send = (key: string, words: string) => far.onPersonMessage(store.sendReply(asked.id, { idempotency_key: key, words, tags: [tag], pressed: true }).reply);
     send("k1", "/grill-me the plan");
     send("k2", `/grill-me ${"a long log ".repeat(14_000)}`);
     const [short, long] = held.filter((h) => h.route === FAR_WAKE_ROUTE).map((h) => h.body.command as InboxReplyCommand);

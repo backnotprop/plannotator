@@ -1,10 +1,17 @@
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxMessage, InboxSlashOutcome } from "@plannotator/core/inbox-types";
 import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { listsInboxSkill } from "./inbox-routine-grants";
 
 /** `/name args`: the name, then everything after it (later lines included). */
 const SLASH_RE = /^\/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/;
+
+/** What a session says became of the command (`InboxDelivery.slash`), in a `delivered` report; undefined when it says none. */
+export function slashOutcome(value: unknown): InboxSlashOutcome | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { name, ran } = value as Record<string, unknown>;
+  return typeof name === "string" && name.length <= 200 && SLASH_RE.test(`/${name}`) && !/\s/.test(name) && typeof ran === "boolean" ? { name, ran } : undefined;
+}
 
 /** The Inbox's own commands (thread/shipCommand.ts, ask/sideCommand.tsx), read in any case as the window reads them. */
 const INBOX_COMMANDS = ["ship", "side", "btw"];

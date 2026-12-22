@@ -34,7 +34,11 @@ export class InboxSlashCommands {
   /** By message id. More than one when a hand-over got stuck and the next went in. */
   private readonly runs = new Map<string, { slash: InboxSlash; marker: string; turnId: string | null }>()
 
-  constructor(private readonly host: Pick<Host, 'listCommands' | 'runCommand' | 'toast' | 'debug'>) {}
+  /** `ended`: what became of message `id`'s command, for its thread. */
+  constructor(
+    private readonly host: Pick<Host, 'listCommands' | 'runCommand' | 'toast' | 'debug'>,
+    private readonly ended: (id: string, slash: { name: string; ran: boolean }) => void,
+  ) {}
 
   /**
    * The command a waiting message runs in this session, or null, for one delivery: `$.command.list` is read once, and
@@ -66,23 +70,29 @@ export class InboxSlashCommands {
     const entry = [...this.runs].find(([, held]) => held.turnId === turnId)
     if (!entry) return
     this.runs.delete(entry[0])
-    this.run(entry[1].slash, aborted)
+    this.run(entry[0], entry[1].slash, aborted)
   }
 
   /**
    * Run the command its turn announced, as if typed (the engine queues it for idle). Not awaited: this runs inside
    * `turn.complete`, and the command's own turn must not wait on that hook. A stopped turn or a refused command: a toast.
    */
-  private run(slash: InboxSlash, aborted: boolean): void {
+  private run(id: string, slash: InboxSlash, aborted: boolean): void {
     if (aborted) {
+      this.ended(id, { name: slash.name, ran: false })
       this.host.toast(`Plannotator Inbox: /${slash.name} did not run, because its turn was stopped. Send it again from the Inbox, or type it.`)
       return
     }
     if (!this.host.runCommand) return
     this.host.debug(`inbox: running /${slash.name}`)
-    void this.host.runCommand(slash.name, slash.args).catch((error) => {
-      this.host.toast(`Plannotator Inbox: /${slash.name} could not start (${error instanceof Error ? error.message : String(error)}).`)
-    })
+    // Resolves as the command starts, not when its turn ends.
+    void this.host.runCommand(slash.name, slash.args).then(
+      () => this.ended(id, { name: slash.name, ran: true }),
+      (error) => {
+        this.ended(id, { name: slash.name, ran: false })
+        this.host.toast(`Plannotator Inbox: /${slash.name} could not start (${error instanceof Error ? error.message : String(error)}).`)
+      },
+    )
   }
 }
 

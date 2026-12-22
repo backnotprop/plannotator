@@ -74,7 +74,7 @@ async function world(options: { runs?: boolean } = {}) {
       ).json()) as { reply: { id: string } }
     ).reply.id
   const delivery = async (id: string) =>
-    ((await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}`)).json()) as { thread: { messages: { id: string; delivery?: { session: string } | null }[] } }).thread.messages.find(
+    ((await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}`)).json()) as { thread: { messages: { id: string; delivery?: { session: string; slash?: { name: string; ran: boolean } } | null }[] } }).thread.messages.find(
       (message) => message.id === id,
     )?.delivery ?? null
   const sendNow = async (id: string) => {
@@ -104,6 +104,25 @@ const wakeOf = async (session: ClaudeSession, id: string) => {
   return session.host.submits.find((text) => text.includes(`(${id})`))!
 }
 
+/** Another of the person's computers, linked with `server`'s both ways. `machine`: `server`'s id there. */
+async function linkedTo(server: InboxServer) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-far-')))
+  roots.push(root)
+  const far = await startInboxServer({ dataDir: join(root, 'data'), binaryPath: null })
+  servers.push(far)
+  const base = `http://127.0.0.1:${server.port}`
+  const origin = `http://127.0.0.1:${far.port}`
+  const post = (url: string, body: object) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const { link } = (await (await post(`${base}/api/inbox/machines/offer`, {})).json()) as { link: string }
+  const linked = await post(`${origin}/api/inbox/machines/link`, { link, address: base, back: origin })
+  expect(linked.status).toBe(201)
+  const machine = ((await linked.json()) as { machine: { id: string } }).machine.id
+  for (const at of [base, origin]) {
+    await until('the link online', async () => ((await (await fetch(`${at}/api/inbox/machines`)).json()) as { machines: { state: string }[] }).machines.some((m) => m.state === 'online'))
+  }
+  return { far, origin, machine }
+}
+
 describe('a slash command sent from the Inbox', () => {
   // Catches: the command never run, run with the wrong arguments, run before its turn ended, or the reply left undelivered.
   test('the wake carries a note in place of the words; the command runs with its arguments once that turn ends; the reply reads delivered', async () => {
@@ -120,8 +139,29 @@ describe('a slash command sent from the Inbox', () => {
     session.endTurn('It starts.')
     await until('the run', () => session.host.ran.length > 0)
     expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the release plan\nfocus on rollback' }])
-    await until('the delivery', async () => (await delivery(id)) !== null)
+    await until('the thread to say it started', async () => (await delivery(id))?.slash)
+    expect((await delivery(id))!.slash).toEqual({ name: 'mattpocock-skills:grill-me', ran: true })
     expect(session.host.toasts).toEqual([])
+  }, 40_000)
+
+  // Catches: the thread left without what became of the command because the Inbox was away when it started.
+  test('the Inbox does not answer when the command starts: the thread says so once it does', async () => {
+    const { session, reply, delivery } = await world()
+    session.holdPluginTurns = true
+    const id = await reply('k1', '/mattpocock-skills:grill-me now')
+    await until('the delivery', async () => (await delivery(id)) !== null)
+    const answered = session.host.fetch
+    let refused = 0
+    session.host.fetch = async (url, init) => {
+      if (refused < 2 && String(init?.body).includes('"slash"')) {
+        refused += 1
+        throw new Error('away')
+      }
+      return answered(url, init)
+    }
+    session.endTurn('It starts.')
+    await until('the thread to say it started', async () => (await delivery(id))?.slash)
+    expect(refused).toBe(2)
   }, 40_000)
 
   // Catches: a slash command folded into one turn with plain messages waiting next to it, where it is only words and never runs.
@@ -157,13 +197,15 @@ describe('a slash command sent from the Inbox', () => {
   }, 40_000)
 
   // Catches: a command started after the person stopped the turn that announced it.
-  test('the note turn is stopped: nothing runs, and a toast says so', async () => {
-    const { session, reply } = await world()
+  test('the note turn is stopped: nothing runs, and a toast and the thread say so', async () => {
+    const { session, reply, delivery } = await world()
     session.holdPluginTurns = true
     const id = await reply('k1', '/mattpocock-skills:grill-me now')
     await wakeOf(session, id)
     await until('the note turn', () => session.running !== null)
     session.endTurn('', true)
+    await until('the thread to say so', async () => (await delivery(id))?.slash)
+    expect((await delivery(id))!.slash!.ran).toBe(false)
     await until('the toast', () => session.host.toasts.length > 0)
     expect(session.host.toasts[0]).toContain('/mattpocock-skills:grill-me')
     await Bun.sleep(300)
@@ -171,15 +213,17 @@ describe('a slash command sent from the Inbox', () => {
   }, 40_000)
 
   // Catches: a refused command failing in silence.
-  test('Claude Code refuses the command: a toast says it did not start', async () => {
-    const { session, reply } = await world()
+  test('Claude Code refuses the command: a toast and the thread say it did not start', async () => {
+    const { session, reply, delivery } = await world()
     session.host.onRunCommand = async () => {
       throw new Error('unknown command')
     }
-    await reply('k1', '/mattpocock-skills:grill-me now')
+    const id = await reply('k1', '/mattpocock-skills:grill-me now')
     await until('the toast', () => session.host.toasts.length > 0)
     expect(session.host.toasts[0]).toContain('/mattpocock-skills:grill-me')
     expect(session.host.toasts[0]).toContain('unknown command')
+    await until('the thread to say so', async () => (await delivery(id))?.slash)
+    expect((await delivery(id))!.slash!.ran).toBe(false)
   }, 40_000)
 
   // Catches: an Inbox message resetting the session (`/clear`), running a bundled skill or an MCP prompt, or one of
@@ -221,24 +265,7 @@ describe('a slash command sent from the Inbox', () => {
   // under a linked computer's words ("They sent this from their linked computer …") as part of its arguments.
   test('sent from a linked computer: the same run, with the same arguments', async () => {
     const { session, server, asked, delivery } = await world()
-    const farRoot = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-far-')))
-    roots.push(farRoot)
-    const far = await startInboxServer({ dataDir: join(farRoot, 'data'), binaryPath: null })
-    servers.push(far)
-    const bearer = (inbox: InboxServer) => ({ Authorization: `Bearer ${inbox.token}`, 'Content-Type': 'application/json' })
-    const offer = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/control/machines/offer`, { method: 'POST', headers: bearer(server), body: '{}' })).json()) as { link: string }
-    const linked = await fetch(`http://127.0.0.1:${far.port}/api/inbox/control/machines/link`, {
-      method: 'POST',
-      headers: bearer(far),
-      body: JSON.stringify({ link: offer.link, address: `http://127.0.0.1:${server.port}`, one_way: true }),
-    })
-    expect(linked.status).toBe(201)
-    const machine = ((await linked.json()) as { machine: { id: string } }).machine.id
-    await until('the link online', async () => {
-      const { machines } = (await (await fetch(`http://127.0.0.1:${far.port}/api/inbox/machines`)).json()) as { machines: { id: string; state: string }[] }
-      return machines.find((m) => m.id === machine)?.state === 'online'
-    })
-    const origin = `http://127.0.0.1:${far.port}`
+    const { far, origin, machine } = await linkedTo(server)
     const sent = await fetch(`${origin}/api/inbox/m/${machine}/messages/${asked.message_id}/reply`, {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
@@ -248,7 +275,36 @@ describe('a slash command sent from the Inbox', () => {
     const id = ((await sent.json()) as { reply: { id: string } }).reply.id
     await until('the run', () => session.host.ran.length > 0)
     expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the release plan' }])
-    await until('the delivery', async () => (await delivery(id)) !== null)
+    // Said in the thread, here and in the linked computer's window.
+    await until('the thread to say it started', async () => (await delivery(id))?.slash)
+    const read = (await (await fetch(`${origin}/api/inbox/m/${machine}/threads/${asked.thread_id}`)).json()) as { thread: { messages: { id: string; delivery?: { slash?: unknown } }[] } }
+    expect(read.thread.messages.find((message) => message.id === id)!.delivery!.slash).toEqual({ name: 'mattpocock-skills:grill-me', ran: true })
+  }, 60_000)
+
+  // Catches: the thread on a linked computer never told what became of the command this computer's session ran (its
+  // second report dropped as a repeat of the first).
+  test('a thread on a linked computer that tags this session: the command runs here, and that thread says it started', async () => {
+    const { session, server } = await world()
+    const { far, origin, machine } = await linkedTo(server)
+    const folder = join(roots.at(-1)!, 'web')
+    mkdirSync(folder, { recursive: true })
+    const client = new Client({ name: 'mod-commands-test-far', version: '1.0.0' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)))
+    clients.push(client)
+    const { message_id, thread_id } = (await client.callTool({ name: 'send_message', arguments: { body: 'What next?', project_path: folder, agent_session: 'session-there', agent_host: 'codex', agent_name: 'Codex' } })).structuredContent as { message_id: string; thread_id: string }
+    const sent = await fetch(`${origin}/api/inbox/messages/${message_id}/reply`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession: far.serverSession, idempotency_key: 'tag-1', words: '/mattpocock-skills:grill-me the release plan', tags: [{ session: SESSION, host: 'claude-code', machine }] }),
+    })
+    expect(sent.status, await sent.clone().text()).toBe(200)
+    await until('the run', () => session.host.ran.length > 0)
+    const tag = async () => {
+      const { thread } = (await (await fetch(`${origin}/api/inbox/threads/${thread_id}`)).json()) as { thread: { messages: { tags?: { session: string; delivery?: { slash?: unknown } }[] }[] } }
+      return thread.messages.at(-1)!.tags?.find((one) => one.session === SESSION)
+    }
+    await until('the thread there to say it started', async () => (await tag())?.delivery?.slash)
+    expect((await tag())!.delivery!.slash).toEqual({ name: 'mattpocock-skills:grill-me', ran: true })
   }, 60_000)
 
   // Catches: an engine without `$.command.run` (or the switch off) losing the person's words.

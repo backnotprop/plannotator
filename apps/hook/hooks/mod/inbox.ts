@@ -1744,6 +1744,8 @@ export class InboxLink {
   private steerRefused = false
   /** The person's slash commands from the Inbox (inbox-commands.ts). */
   private readonly slashCommands: InboxSlashCommands
+  /** What became of a message's command, not yet said to the Inbox: goes with its acknowledgement. */
+  private readonly slashOutcomes = new Map<string, { name: string; ran: boolean }>()
   /** What this process loaded, read once (`loadedNow`). */
   private loaded: Promise<{ plugin: LoadedPluginInfo | null; engine: string | null }> | null = null
   /** Where the session started, read once (`folderNow`). */
@@ -1783,7 +1785,11 @@ export class InboxLink {
 
   constructor(private readonly options: InboxLinkOptions) {
     this.host = options.host
-    this.slashCommands = new InboxSlashCommands(this.host)
+    this.slashCommands = new InboxSlashCommands(this.host, (id, slash) => {
+      this.slashOutcomes.set(id, slash)
+      this.unacked.add(id)
+      void this.acknowledge(id)
+    })
     this.tools = options.tools
     this.owns = options.owner ? null : true
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
@@ -2979,15 +2985,19 @@ export class InboxLink {
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
   private async acknowledge(id: string): Promise<void> {
     const together = this.wentTogether.get(id)
+    const slash = this.slashOutcomes.get(id)
     // With the ids this conversation continues: an item taken for one of them is recorded for it even when the Inbox no
     // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
     const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
-    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...continues })
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...(slash ? { slash } : {}), ...continues })
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
-      this.unacked.delete(id)
       this.wentTogether.delete(id)
+      // The command started while this was on its way: said by the next one.
+      if (this.slashOutcomes.get(id) !== slash) return
+      this.slashOutcomes.delete(id)
+      this.unacked.delete(id)
     }
   }
 

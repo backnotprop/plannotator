@@ -1239,8 +1239,8 @@ export interface InboxMessage {
   /**
    * On a person's message sent by their own press: a window here, a paired phone, a linked computer's window (the
    * server's `personPress`). Never on a program's call to the same routes, which writes as the person too, nor on
-   * what the Inbox writes for them. A slash command runs only from a message that has it. Kept on this computer:
-   * nothing it serves carries it.
+   * what the Inbox writes for them. A slash command runs only from a message that has it. Read from
+   * the stored message alone, never from a request; an agent's read of the thread leaves it out.
    */
   pressed?: true;
   /**
@@ -2232,6 +2232,14 @@ export interface InboxDelivery {
   into_turn?: boolean;
   /** How many messages went in as that one turn, this one among them (approval "inbox-send-all"). Absent: it went in alone. */
   together?: number;
+  /** What became of the slash command its words are, said by the session once its turn ended. Absent: none ran, or not known yet. */
+  slash?: InboxSlashOutcome;
+}
+
+/** A slash command sent from the Inbox: started in the session, or not (its turn was stopped, or Claude Code refused it). */
+export interface InboxSlashOutcome {
+  name: string;
+  ran: boolean;
 }
 
 // ─────────────────────────────── Guided reviews (step 5) ───────────────────────────────

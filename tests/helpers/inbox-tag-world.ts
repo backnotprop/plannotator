@@ -86,8 +86,9 @@ export class TagConnection {
     }
   }
 
-  async deliver(id: string): Promise<number> {
-    return (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id })).status;
+  /** `slash`: what became of the message's slash command, as the Claude Code mod says it. */
+  async deliver(id: string, slash?: { name: string; ran: boolean }): Promise<number> {
+    return (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(slash ? { slash } : {}) })).status;
   }
 
   async stop(): Promise<void> {
