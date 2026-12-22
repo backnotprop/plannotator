@@ -58,10 +58,12 @@ export function cardAgentOf(input: {
   const projects = input.sessionsOn(machine);
   if (!projects) return null;
   const session = (target: ComposeTarget): CardAgent => ({ kind: 'session', session: target.session, host: target.host, name: null, target, machine });
-  const own = card.agent?.kind === 'agent' ? findTarget(projects, card.agent.session) : null;
+  // Sent, and its session went before it took it: that one is not named again while the list still holds it.
+  const gone = isInboxCardSentWaiting(card) && card.sent!.to.kind === 'agent' ? card.sent!.to.session : null;
+  const own = card.agent?.kind === 'agent' && card.agent.session !== gone ? findTarget(projects, card.agent.session) : null;
   if (own) return session(own);
   const here = projects.find((g) => g.project.id === card.project_id || (input.projectRoot !== null && g.project.root === input.projectRoot));
-  const live = here ? composeTargets([here]) : [];
+  const live = here ? composeTargets([here]).filter((t) => t.session !== gone) : [];
   const one = live.length === 1 ? live[0] : live.find((t) => t.session === input.lastSent);
   return one ? session(one) : null;
 }

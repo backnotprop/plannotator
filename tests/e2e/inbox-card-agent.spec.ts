@@ -97,7 +97,7 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   const TIDE = 'Berths by tide window';
   const DRAUGHT = 'Warn when a berth is too shallow';
   const LONG = 'Statement totals drift by a cent when a refund and its fee land on two sides of midnight in different time zones';
-  const DREDGE: Session = { session: 'ses-studio-dredge', host: 'codex', project: 'harbor', label: 'Depth survey import' };
+  const DREDGE: Session = { session: 'ses-studio-dredge', host: 'claude-code', project: 'harbor', label: 'Depth survey import' };
   const WORDY: Session = { session: 'ses-laptop-wordy', host: 'claude-code', project: 'fern-api', label: 'Reconcile settlement exports with the ledger’s month-end statement totals' };
   const studio = await computer('Studio', { project: 'ledger', subject: 'Import page keeps its filters', body: 'Done, with a test.' }, (c) => {
     // OpenCode with a provider on this computer beside a cloud one.
@@ -179,6 +179,7 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   await berth.stop();
   await expect(start(page)).toBeVisible({ timeout: 90_000 });
   await expect(panel(page).locator('[data-card-delivery]')).toContainText('Berth scheduler fix');
+  await expect(line(page)).toHaveAttribute('data-compose-to', 'choose');
   await picture(page, '07-agent-gone');
 
   await begin(REFUNDS, TOTALS);
