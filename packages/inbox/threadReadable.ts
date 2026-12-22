@@ -25,9 +25,7 @@ const QUESTION: Rules<InboxQuestion> = {
   stopped: words,
   picked_at: words,
   set_aside_at: words,
-  choices: [(value) => Array.isArray(value) && value.every((one) => text(object(one)?.label)), []],
   holds_up: [(value) => Array.isArray(value) && value.every(text), []],
-  answer: maybe((value) => { const said = object(value)?.selected; return Array.isArray(said) && said.every(text); }, null),
   picked_by: maybe((value) => object(value) !== null, null),
   superseded_by: maybe((value) => object(value) !== null, null),
   answered_in_reply: thing,
@@ -113,7 +111,26 @@ function eachOf<T>(list: T[], each: (one: T) => T | null): T[] {
   return read.every((one, index) => one !== null && one === list[index]) ? list : read.filter((one) => one !== null);
 }
 
-const question = (one: InboxQuestion) => (object(one) && text(one.key) ? mended(one, QUESTION) : null);
+const texted = (value: unknown) => value === undefined || text(value);
+
+/** An answer keeps standing with whatever of it reads: without it, a question already answered would look unanswered. */
+function answerOf(one: InboxQuestion): InboxQuestion['answer'] {
+  const said = object(one.answer);
+  if (one.answer == null || (!said && one.state === 'open')) return null;
+  if (said && Array.isArray(said.selected) && said.selected.every(text) && texted(said.other) && texted(said.text) && texted(said.note)) return one.answer;
+  const { other, text: words, note, ...rest } = said ?? {};
+  const kept = Object.fromEntries(Object.entries({ other, text: words, note }).filter(([, value]) => text(value)));
+  return { v: 1, key: one.key, kind: one.kind, prompt: one.prompt, ...rest, ...kept, selected: Array.isArray(said?.selected) ? said.selected.filter(text) : [] } as InboxQuestion['answer'];
+}
+
+function question(one: InboxQuestion): InboxQuestion | null {
+  if (!object(one) || !text(one.key)) return null;
+  let next = mended(one, QUESTION);
+  const choices = Array.isArray(one.choices) ? eachOf(one.choices, (choice) => (text(object(choice)?.label) ? choice : null)) : [];
+  if (choices !== one.choices) next = { ...next, choices };
+  const answer = answerOf(next);
+  return answer === (next.answer ?? null) ? next : { ...next, answer };
+}
 
 function message(one: InboxMessageWire): InboxMessageWire | null {
   if (!object(one) || !text(one.id)) return null;

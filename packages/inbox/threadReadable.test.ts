@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
+import { sentAnswersOf } from './sentReply';
 import { inboxApi } from './api';
 import { readableThread } from './threadReadable';
 
@@ -45,6 +46,20 @@ test('an opened thread with one field that cannot be read keeps its messages, an
         }
         if (part !== 'message') expect(thread.messages[0]!.body).toBe('The quay plan is ready.');
       }
+});
+
+test('a question that was answered stays answered, whatever of its answer cannot be read', async () => {
+  for (const answer of [{ v: 1, key: 'q', note: 'By noon.' }, { selected: null }, { selected: [5] }, 5, {}]) {
+    const { thread } = await opened(made(({ question }) => void Object.assign(question, { state: 'sent', sent_reply_id: 'msg_b', answer })));
+    expect(thread.messages[0]!.questions![0]).toMatchObject({ state: 'sent', sent_reply_id: 'msg_b', answer: { selected: [] } });
+    const words = sentAnswersOf({ ...thread.messages[1]!, author: { kind: 'person' } } as never, thread.messages.map((one) => ({ ...one, author: { kind: 'agent' } })) as never, () => 'Agent');
+    expect(words[0]!.answers).toHaveLength(1);
+  }
+});
+
+test('one choice that cannot be read costs that choice', async () => {
+  const { thread } = await opened(made(({ question }) => void (question.choices = [{ label: 'Berth 2' }, { label: 5 }, null, { label: 'Berth 3' }])));
+  expect(thread.messages[0]!.questions![0]!.choices.map(({ label }) => label)).toEqual(['Berth 2', 'Berth 3']);
 });
 
 test('a message without an id is left out; a thread with no readable message is a failed read, never an empty thread', async () => {

@@ -453,7 +453,7 @@ export function answerWords(answer: QuestionAnswer | null): string {
   const parts = answer.selected.map(plainLabel);
   if (answer.other?.trim()) parts.push(answer.other.trim());
   if (answer.text?.trim()) parts.push(answer.text.trim());
-  const words = parts.join(', ') || (answer.note ? 'A note' : 'No answer');
+  const words = parts.join(', ') || (answer.note ? 'A note' : 'Answered');
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 }
 
