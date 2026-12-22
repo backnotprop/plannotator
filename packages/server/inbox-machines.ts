@@ -1420,7 +1420,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
+        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
+        if (answer.ok && route === "cards") await peer.refreshCards();
+        return answer;
       } catch {
         return offline();
       }
