@@ -15,6 +15,7 @@ import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';
 import { isQuestionAnswerEmpty } from '@plannotator/core/question-block';
 import { ARCHIVE_CLOSED_STATUS, closedByArchive } from '../../fileQuestions';
+import { UNREAD_STATE } from '../../threadReadable';
 import { endedWithoutAnswer } from '../endedElsewhere';
 
 /** An unsent pick's tag on its card (statusLabel). */
@@ -155,7 +156,9 @@ export function useQuestionCards({
       // A message whose questions take no answers now (all sent, none, or closed): every card locked.
       if (readOnly) return true;
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      return wire !== undefined && wire.state !== 'open' && wire.state !== 'picked' && !(skipStays && inboxSkipUntold(wire));
+      // Its record cannot be told (threadReadable.ts): nothing says what the Inbox holds for it.
+      if (!wire) return (message.questions?.length ?? 0) > 0;
+      return wire.state !== 'open' && wire.state !== 'picked' && !(skipStays && inboxSkipUntold(wire));
     },
     [message.questions, readOnly, skipStays],
   );
@@ -172,7 +175,7 @@ export function useQuestionCards({
       // Answered, with nothing of the answer that reads (threadReadable.ts): never "Open".
       const answered = status === 'answered' || status === 'skipped' || (!!wire?.answer && isQuestionAnswerEmpty(wire.answer));
       if (!answered || !wire) return undefined;
-      if (wire.state === 'open' || wire.state === 'picked') return NOT_SENT_STATUS;
+      if (wire.state === 'open' || wire.state === 'picked' || (wire.state === UNREAD_STATE && status !== 'skipped')) return NOT_SENT_STATUS;
       return status === 'answered' || status === 'skipped' ? undefined : { label: 'Answered', tone: 'ok' as const };
     },
     [message.questions, movedThread],

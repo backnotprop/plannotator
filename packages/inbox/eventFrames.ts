@@ -1,6 +1,7 @@
 import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
+import { readableEvent } from './threadReadable';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
 import { parseRestartAgents } from './restartAgents';
 import { readHello, type RestartHello } from './sessionAdopt';
@@ -353,7 +354,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'record': {
       let parsed: InboxEvent | null = null;
       try {
-        parsed = JSON.parse(frame.data) as InboxEvent;
+        parsed = readableEvent(JSON.parse(frame.data) as InboxEvent);
       } catch {
       }
       if (parsed) rememberLocal(localIdsIn(parsed));
