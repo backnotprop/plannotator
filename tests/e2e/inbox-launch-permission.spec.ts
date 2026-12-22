@@ -49,11 +49,8 @@
  *     check, the hook input now saying bypass mode, gets the same card, and
  *     with no one in Terminal Claude's dialog blocks the call by itself.
  * 11a. An ask rule of the person's own (`permissions.ask`), not bypass mode:
- *     Claude ignores a hook's allow for it and nothing in the hook input says
- *     so (the fake plays this). Allow once: the record states the click ("You
- *     chose Allow once"), and the run line says the session waits on a
- *     permission prompt. Every card also offers Approve in Terminal (a quiet
- *     link): the hook prints nothing, Terminal opens, and the dialog takes it.
+ *     Approve on the card counts. Answer in Terminal hands the next one over:
+ *     the hook prints nothing, Terminal opens, and the dialog takes it.
  * 11b. Without that consent: Full permissions is never offered, the switch on
  *     starts in auto mode with no allow flag, and Settings says why (the notice
  *     to accept, or bypass turned off in Claude Code's settings).
