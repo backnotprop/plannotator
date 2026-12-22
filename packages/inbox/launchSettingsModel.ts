@@ -4,7 +4,7 @@ export interface InboxLaunchSettings {
   enabled: boolean;
   /** Older Windows servers hid the switch; keep reading their answer. */
   unsupported?: boolean;
-  /** When present, this machine supports only these new launch agents. */
+  /** From a 0.29.52 Windows server only: the agents it could start. */
   supported_agents?: string[];
   /**
    * "Start new sessions with full permissions", one switch for every agent New message starts that can run without
