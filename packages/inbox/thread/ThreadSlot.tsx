@@ -33,7 +33,7 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
 export type { ThreadSlotProps } from './slotHost';
 
 /**
@@ -142,7 +142,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
-          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener), linked: projectPlusOn(settings?.launch?.enabled) }}
+          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener) }}
           codeReview={settings?.code_review?.on === true}
           pullReview={
             host.pullReviewOf
