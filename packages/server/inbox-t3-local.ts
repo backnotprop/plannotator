@@ -36,8 +36,8 @@
  *    its words' first line means T3 took it; its absence, that it may go
  *    again.
  *
- * Not on Windows: there `t3.cmd` goes through cmd.exe, which this build does
- * not trust with the text; a reply waits for a grant or the agent's read.
+ * On Windows the program `t3.cmd` starts runs directly, never through cmd.exe, which would read the text again
+ * (inbox-windows-app-cli.ts); a `t3.cmd` of another shape is not used.
  */
 
 import { createHash } from "node:crypto";
@@ -105,7 +105,7 @@ export interface T3Route {
 export type T3ReadBack = "present" | "absent" | "gone" | "unknown";
 
 export interface T3Local {
-  /** Whether T3's `t3` command is on this machine and can be used (never on Windows; a test run's only in a scratch home). */
+  /** Whether T3's `t3` command is on this machine and can be used (a test run's only in a scratch home). */
   installed(): boolean;
   /** Whether a T3 server runs for this home now. */
   running(): boolean;

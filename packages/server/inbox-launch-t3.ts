@@ -40,8 +40,7 @@
  * starts for it: the engine settles it on its thread (`adopt`, `wrote`).
  *
  * The run line's "not connected" (`connectWaitMs`) shows only once `t3 thread show` says the thread's run is over
- * (`turnEnded`), so a long first turn is never called not connected. Not on Windows, where the T3 wake does not run
- * `t3` either.
+ * (`turnEnded`), so a long first turn is never called not connected.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
