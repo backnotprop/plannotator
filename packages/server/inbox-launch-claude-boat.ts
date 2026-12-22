@@ -457,7 +457,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         ctx.startLog(p.launchId, `claude ${p.session}: the turn ended with an error: ${text.slice(0, 2000)}`);
         const launch = signInRefused(text) && !p.ending ? rootOf(p)?.launch : undefined;
         if (launch) {
-          const kept: SignInWait = { since: p.turn?.since ?? Date.now(), tries: p.signInTries ?? 0, ...(p.last ? { line: p.last } : {}), items: p.items, taken: p.taken, tookId: p.tookId };
+          const kept = waitOf(p);
           p.queued = 0;
           delete p.last;
           // In the same tick: the session reads busy throughout.
@@ -484,7 +484,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     void p.child.slept?.then(() => {
       // Between turns it only sleeps, and so it does while a turn's words are still on their way (`deliver` sends them
       // again); with a turn or background work under way that is lost, as when a process here is killed: it reads stopped.
-      if ((p.turn || p.background > 0) && !p.sending) {
+      if ((p.turn || p.background > 0) && (!p.sending || p.signInTries)) {
         ctx.startLog(p.launchId, `claude ${p.session}: its machine went to sleep while it worked`);
         return p.child.kill();
       }
@@ -499,7 +499,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       p.exited = true;
       p.exitCode = code;
       withdrawPending(p, false);
+      // The words a refused sign-in sent again did not reach it, and no `deliver` waits for them.
+      const launch = p.sending && p.signInTries && !p.ending && !closing ? rootOf(p)?.launch : undefined;
+      const kept = launch && waitOf(p);
       turnEnds(p);
+      if (launch && kept) waitForSignIn(launch, p.session, kept);
       // Its background work ended with it.
       if (p.background > 0) {
         p.background = 0;
@@ -658,6 +662,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
   };
 
+  const waitOf = (p: ClaudeProcess): SignInWait => ({ since: p.turn?.since ?? Date.now(), tries: p.signInTries ?? 0, ...(p.last ? { line: p.last } : {}), items: p.items, taken: p.taken, tookId: p.tookId });
   const waitFile = (launchId: string) => join(ctx.launchDir(launchId), "sign-in-wait.json");
   const keptWait = (launchId: string): SignInWait | null => {
     try {
