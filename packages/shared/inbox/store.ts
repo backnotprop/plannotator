@@ -5260,6 +5260,7 @@ export class InboxStore {
           name: null,
           ...(another ? { another_session: true } : {}),
           ...waitWire(decision),
+          ...((decision.reason === "undelivered" || decision.reason === "away") && this.goneOrClaimed(last.id, lastTo.session) ? { may_have_gone: true } : {}),
           ...(t3Wait && decision.state === "queued" && decision.reason !== "handed" ? { t3_wait: t3Wait } : {}),
         };
       }
@@ -6253,7 +6254,7 @@ export class InboxStore {
     if (!from || !note.to || from === note.to.session) return;
     for (const message of this.threadMessages(note.thread_id)) {
       if (!isPersonAuthor(message.author) || message.delivery || message.launch || message.tidy || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !this.isOwner(message, from)) continue;
-      if (this.settledFor(message, from) || this.mayHaveGone(message.id, from) || inboxClaimDirs(this.dir, message.id, from).some((dir) => existsSync(dir))) continue;
+      if (this.settledFor(message, from) || this.goneOrClaimed(message.id, from)) continue;
       const { t3_wait: _wait, ...rest } = message;
       this.appendMessage({ ...rest, to: { host: note.to.host, session: note.to.session }, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }, this.stamp());
     }
@@ -7461,6 +7462,10 @@ export class InboxStore {
   /** Whether the Inbox's own wake sent this reply to `session`, or may have. */
   private mayHaveGone(replyId: string, session: string): boolean {
     return this.unsure(replyId, session) || this.handover.handedTo(session).includes(replyId) || inboxWakeClaimed(this.dir, replyId, session);
+  }
+
+  private goneOrClaimed(replyId: string, session: string): boolean {
+    return this.mayHaveGone(replyId, session) || inboxClaimDirs(this.dir, replyId, session).some((dir) => existsSync(dir));
   }
 
   /** Whether a wake sent this reply to `session` without learning if it went: it is never sent again by itself. */

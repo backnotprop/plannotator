@@ -15,13 +15,16 @@ const GONE = new Set<string>(['away', 'ended', 'undelivered']);
 
 /**
  * The card was sent and its agent is gone before it took it (`row`: the list row of the thread it was sent in), so it can
- * go to another: Start takes the message back first. Never a session started for it, whose first message stays.
+ * go to another: Start takes the message back first. Never a session started for it, whose first message stays,
+ * nor a message its agent may have all the same: that one cannot be taken back.
  */
-export const cardUndelivered = (card: InboxCardWire, row: InboxListRow | null): boolean => isInboxCardSentWaiting(card) && !!row?.delivery && row.run === undefined && GONE.has(row.delivery.reason);
+export const cardUndelivered = (card: InboxCardWire, row: InboxListRow | null): boolean => agentGone(card, row) && !row!.delivery!.may_have_gone;
+
+const agentGone = (card: InboxCardWire, row: InboxListRow | null): boolean => isInboxCardSentWaiting(card) && !!row?.delivery && row.run === undefined && GONE.has(row.delivery.reason);
 
 /** What the Board says of a sent card whose agent went before it took it, or null while its message is on its way. */
 export const cardStuckWords = (card: InboxCardWire, row: InboxListRow | null): string | null =>
-  !cardUndelivered(card, row) ? null : row!.delivery!.reason === 'undelivered' ? 'Not delivered' : 'Waiting for its session';
+  !agentGone(card, row) ? null : row!.delivery!.reason === 'undelivered' ? 'Not delivered' : 'Waiting for its session';
 
 /** Whether the line's agent is a menu and Start shows: not begun, and not sent (or its agent went before it took it). */
 export const cardWaits = (card: InboxCardWire, row: InboxListRow | null): boolean => isInboxCardStartable(card) && (!isInboxCardSentWaiting(card) || cardUndelivered(card, row));

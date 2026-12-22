@@ -175,7 +175,9 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   await expect(panel(page).locator('[data-card-delivery]')).toHaveCount(0);
   await picture(page, '06-working');
 
+  await press(studio, `/api/inbox/cards/${sent!.id}`, { op: 'move', column: 'in_progress' });
   await begin(TIDE, BERTH);
+  await expect(page.locator('.ib-bcard', { hasText: DRAUGHT })).toContainText('Not delivered', { timeout: 240_000 });
   await berth.stop();
   await expect(start(page)).toBeVisible({ timeout: 90_000 });
   await expect(panel(page).locator('[data-card-delivery]')).toContainText('Berth scheduler fix');
@@ -184,7 +186,8 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
 
   await begin(REFUNDS, TOTALS);
   await panel(page).locator('[data-card-close]').click();
-  await expect(page.locator('.ib-bcard', { hasText: DRAUGHT })).toContainText('Not delivered', { timeout: 240_000 });
+  await expect(page.locator('.ib-bcard', { hasText: DRAUGHT })).toContainText('Not delivered');
+  await expect(page.locator('.ib-bcard', { hasText: TIDE })).toContainText('Waiting for its session');
   await picture(page, '08-board-all-states');
 
   await open(page, studio, LONG);

@@ -4,7 +4,7 @@
  * first one's message was still waiting for it.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxCardCarried, inboxCardOldIds, inboxId, type InboxAuthor, type InboxCard } from "@plannotator/core/inbox-types";
@@ -130,6 +130,26 @@ describe("a card whose agent went before it took it", () => {
     w.store.recordDelivery(sent.thread_id, { host: "claude-code", session: "ses_a" });
     expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
     expect(w.store.card(card.id)!.sent).toEqual(sent);
+  });
+
+  test("stays with a Codex that has it in its queue or may have it, also after a restart, and the Board is told", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    const free = made(w, "Name the slow endpoint");
+    const other = send(w, free.id, "ses_a", "k2").sent!;
+    const queue = join(w.store.dir, "codex-queue");
+    mkdirSync(queue, { recursive: true });
+    writeFileSync(join(queue, `${sent.thread_id}.ses_a`), "{}");
+    for (const store of [w.store, w.open()]) {
+      store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
+      const told = (thread: string) => store.listRows().find((row) => row.thread_id === thread)!.delivery;
+      expect(told(sent.thread_id)).toMatchObject({ reason: "undelivered", may_have_gone: true });
+      expect(told(other.thread_id)!.may_have_gone).toBeUndefined();
+      expect(() => store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
+      expect(store.card(card.id)!.sent).toEqual(sent);
+    }
+    expect(w.open().unsendCard(free.id, other.at, PERSON).sent).toBeNull();
   });
 
   test("goes with its message when the thread sends that to another session", () => {
