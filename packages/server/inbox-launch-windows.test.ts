@@ -211,6 +211,24 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     }
   }, 120_000);
 
+  test("an npm CLI gets a message cmd.exe can't carry, as long as a wake may be, whole", async () => {
+    const dir = tempDir("npm cli");
+    const bin = join(dir, "node_modules", "codex", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "codex.js"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
+    writeFileSync(join(dir, "codex.cmd"), [
+      "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "",
+      'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\codex\\bin\\codex.js" %*', "",
+    ].join("\r\n"));
+    const environment = createAgentEnvironmentFor({ platform: "win32", homeDir: dir, env: { ...process.env } });
+    const said = `He said "100% done!" ^&| it's\nC:\\x\\ é ${'"word" '.repeat(3_300)}`;
+    const args = ["queue", "--thread=1", `--message=${said}`];
+    const run = await environment.run([join(dir, "codex.cmd"), ...args], { timeoutMs: 60_000 });
+    expect(run.stderr).toBe("");
+    expect(JSON.parse(run.stdout)).toEqual(args);
+  }, 120_000);
+
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const ps = (line: string, cwd?: string) =>
     spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", line], { encoding: "utf8", timeout: 60_000, windowsHide: true, ...(cwd ? { cwd } : {}) });
