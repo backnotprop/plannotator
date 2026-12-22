@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { inboxClaimDirs } from "./claims";
+import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import type { InboxHolder } from "./take-back";
 
 export const INBOX_ASK_HOLD_MS = 10_000;
@@ -37,7 +37,8 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
     hands.set(id, [...(hands.get(id) ?? []).filter((h) => h.session !== hand.session || h.way !== hand.way), hand]);
     (sessions.get(id) ?? sessions.set(id, new Set()).get(id)!).add(hand.session);
   };
-  const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir));
+  // On disk, so a restart of the Inbox still knows it: the wakes' own claims too.
+  const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir)) || inboxWakeClaimed(store.dir, id, session);
   const taken = (id: string, session: string) => {
     const message = store.message(id);
     return !message || !!message.delivery || !!message.tags?.some((t) => t.session === session && t.delivery) || claimed(id, session);

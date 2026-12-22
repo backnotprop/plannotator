@@ -90,7 +90,7 @@ import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 import { syncSection } from "./inbox-perf";
 import { codexAnswerFits, codexCallIdOf, codexQueuedId, codexRolloutShows, codexUnqueue } from "./inbox-codex-unqueue";
@@ -619,6 +619,7 @@ export function createInboxCodexWake(options: {
   };
 
   const retryAt = new Map<string, WakeRetry>();
+  const waits = createWakeWaits(join(store.dir, "codex-queue-waits.json"));
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** A sweep when the earliest retry comes due (never a timer that runs while nothing waits). */
@@ -766,7 +767,7 @@ export function createInboxCodexWake(options: {
   };
   /** One session's items, in order (`sendInOrder`). */
   const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
-    sendInOrder(items, { retries: retryAt, keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: (item) => queueOne(path, item, session), stopped: () => stopping.signal.aborted });
+    sendInOrder(items, { retries: retryAt, waits, keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: (item) => queueOne(path, item, session), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -829,8 +830,8 @@ export function createInboxCodexWake(options: {
       return false;
     }
     const retry = retryAt.get(key);
-    const later = (first: number, line: string | null) => {
-      retryAt.set(key, nextWakeRetry(retry, now(), first, RETRY_MAX_MS));
+    const later = (first: number, line: string | null, reached = true) => {
+      retryAt.set(key, nextWakeRetry(retry, now(), first, RETRY_MAX_MS, reached));
       if (line) sayOnce(`${line}. Trying again later.`);
     };
     const thread = await t3.threadOfCodexThread(session);
@@ -838,7 +839,7 @@ export function createInboxCodexWake(options: {
       // T3 runs, and its state names no thread for this one yet (it may in a moment): saved, and looked up again soon.
       waits(null);
       t3Saved.add(key);
-      later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`);
+      later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`, false);
       return false;
     }
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
@@ -931,6 +932,7 @@ export function createInboxCodexWake(options: {
       dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
+    waits.keep(pendingKeys);
     for (const key of [...handedAgain.keys()]) if (!pendingKeys.has(key) && !claimed.has(key)) markAgain(key, null);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
     for (const key of t3Claims.keys()) {
@@ -948,7 +950,7 @@ export function createInboxCodexWake(options: {
         if (stopping.signal.aborted) return;
         await sendInOrder(work.filter((one) => one.session === session).map((one) => one.item), {
           session: true,
-          retries: retryAt,
+          retries: retryAt, waits,
           keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`,
           now,
           send: (item) => sendToT3(item, session),

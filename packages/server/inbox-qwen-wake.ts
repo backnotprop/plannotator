@@ -70,7 +70,7 @@ import { codexQueueMessage } from "./inbox-codex-wake";
 import type { AgentEnvironment } from "./inbox-agents";
 import { checkQwenTrust, qwenTrustHome, qwenWakeToken } from "./inbox-qwen-trust";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One send (connect, write, the peer's close) may take this long. */
@@ -446,6 +446,7 @@ export function createInboxQwenWake(options: {
 
   // ── Timers: retries, receipts that never came, a session coming back ──
   const retryAt = new Map<string, WakeRetry>();
+  const waits = createWakeWaits(join(store.dir, "qwen-wake-waits.json"));
   const receiptTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let comebackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -475,8 +476,8 @@ export function createInboxQwenWake(options: {
     }, options.comebackMs ?? INBOX_QWEN_COMEBACK_MS);
     unref(comebackTimer);
   };
-  const retryLater = (key: string) => {
-    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), RETRY_FIRST_MS, RETRY_MAX_MS));
+  const retryLater = (key: string, reached = true) => {
+    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), RETRY_FIRST_MS, RETRY_MAX_MS, reached));
   };
 
   // ── The receipts socket ──
@@ -731,7 +732,7 @@ export function createInboxQwenWake(options: {
       // Never written: free to send again later (the session may be gone: the registry is read again).
       if (claims.get(key) === claim) dropClaim(key);
       forgetRegistry();
-      retryLater(key);
+      retryLater(key, result === "failed");
       if (result === "failed") log(`a reply could not be sent to Qwen Code session ${session}; trying again later.`);
       return false;
     }
@@ -804,10 +805,11 @@ export function createInboxQwenWake(options: {
       dropClaim(key);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
+    waits.keep(pendingKeys);
     const controller = token();
     if (controller) {
       for (const [session, { record, items }] of work) {
-        await sendInOrder(items, { retries: retryAt, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send: (item) => sendOne(item, session, record, controller), stopped: () => stopped, held: unanswered.get(session) });
+        await sendInOrder(items, { retries: retryAt, waits, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send: (item) => sendOne(item, session, record, controller), stopped: () => stopped, held: unanswered.get(session) });
       }
     }
     scheduleRetry();

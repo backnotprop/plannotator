@@ -150,3 +150,28 @@ test("a move takes along what the ended session was owed, never a reply that may
   expect(ids(store, "ses_new")).toEqual([waited.id, moved.id]);
   expect(ids(store)).toEqual([unsure.id]);
 });
+
+test("a new answer taken back leaves the old one owed, though a later reply went meanwhile, over a restart too", () => {
+  const { dir, store, asked, reply } = open(ask("Which port?", "80", "81"));
+  const port = () => store.questionsOf(asked.id)[0]!;
+  const old = picks(store, asked.id, [[port(), "80"]]);
+  const changed = picks(store, asked.id, [[port(), "81"]]);
+  store.recordDelivery(reply("words").id, by);
+  expect(ids(store)).toEqual([changed.id]);
+  store.takeBack(changed.id);
+  expect(ids(store)).toEqual([old.id]);
+  expect(ids(InboxStore.open(dir))).toEqual([old.id]);
+});
+
+test("picking again never says a later reply repeated an answer it left out", () => {
+  const { dir, store, asked } = open(`${ask("Which port?", "80", "81")}\n\n${ask("Which host?", "a", "b")}`);
+  const q = (at: number) => store.questionsOf(asked.id)[at]!;
+  const pick = (sel: string) => store.savePicks(asked.id, [{ key: q(0).key, revision: q(0).revision, answer: { v: 1, key: q(0).key, kind: q(0).kind as "single", prompt: q(0).prompt, selected: [sel] } }]);
+  const old = picks(store, asked.id, [[q(0), "80"]]);
+  pick("81");
+  store.recordDelivery(picks(store, asked.id, [[q(1), "a"]]).id, by);
+  expect(ids(store)).toEqual([old.id]);
+  pick("80");
+  expect(ids(store)).toEqual([old.id]);
+  expect(ids(InboxStore.open(dir))).toEqual([old.id]);
+});

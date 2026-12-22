@@ -4215,7 +4215,7 @@ export class InboxStore {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
     // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { supersede_skipped: _skipped, own_words: _ownWords, ...wired } = message;
+    const { supersede_skipped: _skipped, repeats: _repeats, own_words: _ownWords, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -7424,16 +7424,24 @@ export class InboxStore {
   }
 
   /**
-   * Whether `session` still waits for this reply and the thread's mark alone would end that wait (`pendingFor`).
+   * Whether the thread's mark alone would settle this reply for `session` (`pendingFor`): it still waits, or only a
+   * later answer that no agent has yet keeps it from being sent.
    */
   private hiddenByMark(message: InboxMessage, session: string): boolean {
-    return this.settledByMark(message, session) && this.pendingFor(message, session, { tags: false });
+    return this.settledByMark(message, session) && this.pendingFor(message, session, { tags: false, replaced: true });
   }
 
-  /** Whether `session` is done with this reply without its own delivery: the thread's mark passed it, or it has its answers. */
+  /**
+   * Whether `session` is done with this reply without its own delivery: the thread's mark passed it, or it has its answers.
+   * Its answers changed by a later reply no agent has yet: not settled (that one can still be taken back), only not sent
+   * (`pendingFor`).
+   */
   private settledFor(message: InboxMessage, session: string): boolean {
-    if (this.settledByMark(message, session) && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= (this.messageSeq.get(message.id) ?? 0)) return true;
-    return this.answersHad(message, session);
+    return this.markPassed(message, session) || this.answersHad(message, session, "reached");
+  }
+
+  private markPassed(message: InboxMessage, session: string): boolean {
+    return this.settledByMark(message, session) && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= (this.messageSeq.get(message.id) ?? 0);
   }
 
   /** Whether the Inbox's own wake sent this reply to `session`, or may have. */
@@ -9154,6 +9162,14 @@ export class InboxStore {
           .map((r) => forAgent(r.answer as QuestionAnswer));
         return { message_id: id, questions: all, sent, earlier };
       });
+    // Withdrawn questions are not in the section (`answersSection`), so their answers are not repeated.
+    const repeats = Object.fromEntries(
+      groups
+        .filter((group) => group.sent.length > 0)
+        .flatMap((group) => group.questions)
+        .filter((r) => !sentIds.has(r.id) && !r.superseded_by && r.answer !== null && r.sent_reply_id !== null && r.sent_revision > 0 && r.sent_revision === r.revision)
+        .map((r) => [r.id, r.sent_reply_id!]),
+    );
     // A quote goes in front of the person's words (approval "inbox-reply-quote"), so the agent reads what they answer.
     const quoted = this.planQuote(message, input, words);
     const quotedWords = quoted ? `${quoted.lead}\n\n${words.trim()}` : words;
@@ -9195,7 +9211,7 @@ export class InboxStore {
     // 0.29.3 every later reply carrying words or files was tagged again to each added session.
     const tags = [...typed, ...notice];
     if (composed.stillOpen && body.startsWith(composed.stillOpen, stillOpenAt)) this.stillOpenWritten.set(replyId, { line: composed.stillOpen, at: stillOpenAt });
-    const reply: InboxMessage = {
+    const reply: InboxStoredMessage = {
       id: replyId,
       project_id: message.project_id,
       thread_id: message.thread_id,
@@ -9235,6 +9251,7 @@ export class InboxStore {
       // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
       // the window folds it behind the skills line, so it is never kept here.
       own_words: withoutInboxSkillsBlock(words).trim(),
+      ...(updated.length > 0 ? { repeats } : {}),
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
@@ -11573,7 +11590,7 @@ export class InboxStore {
   }
 
   /** Whether a person's `message` waits for `session` (the rules of `pendingReplies`). */
-  private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean }): boolean {
+  private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean; replaced?: boolean }): boolean {
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (!isPersonAuthor(message.author)) {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
@@ -11618,7 +11635,11 @@ export class InboxStore {
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    return !this.settledFor(message, session);
+    if (this.markPassed(message, session)) return false;
+    if (options.replaced) return !this.answersHad(message, session, "reached");
+    // Its agent has the answers, or they were answered again: never sent. One that went, or may have, keeps waiting for
+    // its proof, and so keeps the claim that says so (Take back reads it).
+    return !this.answersHad(message, session, "sent") || this.mayHaveGone(message.id, session);
   }
 
   /** Whether a switch took the chat from this note's session after it was written. */
@@ -12196,7 +12217,8 @@ export class InboxStore {
    * `reply` sent (`sentBefore` keeps that after a later Send), and on its message, every other answer an earlier
    * reply sent that still stood when `reply` was sent.
    */
-  private repliesRepeatedBy(reply: InboxMessage): string[] {
+  private repliesRepeatedBy(reply: InboxStoredMessage): string[] {
+    if (reply.repeats) return [...new Set(Object.values(reply.repeats))];
     const seq = this.messageSeq.get(reply.id) ?? 0;
     const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
     const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
@@ -12205,44 +12227,41 @@ export class InboxStore {
     for (const r of records) {
       const by = r.sent_reply_id;
       if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
-      if (!this.leftOut(r, reply)) out.add(by);
+      // Picked again before `reply` and not sent with it: `reply` left that answer out.
+      if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
+      out.add(by);
     }
     return [...out];
   }
 
-  /** Picked again before `reply` and not sent with it: `reply` left that answer out. */
-  private leftOut(record: InboxQuestionRecord, reply: InboxMessage): boolean {
-    return record.revision !== record.sent_revision && (record.picked_at ?? "") < reply.created_at;
-  }
-
   /**
-   * Whether `session` needs nothing more of this reply: it carries answers only, and each was answered again by a later
-   * reply or repeated in a later one the session has. Words, files, comments and action items are never repeated.
-   * The one rule for a wake (`pendingFor`), the mark (`hiddenByMark`) and a move (`settledFor`).
+   * Whether `session` needs nothing more of this reply: it carries answers only, and each was repeated in a later reply
+   * the session has, or answered again by a later one that an agent has (`changed` "reached") or that was only sent
+   * ("sent"). Words, files, comments and action items are never repeated. The one rule for a wake (`pendingFor`), the
+   * mark (`hiddenByMark`) and a move (`settledFor`).
    */
-  private answersHad(reply: InboxMessage, session: string): boolean {
+  private answersHad(reply: InboxMessage, session: string, changed: "reached" | "sent"): boolean {
     if (!isPersonAuthor(reply.author) || reply.own_words !== "" || hasTags(reply) || reply.sent_again_to === session) return false;
+    if (reply.handoff || reply.launch || reply.plan_result || reply.review_verdict || reply.attachment_verdict || (reply.review_comments_of?.length ?? 0) > 0) return false;
     const sent = [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => {
       const record = this.questions.get(id);
       return record && (record.sent_reply_id === reply.id || this.sentBefore.get(id)?.has(reply.id)) ? [record] : [];
     });
-    if (sent.length === 0 || reply.handoff || reply.launch || reply.plan_result || reply.review_verdict || reply.attachment_verdict || (reply.review_comments_of?.length ?? 0) > 0) return false;
+    if (sent.length === 0) return false;
     // An answer's own file is named in the answers section by its path.
     if (reply.attachments?.some((file) => !reply.body.includes(file.path)) || inboxHeldReplyBody(reply.body) !== "") return false;
     const seq = this.messageSeq.get(reply.id) ?? 0;
-    const standing = sent.filter((r) => r.sent_reply_id === null || (this.messageSeq.get(r.sent_reply_id) ?? 0) <= seq);
-    if (standing.length === 0) return true;
-    if (standing.some((r) => r.kind === "action")) return false;
     // Read from the questions of those messages alone: a wake's look asks this of every reply still waiting.
-    const has = (later: InboxMessage | undefined) =>
-      !!later && !later.taken_back_at && (this.messageSeq.get(later.id) ?? 0) > seq && (later.delivery?.session === session || later.read_by_agent?.session === session || !!tagOf(later, session)?.delivery);
-    return standing.every((r) =>
-      this.questionRecords(r.message_id)
-        .flatMap((other) => [other.sent_reply_id, ...(this.sentBefore.get(other.id)?.keys() ?? [])])
-        .some((id) => {
-          const later = id === null ? undefined : this.messages.get(id);
-          return has(later) && !this.leftOut(r, later!);
-        }),
+    const laterSendsOf = (record: InboxQuestionRecord): InboxStoredMessage[] =>
+      [...new Set([record.sent_reply_id, ...(this.sentBefore.get(record.id)?.keys() ?? [])])].flatMap((id) => {
+        const later = id === null ? null : this.messages.get(id);
+        return later && !later.taken_back_at && (this.messageSeq.get(later.id) ?? 0) > seq ? [later] : [];
+      });
+    const has = (later: InboxMessage) => later.delivery?.session === session || later.read_by_agent?.session === session || !!tagOf(later, session)?.delivery;
+    return sent.every(
+      (r) =>
+        laterSendsOf(r).some((later) => changed === "sent" || this.heldBy(later) !== null) ||
+        (r.kind !== "action" && this.questionRecords(r.message_id).some((other) => laterSendsOf(other).some((later) => later.repeats?.[r.id] === reply.id && has(later)))),
     );
   }
 

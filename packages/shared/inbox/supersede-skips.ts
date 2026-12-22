@@ -10,7 +10,11 @@ export interface InboxSupersedeSkip {
   new_question: string | null;
 }
 
-export type InboxStoredMessage = InboxMessage & { supersede_skipped?: InboxSupersedeSkip[] };
+export type InboxStoredMessage = InboxMessage & {
+  supersede_skipped?: InboxSupersedeSkip[];
+  /** On a reply that sent answers: each other answer its answers section repeats, by question, with the reply that sent it. Absent on older replies. */
+  repeats?: Record<string, string>;
+};
 
 export function inboxStoredSkips(message: InboxStoredMessage): InboxSupersedeSkip[] | undefined {
   return Array.isArray(message.supersede_skipped) ? message.supersede_skipped : undefined;
