@@ -10,15 +10,16 @@
  * message is kept. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeMuseLaunch, type FakeMuseLaunchState } from "../../tests/helpers/fake-muse-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
-import { findMuse, museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
+import { museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -52,7 +53,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-muse-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -62,12 +63,13 @@ function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login
   const fake = installFakeMuseLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withMuse === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  const path = fakeProgramPath(bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake muse)
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -75,8 +77,8 @@ function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path, ...options.own }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path, ...options.own }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
@@ -128,12 +130,11 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     expect(scheduled.list()).toHaveLength(0);
   });
 
-  test("not offered when muse is missing or its ACP is switched off in the env, never on Windows; the other agents still are", async () => {
+  test("not offered when muse is missing or its ACP is switched off in the env; the other agents still are", async () => {
     const missing = setup({ withMuse: false });
     const block = (await missing.launch.composeBlock())!;
     expect(block.agents.map((a) => a.agent)).not.toContain("muse");
     expect(block.not_ready).toContainEqual({ agent: "muse", name: "Muse Code", code: "missing" });
-    expect(findMuse("win32", { PATH: missing.fake.bin })).toBeNull();
 
     const off = setup({ own: { MUSE_EXPERIMENTAL_ACP: "off" } });
     const offBlock = (await off.launch.composeBlock())!;
@@ -174,8 +175,8 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "muse", session: to.session });
     expect(t.fake.rpc("session/prompt")[0]!.params.sessionId).toBe(ref);
-    expect(museAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && muse resume --session-id ${ref}`);
-    expect(museAttachCommand("/w/harbor", "a b';x")).toBe(`cd '/w/harbor' && muse resume --session-id 'a b'\\'';x'`);
+    expect(museAttachCommand("/w/harbor", ref, "darwin")).toBe(`cd '/w/harbor' && muse resume --session-id ${ref}`);
+    expect(museAttachCommand("/w/harbor", "a b';x", "darwin")).toBe(`cd '/w/harbor' && muse resume --session-id 'a b'\\'';x'`);
   });
 
   test("a reply wakes it; Stop cancels then closes stdin; the next reply loads the session with the same identity", async () => {
