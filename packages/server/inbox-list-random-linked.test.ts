@@ -485,9 +485,10 @@ async function linkedPair(name: string) {
 test("a reply draft that moves a linked row leaves the list in order", async () => {
   const { there, peer, send, stop } = await linkedPair("draft");
   try {
+    const fresh = send("New");
+    // Newer: in New it goes above the other.
     const quiet = send("Read already");
     there.server.store.markRead(quiet, true);
-    const fresh = send("New");
     await waitFor("both rows", () => peer.row(quiet)?.section === "quiet" && peer.row(fresh)?.section === "new", 10_000);
     // Every list answer is lost from here: only the draft's own event can bring it.
     there.door.state.lose = Number.POSITIVE_INFINITY;
