@@ -83,6 +83,8 @@ export class FilmFrames {
   /** This browser says which frame it shows. */
   private says = false;
   private lastShown = true;
+  /** The browser draws a film only while it is in the page (some builds of Safari's engine): the reader's is, out of sight. */
+  private inPage = false;
   /** No frame can be read (its codec, its origin): the timeline goes on without them. */
   unreadable = false;
 
@@ -157,6 +159,7 @@ export class FilmFrames {
     film.pause();
     film.removeAttribute('src');
     film.load();
+    film.remove();
   }
 
   private async open(): Promise<HTMLVideoElement | null> {
@@ -168,6 +171,12 @@ export class FilmFrames {
     film.preload = 'metadata';
     film.disableRemotePlayback = true;
     film.src = this.options.src;
+    if (this.inPage) {
+      film.setAttribute('aria-hidden', 'true');
+      film.tabIndex = -1;
+      film.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
+      document.body.append(film);
+    }
     this.film = film;
     return (await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS)) ? film : null;
   }
@@ -261,6 +270,12 @@ export class FilmFrames {
       context.drawImage(film, 0, 0, width, height);
     } catch {
       return false;
+    }
+    if (!this.inPage && this.count === 0 && context.getImageData?.(0, 0, 1, 1).data[3] === 0) {
+      this.inPage = true;
+      this.letGo();
+      const again = await this.open();
+      return again !== null && !this.closed && this.read(again, job);
     }
     keep(this.options.key, { time: job.time, picture, bytes: width * height * 4, used: ++clock });
     this.options.onFrame();

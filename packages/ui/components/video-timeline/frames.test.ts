@@ -23,6 +23,7 @@ test('a film whose frames take long gets a few, and the reader stops: the page i
     pause() {}
     load() {}
     removeAttribute() {}
+    remove() {}
   }
   const canvas = () => ({ getContext: () => ({ drawImage() {} }) });
   Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { createElement: (tag: string) => (tag === 'video' ? new Film() : canvas()) } });
