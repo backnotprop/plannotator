@@ -67,7 +67,7 @@ export function DecisionPrototype({
   const allFiles = useMemo(() => [...(files?.attachments ?? []), ...(files?.inline_images ?? [])], [files]);
   const message = thread?.messages.find((m) => m.id === proto.messageId);
   const q = message?.questions?.find((x) => x.key === proto.key);
-  const shown = proto.question ?? q;
+  const shown = q ?? proto.question;
   if (!thread || !message || !shown) return null;
   const letters = choiceLetters(shown.choices.map((c) => c.label));
   const { pages, shared } = questionPrototypePages(shown, message, thread.project.root);

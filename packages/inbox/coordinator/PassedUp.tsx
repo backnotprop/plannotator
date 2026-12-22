@@ -273,7 +273,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
         )}
       </div>
       {trying && createPortal(
-        <DecisionPrototype proto={trying} held={held} answers={answerOf(message.questions!.find((x) => x.key === trying.key) ?? q)} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
+        <DecisionPrototype proto={trying} held={held} answers={answerOf(message.questions?.find((x) => x.key === trying.key) ?? q)} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
     </div>
