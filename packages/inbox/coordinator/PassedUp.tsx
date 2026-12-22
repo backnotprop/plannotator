@@ -306,7 +306,7 @@ function PlanItem({ message, thread, onOpen, onSent }: { message: InboxMessageWi
   }, [message.id, thread.messages, thread.thread_id, onOpen, onSent]);
   if (!plan || !state) return null;
   return (
-    <div className="ib-co-pu-card ib-co-pu-plan" data-co-passed-up-plan={message.id}>
+    <div className="ib-co-pu-card ib-pc-slot" data-co-passed-up-plan={message.id}>
       <PlanCard message={message} plan={plan} state={state} share={share} live />
     </div>
   );
