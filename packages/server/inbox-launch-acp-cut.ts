@@ -11,6 +11,8 @@
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { killWindowsProcessTree } from "@plannotator/ai/providers/command-path";
+import { windowsProcessStartedAt } from "./inbox-windows-process";
 
 const FILE = "acp-turn.json";
 
@@ -64,10 +66,15 @@ export function takeAcpTurn(launchDir: string, ref: string): AcpTurnRecord | nul
 }
 
 /**
- * Whether `pid` is still the process that started at `startedAt` (by its age, as `ps` tells it), or null when `ps`
- * cannot tell: missing (a minimal Linux), failing, or hung past 1 s (it is killed then).
+ * Whether `pid` is still the process that started at `startedAt` (by its age, as `ps` tells it; on Windows by the
+ * system's own record of it), or null when `ps` cannot tell: missing (a minimal Linux), failing, or hung past 1 s (it is
+ * killed then).
  */
 export async function acpProcessRuns(pid: number, startedAt: number): Promise<boolean | null> {
+  if (process.platform === "win32") {
+    const began = windowsProcessStartedAt(pid);
+    return typeof began === "number" ? Math.abs(began - startedAt) < 3_000 : began;
+  }
   try {
     const ps = Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 1_000, killSignal: "SIGKILL", windowsHide: true });
     const out = new Response(ps.stdout).text();
@@ -85,7 +92,7 @@ export async function acpProcessRuns(pid: number, startedAt: number): Promise<bo
 
 /**
  * The process that ran the cut turn is gone: waited for as `close()` lets it end (stdin closed, then 2 s), then ended
- * as `close()` ends it (SIGTERM to that pid, and SIGKILL 2 s later). Returns early once `cancelled()`. When `ps` cannot
+ * as `close()` ends it (SIGTERM to that pid, and SIGKILL 2 s later; on Windows with the processes under it). Returns early once `cancelled()`. When `ps` cannot
  * tell, nothing is signalled: the pickup waits the 2 s `close()` allows, then goes on.
  */
 export async function acpTurnProcessGone(record: AcpTurnRecord, cancelled: () => boolean, log: (line: string) => void): Promise<void> {
@@ -104,6 +111,7 @@ export async function acpTurnProcessGone(record: AcpTurnRecord, cancelled: () =>
   };
   const signal = (name: "SIGTERM" | "SIGKILL") => {
     log(`the process ${pid} that ran the cut turn still runs: ${name}`);
+    if (killWindowsProcessTree(pid)) return;
     try {
       process.kill(pid, name);
     } catch {

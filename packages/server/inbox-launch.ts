@@ -50,7 +50,7 @@
  * the settings):
  *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only; `?detail=1` adds each step's output, patch and thought
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
- *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
+ *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS and Windows. From
  *                                        another computer's window or a phone, only `claude attach` to a running session
  *   POST /api/inbox/launch/:id/delete    stop, remove, and the launch folder; the thread stays
  *   POST /api/inbox/launch/:id/retry     Try again after a failed start, restart or connection
@@ -102,7 +102,8 @@ import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
 import { INBOX_SCRATCH_PICK, inboxScratchCandidate, inboxScratchSlug } from "@plannotator/core/inbox-scratch";
-import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
+import { inboxLaunchSetOn, loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
+import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -129,7 +130,7 @@ import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } f
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { clearAcpTurn } from "./inbox-launch-acp-cut";
@@ -518,8 +519,8 @@ export function createInboxLaunch(options: {
   const bootAt = now();
   const log = options.log ?? (() => {});
   // config.json, parsed again only when the file changed: the list, the sweep and every route ask, flag off included.
-  let configCache: { key: string; value: ReturnType<typeof resolveInboxLaunch> } | null = null;
-  const config = () => {
+  let configCache: { key: string; value: ReturnType<typeof resolveInboxLaunch>; setOn: boolean } | null = null;
+  const readConfig = () => {
     let key = "absent";
     try {
       const stat = statSync(join(getPlannotatorDataDir(), "config.json"));
@@ -527,9 +528,13 @@ export function createInboxLaunch(options: {
     } catch {
       // No config.json: the defaults.
     }
-    if (configCache?.key !== key) configCache = { key, value: resolveInboxLaunch(loadConfig(), options.platform) };
-    return configCache.value;
+    if (configCache?.key !== key) {
+      const read = loadConfig();
+      configCache = { key, value: resolveInboxLaunch(read), setOn: inboxLaunchSetOn(read) };
+    }
+    return configCache;
   };
+  const config = () => readConfig().value;
   /** "Start new agents in" as it counts now: boat only while its switch is on. */
   const startInSet = () => (config().startIn === "boat" && options.boatOn?.() === false ? "inbox" : config().startIn);
   const enabled = () => config().enabled;
@@ -731,7 +736,7 @@ export function createInboxLaunch(options: {
     createAgentEnvironmentFor({
       platform: options.platform,
       homeDir: options.homeDir,
-      env: launchPlainEnv(options.ownEnv(), [...loginPath, ...options.installDirs]),
+      env: launchPlainEnv(options.ownEnv(), [...loginPath, ...options.installDirs], options.platform),
     });
 
   const launchDir = (id: string) => join(store.dir, "launch", id);
@@ -837,8 +842,12 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const offeredHosts = (): AgentHost[] => hostList.filter((host) => host.offered?.() !== false);
-  const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && hosts[agent]!.offered?.() !== false ? hosts[agent]! : null);
+  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex"] : null);
+  const supportedHere = (host: AgentHost): boolean => windowsLaunchAgents()?.includes(host.agent) ?? true;
+  const settingsHosts = (): AgentHost[] => hostList.filter(supportedHere);
+  const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;
+  const offeredHosts = (): AgentHost[] => hostList.filter(offeredHere);
+  const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && offeredHere(hosts[agent]!) ? hosts[agent]! : null);
   /** Whose trust a folder needs: the launch's own agent's, also when T3 Code runs it (the same agent runs in that folder). */
   const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (isAppHost(host) && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
   /** The host of a launch's agent; null for an agent with no host here. One that asked for T3 Code and didn't fall back: T3 Code's. */
@@ -1618,6 +1627,7 @@ export function createInboxLaunch(options: {
     for (const root of all) watchTurnError(root);
     limits.sweep(all.filter(root => root.launch?.limit_pause && root.launch.limit_pause.phase !== "cancelled").map(root => store.message(root.id)!), all);
     for (const host of hostList) stateOf(host).permissions.sweep();
+    for (const host of hostList) if (stateOf(host).permissions.limitDue?.(stateOf(host).view?.at ?? 0)) void refreshHost(host);
     if (!watched) return;
     for (const host of hostList) {
       const mine = byHost.get(host);
@@ -2584,8 +2594,7 @@ ${result.text}`);
    * read (no Claude settings, no login shell).
    */
   const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
-    // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
-    ...(options.platform === "win32" ? { unsupported: true } : {}),
+    ...((agents) => (agents ? { supported_agents: agents } : {}))(windowsLaunchAgents()),
     ...(enabled()
       ? {
           enabled: true,
@@ -2603,19 +2612,19 @@ ${result.text}`);
           ...(options.rex?.headless ? { rex_headless: true as const } : {}),
           // Not here because the Rex server that answered is another account's (a shared server): the row says that, not "isn't running".
           ...(rexShared ? { rex_shared: true as const } : {}),
-          rex_agents: hostList.filter((host) => host.rexCommand).map((host) => host.agent),
+          rex_agents: settingsHosts().filter((host) => host.rexCommand).map((host) => host.agent),
           // T3 Code: offered while it is on this computer (`t3_here`, its `t3` is there) or while it is the choice;
           // `t3_open` whether it runs now (the row says new agents start in the background until it does). Read for
           // Settings → Agents' own read from any window of this Inbox, as Rex is (files only: nothing is run or contacted).
           ...(t3Here ? { t3_here: t3Here.installed, t3_open: t3Here.open } : {}),
-          t3_agents: hostList.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
+          t3_agents: settingsHosts().filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
           // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
           // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
           // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
-          orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
+          orca_agents: settingsHosts().filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
           // boat: offered while this computer has it linked (`boat_here`, a file read, never boat) or while it is the choice.
-          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
+          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: settingsHosts().filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -2828,7 +2837,7 @@ ${result.text}`);
         // of default), and read live, so New message offers or drops its New session rows without a restart.
         if (typeof body.enabled !== "boolean") throw new InboxError("validation_error", "enabled: a boolean.", { field: "enabled" });
         // Only this key: saveConfig merges `inboxLaunch` key by key under its lock, so a change made at once elsewhere stays.
-        saveConfig({ inboxLaunch: { enabled: body.enabled } });
+        saveConfig({ inboxLaunch: { enabled: body.enabled && options.platform === "win32" ? undefined : body.enabled } });
         if (config().enabled !== body.enabled) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
         return json({ launch: settingsState() });
       }
@@ -2877,8 +2886,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
-      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
-      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      // The person's press in a window, here or on a linked computer (its coordinator card): an agent's bare call never turns it on.
+      if (door ? !door.window : !isWindowRequest(req, body, options.serverSession)) return json(door ? INBOX_MACHINE_WINDOW_ONLY_BODY : INBOX_FULL_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });
@@ -2904,8 +2913,7 @@ ${result.text}`);
         // In T3 Code its thread is the way in.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_OPEN : INBOX_RUN_IN_T3_OPEN);
         const e = await environment();
-        // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
-        // first: `terminal` may hand a session over, and a refused Open must change nothing.
+        // Asked first: `terminal` may hand a session over, and a refused Open must change nothing.
         if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
         const away = !!door || via === "tailnet";
         // From another computer or a phone: a press in a window, and only `claude attach` to a session that runs here now.
@@ -2914,8 +2922,7 @@ ${result.text}`);
           if (!door && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_OPEN_WINDOW_ONLY_BODY, 403);
           if (launch.agent !== "claude-code" || !launch.session_ref) return json({ error: "Only from this computer.", code: "owner_only" }, 403);
         }
-        const osascript = e.which("osascript");
-        if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
+        if (!terminalWindowArgv("", options.platform, e.which)) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS and Windows; copy the command instead.");
         if (away) {
           const session = inboxLaunchedSession(root);
           const stoppedAt = memoOf(launch).stoppedAt;
@@ -2931,9 +2938,7 @@ ${result.text}`);
         const held = memo.heldReply;
         memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
         const command = host.terminal(launch, untrusted);
-        // `on run argv`: the command is an argument, never part of the script's text.
-        const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
-        const result = await e.run([osascript, ...script.flatMap((line) => ["-e", line]), command], { timeoutMs: 15_000 });
+        const result = await e.run(terminalWindowArgv(command, options.platform, e.which)!, { timeoutMs: 15_000 });
         if (result.exitCode !== 0) {
           host.terminalFailed?.(launch, command);
           // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
@@ -3367,11 +3372,12 @@ ${result.text}`);
     async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
       if (!launchId || req.method !== "POST") return null;
-      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; session?: unknown } | null;
       const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
       if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
       const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
-      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
+      const own = !!root && typeof body?.session === "string" && body.session === inboxLaunchedSession(root);
+      return Response.json({ skip_rm_prompts: own && root.launch!.full_permissions === true && root.launch!.skip_rm_prompts === true });
     },
 
     /**
@@ -4215,12 +4221,12 @@ ${result.text}`);
       return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
     },
 
-    /** The launched session's window can be brought to the front on this computer: Rex's app (`inRex` says), or a Mac's Terminal. */
+    /** The launched session's window can be brought to the front on this computer: Rex's app (`inRex` says), or a terminal (macOS, Windows). */
     opensOf(threadId: string, inRex: (session: string) => boolean): boolean {
       const launch = threadLaunch(threadId)?.launch;
       if (!launch?.session_ref || launch.deleted_at || launch.boat || isAppOwned(launch)) return false;
       if (inboxLaunchInRex(launch)) return inRex(launch.session_ref);
-      return options.platform === "darwin" || !!Bun.which("osascript", { PATH: options.ownEnv().PATH ?? "" });
+      return options.platform === "darwin" || options.platform === "win32" || !!Bun.which("osascript", { PATH: options.ownEnv().PATH ?? "" });
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */

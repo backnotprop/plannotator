@@ -26,8 +26,8 @@ import { timeFrom } from './words';
 export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
 
-/** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */
-export type ScheduledSwitch = 'on' | 'off' | 'loading' | 'unsupported';
+/** The capability switch: `loading` until the settings are read. */
+export type ScheduledSwitch = 'on' | 'off' | 'loading';
 
 type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
 
@@ -53,7 +53,7 @@ export interface ScheduledPageProps {
 /** The page at its address, from the window's settings and route. */
 export function ScheduledRoute(props: { route: Route; settings: Pick<SettingsModel, 'scheduled_threads'> | null; rows: readonly InboxListRow[]; phone: boolean; stacked: boolean; onToast: Toast }) {
   const { settings } = props;
-  const state = settings === null ? 'loading' : !settings.scheduled_threads ? 'unsupported' : settings.scheduled_threads.on ? 'on' : 'off';
+  const state = settings === null ? 'loading' : settings.scheduled_threads?.on ? 'on' : 'off';
   return (
     <ScheduledPage
       openId={props.route.scheduled ?? null}
@@ -186,11 +186,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
           {props.switch === 'loading' ? null : (
             <>
               {/* This computer's own: said above a linked computer's routines too, which list and run as ever. */}
-              {props.switch === 'unsupported' ? (
-                <p className="st-note" data-scheduled-off-note="">
-                  Routines aren't available on Windows.
-                </p>
-              ) : props.switch === 'off' ? (
+              {props.switch === 'off' ? (
                 <p className="st-note" data-scheduled-off-note="">
                   Routines are off on this computer.{' '}
                   <button type="button" className="st-link" onClick={() => props.onSettings('capabilities')}>
