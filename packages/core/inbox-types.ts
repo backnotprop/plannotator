@@ -1437,6 +1437,8 @@ export interface InboxTag {
    * the thread.
    */
   wakes: boolean;
+  /** Its session had ended when the reply went (`wakes` false): it is handed the reply only if it comes back. */
+  ended?: boolean;
   /** It reached the session (its connection delivered it). */
   delivery?: InboxDelivery | null;
   /** The person pressed Send now for this session (or the Inbox did, after the wait: `deliver_now_by`). */

@@ -6054,7 +6054,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     value: unknown,
   ): { tags: InboxTag[]; handoff?: NonNullable<Parameters<typeof store.sendReply>[1]["handoff"]> } => {
     // A tag naming a session on another linked computer is resolved against that computer's agents (inbox-far-tags.ts).
-    const resolved = farTags.targets(value, live.tagTargets);
+    const resolved = farTags.targets(value, (near) => live.tagTargets(near, true), true);
     const list = value as Record<string, unknown>[];
     const modeOf = (session: string) => {
       const mode = list.find((item) => item && item.session === session)?.mode;
@@ -6068,7 +6068,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (modeOf(tag.session) !== "ask" && (!tag.wakes || !tag.host)) {
         throw new InboxError(
           "mode_needs_live",
-          "Add and Hand off reach a live session only: a session you picked reads the Inbox through MCP. Nothing was sent. Send it as an Ask instead.",
+          `Add and Hand off reach a live session only: ${tag.label || tag.name || hostAgentName(tag.host, "an agent you picked")} reads the Inbox through MCP. Nothing was sent. Send it as an Ask instead.`,
           { sessions: [tag.session] },
         );
       }

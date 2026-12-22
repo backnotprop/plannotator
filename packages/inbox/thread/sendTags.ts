@@ -38,9 +38,13 @@ export function replySendTags(
 ): { sendTags: ReturnType<typeof sendTagsByTarget>; ownTag: { recipient_tag?: InboxRecipientTag } } {
   const targets = parts.map(({ key, target: { message }, wordsTo }) => ({ id: key, owner: wordsTo ? wordsTo.session : message.author.kind === 'agent' ? (message.author.session ?? null) : null }));
   const inComments = new Map(parts.map((p) => [p.key, p.own.flatMap((r) => commentTags(r))]));
-  const kept = options && standingReplyDraftTags(picked.words, picked.draft).find((tag) => tag.session === targets.at(-1)?.owner);
+  const drafted = options ? standingReplyDraftTags(picked.words, picked.draft) : [];
+  const kept = drafted.find((tag) => tag.session === targets.at(-1)?.owner);
+  const known = options && [...options, ...picked.seen.values()];
+  const sendTags = sendTagsByTarget(targets, tags, inComments, known, mode, added);
+  for (const [target, list] of sendTags) sendTags.set(target, list.map((tag) => ({ ...drafted.find(({ session }) => session === tag.session), ...tag })));
   return {
-    sendTags: sendTagsByTarget(targets, tags, inComments, options, mode, added),
-    ownTag: kept ? { recipient_tag: { host: null, ...kept } } : recipientTag(targets, picked.typed, inComments, options && [...options, ...picked.seen.values()]),
+    sendTags,
+    ownTag: kept ? { recipient_tag: { host: null, ...kept } } : recipientTag(targets, picked.typed, inComments, known),
   };
 }

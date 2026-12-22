@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
 import {
+  INBOX_SESSION_LIVE_MS,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_TAGGED_INSTRUCTION,
@@ -41,14 +42,14 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup() {
+async function setup(options: { sessionsNow?: () => number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-tags-")));
   roots.push(root);
   const project = join(root, "billing-api");
   const infra = join(root, "infra");
   mkdirSync(project, { recursive: true });
   mkdirSync(infra, { recursive: true });
-  const server = await startInboxServer({ dataDir: join(root, "data") });
+  const server = await startInboxServer({ dataDir: join(root, "data"), ...options });
   servers.push(server);
   const client = new Client({ name: "inbox-tags-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -261,7 +262,41 @@ describe("tags in a reply", () => {
     expect(await poll(server, "ses-pi", "pi", infra)).toHaveLength(1);
   });
 
-  test("a tag naming a session that is neither live nor a known MCP agent is refused, and nothing is written", async () => {
+  test("a plain tag of an agent whose session ended never stops the reply: it is kept as not woken, the others are woken once; Add and Hand off are refused, naming it", async () => {
+    const { server, client, project, infra } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    await poll(server, "ses-pi", "pi", infra);
+    const gone = { host: "opencode", session: "ses-gone", label: "OpenCode" };
+    for (const mode of ["add", "handoff"]) {
+      const refused = await reply(server, asked.message_id, { idempotency_key: `k-${mode}`, words: "@OpenCode take it.", tags: [{ ...gone, mode }] });
+      expect([refused.status, await refused.json()]).toMatchObject([409, { code: "session_not_live", error: expect.stringContaining("OpenCode is not running any more: nothing was sent.") }]);
+    }
+    expect((await thread(server, asked.thread_id)).messages).toHaveLength(1);
+    const sent = await reply(server, asked.message_id, { idempotency_key: "k1", words: "@Pi and @OpenCode look.", tags: [{ session: "ses-pi" }, gone, { session: "ses-nobody" }] });
+    expect(sent.status).toBe(200);
+    const after = await thread(server, asked.thread_id);
+    expect(after.messages).toHaveLength(2);
+    expect(after.messages[1]!.tags).toEqual([{ host: "pi", session: "ses-pi", wakes: true }, { ...gone, wakes: false, ended: true }, { host: null, session: "ses-nobody", wakes: false, ended: true }]);
+    expect(await poll(server, "ses-pi", "pi", infra)).toHaveLength(1);
+    // It comes back: it gets the reply then.
+    expect(await poll(server, "ses-gone", "opencode", infra)).toHaveLength(1);
+  });
+
+  test("an agent that wrote through MCP and then lost its connection has ended too, not one that only reads", async () => {
+    let now = Date.now();
+    const { server, client, project, infra } = await setup({ sessionsNow: () => now });
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    for (const session of ["ses-pi", "ses-reader"]) await agentSends(client, project, session, "I looked.", { host: "pi", name: "Pi", wakes: false });
+    await poll(server, "ses-pi", "pi", infra);
+    now += INBOX_SESSION_LIVE_MS + 1_000;
+    const tag = { host: "pi", session: "ses-pi", label: "Pi" };
+    const refused = await reply(server, asked.message_id, { idempotency_key: "k1", words: "@Pi take it.", tags: [{ ...tag, mode: "handoff" }] });
+    expect([refused.status, await refused.json()]).toMatchObject([409, { code: "session_not_live", error: expect.stringContaining("Pi is not running any more") }]);
+    expect((await reply(server, asked.message_id, { idempotency_key: "k2", words: "@Pi look.", tags: [tag, { host: "pi", session: "ses-reader" }] })).status).toBe(200);
+    expect((await thread(server, asked.thread_id)).messages.at(-1)!.tags).toEqual([{ ...tag, wakes: false, ended: true }, { host: "pi", session: "ses-reader", name: "Pi", wakes: false }]);
+  });
+
+  test("a tag naming a session that is neither live nor a known MCP agent, to be added, is refused, and nothing is written", async () => {
     const { server, client, project } = await setup();
     const asked = await agentSends(client, project, "ses-owner", ":::question\nShip?\n\n- [ ] Yes\n- [ ] No\n:::", CLAUDE);
     const before = await thread(server, asked.thread_id);
@@ -269,7 +304,7 @@ describe("tags in a reply", () => {
       idempotency_key: "k1",
       words: "Yes",
       questions: [{ key: before.messages[0]!.questions![0]!.key, revision: 0, answer: { selected: ["Yes"] } }],
-      tags: [{ host: "pi", session: "ses-gone" }],
+      tags: [{ host: "pi", session: "ses-gone", mode: "add" }],
     });
     expect(response.status).toBe(409);
     expect(((await response.json()) as { code: string }).code).toBe("session_not_live");
