@@ -148,7 +148,7 @@ test.skipIf(!hasDom)("a list with a session label and a long name keeps the name
 });
 
 test.skipIf(!hasDom)("a named row's name wins: its agent and project, then its time, share one cell after it; the agent gives way first and the time shows whole or not at all", () => {
-  // The time (or a long Rex place, "· Rex · harbor / scheduler trial") had a column of its own, as wide as the longest:
+  // The time (or a long Rex place, "Rex · harbor / scheduler trial") had a column of its own, as wide as the longest:
   // it took the names' room. In one cell over the project, folder and time columns it sizes no column. A DOM without
   // layout checks the placement and the giving-way rules; tests/e2e/inbox-compose-to-several.spec.ts checks the widths.
   const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
@@ -200,9 +200,9 @@ test.skipIf(!hasDom)('two named rows that would read the same say the end of the
   expect(after('ses_fix_b')).toBe('Claude Code · harbor · fix-b/harbor');
   expect(after('ses_docs')).toBe('Claude Code · harbor');
   expect(row('ses_docs').querySelector('[data-compose-apart]')).toBeNull();
-  // "· 9:40 AM" in both kinds of row, never "9:40 AM" in one and "· 9:40 AM" in the other.
+  // "9:40 AM" in both kinds of row: it stands alone at the row's end, so no dot leads it.
   const time = (session: string) => row(session).querySelector('.ib-cp-os')?.textContent ?? '';
-  expect(time('ses_docs')).toMatch(/^· \d/);
+  expect(time('ses_docs')).toMatch(/^\d/);
   expect(time('ses_docs')).toBe(time('ses_plain'));
   // As few folder names as tell them apart.
   expect([...folderTails(['/w/harbor', '/w/harbor-docs']).values()]).toEqual(['harbor', 'harbor-docs']);

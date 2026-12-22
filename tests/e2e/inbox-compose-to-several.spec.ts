@@ -299,7 +299,7 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
       }),
     };
   }, SESSIONS);
-  // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("· 7:").
+  // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("7:").
   const times = await timesShown(dialog.locator('[role="option"][data-compose-session]'));
   expect(rows.under, "the list opens under To's line").toBe(true);
   for (const row of rows.rows) {
