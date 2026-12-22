@@ -17,6 +17,7 @@ import { claudeAttachCommand, claudeReadRule, claudeTrustCommand } from "./inbox
 import { launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { launchPlainEnv, launchSpawnEnv } from "./inbox-launch-env";
 import { piAttachCommand } from "./inbox-launch-pi";
+import { spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
 import { listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
 import {
   claudeRulePathOf,
@@ -193,6 +194,23 @@ describe("a Windows .cmd CLI starts through cmd.exe", () => {
 });
 
 describe.skipIf(!WINDOWS)("on Windows, for real", () => {
+  test("a key is saved and read back when the Inbox was started from PowerShell 7", async () => {
+    const dir = tempDir("vault");
+    const security = join(dir, "ps7", "Microsoft.PowerShell.Security");
+    mkdirSync(security, { recursive: true });
+    writeFileSync(join(security, "Microsoft.PowerShell.Security.psd1"), "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CompatiblePSEditions = @('Core'); CmdletsToExport = @('ConvertTo-SecureString', 'ConvertFrom-SecureString') }");
+    const before = process.env.PSModulePath;
+    process.env.PSModulePath = `${join(dir, "ps7")};${before ?? ""}`;
+    try {
+      const vault = systemSecretVault({ platform: "win32", dir: join(dir, "secrets"), run: spawnVaultRun, env: process.env, which: () => null });
+      await vault.set("prj_1:API_KEY", 'k_"100%" é');
+      expect(await vault.get("prj_1:API_KEY")).toBe('k_"100%" é');
+    } finally {
+      if (before === undefined) delete process.env.PSModulePath;
+      else process.env.PSModulePath = before;
+    }
+  }, 120_000);
+
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const ps = (line: string, cwd?: string) =>
     spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", line], { encoding: "utf8", timeout: 60_000, windowsHide: true, ...(cwd ? { cwd } : {}) });
