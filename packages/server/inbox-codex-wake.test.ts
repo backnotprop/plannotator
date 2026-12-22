@@ -1082,3 +1082,48 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     expect(queues(w.fake)).toHaveLength(1);
   });
 });
+
+describe("replies the person sends one after another", () => {
+  const failing = (root: string) => ({ FAKE_CODEX_QUEUE_FAIL_FILE: join(root, "fail") });
+  const words = (w: World) => queues(w.fake).map((call) => /FIRST|SECOND/.exec(call.args.join(" "))![0]);
+  const turn = (w: World, at: number) => w.client.callTool({ name: "search", arguments: { query: "nothing", project_path: w.project }, _meta: codexMeta(THREAD, at) });
+
+  test("one whose codex queue failed goes before the next, at once, and both are delivered", async () => {
+    let clock = Date.now();
+    const w = await world({ now: () => clock, env: failing });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "fail"), "1");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    await settle(() => queues(w.fake).length === 1);
+    await w.server.codexWake.sweep();
+    writeFileSync(join(w.fake.root, "fail"), "0");
+    clock += 2_000;
+    await reply(w.server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 3);
+    await w.server.codexWake.sweep();
+    expect(words(w)).toEqual(["FIRST", "FIRST", "SECOND"]);
+    await turn(w, clock + 5_000);
+    expect((await thread(w.server, sent.thread_id)).messages.slice(1).map((m) => !!m.delivery)).toEqual([true, true]);
+  });
+
+  test("one that may not have gone stays marked so after the next is delivered, until the agent reads the thread", async () => {
+    const w = await world({ queueTimeoutMs: 700, env: (root) => ({ FAKE_CODEX_QUEUE_DELAY_FILE: join(root, "slow") }) });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "slow"), "30000");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    const first = (await thread(w.server, sent.thread_id)).messages[1]!.id;
+    await settle(() => w.server.codexWake.uncertain(THREAD, first));
+    writeFileSync(join(w.fake.root, "slow"), "0");
+    await reply(w.server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 2);
+    await w.server.codexWake.sweep();
+    await turn(w, Date.now() + 5_000);
+    await w.server.codexWake.sweep();
+    expect((await thread(w.server, sent.thread_id)).messages.slice(1).map((m) => !!m.delivery)).toEqual([false, true]);
+    expect(w.server.codexWake.uncertain(THREAD, first)).toBe(true);
+    await w.client.callTool({ name: "read_thread", arguments: { thread_id: sent.thread_id, agent_session: THREAD, project_path: w.project }, _meta: codexMeta(THREAD) });
+    await w.server.codexWake.sweep();
+    expect(w.server.codexWake.uncertain(THREAD, first)).toBe(false);
+    expect(words(w)).toEqual(["FIRST", "SECOND"]);
+  });
+});

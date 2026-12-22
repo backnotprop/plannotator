@@ -43,7 +43,7 @@ function replyTo(turn: AgentTurn): Reply {
   if (runs && turn.results.length === 0) {
     if (!shell) return { text: `No shell tool among ${turn.tools.map((tool) => tool.name).join(", ")}` };
     const command = "echo from-the-shell > ran.txt";
-    return { call: shell, args: shell.name === "exec_command" ? { cmd: command, sandbox_permissions: "require_escalated", justification: "Write a file" }  : { command, description: "Write a file" } };
+    return { call: shell, args: shell.name === "exec_command" ? { cmd: command, ...(turn.user.includes("MARK-full") ? {} : { sandbox_permissions: "require_escalated", justification: "Write a file" }) } : { command, description: "Write a file" } };
   }
   if (turn.results.length > (runs ? 1 : 0)) return { text: "Done." };
   const own = turn.tools.find((tool) => tool.name === "plannotator_inbox");
