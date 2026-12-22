@@ -4160,7 +4160,7 @@ test('New review, a walkthrough: the words are the ask, its thread is named from
   await setCodeReview(false);
   await expect(claude.submitGuide({ project_path: world.projects.web, thread: 'walk-off', walkthrough: true, guide: { title: 'Off', intent: 'Off.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/i18n/fallback.ts' }] }] } } as never)).rejects.toThrow('walkthrough');
   // Read again while it is off: the bar follows the switch both ways, with no read after the flip.
-  const bar = page.locator('[data-thread-title]').first();
+  const bar = page.locator('[data-header-title]').first();
   const rereads = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/inbox/threads/${threadId}` && response.ok());
   await page.reload();
   await rereads;
