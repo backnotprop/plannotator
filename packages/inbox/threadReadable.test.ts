@@ -65,3 +65,10 @@ test('what reads well stays the same object: nothing draws again', () => {
   const model = made();
   expect(readableThread(ID, model)).toBe(model);
 });
+
+test("a write's row that names no thread is the thread that was written to, and reads well", async () => {
+  const { row } = made(() => {});
+  globalThis.fetch = (async () => Response.json({ thread: { ...row, thread_id: undefined, questions: null } })) as unknown as typeof fetch;
+  for (const write of [() => inboxApi.seen(ID, 3), () => inboxApi.markRead(ID, true), () => inboxApi.markUnread(ID)])
+    expect((await write()).thread).toMatchObject({ thread_id: ID, subject: 'Quay plan', questions: { open: 0, holds_up: [] } });
+});
