@@ -1,0 +1,211 @@
+/**
+ * An agy CLI conversation with no hand-over stays open while an agy has it on its screen, and a reply goes to that agy
+ * only. The stand-in agys hold real presence locks, read by the real `lsof` or `/proc`; every fake server answers
+ * "found" for every stored conversation, as the real one does (agy 1.6.1).
+ */
+import { afterEach, expect, test } from "bun:test";
+import type { ChildProcess } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createAntigravityHandovers, type OwnPidState } from "./inbox-antigravity-handovers";
+import { antigravityOpenAdmit, createAntigravityOpen, type AntigravityOpen, type AntigravityOpenRead } from "./inbox-antigravity-open";
+import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { createInboxLiveSessions } from "./inbox-sessions";
+import { createFakeAgy } from "../../tests/helpers/fake-agy";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
+
+const A = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
+const B = "6640fa39-c263-49df-b314-312ed85b242f";
+const STRANGER = "0f6c1d2e-3b4a-4c5d-8e9f-a0b1c2d3e4f5";
+const HOUR = 60 * 60_000;
+const token = (port: number) => `cli-token-${port}-0123456789`;
+
+const stops: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of stops.splice(0).reverse()) stop();
+});
+
+function world(over: { read?: AntigravityOpenRead; alive?: (pid: number) => OwnPidState } = {}) {
+  const fake = createFakeAgy();
+  stops.push(() => fake.remove());
+  const store = InboxStore.open(join(fake.root, "data", "inbox"));
+  const linksDir = join(store.dir, "antigravity", "links");
+  const clock = { t: Date.now() };
+  const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { PATH: "/usr/bin:/bin", HOME: fake.home } });
+  const wrote = (session: string) =>
+    store.sendMessage({ project_id: store.ensureProject({ name: "ledger", root: "/work/ledger" }).id, body: "The worker is ready.", author: { kind: "agent", host: "antigravity", session }, idempotency_key: `w-${session}` }).message;
+  const agy = async (port: number, open: string[]): Promise<ChildProcess> => {
+    const child = fake.startCli(open);
+    stops.push(() => child.kill("SIGKILL"));
+    await new Promise((resolve) => child.once("spawn", resolve));
+    fake.server(`localhost:${port}`, { up: true, token: token(port), product: "cli", conversations: [A, B, STRANGER] });
+    fake.cliServer(port, token(port), child.pid!);
+    return child;
+  };
+  const handOver = (session: string, port: number, pid: number) => {
+    mkdirSync(linksDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(linksDir, `${session}.json`), JSON.stringify({ conversation: session, address: `localhost:${port}`, token: token(port), at: new Date().toISOString(), pid }), { mode: 0o600 });
+  };
+  const start = () => {
+    let wake: InboxAntigravityWake;
+    let open: AntigravityOpen;
+    const live = createInboxLiveSessions({
+      store,
+      serverSession: "srv",
+      resolveRoot: async (path) => path,
+      now: () => clock.t,
+      wakeOnlyStatus: (session) => wake.status(session),
+      wakeOnlyHeld: (session) => open.holds(session) || handovers.holds(session),
+    });
+    open = createAntigravityOpen({
+      dataDir: () => join(fake.home, ".gemini", "antigravity-cli"),
+      any: () => wake.knowsAny(),
+      knows: (session) => wake.knows(session),
+      admit: (session) => antigravityOpenAdmit({ wake, live, wrote: () => ({ root: "/work/ledger", at: clock.t }) })(session),
+      gone: (session) => {
+        if (!handovers.holds(session)) wake.ended(session);
+      },
+      start: false,
+      ...over,
+    });
+    wake = createInboxAntigravityWake({
+      store,
+      environment,
+      commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }),
+      log: () => {},
+      appClients: [],
+      open,
+    });
+    const handovers = createAntigravityHandovers({ linksDir, admit: async () => true, gone: (session) => void (open.holds(session) || wake.ended(session)), openAt: open.at, start: false });
+    stops.push(() => (open.stop(), handovers.stop(), wake.stop()));
+    return { wake, open, handovers, listed: () => live.allLive().map((entry) => entry.session) };
+  };
+  const reply = (to: { id: string }) => store.sendReply(to.id, { words: "Ship it.", idempotency_key: `r-${to.id}` }).reply!;
+  return { fake, store, clock, wrote, agy, handOver, start, reply };
+}
+
+const exit = async (child: ChildProcess) => {
+  child.kill("SIGKILL");
+  if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once("exit", resolve));
+};
+
+test("no hand-over: open past an hour, a reply goes once to the agy that has it open, and it ends when that agy exits", async () => {
+  const w = world();
+  const message = w.wrote(A);
+  await w.agy(41001, [B]);
+  const mine = await w.agy(41002, [A]);
+  const run = w.start();
+  await run.open.look();
+  w.clock.t += HOUR + 60_000;
+  await run.open.look();
+  // Two more conversations its servers also "find": one the Inbox never heard of, one it did not hear from.
+  expect(run.listed()).toEqual([A]);
+  expect(run.wake.linkNeeded(A)).toBe(false);
+
+  // A hand-over beside it is no second way in.
+  w.handOver(A, 41002, mine.pid!);
+  const answer = w.reply(message);
+  await run.wake.sweep();
+  await run.wake.sweep();
+  expect(w.fake.sends().map((call) => call.address)).toEqual(["localhost:41002"]);
+  expect(w.store.message(answer.id)!.delivery).toMatchObject({ session: A });
+
+  await exit(mine);
+  await run.handovers.look();
+  await run.open.look();
+  expect(run.listed()).toEqual([]);
+  expect(run.wake.status(A)).toBe("dead");
+});
+
+test("stored but open nowhere: not listed and nothing sent, though every server finds it, even with a hand-over from an agy that switched away", async () => {
+  const w = world();
+  const message = w.wrote(A);
+  const switched = await w.agy(41001, [B]);
+  w.handOver(A, 41001, switched.pid!);
+  const run = w.start();
+  await run.open.look();
+  w.reply(message);
+  await run.wake.sweep();
+  expect(run.listed()).toEqual([]);
+  expect(run.handovers.holds(A)).toBe(false);
+  expect(w.fake.sends()).toEqual([]);
+});
+
+test("switched away and back in one agy: ended, then open again with the waiting reply sent", async () => {
+  let shown = A;
+  const w = world({ read: async (pids) => new Map(pids.map((pid) => [pid, new Set([shown])])) });
+  const message = w.wrote(A);
+  await w.agy(41001, []);
+  const run = w.start();
+  await run.open.look();
+  expect(run.listed()).toEqual([A]);
+  shown = B;
+  await run.open.look();
+  expect(run.listed()).toEqual([]);
+  await Bun.sleep(1_100);
+  w.reply(message);
+  await run.wake.sweep();
+  expect(w.fake.sends()).toEqual([]);
+  shown = A;
+  await run.open.look();
+  await run.wake.sweep();
+  expect(run.listed()).toEqual([A]);
+  expect(w.fake.sends()).toHaveLength(1);
+});
+
+test("a read that cannot say keeps an open conversation and sends nothing on a guess; its agy exiting still ends it", async () => {
+  let can = true;
+  const w = world({ read: async (pids) => (can ? new Map(pids.map((pid) => [pid, new Set([A])])) : null) });
+  const message = w.wrote(A);
+  const agy = await w.agy(41001, []);
+  const run = w.start();
+  await run.open.look();
+  can = false;
+  w.clock.t += HOUR + 60_000;
+  await run.open.look();
+  expect(run.listed()).toEqual([A]);
+  w.reply(message);
+  await run.wake.sweep();
+  expect(w.fake.sends()).toEqual([]);
+  await exit(agy);
+  await run.open.look();
+  expect(run.listed()).toEqual([]);
+});
+
+test("another program at a reused pid, another user's process, or a server file others can read holds nothing", async () => {
+  const states = new Map<number, OwnPidState>();
+  const w = world({ alive: (pid) => states.get(pid) ?? "alive" });
+  w.wrote(A);
+  w.fake.cliServer(41001, token(41001), process.pid);
+  const run = w.start();
+  await run.open.look();
+  expect(run.open.holds(A)).toBe(false);
+
+  const agy = await w.agy(41002, [A]);
+  states.set(agy.pid!, "unknown");
+  await run.open.look();
+  expect(run.open.holds(A)).toBe(false);
+
+  states.clear();
+  w.fake.cliServer(41002, token(41002), agy.pid!, 0o644);
+  await run.open.look();
+  expect(run.open.holds(A)).toBe(false);
+  w.fake.cliServer(41002, token(41002), agy.pid!);
+  await run.open.look();
+  expect(run.open.holds(A)).toBe(true);
+});
+
+test("nothing is read while no agy conversation is known", async () => {
+  let reads = 0;
+  const w = world({ read: async () => (reads++, null) });
+  await w.agy(41001, [A]);
+  const run = w.start();
+  await run.open.look();
+  expect(reads).toBe(0);
+  w.wrote(A);
+  await run.open.look();
+  expect(reads).toBe(1);
+});

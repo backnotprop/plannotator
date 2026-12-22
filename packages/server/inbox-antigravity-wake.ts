@@ -13,7 +13,10 @@
  *  - the App's and the IDE's own hub file, `~/.gemini/antigravity/daemon/
  *    hub_<port>.json` and `~/.gemini/antigravity-ide/daemon/…` (pid, port,
  *    token; read at each send, so an App restart is followed);
- *  - for the CLI, which publishes nothing, the hand-over the agent wrote with
+ *  - the CLI's own server file, `~/.gemini/antigravity-cli/daemon/
+ *    cli_<port>.json`, of the one agy that has the conversation open
+ *    (inbox-antigravity-open.ts), with no step for the agent;
+ *  - for an older agy, which writes no such file, the hand-over the agent wrote with
  *    `plannotator inbox antigravity` (inbox/antigravity/links/<id>.json, 0600;
  *    apps/hook/server/inbox-antigravity-command.ts). It lasts as long as that
  *    agy process. It is read at each lookup and send through the one checked
@@ -70,6 +73,7 @@ import {
   type InboxMessage,
 } from "@plannotator/core/inbox-types";
 import { readAntigravityLinkFile } from "./inbox-antigravity-link-file";
+import type { AntigravityOpen } from "./inbox-antigravity-open";
 import { antigravityPidAlive, pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -105,7 +109,7 @@ const WAKE_DIR = "antigravity-wake";
 interface Server {
   address: string;
   token: string;
-  via: "hub" | "link";
+  via: "hub" | "link" | "cli";
   product: InboxAntigravityProduct;
 }
 
@@ -188,6 +192,10 @@ export interface InboxAntigravityWake {
    * the token, or did not answer in time. Null once a lookup found it (or none was made). For the hand-overs' debug log.
    */
   whyNotFound(session: string): "no_client" | "absent" | "refused" | "unreachable" | null;
+  /** Whether the Inbox has heard of any conversation (it wrote, was written to, or called). */
+  knowsAny(): boolean;
+  /** Whether it has heard of this one, which is not a print run (`agy -p`) or one New message started. */
+  knows(session: string): boolean;
   /** The conversation called an Inbox tool: it is there. */
   noteToolCall(session: string, meta: unknown): void;
   /**
@@ -247,6 +255,8 @@ export function createInboxAntigravityWake(options: {
    * handovers.ts re-checks each listed agy's pid and start time), so a reused pid drops its conversation.
    */
   linkRefused?: (session: string) => void;
+  /** Which running agy has a CLI conversation open (inbox-antigravity-open.ts). Absent: only hand-overs reach the CLI. */
+  open?: Pick<AntigravityOpen, "holds" | "serverOf" | "at">;
 }): InboxAntigravityWake {
   const { store, environment } = options;
   const now = options.now ?? Date.now;
@@ -333,7 +343,9 @@ export function createInboxAntigravityWake(options: {
   // token, is no hand-over, so nothing is sent to the port and token it names.
   const linkOf = (conversation: string): Server | null => {
     const link = readAntigravityLinkFile(linksDir, `${conversation.toLowerCase()}.json`, { uid: options.uid });
-    return link ? { address: link.handover.address, token: link.token, via: "link", product: "cli" } : null;
+    // Its agy has another conversation open now: a message there would run a turn nobody sees.
+    if (!link || options.open?.at(conversation, link.handover.pid) === "elsewhere") return null;
+    return { address: link.handover.address, token: link.token, via: "link", product: "cli" };
   };
   /** The files that say where servers are, as a value: a hand-over or an App launch changes it. */
   const serversMark = (): string => {
@@ -344,7 +356,7 @@ export function createInboxAntigravityWake(options: {
       // None yet.
     }
     if (homeOk()) {
-      for (const product of ["app", "ide"] as const) {
+      for (const product of ["cli", "app", "ide"] as const) {
         try {
           const daemon = join(dataDirOf(product), "daemon");
           for (const name of readdirSync(daemon).sort()) parts.push(`${product}/${name}:${statSync(join(daemon, name)).mtimeMs}`);
@@ -356,13 +368,18 @@ export function createInboxAntigravityWake(options: {
     return parts.join("\n");
   };
 
+  /** Conversations whose last call came from an agy print run: it ends after its turn, so no hand-over links it. */
+  const printRuns = new Set<string>();
   /** What each conversation's calls said its product is. */
   const products = new Map<string, InboxAntigravityProduct>();
-  const candidates = (conversation: string): Server[] => {
+  /** The servers to ask. The agy that has it open is the only one when there is one, so a hand-over beside it is no second way in. */
+  const candidates = async (conversation: string): Promise<{ servers: Server[]; unknown: boolean }> => {
     const product = products.get(conversation) ?? null;
+    const open = (product === null || product === "cli") && !printRuns.has(conversation) ? ((await options.open?.serverOf(conversation)) ?? null) : null;
+    if (open !== null && open !== "unknown") return { servers: [{ ...open, via: "cli", product: "cli" }], unknown: false };
     const link = product === null || product === "cli" ? linkOf(conversation) : null;
     const hubList = product === "cli" ? [] : product ? hubs(product) : [...hubs("app"), ...hubs("ide")];
-    return [...(link ? [link] : []), ...hubList];
+    return { servers: [...(link ? [link] : []), ...hubList], unknown: open === "unknown" };
   };
   /** Why the last lookup found no server for a conversation (the hand-overs' debug-log line); gone once one is found. */
   const notFound = new Map<string, "no_client" | "absent" | "refused" | "unreachable">();
@@ -381,10 +398,11 @@ export function createInboxAntigravityWake(options: {
   /** The server that holds the conversation now, and whether a hand-over for it was refused (its agy is gone). */
   const find = async (conversation: string, timeoutMs: number): Promise<{ server: Server | null; linkGone: boolean; unreachable: boolean; asked: number }> => {
     let linkGone = false;
-    let unreachable = false;
+    const { servers, unknown } = await candidates(conversation);
+    let unreachable = unknown;
     let count = 0;
     let why: "no_client" | "absent" | "refused" | "unreachable" = "unreachable";
-    for (const server of candidates(conversation)) {
+    for (const server of servers) {
       count++;
       const asked = await ask(server, conversation, timeoutMs);
       if (asked === "found") {
@@ -406,7 +424,8 @@ export function createInboxAntigravityWake(options: {
   /** The server a lookup last found holding each conversation: its title is asked there. */
   const holder = new Map<string, Server>();
   /** The last lookup's answer per conversation, for its own calls (a short while, while the server files stay the same). */
-  const recent = new Map<string, { at: number; mark: string; found: boolean }>();
+  const recent = new Map<string, { at: number; mark: string; found: boolean; open: boolean }>();
+  const openNow = (conversation: string) => options.open?.holds(conversation) === true;
   /** Conversations the servers answered they do not have: not asked again before `until` while the server files stay the same. */
   const missing = new Map<string, { until: number; wait: number; mark: string }>();
   const missingNow = (conversation: string): boolean => {
@@ -416,7 +435,7 @@ export function createInboxAntigravityWake(options: {
   const lookup = async (conversation: string, timeoutMs: number) => {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
-    recent.set(conversation, { at: now(), mark, found: !!where.server });
+    recent.set(conversation, { at: now(), mark, found: !!where.server, open: openNow(conversation) });
     // Only the server this lookup found: an old port and token are never asked after a restart.
     holder.delete(conversation);
     if (where.server) {
@@ -630,7 +649,7 @@ export function createInboxAntigravityWake(options: {
     const ended = await pruneAntigravityLinks(linksDir);
     for (const session of ended) {
       recent.delete(session);
-      if (!sweptSessions().has(session)) continue;
+      if (!sweptSessions().has(session) || options.open?.holds(session)) continue;
       found.delete(session);
     }
     return ended;
@@ -672,7 +691,8 @@ export function createInboxAntigravityWake(options: {
     const waitingSessions = new Set(work.map((one) => one.session));
     for (const session of [...missing.keys()]) if (!waitingSessions.has(session)) missing.delete(session);
     for (const session of ended) {
-      if (!sessions.has(session)) continue;
+      // An earlier launch's hand-over: the conversation is open in another agy now.
+      if (!sessions.has(session) || options.open?.holds(session)) continue;
       if (waitingSessions.has(session) && !dead.has(session)) log(`Antigravity conversation ${session} is no longer running (its agy has exited); the reply waits in the Inbox.`);
       dead.add(session);
     }
@@ -726,8 +746,6 @@ export function createInboxAntigravityWake(options: {
   });
   void sweep();
 
-  /** Conversations whose last call came from an agy print run: it ends after its turn, so no hand-over links it. */
-  const printRuns = new Set<string>();
   const remember = (session: string, meta: unknown) => {
     const call = antigravityConversationOfCall(meta);
     if (!call || call.conversation !== session) return;
@@ -755,7 +773,7 @@ export function createInboxAntigravityWake(options: {
       remember(session, meta);
       // Asked a moment ago (its calls come in runs), or not there and not to be asked yet: that answer.
       const last = recent.get(session);
-      if (last && now() - last.at < LOOKUP_FRESH_MS && last.mark === serversMark()) return last.found && !dead.has(session);
+      if (last && now() - last.at < LOOKUP_FRESH_MS && last.mark === serversMark() && last.open === openNow(session)) return last.found && !dead.has(session);
       if (missingNow(session)) return false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<null>((resolve) => {
@@ -773,10 +791,13 @@ export function createInboxAntigravityWake(options: {
     status: (session) => (dead.has(session) ? "dead" : found.has(session) ? "alive" : null),
     whyNotFound: (session) => notFound.get(session) ?? null,
     noteToolCall,
+    knowsAny: () => sweptSessions().size > 0,
+    knows: (session) => sweptSessions().has(session) && !printRuns.has(session) && !options.startedHere?.(session),
     noteHandover: (session) => {
       // Only what the lookup needs: no dead, missing or retry state changes until the lookup finds it (then
       // antigravityHandoverAdmit calls noteToolCall).
-      if (isAntigravityConversationId(session)) products.set(session, "cli");    },
+      if (isAntigravityConversationId(session)) products.set(session, "cli");
+    },
     ended: (session) => {
       if (!isAntigravityConversationId(session)) return;
       dead.add(session);
@@ -788,7 +809,7 @@ export function createInboxAntigravityWake(options: {
     linkNeeded: (session, meta) => {
       if (meta !== undefined) remember(session, meta);
       // The hand-over file decides, not an earlier answer: another conversation's hand-over removes a dead one's file.
-      return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
+      return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !options.open?.holds(session) && !existsSync(linkPath(session));
     },
     canWake: () => clientFor(null) !== null,
     title: async (session) => {
