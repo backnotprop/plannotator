@@ -61,7 +61,7 @@ import {
 } from "@plannotator/core/inbox-permission";
 import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { LaunchPermissionContext } from "./inbox-launch-host";
-import { createLaunchQuestions, lastPermissionAnswerAt, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
+import { createLaunchQuestions, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
 import { powerShellCommandLine } from "./inbox-launch-windows";
 
 export const PERMISSION_HOLD_MS = 25_000;
@@ -168,7 +168,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const questions = createLaunchQuestions({ store, name: CLAUDE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, forget: (messageId) => leases.delete(messageId), remembered: options.remembered });
   /** When a launch's last answer settles: counted from the person's answer, and again from the hook's taking it. Null with no answer. */
   const settledAt = (root: InboxMessage): number | null => {
-    const at = Math.max(lastPermissionAnswerAt(store, root.thread_id) ?? 0, answeredAt.get(root.launch!.id) ?? 0);
+    const at = Math.max(store.permissionAnsweredAt(root.thread_id) ?? 0, answeredAt.get(root.launch!.id) ?? 0);
     return at === 0 ? null : at + ANSWER_SETTLE_MS;
   };
 

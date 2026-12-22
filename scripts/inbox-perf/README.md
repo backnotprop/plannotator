@@ -82,6 +82,14 @@ bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --f
 
 `--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
 
+### The delivery timer
+
+`delivery-timer.ts` measures the once-a-second `timer:delivery` on an Inbox with 423 started agents: most ended long ago, 24 live (half at work, their transcripts growing), two in three Claude Code ones in Rex, 43 in threads of 300 messages or more, about 30 threads with answered permission questions, 1,340 other threads. It makes the world once (`--world`), serves a copy of it from `--repo` with one window listening, and prints each part's ms a run from the health answer's `timers`. `--change`: an agent also writes once a second. Results: `scripts/inbox-bench/results/2026-12-22-delivery-timer.md`.
+
+```sh
+bun scripts/inbox-perf/delivery-timer.ts --world /tmp/inbox-perf/delivery --repo <checkout> --label main [--change] [--prof <dir>]
+```
+
 ### Against the last release
 
 The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails when this build's Inbox is clearly slower than the last release's. `release-speed.ts` seeds the `busy` world with the release's own store, then runs `loop.ts --window` for the release and this build in turn on one runner and judges the ratio inside each pair, so the runner's speed cancels out. Each release is compared only with the one before it: small slowdowns over several releases can add up unseen.
