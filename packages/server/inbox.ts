@@ -12751,6 +12751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 // The new session owns the thread from this reply on.
                 ...(launching ? { launch: launching.launch, took_over: true } : {}),
                 ...(tags && tags.length > 0 ? { tags } : {}),
+                ...(body.recipient_tag !== undefined && !inCoordinatorChat(messageId) ? { recipient_tag: body.recipient_tag } : {}),
                 ...(handoff ? { handoff } : {}),
                 words: ship ? ship.words : typeof body.words === "string" ? body.words : undefined,
                 questions: (body.questions as never) ?? [],

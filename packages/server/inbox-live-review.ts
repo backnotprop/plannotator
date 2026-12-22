@@ -105,6 +105,7 @@ export function createInboxLiveReview(options: {
           project_id: project.id,
           body: single ? single.words : words || reviewLeadWords(comments.length),
           to: { host: target.host, session: target.session },
+          recipient_tag: tags?.find((tag) => tag.session === target.session),
           idempotency_key: `${key}:root`,
           ...named,
           review_live: review,
