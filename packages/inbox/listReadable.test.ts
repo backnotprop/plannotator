@@ -58,3 +58,24 @@ test('a row repaired later is whole again at the next change, with no whole read
   expect(after.sections[0]!.threads[0]).toEqual(row('t_bad'));
   expect(after.sections[0]!.threads[1]).toBe(good);
 });
+
+test('a waiting thread whose place cannot be read stays with those that wait, and a stopped one with the stopped', () => {
+  for (const section of [null, undefined, 5]) {
+    expect(readableRow(row('t', { section, unseen: 1, questions: { open: 1, picked: 0, stopped: false, holds_up: [] } }))!.section).toBe('waiting');
+    expect(readableRow(row('t', { section, unseen: 1, questions: { open: 1, picked: 0, stopped: true, holds_up: [] } }))!.section).toBe('stopped');
+    expect(readableRow(row('t', { section, unseen: 0, sent: null, questions: { open: 0, picked: 0, holds_up: [] } }))!.section).toBe('quiet');
+    expect(readableRow(row('t', { section, sent: undefined, resolved_at: undefined, unseen: 1, questions: null }))!.section).toBe('new');
+  }
+});
+
+test('a row left out costs no whole read: the next change still fits', async () => {
+  const asked: string[] = [];
+  const reader = createListReader(async (since) => {
+    asked.push(since);
+    const sections = [{ id: 'new', label: 'New', threads: [row('x', { thread_id: 5 }), good] }];
+    if (!since) return { sections, list_version: 'v1' } as never;
+    return { list_version: `v${asked.length}`, delta: { since, rows: [], sections: [{ id: 'new', label: 'New', threads: [5, 't_ok'] }], lists: {} } } as never;
+  });
+  for (let i = 0; i < 3; i += 1) expect(((await reader.read()) as unknown as ReturnType<typeof listOf>).sections[0]!.threads).toEqual([good]);
+  expect(asked).toEqual(['', 'v1', 'v2']);
+});
