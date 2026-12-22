@@ -5,7 +5,7 @@
  * misreads, a swap off the store's own log, or an original never removed (or removed before the next start).
  */
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -69,6 +69,37 @@ test("the child compacts, the Inbox swaps, and the originals stay until the next
   expect(kept(dataDir)).toEqual([]);
   expect(runs).toBe(0);
   expect(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: false })).toEqual(expected);
+}, 90_000);
+
+test("a big project's answer comes back whole: the child exits only once the pipe took all of it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-compact-big-"));
+  roots.push(dataDir);
+  const entry = join(dataDir, "compact-entry.ts");
+  writeFileSync(entry, `import { runInboxCompactCommand } from ${JSON.stringify(resolve(import.meta.dir, "inbox-compact.ts"))};\nprocess.exit(await runInboxCompactCommand());\n`);
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: "app", root: join(dataDir, "app") });
+  const author = { kind: "agent" as const, host: "claude-code" as const, session: "ses_big", name: null };
+  const root = store.sendMessage({ project_id: project.id, subject: "Big", body: "First.", author }).message;
+  // Looks at a growing thread: old versions that go, so every line after them moves and is in the answer.
+  for (let i = 0; i < 20; i++) {
+    store.sendMessage({ project_id: project.id, reply_to: root.id, body: `${i}`, author });
+    store.markSeen(root.id);
+  }
+  const path = join(dataDir, "inbox", "projects", project.key, "messages.jsonl");
+  const sent = store.sendMessage({ project_id: project.id, reply_to: root.id, body: "Line.", author }).message.id;
+  const line = readFileSync(path, "utf8").trimEnd().split("\n").at(-1)!;
+  const seq = (JSON.parse(line) as { seq: number }).seq;
+  appendFileSync(path, Array.from({ length: 60_000 }, (_, i) => `${line.replaceAll(sent, `${sent.slice(0, -5)}${String(i).padStart(5, "0")}`).replace(`"seq":${seq}`, `"seq":${seq + i + 1}`)}\n`).join(""));
+
+  const events: { event: string; error: unknown }[] = [];
+  const stop = startInboxCompaction(InboxStore.open(dataDir), { firstAfterMs: 0, quietMs: 20, minBytes: 0, worth: { share: 0, bytes: 0 }, invocation: { binary: process.execPath, entry }, log: (event, data) => events.push({ event, error: data.error }) });
+  // The Inbox's loop is busy as the answer comes.
+  const busy = setInterval(() => Bun.sleepSync(80), 1);
+  const deadline = Date.now() + 60_000;
+  while (events.length === 0 && Date.now() < deadline) await Bun.sleep(20);
+  clearInterval(busy);
+  stop();
+  expect(events).toEqual([{ event: "compacted", error: undefined }]);
 }, 90_000);
 
 test("a child of another version (the binary updated under a running Inbox) does no work, and the Inbox stops compacting until it restarts", async () => {
