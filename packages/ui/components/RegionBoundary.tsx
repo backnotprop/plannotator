@@ -52,6 +52,8 @@ export interface RegionBoundaryProps {
   onRetry?: () => void;
   /** A region the host can close (a thread pane): a fourth button, `closeLabel`, closes it. */
   onClose?: () => void;
+  /** A small part of a list (one row): this in its place, with no notice and no buttons. */
+  instead?: () => ReactNode;
   /** The close button's words, as the host's own back control says them ("Back to Inbox"). */
   closeLabel?: string;
 }
@@ -136,6 +138,7 @@ class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
         </>
       );
     }
+    if (this.props.instead) return this.props.instead();
     const { focused } = this.state;
     return (
       <div className={this.props.page ? 'pn-rf-page' : this.props.className}>
