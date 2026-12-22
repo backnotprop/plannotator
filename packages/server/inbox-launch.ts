@@ -102,7 +102,7 @@ import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
 import { INBOX_SCRATCH_PICK, inboxScratchCandidate, inboxScratchSlug } from "@plannotator/core/inbox-scratch";
-import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
+import { inboxLaunchSetOn, loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -551,8 +551,8 @@ export function createInboxLaunch(options: {
   const bootAt = now();
   const log = options.log ?? (() => {});
   // config.json, parsed again only when the file changed: the list, the sweep and every route ask, flag off included.
-  let configCache: { key: string; value: ReturnType<typeof resolveInboxLaunch> } | null = null;
-  const config = () => {
+  let configCache: { key: string; value: ReturnType<typeof resolveInboxLaunch>; setOn: boolean } | null = null;
+  const readConfig = () => {
     let key = "absent";
     try {
       const stat = statSync(join(getPlannotatorDataDir(), "config.json"));
@@ -560,9 +560,13 @@ export function createInboxLaunch(options: {
     } catch {
       // No config.json: the defaults.
     }
-    if (configCache?.key !== key) configCache = { key, value: resolveInboxLaunch(loadConfig()) };
-    return configCache.value;
+    if (configCache?.key !== key) {
+      const read = loadConfig();
+      configCache = { key, value: resolveInboxLaunch(read), setOn: inboxLaunchSetOn(read) };
+    }
+    return configCache;
   };
+  const config = () => readConfig().value;
   /** "Start new agents in" as it counts now: boat only while its switch is on. */
   const startInSet = () => (config().startIn === "boat" && options.boatOn?.() === false ? "inbox" : config().startIn);
   const enabled = () => config().enabled;
@@ -870,9 +874,9 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const windowsLaunchAgents = options.platform === "win32" ? ["claude-code", "pi", "codex"] as const : null;
-  const supportedHere = (host: AgentHost): boolean => !windowsLaunchAgents || windowsLaunchAgents.some((agent) => agent === host.agent);
-  const settingsHosts = hostList.filter(supportedHere);
+  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex"] : null);
+  const supportedHere = (host: AgentHost): boolean => windowsLaunchAgents()?.includes(host.agent) ?? true;
+  const settingsHosts = (): AgentHost[] => hostList.filter(supportedHere);
   const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;
   const offeredHosts = (): AgentHost[] => hostList.filter(offeredHere);
   const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && offeredHere(hosts[agent]!) ? hosts[agent]! : null);
@@ -2615,7 +2619,7 @@ ${result.text}`);
    * read (no Claude settings, no login shell).
    */
   const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
-    ...(windowsLaunchAgents ? { supported_agents: windowsLaunchAgents } : {}),
+    ...((agents) => (agents ? { supported_agents: agents } : {}))(windowsLaunchAgents()),
     ...(enabled()
       ? {
           enabled: true,
@@ -2633,19 +2637,19 @@ ${result.text}`);
           ...(options.rex?.headless ? { rex_headless: true as const } : {}),
           // Not here because the Rex server that answered is another account's (a shared server): the row says that, not "isn't running".
           ...(rexShared ? { rex_shared: true as const } : {}),
-          rex_agents: settingsHosts.filter((host) => host.rexCommand).map((host) => host.agent),
+          rex_agents: settingsHosts().filter((host) => host.rexCommand).map((host) => host.agent),
           // T3 Code: offered while it is on this computer (`t3_here`, its `t3` is there) or while it is the choice;
           // `t3_open` whether it runs now (the row says new agents start in the background until it does). Read for
           // Settings → Agents' own read from any window of this Inbox, as Rex is (files only: nothing is run or contacted).
           ...(t3Here ? { t3_here: t3Here.installed, t3_open: t3Here.open } : {}),
-          t3_agents: settingsHosts.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
+          t3_agents: settingsHosts().filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
           // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
           // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
           // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
-          orca_agents: settingsHosts.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
+          orca_agents: settingsHosts().filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
           // boat: offered while this computer has it linked (`boat_here`, a file read, never boat) or while it is the choice.
-          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: settingsHosts.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
+          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: settingsHosts().filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -2858,7 +2862,7 @@ ${result.text}`);
         // of default), and read live, so New message offers or drops its New session rows without a restart.
         if (typeof body.enabled !== "boolean") throw new InboxError("validation_error", "enabled: a boolean.", { field: "enabled" });
         // Only this key: saveConfig merges `inboxLaunch` key by key under its lock, so a change made at once elsewhere stays.
-        saveConfig({ inboxLaunch: { enabled: body.enabled } });
+        saveConfig({ inboxLaunch: { enabled: body.enabled && options.platform === "win32" ? undefined : body.enabled } });
         if (config().enabled !== body.enabled) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
         return json({ launch: settingsState() });
       }
