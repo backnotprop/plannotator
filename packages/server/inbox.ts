@@ -2709,7 +2709,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
     farReply: async (input, nextStep, working, sent) => {
       const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
-      if (said) farWakes.noteWriter(input.agent_session?.trim(), input.agent_host, input.project_path);
+      if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
       return said;
     },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).

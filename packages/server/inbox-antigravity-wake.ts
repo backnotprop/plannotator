@@ -396,7 +396,7 @@ export function createInboxAntigravityWake(options: {
     return "unreachable";
   };
   /** The server that holds the conversation now, and whether a hand-over for it was refused (its agy is gone). */
-  const find = async (conversation: string, timeoutMs: number): Promise<{ server: Server | null; linkGone: boolean; unreachable: boolean; asked: number }> => {
+  const find = async (conversation: string, timeoutMs: number): Promise<{ server: Server | null; linkGone: boolean; unreachable: boolean; unknown: boolean; asked: number }> => {
     let linkGone = false;
     const { servers, unknown } = await candidates(conversation);
     let unreachable = unknown;
@@ -407,7 +407,7 @@ export function createInboxAntigravityWake(options: {
       const asked = await ask(server, conversation, timeoutMs);
       if (asked === "found") {
         notFound.delete(conversation);
-        return { server, linkGone: false, unreachable: false, asked: count };
+        return { server, linkGone: false, unreachable: false, unknown, asked: count };
       }
       if (server.via === "link" || count === 1) why = asked;
       if (asked === "no_client") {
@@ -419,7 +419,7 @@ export function createInboxAntigravityWake(options: {
     }
     notFound.set(conversation, why);
     while (notFound.size > 500) notFound.delete(notFound.keys().next().value as string);
-    return { server: null, linkGone, unreachable, asked: count };
+    return { server: null, linkGone, unreachable, unknown, asked: count };
   };
   /** The server a lookup last found holding each conversation: its title is asked there. */
   const holder = new Map<string, Server>();
@@ -435,7 +435,9 @@ export function createInboxAntigravityWake(options: {
   const lookup = async (conversation: string, timeoutMs: number) => {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
-    recent.set(conversation, { at: now(), mark, found: !!where.server, open: openNow(conversation) });
+    // A read that could not tell is no answer to go by for a while.
+    if (!where.server && where.unknown) recent.delete(conversation);
+    else recent.set(conversation, { at: now(), mark, found: !!where.server, open: openNow(conversation) });
     // Only the server this lookup found: an old port and token are never asked after a restart.
     holder.delete(conversation);
     if (where.server) {
@@ -804,10 +806,7 @@ export function createInboxAntigravityWake(options: {
     noteHandover: (session) => {
       // Only what the lookup needs: no dead, missing or retry state changes until the lookup finds it (then
       // antigravityHandoverAdmit calls noteToolCall).
-      if (!isAntigravityConversationId(session)) return;
-      products.set(session, "cli");
-      // Asked anew: a "not found" of a moment ago may be a read that failed.
-      if (recent.get(session)?.found === false) recent.delete(session);
+      if (isAntigravityConversationId(session)) products.set(session, "cli");
     },
     ended: (session) => {
       if (!isAntigravityConversationId(session)) return;
