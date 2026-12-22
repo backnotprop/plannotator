@@ -123,8 +123,10 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     }
   }
   async function reply(from: Machine, id: string, words: string, prefix = "/api/inbox") {
-    const t = await thread(from, id, prefix);
-    await post(from, `${prefix}/messages/${t.thread.messages[0]!.id}/reply`, { idempotency_key: words, words, questions: [], seen_through_seq: t.cursor });
+    await until("the reply sent", async () => {
+      const t = await thread(from, id, prefix);
+      return post(from, `${prefix}/messages/${t.thread.messages[0]!.id}/reply`, { idempotency_key: words, words, questions: [], seen_through_seq: t.cursor });
+    }, 10_000);
   }
   async function send(from: Machine, owner: Machine, agent: string, mark: string, options: { prefix?: string; launch?: Record<string, unknown>; words?: string } = {}) {
     const prefix = options.prefix ?? "/api/inbox";
@@ -181,6 +183,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     describe(agent, () => {
       let id = "";
       let ref: string | null = null;
+      let fullId = "";
       const started = () => {
         if (!ref) throw new Error(`${agent} never started`);
       };
@@ -223,7 +226,8 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         const before = model.turns.length;
         await start(a);
         model.release();
-        if (agent !== "opencode") await until("it was told to go on", () => model.turns.slice(before).some((turn) => turn.user.includes("Go on where you left off")));
+        if (agent === "opencode") await answered(a, id, `MARK-fourth-${agent}`);
+        else await until("it was told to go on", () => model.turns.slice(before).some((turn) => turn.user.includes("Go on where you left off")));
         await reply(a, id, `After the restart. MARK-fifth-${agent}`);
         await answered(a, id, `MARK-fifth-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
@@ -244,7 +248,10 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
 
       test("model, effort and full permissions reach it", async () => {
         started();
-        const row = await offered(a, agent);
+        const row = await until("its models listed", async () => {
+          const one = await offered(a, agent);
+          return one.choices?.models?.length && !one.choices.reading ? one : null;
+        }).catch(() => offered(a, agent));
         const second = (row.choices?.models ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => /second/.test(one ?? ""));
         const effort = (row.choices?.efforts ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => one === "high");
         log(`  picks: model ${second}, effort ${effort}`);
@@ -256,6 +263,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
             await post(a, "/api/inbox/launch/settings", { full_permissions: false });
           }
         })();
+        fullId = full;
         await answered(a, full, `MARK-full-${agent}`);
         expect(existsSync(join(a.project, "ran.txt"))).toBe(true);
         rmSync(join(a.project, "ran.txt"), { force: true });
@@ -284,7 +292,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
 
       test("nothing of it is left behind, and no window showed", async () => {
         started();
-        await post(a, `/api/inbox/launch/${(await launchOf(a, id)).id}/stop`, { idempotency_key: `stop-last-${agent}` });
+        for (const one of [id, fullId].filter(Boolean)) await post(a, `/api/inbox/launch/${(await launchOf(a, one)).id}/stop`, { idempotency_key: `stop-last-${one}` });
         await until("no agent process left", () => agentRows(agent).length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
           log(`  LEFT ${JSON.stringify(agentRows(agent)).slice(0, 2000)}`);
           throw error;
