@@ -13,7 +13,7 @@ import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
 import { PrototypeWindow } from '../components/prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from '../components/prototypeOptions';
-import { questionPrototypePages, type PrototypePress } from '../prototypes';
+import { pressedQuestion, questionPrototypePages, type PrototypePress } from '../prototypes';
 import { choiceLetters } from '../optionSets';
 import { emptyAnswerFor } from '../thread/helpers';
 import { readWithRetries } from './readRetry';
@@ -66,7 +66,7 @@ export function DecisionPrototype({
   const { model: files, patch } = useThreadAttachments(thread?.thread_id ?? '', null, 0);
   const allFiles = useMemo(() => [...(files?.attachments ?? []), ...(files?.inline_images ?? [])], [files]);
   const message = thread?.messages.find((m) => m.id === proto.messageId);
-  const q = message?.questions?.find((x) => x.key === proto.key);
+  const q = message && pressedQuestion(message.questions, proto);
   const shown = q ?? proto.question;
   if (!thread || !message || !shown) return null;
   const letters = choiceLetters(shown.choices.map((c) => c.label));

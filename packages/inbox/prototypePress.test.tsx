@@ -9,6 +9,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { INBOX_DEBUG_ON_HEADER, INBOX_DEBUG_PATH } from '../shared/inbox/debug-log';
+import { learnDebugLog } from './debugLog';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -89,13 +91,16 @@ function thread(questions: unknown[] | undefined): InboxThread {
   return { thread_id: ID, project: PROJECT, subject: 'Layout', thread_name: null, resolved_at: null, messages: [message] };
 }
 
-function stubFetch() {
+function stubFetch(debug: boolean) {
   const saved = globalThis.fetch;
+  // While recording, every answer carries the debug mark: a good answer without it ends the recording.
+  const headers: Record<string, string> = debug ? { [INBOX_DEBUG_ON_HEADER]: '1' } : {};
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
-    if (path.includes('/attachments') && !path.includes('/attachments/')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
-    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
-    return Response.json({});
+    if (path.includes(INBOX_DEBUG_PATH)) return new Response('', { status: 503, headers });
+    if (path.includes('/attachments') && !path.includes('/attachments/')) return Response.json({ serverSession: 's', attachments: [], annotations: [] }, { headers });
+    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] }, { headers });
+    return Response.json({}, { headers });
   }) as typeof fetch;
   restores.push(() => {
     globalThis.fetch = saved;
@@ -106,8 +111,18 @@ const settle = async () => {
   for (let i = 0; i < 6; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 };
 
-async function pressTab(questions: unknown[] | undefined) {
-  stubFetch();
+const BUFFER = 'plannotator-inbox-debug-buffer';
+const notes = () => (JSON.parse(window.localStorage.getItem(BUFFER) ?? '[]') as Record<string, unknown>[]).filter((r) => r.ev === 'prototype_unmatched');
+
+async function pressTab(questions: unknown[] | undefined, debug = false) {
+  stubFetch(debug);
+  if (debug) {
+    learnDebugLog(new Response('{}', { status: 200, headers: { [INBOX_DEBUG_ON_HEADER]: '1' } }));
+    restores.push(() => {
+      learnDebugLog(new Response('{}', { status: 200 }));
+      window.localStorage.removeItem(BUFFER);
+    });
+  }
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);
@@ -122,12 +137,18 @@ async function pressTab(questions: unknown[] | undefined) {
 }
 
 test.skipIf(!hasDom)('a question stored under another key than its text gives: the press opens the outside site with its name and Open in a new tab, read-only', async () => {
-  const window = await pressTab([stored('q-b4f9543b')]);
+  const window = await pressTab([stored('q-b4f9543b')], true);
   expect(window).not.toBeNull();
   expect(window!.getAttribute('data-prototype-kind')).toBe('web');
   expect(window!.querySelector('[data-prototype-url]')!.textContent).toContain('example.com');
   expect(window!.querySelector('[data-prototype-open]')!.getAttribute('href')).toBe('https://example.com/');
   expect(window!.querySelector('[data-prototype-pick]')).toBeNull();
+  // The mismatch is noted once, by keys alone: never the question's words.
+  for (let i = 0; i < 20 && notes().length === 0; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const [note, ...more] = notes();
+  expect(more).toEqual([]);
+  expect(note).toMatchObject({ key: parseInboxQuestionBlocks(BODY)[0]!.key, stored: ['q-b4f9543b'] });
+  expect(JSON.stringify(note)).not.toContain('layout');
 });
 
 test.skipIf(!hasDom)('a message with no stored questions: the press still opens the window', async () => {

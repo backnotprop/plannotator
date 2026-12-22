@@ -59,7 +59,7 @@ import { chooseOption } from '../thread/pictureChoices';
 import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetId, openChoiceSetOf } from '../optionSets';
 import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
-import { prototypeNames, questionPrototypePages, type PrototypePress, type PrototypeQuestion } from '../prototypes';
+import { pressedQuestion, prototypeNames, questionPrototypePages, type PrototypePress, type PrototypeQuestion } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
@@ -2551,7 +2551,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const protoWindow = (() => {
     if (!proto) return null;
     const message = thread.messages.find((m) => m.id === proto.messageId);
-    const q = message?.questions?.find((x) => x.key === proto.key);
+    const q = message && pressedQuestion(message.questions, proto);
     const shown = q ?? proto.question;
     if (!message || !shown) return null;
     const letters = choiceLetters(shown.choices.map((c) => c.label));
