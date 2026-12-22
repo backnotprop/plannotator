@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 /** The longest a reply waits for earlier ones of its thread that fail; also how long one that keeps failing holds the later ones. */
 export const WAKE_HOLD_MS = 15 * 60_000;
@@ -81,6 +82,8 @@ export async function sendInOrder(
     keyOf: (item: InboxMessage) => string;
     now: () => number;
     send: (item: InboxMessage) => Promise<boolean>;
+    /** Whether the item still waits: asked once an earlier send took time, when it may have been read or taken back. */
+    owed: (item: InboxMessage) => boolean;
     stopped: () => boolean;
     early?: (item: InboxMessage) => boolean;
     session?: boolean;
@@ -109,6 +112,7 @@ export async function sendInOrder(
     const at = first ? Math.min(first.at, goesAt(item)) : 0;
     if (first && own?.at !== at) retries.set(keyOf(item), { at, wait: own?.wait ?? first.wait, since: own?.since ?? null, ...(!own || own.behind ? { behind: true as const } : {}) });
   };
+  let sending = false;
   for (const item of items) {
     const thread = laneOf(item);
     if (waits(item)) {
@@ -129,8 +133,14 @@ export async function sendInOrder(
         wait(one);
         continue;
       }
+      if (sending && !options.owed(one)) continue;
+      sending = true;
       if (!(await options.send(one))) hold(one);
     }
     waiting.delete(thread);
   }
 }
+
+/** `owed` for `sendInOrder`: read afresh from the store, the thread's own or a linked computer's (inbox-far-host-wakes.ts). */
+export const stillOwed = (store: Pick<InboxStore, "pendingRepliesFor">, session: string) => (item: InboxMessage) =>
+  store.pendingRepliesFor(new Set([session]), { tags: true }).get(session)?.some((one) => one.id === item.id) === true;

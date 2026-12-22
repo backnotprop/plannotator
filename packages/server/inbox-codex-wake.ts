@@ -90,7 +90,7 @@ import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 import { syncSection } from "./inbox-perf";
 import { codexAnswerFits, codexCallIdOf, codexQueuedId, codexRolloutShows, codexUnqueue } from "./inbox-codex-unqueue";
@@ -767,7 +767,7 @@ export function createInboxCodexWake(options: {
   };
   /** One session's items, in order (`sendInOrder`). */
   const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
-    sendInOrder(items, { retries: retryAt, waits, keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: (item) => queueOne(path, item, session), stopped: () => stopping.signal.aborted });
+    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: (item) => queueOne(path, item, session), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -950,7 +950,7 @@ export function createInboxCodexWake(options: {
         if (stopping.signal.aborted) return;
         await sendInOrder(work.filter((one) => one.session === session).map((one) => one.item), {
           session: true,
-          retries: retryAt, waits,
+          retries: retryAt, waits, owed: stillOwed(store, session),
           keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`,
           now,
           send: (item) => sendToT3(item, session),

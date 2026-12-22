@@ -70,7 +70,7 @@ import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
@@ -663,7 +663,7 @@ export function createInboxT3Wake(options: {
           localSaid = tried === "retry" ? "failed" : tried;
           return false;
         };
-        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) });
+        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) });
         if (stopped) return recordWaits();
         // Not sent, and known not to be: a grant may send them, all due with the first.
         const rest = localSaid === null ? [] : todo.filter((item) => !claims.has(store.deliveryIdOf(item, session), session) && !done.has(item.id));
@@ -735,7 +735,7 @@ export function createInboxT3Wake(options: {
         waitOf(item, session, await deliverOne(link, item, session));
         return !retryAt.has(keyOf(item, session));
       };
-      await sendInOrder(todo, { retries: retryAt, waits: behind, keyOf: (item) => keyOf(item, session), now, send, stopped: () => stopped });
+      await sendInOrder(todo, { retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send, stopped: () => stopped });
       if (stopped) return recordWaits();
       } finally {
         working.delete(session);

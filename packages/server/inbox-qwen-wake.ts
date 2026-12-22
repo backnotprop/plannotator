@@ -70,7 +70,7 @@ import { codexQueueMessage } from "./inbox-codex-wake";
 import type { AgentEnvironment } from "./inbox-agents";
 import { checkQwenTrust, qwenTrustHome, qwenWakeToken } from "./inbox-qwen-trust";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One send (connect, write, the peer's close) may take this long. */
@@ -809,7 +809,7 @@ export function createInboxQwenWake(options: {
     const controller = token();
     if (controller) {
       for (const [session, { record, items }] of work) {
-        await sendInOrder(items, { retries: retryAt, waits, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send: (item) => sendOne(item, session, record, controller), stopped: () => stopped, held: unanswered.get(session) });
+        await sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send: (item) => sendOne(item, session, record, controller), stopped: () => stopped, held: unanswered.get(session) });
       }
     }
     scheduleRetry();

@@ -24,6 +24,7 @@ function world() {
     await sendInOrder(w.left.map((id) => ({ id, thread_id: "t" }) as InboxMessage), {
       retries,
       waits: w.waits,
+      owed: () => true,
       keyOf: (item) => item.id,
       now: () => w.now,
       stopped: () => false,

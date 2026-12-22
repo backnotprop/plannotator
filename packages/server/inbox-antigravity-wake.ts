@@ -81,7 +81,7 @@ import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { createWakeWaits, nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One `agentapi` call may take this long. */
@@ -716,7 +716,7 @@ export function createInboxAntigravityWake(options: {
         if (went === "absent") waiting = true;
         return went === "done";
       };
-      await sendInOrder(items, { session: true, retries: retryAt, waits, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send, stopped: () => stopping.signal.aborted });
+      await sendInOrder(items, { session: true, retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send, stopped: () => stopping.signal.aborted });
       if (stopping.signal.aborted) return;
     }
     scheduleRetry();
