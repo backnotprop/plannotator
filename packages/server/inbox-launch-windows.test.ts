@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { envPathOf, foldEnvPath, joinPathFolders, pathFoldersOf, withEnvPath } from "./env-path";
 import { createAgentEnvironmentFor, windowsShimOf } from "./inbox-agents";
@@ -17,6 +17,7 @@ import { claudeAttachCommand, claudeReadRule, claudeTrustCommand } from "./inbox
 import { launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { launchPlainEnv, launchSpawnEnv } from "./inbox-launch-env";
 import { piAttachCommand } from "./inbox-launch-pi";
+import { launchCliArgv } from "./inbox-launch-windows-cli";
 import { spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
 import { listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
 import {
@@ -28,6 +29,8 @@ import {
   hiddenByAttributes,
   powerShellCommandLine,
   powerShellInFolder,
+  powerShellLiteral,
+  powerShellOnceEnded,
   windowsAttributesOf,
   windowsFolderHidden,
   windowsFolderRefusal,
@@ -244,6 +247,20 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     expect(missing.stderr).toContain("nope");
   }, 120_000);
 
+  test("Open in Terminal waits for the Inbox's process to end before the session opens, and marks that its window came up", async () => {
+    const dir = join(tempDir("once-ended"), "it's here");
+    mkdirSync(dir);
+    const held = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", "Start-Sleep -Seconds 4"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    const line = powerShellOnceEnded(held.pid, `Set-Content -LiteralPath ${powerShellLiteral(join(dir, "ran"))} -Value 1`, join(dir, "opened"));
+    const window = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", line], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    while (!existsSync(join(dir, "opened")) && window.exitCode === null) await Bun.sleep(50);
+    expect(existsSync(join(dir, "opened"))).toBe(true);
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+    expect(await window.exited).toBe(0);
+    expect(held.exitCode).toBe(0);
+    expect(existsSync(join(dir, "ran"))).toBe(true);
+  }, 60_000);
+
   test("copying a Pi attach command does not change the parent shell's Inbox environment", () => {
     const dir = join(tempDir("pi-attach"), "it's here");
     mkdirSync(dir);
@@ -251,6 +268,40 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     const run = ps(`$env:PLANNOTATOR_INBOX_TOOL = '0'; Remove-Item Env:PLANNOTATOR_DATA_DIR -ErrorAction SilentlyContinue; function pi { [Console]::WriteLine($env:PLANNOTATOR_INBOX_TOOL); [Console]::WriteLine($env:PLANNOTATOR_DATA_DIR); throw 'failed inside pi' }; try { ${attach} } catch {}; [Console]::WriteLine($env:PLANNOTATOR_INBOX_TOOL); [Console]::WriteLine((Test-Path Env:PLANNOTATOR_DATA_DIR))`);
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split(/\r?\n/)).toEqual(["1", dir, "0", "False"]);
+  });
+
+  test("a launch reads the .cmd files npm, pnpm, yarn and Pi's installer write, down to the program and its script", () => {
+    const dir = tempDir("cli-shims");
+    const put = (path: string, text = "") => {
+      const file = join(dir, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      return file;
+    };
+    const node = put("runtimes\\node.exe");
+    const bun = put("npm\\node_modules\\bun\\bin\\bun.exe");
+    const codex = put("npm\\node_modules\\@openai\\codex\\bin\\codex.js");
+    const omp = put("npm\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js");
+    const opencode = put("npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe");
+    const pnpmCodex = put("pnpm\\global\\v11\\ab\\node_modules\\@openai\\codex\\bin\\codex.js");
+    const piLauncher = put("pi\\pi-launcher.js");
+    const npm = (program: string, script: string) =>
+      `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\${program}.exe" (\r\n  SET "_prog=%dp0%\\${program}.exe"\r\n) ELSE (\r\n  SET "_prog=${program}"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*\r\n`;
+    const npmExe = (file: string) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\${file}"   %*\r\n`;
+    const npmCodex = put("npm\\codex.cmd", npm("node", "node_modules\\@openai\\codex\\bin\\codex.js"));
+    const npmBun = put("npm\\bun.cmd", npmExe("node_modules\\bun\\bin\\bun.exe"));
+    const which = (name: string) => ({ node, bun: npmBun })[name] ?? null;
+    const argv = (file: string) => launchCliArgv([file, "a \"b\" %c"], "win32", which);
+    const last = "a \"b\" %c";
+    expect(argv(npmCodex)).toEqual([node, codex, last]);
+    expect(argv(put("npm\\omp.cmd", npm("bun", "node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js")))).toEqual([bun, omp, last]);
+    expect(argv(put("npm\\opencode2.cmd", npmExe("node_modules\\@opencode\\cli\\bin\\opencode.exe")))).toEqual([opencode, last]);
+    const target = "..\\global\\v11\\ab\\node_modules\\@openai\\codex\\bin\\codex.js";
+    expect(argv(put("pnpm\\bin\\codex.cmd", `@SETLOCAL\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${target}" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\${target}" %*\r\n)\r\n`))).toEqual([node, pnpmCodex, last]);
+    expect(argv(put("yarn\\codex.cmd", `@"%~dp0\\..\\npm\\codex.cmd"   %*\r\n`))).toEqual([node, codex, last]);
+    expect(argv(put("pi\\pi.cmd", '@echo off\r\nSET "node=node"\r\n"%node%" "%~dp0pi-launcher.js" %*\r\n'))).toEqual([node, piLauncher, last]);
+    expect(() => argv(put("other\\python-tool.cmd", npm("python", "..\\npm\\node_modules\\@openai\\codex\\bin\\codex.js")))).toThrow(/can't tell which program/);
+    expect(() => launchCliArgv([npmCodex], "win32", () => null)).toThrow(/Node\.js is not on the Inbox's PATH/);
   });
 
   test("the permission hook line passes every argument whole and the program's exit code on", () => {

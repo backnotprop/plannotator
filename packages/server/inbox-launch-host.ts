@@ -395,6 +395,7 @@ export interface LaunchHostPermissions {
   settledAfter?(launchId: string): number | null;
   /** An answer settled since a host read made at `readAt`: one more read says where the session is. */
   readDue?(readAt: number): boolean;
+  limitDue?(readAt: number): boolean;
   /** A deleted launch: nothing kept for it. */
   forget?(launchId: string): void;
 }

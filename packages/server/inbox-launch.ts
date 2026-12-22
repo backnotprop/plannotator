@@ -50,7 +50,7 @@
  * the settings):
  *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only; `?detail=1` adds each step's output, patch and thought
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
- *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
+ *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS and Windows. From
  *                                        another computer's window or a phone, only `claude attach` to a running session
  *   POST /api/inbox/launch/:id/delete    stop, remove, and the launch folder; the thread stays
  *   POST /api/inbox/launch/:id/retry     Try again after a failed start, restart or connection
@@ -103,6 +103,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
 import { INBOX_SCRATCH_PICK, inboxScratchCandidate, inboxScratchSlug } from "@plannotator/core/inbox-scratch";
 import { inboxLaunchSetOn, loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
+import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -129,7 +130,7 @@ import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } f
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { clearAcpTurn } from "./inbox-launch-acp-cut";
@@ -1626,6 +1627,7 @@ export function createInboxLaunch(options: {
     for (const root of all) watchTurnError(root);
     limits.sweep(all.filter(root => root.launch?.limit_pause && root.launch.limit_pause.phase !== "cancelled").map(root => store.message(root.id)!), all);
     for (const host of hostList) stateOf(host).permissions.sweep();
+    for (const host of hostList) if (stateOf(host).permissions.limitDue?.(stateOf(host).view?.at ?? 0)) void refreshHost(host);
     if (!watched) return;
     for (const host of hostList) {
       const mine = byHost.get(host);
@@ -2884,8 +2886,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
-      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
-      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      // The person's press in a window, here or on a linked computer (its coordinator card): an agent's bare call never turns it on.
+      if (door ? !door.window : !isWindowRequest(req, body, options.serverSession)) return json(door ? INBOX_MACHINE_WINDOW_ONLY_BODY : INBOX_FULL_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });
@@ -2911,8 +2913,7 @@ ${result.text}`);
         // In T3 Code its thread is the way in.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_OPEN : INBOX_RUN_IN_T3_OPEN);
         const e = await environment();
-        // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
-        // first: `terminal` may hand a session over, and a refused Open must change nothing.
+        // Asked first: `terminal` may hand a session over, and a refused Open must change nothing.
         if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
         const away = !!door || via === "tailnet";
         // From another computer or a phone: a press in a window, and only `claude attach` to a session that runs here now.
@@ -2921,8 +2922,7 @@ ${result.text}`);
           if (!door && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_OPEN_WINDOW_ONLY_BODY, 403);
           if (launch.agent !== "claude-code" || !launch.session_ref) return json({ error: "Only from this computer.", code: "owner_only" }, 403);
         }
-        const osascript = e.which("osascript");
-        if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
+        if (!terminalWindowArgv("", options.platform, e.which)) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS and Windows; copy the command instead.");
         if (away) {
           const session = inboxLaunchedSession(root);
           const stoppedAt = memoOf(launch).stoppedAt;
@@ -2938,9 +2938,7 @@ ${result.text}`);
         const held = memo.heldReply;
         memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
         const command = host.terminal(launch, untrusted);
-        // `on run argv`: the command is an argument, never part of the script's text.
-        const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
-        const result = await e.run([osascript, ...script.flatMap((line) => ["-e", line]), command], { timeoutMs: 15_000 });
+        const result = await e.run(terminalWindowArgv(command, options.platform, e.which)!, { timeoutMs: 15_000 });
         if (result.exitCode !== 0) {
           host.terminalFailed?.(launch, command);
           // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
@@ -3374,11 +3372,12 @@ ${result.text}`);
     async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
       if (!launchId || req.method !== "POST") return null;
-      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; session?: unknown } | null;
       const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
       if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
       const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
-      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
+      const own = !!root && typeof body?.session === "string" && body.session === inboxLaunchedSession(root);
+      return Response.json({ skip_rm_prompts: own && root.launch!.full_permissions === true && root.launch!.skip_rm_prompts === true });
     },
 
     /**
@@ -4222,12 +4221,12 @@ ${result.text}`);
       return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
     },
 
-    /** The launched session's window can be brought to the front on this computer: Rex's app (`inRex` says), or a Mac's Terminal. */
+    /** The launched session's window can be brought to the front on this computer: Rex's app (`inRex` says), or a terminal (macOS, Windows). */
     opensOf(threadId: string, inRex: (session: string) => boolean): boolean {
       const launch = threadLaunch(threadId)?.launch;
       if (!launch?.session_ref || launch.deleted_at || launch.boat || isAppOwned(launch)) return false;
       if (inboxLaunchInRex(launch)) return inRex(launch.session_ref);
-      return options.platform === "darwin" || !!Bun.which("osascript", { PATH: options.ownEnv().PATH ?? "" });
+      return options.platform === "darwin" || options.platform === "win32" || !!Bun.which("osascript", { PATH: options.ownEnv().PATH ?? "" });
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */
