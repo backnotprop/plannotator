@@ -213,9 +213,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
   const noticeGroups = noticeLatest(latestGroups, leaving);
-  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;
+  const openedInView = priority ? undefined : openedHere.current;
+  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedInView, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
-  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, viewLatest: filterLatest, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
+  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, viewLatest: filterLatest, scope: scoped ? filterList : null, openedHere: openedHere.current, openedInView, open: heldOpen(), names: projectNames }) : null;
   // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
