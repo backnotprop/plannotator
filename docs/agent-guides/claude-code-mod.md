@@ -1589,7 +1589,9 @@ can write), takes the launch's id, key and data dir
 `askInboxForLaunch`), which checks the key against that file and answers
 from the launch's record alone: on only for an agent started with full
 permissions (`full_permissions`), asked by the very session the Inbox started
-(the call carries the session's id, so a copied file turns nothing on). No such
+(the call carries the session's id, so a copied file turns nothing on). Accepted, not defended: a
+process running as the person can point its own launch file at a server it runs,
+as it can edit the Inbox's registry or this mod; a restart writes the file again. No such
 file, no running Inbox, a key it refuses or any other answer: the switch is
 off and the card comes. The Inbox is asked only when the variable is off, or
 when a PermissionRequest hook would keep the prompt. Every condition above
