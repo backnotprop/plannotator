@@ -158,9 +158,10 @@ for (const scheme of ['light', 'dark'] as const)
       const context = await browser.newContext({ ...device, colorScheme: scheme });
       const page = await context.newPage();
       const errors: string[] = [];
-      // WebKit reports a read cut off by page.reload() as "… due to access control checks": not an error of the page.
+      // WebKit reports a read cut off by page.reload() as "… due to access control checks": only then is it not an error of the page.
+      let reloading = false;
       page.on('pageerror', (e) => {
-        if (!/due to access control checks/.test(e.message)) errors.push(String(e));
+        if (!(reloading && /due to access control checks/.test(e.message))) errors.push(String(e));
       });
       await page.goto(world.url);
       const target = world.news[0]!;
@@ -181,7 +182,9 @@ for (const scheme of ['light', 'dark'] as const)
 
       const removed = async (id: string) => {
         await page.request.post(`${world.url}/api/inbox/threads/${id}/priority`, { data: { serverSession: (await (await page.request.get(`${world.url}/api/inbox/health`)).json()).serverSession, priority: true } });
+        reloading = true;
         await page.reload();
+        reloading = false;
         await expect(pin(page, id)).toBeVisible();
         await hold(page, id);
         await menu(page).locator('[data-row-action="priority-remove"]').tap();
