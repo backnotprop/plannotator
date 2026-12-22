@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
-import { farWakeCommand } from "./inbox-far-wakes";
+import { createInboxFarWakes, farWakeCommand } from "./inbox-far-wakes";
 import { createInboxFarTags } from "./inbox-far-tags";
 import { FAR_REPLY_WORDS } from "./inbox-mcp-far-reply";
 import type { OutboxEntry } from "./inbox-outbox";
@@ -144,6 +144,11 @@ test("a far member that joined from a shell naming no agent is known on the thre
   expect(said.tags).toMatchObject([{ session: "ses_far_codex", host: "codex", machine: MACHINE_B }]);
   // What its computer is sent the wake with: a Codex wake there takes only its own host's.
   expect(a.store.farSessions(said.thread_id).get("ses_far_codex")).toEqual({ machine: MACHINE_B, host: "codex" });
+  // Sent while the thread's computer did not know it yet: its own computer fills it in.
+  const wakes = createInboxFarWakes({ dataDir: temp(), hostOf: (s) => b.store.hostOfSession(s) });
+  const command = { type: "reply", id: said.id, thread_id: said.thread_id, reply_to: null, subject: null, body: said.body };
+  wakes.receive(MACHINE_A, { reply_id: said.id, thread_id: said.thread_id, session: "ses_far_codex", host: null, command }, () => "u");
+  expect(wakes.pendingFor("ses_far_codex").map((w) => w.host)).toEqual(["codex"]);
 });
 
 test("a far join survives the asking Inbox's restart: say, doing and leave need no --thread", async () => {
