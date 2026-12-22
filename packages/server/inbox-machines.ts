@@ -2153,7 +2153,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const rows = (): (InboxListRow & { machine: string })[] => drafts.overlay([...peers.values()].flatMap((peer) => peer.list?.rows ?? []));
   const projects = (): Record<string, unknown>[] => [...peers.values()].flatMap((peer) => peer.list?.projects ?? []);
   /** Each linked machine's agents, as its list last said (kept in memory while it is away, like its rows); none from an older Inbox. */
-  const agents = (): InboxAgentsGroup[] => [...peers.values()].flatMap((peer) => (peer.list?.agents ? [peer.list.agents] : []));
+  const agents = (): InboxAgentsGroup[] => [...peers.values()].flatMap((peer) => (peer.list?.agents ? [{ ...peer.list.agents, sessions_rev: peer.sessionsRev }] : []));
   const sessionNames = (): { labels: Record<string, string>; titles: Record<string, string> } => {
     const labels = Object.create(null) as Record<string, string>;
     const titles = Object.create(null) as Record<string, string>;
