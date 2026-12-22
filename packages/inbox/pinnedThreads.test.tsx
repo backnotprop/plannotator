@@ -255,7 +255,7 @@ test('the order a move makes, the state a pinned row shows, and the toast words'
   expect(pinnedState(row({ section: 'new', resolved_at: 'x', back_from_archive: true }))).toMatchObject({ kind: 'new' });
   expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Quiet', calm: true });
   expect(pinnedState(row({ section: 'quiet', unread: false, resolved_at: 'x' }))).toMatchObject({ kind: 'archived', words: 'Archived', calm: true });
-  expect(unpinnedWhere(row({}))).toBe('Still in Waiting on you');
+  expect(unpinnedWhere(row({}))).toBe('Still in the Inbox');
   expect(unpinnedWhere(row({ resolved_at: 'x' }))).toBe('Still in Archived');
 });
 
@@ -350,7 +350,7 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   await until(() => pinnedSection() === null, 'the section to go');
   await until(() => !!toast(), 'the Unstarred toast');
   expect(toast()!.textContent).toContain('Unstarred');
-  expect(toast()!.textContent).toContain('Still in Waiting on you');
+  expect(toast()!.textContent).toContain('Still in the Inbox');
 });
 
 test.skipIf(!hasDom)('pinning from the header menu while Pinned is closed opens Pinned, so the new pin is seen', async () => {

@@ -454,7 +454,7 @@ async function threadIdOf(subject: string): Promise<string> {
 // inbox list at all."): with a thread open the held list took no new row, so
 // the thread the person had just started was nowhere in the list until they
 // closed the thread they were reading.
-test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, without "To Claude Code" (its icon says it), and the rows on screen keep their places', async () => {
+test.skipIf(!hasDom)('Send with a thread open: the new thread is in the list at once, without "To Claude Code" (its icon says it), and the rows on screen keep their places', async () => {
   await poll('ses_sent_open', 'claude-code', projects[0]!);
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => el.querySelector('section.ib-pane') !== null && el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the thread and the list');
@@ -465,7 +465,7 @@ test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once
   act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'sent');
   const id = await threadIdOf('Look at the flaky upload test while I read this');
-  await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
+  await until(() => (rowsOnScreen(el).list ?? []).includes(id), 'the new row in the list');
   const row = el.querySelector<HTMLElement>(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`)!;
   expect(row.textContent).not.toContain('To Claude Code');
   // The thread being read stays open, and every other row is where it was.
@@ -474,7 +474,7 @@ test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once
   for (const [section, ids] of Object.entries(before)) expect((after[section] ?? []).filter((t) => t !== id)).toEqual(ids);
 });
 
-test.skipIf(!hasDom)('Send with no thread open: the new thread is in Sent at once', async () => {
+test.skipIf(!hasDom)('Send with no thread open: the new thread is in the list at once', async () => {
   await poll('ses_sent_list', 'claude-code', projects[0]!);
   const el = await renderApp();
   await until(() => el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the list');
@@ -484,7 +484,7 @@ test.skipIf(!hasDom)('Send with no thread open: the new thread is in Sent at onc
   act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'sent');
   const id = await threadIdOf('Draft the release notes for the paste fix');
-  await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
+  await until(() => (rowsOnScreen(el).list ?? []).includes(id), 'the new row in the list');
 });
 
 // The owner's note: after a New message the list gave no sign of where the new thread landed. The row lights as a

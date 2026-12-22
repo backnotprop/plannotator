@@ -109,11 +109,21 @@ export function useShowHold(body: RefObject<HTMLElement | null>): () => void {
   }, [body]);
 }
 
+let noteList: (() => void) | null = null;
+
+/** The list is about to be covered (ListReturn): note the row in view, before the commit changes the layout. */
+export function noteReturn(): void {
+  noteList?.();
+}
+
 /**
  * ListReturn's Activity disconnects layout effects while Settings or Usage covers the list.
  * WebKit can change the heights of skipped rows as the list reappears. Keep one visible
  * desktop row in place without measuring all the rows. A phone already keeps its own
  * position as it mounts rows (phoneRowMount).
+ *
+ * The row is noted by `noteReturn`, as the covering page renders: once that commit starts, the page stands beside the
+ * list, which is narrower for a moment, and what wraps above the rows moves them.
  */
 export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope: string | null): void {
   const held = useRef<{ row: HTMLElement; top: number; scope: string | null } | null>(null);
@@ -128,8 +138,8 @@ export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope:
       const shift = before.row.getBoundingClientRect().top - el.getBoundingClientRect().top - before.top;
       if (shift) el.scrollTop += shift;
     }) : null;
-    return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+    const note = () => {
+      held.current = null;
       if (!el.scrollTop) return;
       const box = el.getBoundingClientRect();
       for (const fraction of [0.5, 0.25, 0.75]) {
@@ -140,6 +150,11 @@ export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope:
           break;
         }
       }
+    };
+    noteList = note;
+    return () => {
+      if (noteList === note) noteList = null;
+      if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [body, scope]);
 }

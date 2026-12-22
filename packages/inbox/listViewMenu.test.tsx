@@ -1,14 +1,13 @@
 /**
- * The List view in the list (approval "inbox-list-view", 2026-11-05): its ⋮ menu choice, what List draws, "N new ·
- * Show" in its place above the rows in both views, and an archived row the list is given drawn faded, left out of its
- * count (Archive itself takes its row out of the list at once, the owner, 2026-11-29).
+ * The list's ⋮ View choice (approval "inbox-list-view", 2026-11-05), what Simple list draws, "N new · Show" in its
+ * place above the rows, and an archived row the list is given drawn faded (Archive itself takes its row out of the list
+ * at once, the owner, 2026-11-29).
  *
- * What this catches: a menu choice a screen reader does not hear as one of three with its state; List hiding a thread
- * the grouped view shows (folded Quiet, Sent) or drawing section bands; a choice forgotten on the next load; the tour
- * following this browser's choice; List losing "N new · Show" or moving it; an archived row the list draws that reads
- * as live (not faded, counted in its group) or an Archive all that never shows the project's empty state.
- * Rows not moving in a real browser (their tops measured before and after news), keyboard steps through List and the
- * phone are proved against the compiled binary by tests/e2e/inbox-list-view.spec.ts.
+ * What this catches: a menu choice a screen reader does not hear with its state; the list hiding a thread (read, sent)
+ * or drawing section bands; a choice forgotten on the next load; a browser that kept the removed Smart groups opening
+ * on anything but Simple list; the tour following this browser's choice; the list losing "N new · Show" or moving it.
+ * Rows not moving in a real browser, keyboard steps and the phone are proved against the compiled binary by
+ * tests/e2e/inbox-list-view.spec.ts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -135,7 +134,7 @@ async function openMenu(el: HTMLElement): Promise<HTMLElement> {
   return document.querySelector<HTMLElement>('[data-tidy-menu-popup]')!;
 }
 
-async function pick(popup: HTMLElement, value: 'grouped' | 'list') {
+async function pick(popup: HTMLElement, value: 'agents' | 'list') {
   await act(async () => {
     popup.querySelector<HTMLElement>(`[data-list-view="${value}"]`)!.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -146,50 +145,49 @@ const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thr
 const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')].map((node) => node.closest('[data-section-id]')!.getAttribute('data-section-id'));
 
 describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
-  test('three choices a screen reader hears with their state, Grouped chosen in an untouched browser', async () => {
+  test('two choices a screen reader hears with their state, Simple list chosen in an untouched browser', async () => {
     const popup = await openMenu(render());
     const radios = [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groupsExperimental', 'Simple list', 'Agents']);
-    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Simple list', 'Agents']);
+    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false']);
     // Under its own label, before the rows' options, as the menu's other groups are.
     const group = radios[0]!.closest('[role="group"]')!;
     expect(document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent).toBe('View');
     expect(popup.textContent!.indexOf('View')).toBeLessThan(popup.textContent!.indexOf('Rows'));
   });
 
-  test('List draws one run of rows, newest first, no bands but the Snoozed one; every thread the groups show is in it', async () => {
-    const el = render();
-    // Grouped: Quiet starts folded; open it to count every thread the groups show.
-    const grouped = new Set(LIST.filter((s) => s.id !== 'snoozed').flatMap((s) => s.threads.map((r) => r.thread_id)));
-    const popup = await openMenu(el);
-    await pick(popup, 'list');
-    expect(rowIds(el)).toEqual(['wait', 'new2', 'sent', 'q2', 'new1', 'q1']);
-    expect(new Set(rowIds(el))).toEqual(grouped);
-    expect(bands(el)).toEqual(['snoozed']);
-    // The snoozed thread keeps the grouped view's rule: folded in its band.
-    expect(el.querySelector('[data-thread-id="zz"]')).toBeNull();
-    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
-    // The menu stays open, as a tick leaves it.
-    expect(document.querySelector('[data-tidy-menu-popup]')).not.toBeNull();
-  });
+  // A browser that kept Smart groups (removed 2026-12-21) opens on the same list as one that never chose.
+  for (const kept of [null, 'grouped'] as const) {
+    test(`one run of rows, newest first, no bands but the Snoozed one, every other thread in it (kept: ${kept})`, () => {
+      if (kept) stored.set(LIST_VIEW_COOKIE, kept);
+      const el = render();
+      expect(rowIds(el)).toEqual(['wait', 'new2', 'sent', 'q2', 'new1', 'q1']);
+      expect(bands(el)).toEqual(['snoozed']);
+      expect(el.querySelector('[data-thread-id="zz"]')).toBeNull();
+    });
+  }
 
-  test('the choice is remembered: a new load draws List; Grouped again is remembered', async () => {
+  test('the choice is remembered, and the menu stays open on a pick', async () => {
     let el = render();
-    await pick(await openMenu(el), 'list');
-    expect(stored.get(LIST_VIEW_COOKIE)).toBe('list');
+    const popup = await openMenu(el);
+    await pick(popup, 'agents');
+    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect(document.querySelector('[data-tidy-menu-popup]')).not.toBeNull();
+    expect(stored.get(LIST_VIEW_COOKIE)).toBe('agents');
     unmount();
     resetListViewForTests();
     el = render();
-    expect(bands(el)).toEqual(['snoozed']);
-    await pick(await openMenu(el), 'grouped');
-    expect(stored.get(LIST_VIEW_COOKIE)).toBe('grouped');
-    expect(bands(el)).toEqual(['waiting', 'new', 'sent', 'quiet', 'snoozed']);
+    expect(el.querySelector('[data-agent-head]')).not.toBeNull();
+    await pick(await openMenu(el), 'list');
+    expect(stored.get(LIST_VIEW_COOKIE)).toBe('list');
+    expect(el.querySelector('[data-agent-head]')).toBeNull();
   });
 
-  test('the tour draws the groups whatever this browser chose, and offers no choice', () => {
-    stored.set(LIST_VIEW_COOKIE, 'list');
+  test('the tour draws Simple list whatever this browser chose, and offers no choice', () => {
+    stored.set(LIST_VIEW_COOKIE, 'agents');
     const el = render({ rememberLook: false });
-    expect(bands(el)).toContain('quiet');
+    expect(el.querySelector('[data-agent-head]')).toBeNull();
+    expect(rowIds(el)).toHaveLength(6);
   });
 });
 
@@ -216,7 +214,7 @@ describe.skipIf(!hasDom)('Recent activity draws List whatever the view (listFilt
   });
   const by = (r: InboxListRow) => ACTED[r.thread_id] ?? '';
 
-  for (const view of ['grouped', 'list', 'agents'] as const) {
+  for (const view of ['list', 'agents'] as const) {
     test(`one list, newest act first, no bands (${view}); off, the view comes back as it was`, () => {
       stored.set(LIST_VIEW_COOKIE, view);
       const el = render({ sections: ON, sort: { epoch: 1, keep: null, by } });
@@ -226,7 +224,6 @@ describe.skipIf(!hasDom)('Recent activity draws List whatever the view (listFilt
       // The ⋮ menu's choice is untouched.
       expect(stored.get(LIST_VIEW_COOKIE)).toBe(view);
       act(() => root!.render(tree({ sections: ON, sort: { epoch: 1, keep: null } })));
-      if (view === 'grouped') expect(bands(el)).toEqual(['waiting', 'new', 'quiet']);
       if (view === 'list') expect(rowIds(el)).toEqual(['wait', 'new2', 'q2']);
       if (view === 'agents') expect(el.querySelector('[data-agent-head]')).not.toBeNull();
     });
@@ -234,35 +231,30 @@ describe.skipIf(!hasDom)('Recent activity draws List whatever the view (listFilt
 });
 
 describe.skipIf(!hasDom)('"N new · Show" in List', () => {
-  for (const view of ['grouped', 'list'] as const) {
-    test(`today's line above the rows, in the list's body (${view})`, () => {
-      if (view === 'list') stored.set(LIST_VIEW_COOKIE, 'list');
-      const shown: number[] = [];
-      const el = render({ notice: { count: 2, project: 'docs-site' }, onShowNew: () => shown.push(1) });
-      const notice = el.querySelector<HTMLButtonElement>('.ib-lbody [data-inbox-notice]')!;
-      expect(notice.classList.contains('ib-notice')).toBe(true);
-      expect(el.querySelector('.ib-lhead [data-inbox-notice]')).toBeNull();
-      // Before every row: the rows come after it in the body.
-      const firstRow = el.querySelector('.ib-lbody [data-thread-id]')!;
-      expect(notice.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(notice.textContent).toBe('2 new in docs-siteShow');
-      act(() => notice.click());
-      expect(shown).toEqual([1]);
-    });
-  }
+  test("today's line above the rows, in the list's body", () => {
+    const shown: number[] = [];
+    const el = render({ notice: { count: 2, project: 'docs-site' }, onShowNew: () => shown.push(1) });
+    const notice = el.querySelector<HTMLButtonElement>('.ib-lbody [data-inbox-notice]')!;
+    expect(notice.classList.contains('ib-notice')).toBe(true);
+    expect(el.querySelector('.ib-lhead [data-inbox-notice]')).toBeNull();
+    // Before every row: the rows come after it in the body.
+    const firstRow = el.querySelector('.ib-lbody [data-thread-id]')!;
+    expect(notice.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.textContent).toBe('2 new in docs-siteShow');
+    act(() => notice.click());
+    expect(shown).toEqual([1]);
+  });
 });
 
 describe.skipIf(!hasDom)('an archived row the list is given (Archive itself takes its row away at once)', () => {
   const archived = (row: InboxListRow): InboxListRow => ({ ...row, resolved_at: T(10), section: 'quiet', unread: false });
 
-  test('faded (data-archived), left out of its group count; the others are not', () => {
+  test('faded (data-archived); the others are not', () => {
     const [wait] = LIST.find((s) => s.id === 'waiting')!.threads;
     const sections = LIST.map((s) => (s.id === 'new' ? { ...s, threads: s.threads.map((r) => (r.thread_id === 'new2' ? archived(r) : r)) } : s));
     const el = renderSections(sections);
     expect(el.querySelector('[data-row="new2"]')?.hasAttribute('data-archived')).toBe(true);
     expect(el.querySelector(`[data-row="${wait!.thread_id}"]`)?.hasAttribute('data-archived')).toBe(false);
-    expect(el.querySelector('[data-section-id="new"] .ib-n')?.textContent).toBe('1');
-    expect(el.querySelector('[data-section-id="waiting"] .ib-n')?.textContent).toBe('1');
   });
 
   test('a list whose rows are all archived shows its empty state above them (Archive all)', () => {

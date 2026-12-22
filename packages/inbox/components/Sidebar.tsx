@@ -113,7 +113,7 @@ export interface SidebarProps {
   onAgentFilter?: (agentId: string | null) => void;
   onMessageAgent?: (session: string, opener: HTMLElement) => void;
   /** An agent's menu offers New message… (AgentsSection `newMessage`). Absent: not offered. */
-  agentNewMessage?: { linked: boolean };
+  agentNewMessage?: boolean;
   onAddAgent?: (opener: HTMLElement) => void;
   onAddMachine?: () => void;
   /** Rows waiting on the person, all projects. */

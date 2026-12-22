@@ -983,6 +983,8 @@ test('the header says the message has files: its count opens the same tiles unde
   expect(Math.round((await page.locator('section.ib-pane').first().boundingBox())!.width)).toBe(440);
   expect(await cutInHeadRow(count)).toBeNull();
   expect(await cutInHeadRow(count.locator('.ib-hflag'))).toBeNull();
+  // First on that line, the count has no dot before it.
+  await expect(page.locator('.ib-fl-files > .ib-to-sep').first()).toBeHidden();
   await pane.getByRole('button', { name: 'Close retry-plan.md' }).click();
   await expect(pane).toHaveCount(0);
   await count.click();

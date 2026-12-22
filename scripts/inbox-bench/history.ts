@@ -63,8 +63,6 @@ async function run(size: string) {
   const { startInboxServer } = await import("../../packages/server/inbox");
   const htmlContent = await Bun.file("apps/inbox/dist/index.html").text();
   markTourDecided(dataDir);
-  // BENCH_VIEW=list: the Inbox starts on Simple list (`inboxListStart`, which a release build stamps at its first start).
-  if (process.env.BENCH_VIEW === "list") (await import("../../packages/shared/config")).saveConfig({ inboxListStart: "list" });
   const seeded = Date.now();
   // BENCH_THREADS=50: an ordinary Inbox (plus the harbor threads below), to check a change does not slow a small one.
   const threads = Number(process.env.BENCH_THREADS || 0);
@@ -162,7 +160,7 @@ if (import.meta.main) {
           windowsHide: true, stdout: "inherit", stderr: "inherit",
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),
-            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "", BENCH_THREADS: process.env.BENCH_THREADS ?? "", BENCH_FRAMES: process.env.BENCH_FRAMES ?? "", BENCH_VIEW: process.env.BENCH_VIEW ?? "", BENCH_CHAT: process.env.BENCH_CHAT ?? "",
+            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "", BENCH_THREADS: process.env.BENCH_THREADS ?? "", BENCH_FRAMES: process.env.BENCH_FRAMES ?? "", BENCH_CHAT: process.env.BENCH_CHAT ?? "",
             PLANNOTATOR_EXPERIMENTAL: process.env.BENCH_CHAT ? "coordinator" : "",
             BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_NET: process.env.BENCH_NET ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",

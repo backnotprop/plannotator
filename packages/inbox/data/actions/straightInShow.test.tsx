@@ -1,7 +1,6 @@
 /**
  * A straight-in arrival does what Show does in the list (straightIn.ts `useStraightInShow`, InboxList's `showNew`):
- * what regresses is the list moving under a reader who has scrolled down when news comes straight in, or news landing
- * in a closed group, out of sight.
+ * what regresses is the list moving under a reader who has scrolled down when news comes straight in.
  *
  * happy-dom has no layout: a stand-in lays the rows out from their place in the content and the list's scrollTop (the
  * list shows 0 to 600 px from its top, each row is 50 px tall), as holdView.test.tsx does.
@@ -13,7 +12,6 @@ import { act, useLayoutEffect, useState, type RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListSection } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from '../../api';
-import type { GroupState } from '../../listGroups';
 
 const hasDom = typeof document !== 'undefined';
 const { setStraightInShower, straightInRead, useStraightInShow } = await import('./straightIn');
@@ -64,11 +62,11 @@ const onScreen = (id: string) => at[id]! - scrollTop;
 /** The first row on screen. */
 const firstSeen = () => Object.keys(at).find((id) => onScreen(id) >= 0)!;
 
-/** The rows as the list draws them: each open group's, in order, one after the other; a closed group's are not drawn. */
-function Rows({ sections, closed }: { sections: readonly InboxListSection[]; closed: ReadonlySet<string> }) {
+/** The rows as the list draws them, one after the other. */
+function Rows({ sections }: { sections: readonly InboxListSection[] }) {
   useLayoutEffect(() => {
     at = {};
-    const drawn = sections.filter((s) => !closed.has(s.id)).flatMap((s) => s.threads.map((row) => row.thread_id));
+    const drawn = sections.flatMap((s) => s.threads.map((row) => row.thread_id));
     drawn.forEach((id, n) => (at[id] = n * 50));
     body.replaceChildren(
       ...drawn.map((id) => {
@@ -84,27 +82,22 @@ function Rows({ sections, closed }: { sections: readonly InboxListSection[]; clo
 let arrive: (next: InboxListSection[]) => void = () => {};
 
 /** InboxList's part (its groups, the hook) under App's (the list read takes the news and sets the rows). */
-function List({ first, closedAtStart }: { first: InboxListSection[]; closedAtStart: string[] }) {
+function List({ first }: { first: InboxListSection[] }) {
   const [sections, setSections] = useState(first);
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set(closedAtStart));
-  const groups = {
-    state: (id: InboxListGroupId) => (closed.has(id) ? { open: false, since: 0 } : { open: true }) as GroupState,
-    open: (opened: readonly InboxListGroupId[]) => setClosed((now) => new Set([...now].filter((id) => !opened.includes(id as InboxListGroupId)))),
-  };
-  useStraightInShow({ current: body } as RefObject<HTMLElement | null>, sections, groups, () => {});
+  useStraightInShow({ current: body } as RefObject<HTMLElement | null>, () => {});
   arrive = (next) =>
     act(() => {
       // App's refreshList: the read is taken (straightInRead), then the rows are set, in one go.
       expect(straightInRead({ adopt: false, slide: false, refresh: undefined }, ON).adopt).toBe(true);
       setSections(next);
     });
-  return <Rows sections={sections} closed={closed} />;
+  return <Rows sections={sections} />;
 }
 
-function draw(first: InboxListSection[], closedAtStart: string[] = []) {
+function draw(first: InboxListSection[]) {
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  act(() => root!.render(<List first={first} closedAtStart={closedAtStart} />));
+  act(() => root!.render(<List first={first} />));
 }
 
 test.skipIf(!hasDom)('a reader scrolled down: news coming straight in above them does not move the rows they are on', () => {
@@ -114,18 +107,6 @@ test.skipIf(!hasDom)('a reader scrolled down: news coming straight in above them
   const was = onScreen(seen);
   // Three new threads land at the top of the group, above the view: unheld, the rows on screen would sit 150 px lower.
   arrive([section('needs_you', [...ids(3, 'n'), ...ids(40, 'r')])]);
-  expect(onScreen(seen)).toBe(was);
-  expect(scrollTop).toBe(850);
-});
-
-test.skipIf(!hasDom)('news landing in a closed group opens it, and the reader still does not move', () => {
-  draw([section('quiet', ids(2, 'q')), section('needs_you', ids(40, 'r'))], ['quiet']);
-  scrollTop = 700;
-  const seen = firstSeen();
-  const was = onScreen(seen);
-  arrive([section('quiet', ['n0', ...ids(2, 'q')]), section('needs_you', ids(40, 'r'))]);
-  // Open: its rows are drawn, the new one with them.
-  expect(body.querySelector('[data-thread-id="n0"]')).not.toBeNull();
   expect(onScreen(seen)).toBe(was);
   expect(scrollTop).toBe(850);
 });

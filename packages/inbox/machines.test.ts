@@ -396,6 +396,12 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(machineOf(held)).toBeNull();
   });
 
+  test("a ranked thread of a linked machine stays that machine's: the ranking names no machine", async () => {
+    const model = { ...listOf([ROW(REMOTE, MAC)]), ranking: [{ thread_id: REMOTE, blocks: [], blocked_by: [] }] };
+    await withFetch(() => json(model), () => inboxApi.list());
+    expect(machineOf(REMOTE)).toBe(MAC);
+  });
+
   test('a peer listing a local active id: the id stays local, and no later answer or frame from a linked machine claims it', async () => {
     await withFetch(() => json(listModel), () => inboxApi.list());
     expect(machineOf(LOCAL)).toBeNull();

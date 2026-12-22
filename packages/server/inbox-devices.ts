@@ -327,6 +327,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // The Board's cards (mark `cards`): a linked machine's window lists this Inbox's cards, opens one, and moves,
   // edits, links and tags it here; the look and "Got it" are this store's too. Phones have no Board.
   { method: "GET", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
+  // New card sent to one of this Inbox's agents (mark `card-create`): the card is made here, beside the agent's thread.
+  { method: "POST", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)\/refs$/, window: (m) => `/api/inbox/cards/${m[1]}/refs`, machineOnly: true },
   { method: "POST", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
