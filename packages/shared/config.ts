@@ -2280,24 +2280,20 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
 
 /**
  * config.inboxLaunch, coerced. `enabled`: Settings → Agents' "Start agents from New message" switch writes it. Absent,
- * on, but off on Windows, where launch has no support (Claude Code's mod, which carries the messages, stands down
- * there): only an explicit true turns it on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
+ * on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
  * in `enabled` or as `inboxLaunch` itself, is off. A config.json that does not parse reads as `{}` (`loadConfig`),
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
  * `startIn` `rex`, `t3`, `orca` or `boat` only when it says exactly that (anything else: `inbox`).
  */
-export function resolveInboxLaunch(
-  config: PlannotatorConfig,
-  platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
+export function resolveInboxLaunch(config: PlannotatorConfig): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
   const whole = raw === undefined || (typeof raw === "object" && raw !== null) ? undefined : parseLaunchFlag(raw);
   return {
-    enabled: whole ?? parseLaunchFlag(value.enabled) ?? platform !== "win32",
+    enabled: whole ?? parseLaunchFlag(value.enabled) ?? true,
     // null: the person never set the switch (a launch follows their login shell).
     fullPermissions: parseConfigBoolean(value.fullPermissions) ?? null,
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
@@ -2305,6 +2301,11 @@ export function resolveInboxLaunch(
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
     startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" || value.startIn === "boat" ? value.startIn : "inbox",
   };
+}
+
+export function inboxLaunchSetOn(config: PlannotatorConfig): boolean {
+  const raw: unknown = config.inboxLaunch;
+  return parseLaunchFlag(raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { enabled?: unknown }).enabled : raw) === true;
 }
 
 /**

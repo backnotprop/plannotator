@@ -299,7 +299,7 @@ export const CARD_COMMAND_USAGE = [
  * `plannotator routine …` (routine-command.ts): the Inbox's routines from a shell, a thin client over the `routine`
  * tool (packages/server/inbox-mcp-scheduled.ts), whose ops these are. `plannotator routine --help` is the overview;
  * each command's own --help (ROUTINE_OP_USAGE) has its options and examples. `plannotator inbox --help` names it in
- * one line whatever the setting (not on Windows, where there are no routines), and in its routine section while the
+ * one line whatever the setting, and in its routine section while the
  * person has routines on, as `plannotator --help` does; its own help answers either way.
  */
 export const ROUTINE_OPS = ["create", "list", "get", "update", "on", "off", "run", "delete"] as const;
