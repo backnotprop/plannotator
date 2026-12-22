@@ -2303,6 +2303,11 @@ export function resolveInboxLaunch(config: PlannotatorConfig): { enabled: boolea
   };
 }
 
+export function inboxLaunchSetOn(config: PlannotatorConfig): boolean {
+  const raw: unknown = config.inboxLaunch;
+  return parseLaunchFlag(raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { enabled?: unknown }).enabled : raw) === true;
+}
+
 /**
  * Coerce a config.json value that should be a boolean. JSON parsing preserves
  * whatever type the user typed, so a hand-edited `"false"` (quoted) arrives as
