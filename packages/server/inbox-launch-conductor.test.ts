@@ -101,7 +101,7 @@ async function inbox(options: { fake?: Fake; root?: string; local?: boolean; log
     : null;
   if (codexWake) cleanup.push(() => codexWake.stop());
   const look = () => (launch.sweep(true), void wake.sweep(), void codexWake?.sweep());
-  return { root, store, fake, codex, api, launch, project, folder, dataDir, look };
+  return { root, store, fake, codex, api, launch, wake, project, folder, dataDir, look };
 }
 
 type Box = Awaited<ReturnType<typeof inbox>>;
@@ -691,11 +691,13 @@ test("replies waiting for the turn to end still go after a restart when the pers
   b.fake.setTurn((text) => (text.includes("SLOW") ? { reply: "Done: SLOW", ms: 2_000 } : { reply: `Done: ${text}`, ms: 30 }));
   t.reply("SLOW");
   await until("the turn runs", () => (b.look(), [...b.fake.sessions.values()].some((s) => s.status === "working")));
-  t.reply("FIRST");
-  t.reply("NEXT");
+  // To the agent's own message: a plain reply, which the thread's read mark can settle.
+  const answered = b.store.threadMessageIds(t.first.id).findLast((id) => b.store.message(id)!.author.kind === "agent")!;
+  for (const words of ["FIRST", "NEXT"]) b.store.sendReply(answered, { idempotency_key: words, words });
   b.look();
   b.fake.type(t.session, "typed there");
   await until("typed shows", () => (b.look(), threadOf(b, t.first.id).some((m) => m.body === "typed there")));
+  b.wake.stop();
   b.launch.stop();
   const sent = b.fake.userTexts(t.session).filter((text) => /FIRST|NEXT/.test(text));
   const again = await inbox({ root: b.root, fake: b.fake });
