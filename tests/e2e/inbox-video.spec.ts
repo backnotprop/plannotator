@@ -290,7 +290,7 @@ test('a drag on the strip lands the film there; Shift and a drag choose a stretc
   await expect.poll(async () => Math.abs((await currentTime(page)) - length * 0.35)).toBeLessThan(0.3);
 });
 
-test('with no frames to read, the strip still scrubs', async ({ browser }) => {
+test('with no frames to read, the strip is a slim bar that still scrubs', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   try {
@@ -302,8 +302,9 @@ test('with no frames to read, the strip still scrubs', async ({ browser }) => {
     await page.goto(`${world.url}#thread=${world.threadId}&file=${world.filmId}`);
     await videoReady(page);
     const length = await page.evaluate(() => document.querySelector<HTMLVideoElement>('video[data-video-player]')!.duration);
+    await expect(page.locator('[data-film-strip="slim"]')).toBeVisible();
     const strip = (await page.locator('[data-film-scrub]').boundingBox())!;
-    await page.mouse.click(strip.x + strip.width * 0.5, strip.y + strip.height - 20);
+    await page.mouse.click(strip.x + strip.width * 0.5, strip.y + strip.height - 4);
     await expect.poll(async () => Math.abs((await currentTime(page)) - length * 0.5)).toBeLessThan(0.05);
   } finally {
     await context.close();

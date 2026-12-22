@@ -266,7 +266,13 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   useEffect(() => {
     const film = videoRef.current;
     if (!film) return undefined;
-    const reader = new FilmFrames({
+    // Never while the pointer is on it: a press lands where it was aimed.
+    const slim = () => {
+      if (frames.current !== reader) return;
+      if (root.current?.matches(':hover')) root.current.addEventListener('pointerleave', slim, { once: true });
+      else setBare('slim');
+    };
+    const reader: FilmFrames = new FilmFrames({
       src,
       key: `${frameKey}@${tall}`,
       height: tall * Math.min(2, globalThis.devicePixelRatio || 1),
@@ -276,7 +282,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
         previewCanvas.current?.toggleAttribute('data-empty', !picture);
         if (picture) drawPreview(picture, picture.videoWidth, picture.videoHeight);
       },
-      onUnreadable: () => setBare('slim'),
+      onUnreadable: () => slim(),
     });
     setBare(null);
     const stepper = new FrameSteps(film, () => reader.frameLength, () => film.paused && drag.current === null);
