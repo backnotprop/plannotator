@@ -947,6 +947,7 @@ export function createInboxCodexWake(options: {
       for (const session of t3Owned) {
         if (stopping.signal.aborted) return;
         await sendInOrder(work.filter((one) => one.session === session).map((one) => one.item), {
+          session: true,
           retries: retryAt,
           keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`,
           now,

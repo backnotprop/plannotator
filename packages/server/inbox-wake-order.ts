@@ -24,6 +24,8 @@ export function nextWakeRetry(before: WakeRetry | undefined, now: number, firstM
  *    reply never waits for a timer, and when it was the connection that failed, the order holds.
  *  - After `WAKE_HOLD_MS` of failures an item holds nothing: the later ones go, and it is still tried.
  *
+ * `session` true: an item holds all of the session's later ones, not its thread's alone (one place takes them all, so
+ * one that fails there would only fail again for the next thread).
  * `early` false: this item is never tried before its time (it may have gone, and is read back then).
  */
 export async function sendInOrder(
@@ -35,21 +37,23 @@ export async function sendInOrder(
     send: (item: InboxMessage) => Promise<boolean>;
     stopped: () => boolean;
     early?: (item: InboxMessage) => boolean;
+    session?: boolean;
     held?: ReadonlySet<string>;
   },
 ): Promise<void> {
   const { retries, keyOf, now } = options;
-  /** Threads held, each by its item's key. */
+  /** Threads held (the session as "" with `session`), each by its item's key. */
   const held = new Map<string, string | null>([...(options.held ?? [])].map((thread) => [thread, null]));
+  const laneOf = (item: InboxMessage) => (options.session ? "" : item.thread_id);
   const waiting = new Map<string, InboxMessage[]>();
   const wait = (item: InboxMessage) => {
-    const first = retries.get(held.get(item.thread_id) ?? "");
+    const first = retries.get(held.get(laneOf(item)) ?? "");
     const own = retries.get(keyOf(item));
     // The same entry while its time stands: the retry clock knows an entry it has looked at by its object.
     if (first && own?.at !== first.at) retries.set(keyOf(item), { at: first.at, wait: own?.wait ?? first.wait, since: own?.since ?? null });
   };
   for (const item of items) {
-    const thread = item.thread_id;
+    const thread = laneOf(item);
     if (held.has(thread)) {
       wait(item);
       continue;

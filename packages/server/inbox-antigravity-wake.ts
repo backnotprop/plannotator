@@ -714,7 +714,7 @@ export function createInboxAntigravityWake(options: {
         if (went === "absent") waiting = true;
         return went === "done";
       };
-      await sendInOrder(items, { retries: retryAt, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send, stopped: () => stopping.signal.aborted });
+      await sendInOrder(items, { session: true, retries: retryAt, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send, stopped: () => stopping.signal.aborted });
       if (stopping.signal.aborted) return;
     }
     scheduleRetry();
