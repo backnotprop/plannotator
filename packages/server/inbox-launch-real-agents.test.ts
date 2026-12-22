@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { stopInboxesUnderWhenGone } from "../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { startScriptedAgentModel } from "../../tests/helpers/scripted-agent-model";
 
@@ -144,6 +145,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
   beforeAll(async () => {
     if (proof) mkdirSync(proof, { recursive: true });
     root = realpathSync(mkdtempSync(join(tmpdir(), "real agents ")));
+    stopInboxesUnderWhenGone(root);
     if (isWindows) {
       watcher = Bun.spawn([process.execPath, join(repo, "tests", "helpers", "windows-window-watch.ts"), join(root, "windows.jsonl")], { env: { ...process.env }, stdin: "pipe", stdout: "inherit", stderr: "inherit", windowsHide: true });
       await until("the window watcher", () => windows().length > 0);
@@ -177,6 +179,9 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     describe(agent, () => {
       let id = "";
       let ref: string | null = null;
+      const started = () => {
+        if (!ref) throw new Error(`${agent} never started`);
+      };
       test("a new message starts it in the folder, and the answer comes back to the thread", async () => {
         const row = await offered(a, agent);
         log(`${agent} ${row.version ?? ""} offered: ${JSON.stringify(row.choices ?? null).slice(0, 400)}`);
@@ -188,12 +193,14 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 240_000);
 
       test("a later message wakes the same session", async () => {
+        started();
         await reply(a, id, `More. MARK-second-${agent}`);
         await answered(a, id, `MARK-second-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
       }, 120_000);
 
       test("Stop ends it, the copied attach command names the session, and a reply starts it again", async () => {
+        started();
         const launch = await launchOf(a, id);
         await post(a, `/api/inbox/launch/${launch.id}/stop`, { idempotency_key: `stop-${agent}` });
         const attach = await until("the attach command", async () => JSON.stringify(await thread(a, id)).match(/"attach[a-z_]*":"((?:[^"\\]|\\.)*)"/)?.[1], 20_000).catch(() => null);
@@ -205,6 +212,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 180_000);
 
       test("a turn cut by the Inbox ending goes on, and a reply after the restart lands in the same session", async () => {
+        started();
         model.hold();
         await reply(a, id, `HOLD this one. MARK-fourth-${agent}`);
         await until("the held turn", () => model.turns.some((turn) => turn.user.includes(`MARK-fourth-${agent}`)));
@@ -220,6 +228,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 240_000);
 
       test.skipIf(agent === "pi")("its permission question is a card in the thread, and Allow once runs the command", async () => {
+        started();
         await reply(a, id, `RUN-A-COMMAND MARK-sixth-${agent}`);
         const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => message.questions.map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
         log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.options?.map((one: { label: string }) => one.label))}`);
@@ -232,6 +241,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 180_000);
 
       test("model, effort and full permissions reach it", async () => {
+        started();
         const row = await offered(a, agent);
         const second = (row.choices?.models ?? []).map((one: { id?: string; value?: string }) => one.id ?? one.value).find((one: string) => /second/.test(one ?? ""));
         const effort = (row.choices?.efforts ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => one === "high");
@@ -249,6 +259,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 240_000);
 
       test("a linked computer starts it, and its reply wakes it", async () => {
+        started();
         const machines = await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines");
         if (machines.machines.length === 0) {
           const offer = await post<{ link: string }>(a, "/api/inbox/machines/offer", {});
@@ -265,6 +276,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 240_000);
 
       test("nothing of it is left behind, and no window showed", async () => {
+        started();
         await post(a, `/api/inbox/launch/${(await launchOf(a, id)).id}/stop`, { idempotency_key: `stop-last-${agent}` });
         await until("no agent process left", () => agentRows().length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
           log(`  LEFT ${JSON.stringify(agentRows()).slice(0, 2000)}`);
