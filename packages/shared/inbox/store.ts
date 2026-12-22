@@ -1463,6 +1463,13 @@ function normalizeStoredMessage(record: InboxMessage): void {
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
+// Kept from one listRows() to the next (`recordingPresence`). Made out here because a closure made inside a read keeps that
+// whole read in memory: 1.1 GB instead of 0.2 after 2,000 replies among 5,000 threads.
+const askAgain = <A extends unknown[], R>(fn: (...args: A) => R, args: A) => () => fn(...args);
+const boundTo = <A extends unknown[], R>(presence: InboxDeliveryPresence, fn: ((...args: A) => R) | undefined) =>
+  fn ? (...args: A) => fn.apply(presence, args) : undefined;
+const handedIn = (handover: { handedTo(session: string): string[] }) => (session: string, itemId: string) => handover.handedTo(session).includes(itemId);
+
 /** A deleted thread as it stood, read before its lines went. */
 interface InboxForgottenThread {
   id: string;
@@ -5025,7 +5032,7 @@ export class InboxStore {
         const answer = seen.get(key) as R;
         let call = memo.calls.get(key);
         if (!call) {
-          const ask = () => fn(...args);
+          const ask = askAgain(fn, args);
           memo.calls.set(key, (call = { ask, answer: JSON.stringify(answer) ?? "undefined", threads: new Set() }));
           if (name === "uncertain" || name === "stuck") this.deliveryAlerts.set(key, ask);
         }
@@ -5037,14 +5044,14 @@ export class InboxStore {
         return answer;
       };
     };
-    const bound = <A extends unknown[], R>(fn: ((...args: A) => R) | undefined) => (fn ? (...args: A) => fn.apply(presence, args) : undefined);
+    const bound = <A extends unknown[], R>(fn: ((...args: A) => R) | undefined) => boundTo(presence, fn);
     return {
       connection: noted("connection", bound(presence.connection))!,
       askerLive: noted("askerLive", bound(presence.askerLive))!,
       hostOf: noted("hostOf", bound(presence.hostOf)),
       launchResumes: noted("launchResumes", bound(presence.launchResumes)),
       uncertain: noted("uncertain", bound(presence.uncertain)),
-      handed: noted("handed", (session: string, itemId: string) => this.handover.handedTo(session).includes(itemId)),
+      handed: noted("handed", handedIn(this.handover)),
       stuck: noted("stuck", bound(presence.stuck)),
       autoSendAfterMs: memo.autoSendAfterMs,
       waitOf: noted("waitOf", bound(presence.waitOf)),
