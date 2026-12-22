@@ -255,6 +255,11 @@ export function createAntigravityHandovers(options: {
   gone: (conversation: string) => void;
   /** A conversation never looked at here (one the Inbox started itself: it is there through its own path). */
   skip?: (conversation: string) => boolean;
+  /**
+   * Whether agy `pid` has the conversation open (inbox-antigravity-open.ts): `here` needs no `ps` to confirm it;
+   * `elsewhere` (the person switched that agy to another conversation) is not held. Null: not known, `ps` decides.
+   */
+  openAt?: (conversation: string, pid: number) => "here" | "elsewhere" | null;
   lookMs?: number;
   retryMs?: number;
   slowMs?: number;
@@ -301,6 +306,8 @@ export function createAntigravityHandovers(options: {
     else if (++psUnknowns >= PS_UNKNOWN_LIMIT) psNextTry = now() + slowMs;
     return seen;
   };
+
+  const openHere = (conversation: string, pid: number) => options.openAt?.(conversation, pid) === "here";
 
   const drop = (conversation: string) => {
     if (!held.delete(conversation)) return;
@@ -475,7 +482,7 @@ export function createAntigravityHandovers(options: {
       else unsure(conversation);
     }
     const relisting = new Set(toList.map((one) => one.conversation));
-    const pids = [...new Set([...[...held.values()].map((listed) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
+    const pids = [...new Set([...[...held].filter(([conversation, listed]) => !openHere(conversation, listed.handover.pid)).map(([, listed]) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
     const askedAt = now();
     const seen = await readProcesses(pids);
     const heardAt = now();
@@ -486,7 +493,7 @@ export function createAntigravityHandovers(options: {
     // that pid does).
     if (seen) {
       for (const [conversation, listed] of [...held]) {
-        if (relisting.has(conversation)) continue;
+        if (relisting.has(conversation) || !pids.includes(listed.handover.pid)) continue;
         const shown = seen.get(listed.handover.pid);
         const start = antigravityHandoverStart(listed.handover, shown, askedAt, heardAt);
         if (start && sameStart(start, listed.start)) {
@@ -587,7 +594,7 @@ export function createAntigravityHandovers(options: {
   return {
     holds: (conversation) => {
       const listed = held.get(conversation);
-      return !!listed && alive(listed.handover.pid) === "alive";
+      return !!listed && options.openAt?.(conversation, listed.handover.pid) !== "elsewhere" && alive(listed.handover.pid) === "alive";
     },
     notice: async (conversation) => {
       if (typeof conversation === "string" && isAntigravityConversationId(conversation)) forced.add(conversation.toLowerCase());

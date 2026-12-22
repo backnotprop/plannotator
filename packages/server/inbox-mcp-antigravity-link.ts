@@ -2,8 +2,9 @@
  * An agy CLI conversation the Inbox cannot wake yet is told how to link it on
  * every Inbox tool result, first, until it is linked (the owner, 2026-11-29:
  * "Tell the agent through MCP if that's possible that it has a step it could
- * do to be proactive"). The agy CLI gives its agent API only to the commands
- * its agent runs, so the agent runs `plannotator inbox antigravity` once per
+ * do to be proactive"). An agy CLI conversation the Inbox sees open is reached
+ * by itself (inbox-antigravity-open.ts) and is told nothing. Any other's agent
+ * API is known only to the commands its agent runs, so the agent runs `plannotator inbox antigravity` once per
  * agy launch (apps/hook/server/inbox-antigravity-command.ts); until then a
  * person's reply is only saved.
  *

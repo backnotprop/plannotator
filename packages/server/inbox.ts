@@ -90,6 +90,7 @@ import {
   isQwenSessionId,
   INBOX_T3_HOST,
   isT3ThreadId,
+  INBOX_ANTIGRAVITY_DATA_DIRS,
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_MUSE_HOST,
@@ -370,6 +371,7 @@ import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect }
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
+import { antigravityOpenAdmit, createAntigravityOpen } from "./inbox-antigravity-open";
 import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
@@ -664,6 +666,7 @@ import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } f
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
 import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./inbox-old-claude-code";
 import {
+  agentHomeAllowed,
   agentSpec,
   claudeCodeModOn,
   claudeConfigDir,
@@ -2705,7 +2708,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: (input, nextStep, working, sent) => (machines ? farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : Promise.resolve(null)),
+    farReply: async (input, nextStep, working, sent) => {
+      const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
+      if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
+      return said;
+    },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
     findOnMachines: () => machines?.agentFind ?? null,
     projectRemoteKey: (root, waitMs) => farRemoteOf(repos, root, waitMs),
@@ -6631,9 +6638,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
-    // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
+    // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
-    wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
+    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -6819,7 +6826,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     note: (session, label, title) => sessionLabelStore.note(session, label, title),
     name: (session, label, title) => live.nameWakeOnly(session, label, title),
   });
+  // Which running agy has each CLI conversation open (inbox-antigravity-open.ts): it stays listed and its replies go in
+  // for as long as it is, with no step for the agent. Not on Windows: there it hands over, as before.
+  const antigravityOpen = createAntigravityOpen({
+    dataDir: () => (agentHomeAllowed(agentEnvironment) ? join(agentEnvironment.homeDir, ".gemini", INBOX_ANTIGRAVITY_DATA_DIRS.cli) : null),
+    any: () => antigravityWake.knowsAny(),
+    knows: (conversation) => antigravityWake.knows(conversation),
+    admit: antigravityOpenAdmit({
+      wake: { noteHandover: (s) => antigravityWake.noteHandover(s), noteToolCall: (s, meta) => antigravityWake.noteToolCall(s, meta), wakes: (h, s, meta) => antigravityWake.wakes(h, s, meta) },
+      live,
+      names: antigravityNames,
+      wrote: (conversation) => {
+        const message = store.latestAgentMessages().get(conversation);
+        if (message) return { root: store.project(message.project_id)?.root, at: Date.parse(message.created_at) };
+        const far = farWakes.writer(conversation);
+        return far ? { root: far.path, at: far.at } : null;
+      },
+    }),
+    gone: (conversation) => {
+      if (!antigravityHandovers.holds(conversation)) antigravityWake.ended(conversation);
+    },
+  });
   const antigravityWake = createInboxAntigravityWake({
+    open: antigravityOpen,
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
@@ -6837,7 +6866,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravityHandovers = createAntigravityHandovers({
     linksDir: join(farHosts.store.dir, ...INBOX_ANTIGRAVITY_LINKS_FOLDER),
     admit: antigravityHandoverAdmit({ wake: antigravityWake, live, names: antigravityNames }),
-    gone: (conversation) => antigravityWake.ended(conversation),
+    gone: (conversation) => {
+      if (!antigravityOpen.holds(conversation)) antigravityWake.ended(conversation);
+    },
+    openAt: antigravityOpen.at,
     // One the Inbox started itself is there through its own path.
     skip: (conversation) => launchedAntigravity().has(conversation),
     // Why a hand-over is not listed, once per file per reason (the debug log is made further down; a look runs later).
@@ -8109,7 +8141,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     polls: (session) => live.pollsFor(session),
     runs: (session, host) =>
-      host === INBOX_QWEN_HOST ? qwenWake.status(session) === "alive" : host === INBOX_ANTIGRAVITY_HOST ? antigravityHandovers.holds(session) : host === INBOX_CODEX_HOST && codexRollouts.busyOf(session) === true,
+      host === INBOX_QWEN_HOST ? qwenWake.status(session) === "alive" : host === INBOX_ANTIGRAVITY_HOST ? antigravityOpen.holds(session) || antigravityHandovers.holds(session) : host === INBOX_CODEX_HOST && codexRollouts.busyOf(session) === true,
     runtimeOf: (session) => live.runtimeOfSession(session),
     folderOf: (session) => live.workFolderOf(session),
     runsIn: (session, host) => runsInNow()(session, host),
@@ -13435,6 +13467,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3Local.stop();
     antigravityWake.stop();
     antigravityHandovers.stop();
+    antigravityOpen.stop();
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
