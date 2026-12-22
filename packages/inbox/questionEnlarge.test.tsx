@@ -2,7 +2,7 @@
  * A question card enlarged into a dialog (parts/QuestionEnlarge): the thread's own card drawn again, large.
  *
  * What regresses if this fails: a pick made in the dialog is not the card's pick, or is sent twice; a closed card
- * offers a choice once enlarged; a card of words alone grows a button that adds nothing; the dialog offers to enlarge
+ * offers a choice once enlarged; a card of words alone has no way to enlarge; the dialog offers to enlarge
  * itself; focus is lost when it closes; a picture opened from it opens behind it.
  *
  * DOM-gated (DOM_TESTS=1, happy-dom), from tests/dom-test-list.txt.
@@ -16,7 +16,6 @@ import type { MessageBodyData } from './parts/MessageBodyView';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const { drawMessageBody } = (hasDom ? await import('./parts/MessageBodyView') : {}) as typeof import('./parts/MessageBodyView');
-const { questionHasPictures } = (hasDom ? await import('./parts/QuestionEnlarge/QuestionEnlarge') : {}) as typeof import('./parts/QuestionEnlarge/QuestionEnlarge');
 
 afterEach(cleanup);
 
@@ -42,11 +41,11 @@ async function open(el: HTMLElement) {
 }
 
 describe.skipIf(!hasDom)('a question card enlarged', () => {
-  test('only a card with pictures to see has Enlarge', () => {
-    expect(enlarge(mount(drawMessageBody(world(WORDS).data(new Map()))))).toBeNull();
-    cleanup();
-    expect(enlarge(mount(drawMessageBody(world(BODY).data(new Map()))))!.textContent).toBe('Enlarge');
-    expect(questionHasPictures({ looks: [], choices: [{ label: 'A', image: { alt: 'A', src: 'a.png' } }] } as never)).toBe(true);
+  test('a card of words alone enlarges too, from the top of the card', async () => {
+    const el = mount(drawMessageBody(world(WORDS).data(new Map())));
+    expect(enlarge(el)!.closest('[data-question-heading]')).not.toBeNull();
+    const box = await open(el);
+    expect(box.querySelectorAll('input[data-question-control]').length).toBe(2);
   });
 
   test('a pick in the dialog is the card\'s pick, sent once; Close brings focus back to Enlarge', async () => {

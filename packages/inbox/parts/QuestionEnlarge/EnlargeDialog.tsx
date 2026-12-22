@@ -3,7 +3,7 @@
  * names in a row under it (they move the stage, so they sit with it), the card in a column beside them (under them in
  * a narrow window): the question stays at its top, the foot at its bottom, the rest scrolls between. On a phone it is
  * a sheet over the whole screen: the picture on top, the choices under it, closed by a drag down on its head, as the
- * other sheets are (sheetDrag.ts).
+ * other sheets are (sheetDrag.ts). With no picture to see (`data-words`) it is a column as tall as its words, larger.
  *
  * Motion (enlarge.css): opened by a press, the panel grows from the part of the card on screen (260 ms) and settles
  * back into it on Close (200 ms), by `transform` and `opacity` alone, as transitions, so a Close in the middle of the
@@ -54,6 +54,7 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
   const card = () => from.closest('fieldset') ?? from;
   // The picture the card shows now comes up first.
   const at = useMemo(() => [...card().querySelectorAll('[data-question-seen-pick]')].findIndex((pick) => pick.getAttribute('aria-current') === 'true'), []);
+  const [words] = useState(() => !card().querySelector('[data-question-seen-frame], [data-question-tiles]'));
   const closing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -72,7 +73,11 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     return true;
   };
 
+  const seen = useMemo(() => (stage && list ? { el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
+  // Once the card is in: a panel as tall as its words has its size only then.
+  const drawn = seen !== null;
   useLayoutEffect(() => {
+    if (!drawn) return;
     const el = panel.current!;
     el.style.transition = 'none';
     overCard();
@@ -82,7 +87,7 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     root.current!.setAttribute('data-shown', '');
     el.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [drawn]);
 
   const finish = useCallback(() => {
     clearTimeout(timer.current);
@@ -228,9 +233,8 @@ export function EnlargeDialog({ name, from, keyboard, onClosed, children }: Enla
     return () => filled.disconnect();
   }, [stage]);
 
-  const seen = useMemo(() => (stage && list ?{ el: stage, list, at: at >= 0 ? at : undefined } : null), [stage, list, at]);
   return createPortal(
-    <div ref={root} className="ib-qx" data-question-enlarged="" data-instant={keyboard ? '' : undefined}>
+    <div ref={root} className="ib-qx" data-question-enlarged="" data-words={words ? '' : undefined} data-instant={keyboard ? '' : undefined}>
       <div className="ib-qx-scrim" aria-hidden="true" onClick={close} />
       <div ref={panel} className="ib-qx-panel" role="dialog" aria-modal="true" aria-label={name} tabIndex={-1}>
         <div className="ib-qx-head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>

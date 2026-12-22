@@ -6289,7 +6289,14 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox { --ib-qc-pad: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
 .pn-inbox fieldset[data-question-layout="ledger"] { padding: var(--ib-qc-pad); }
 .pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
-.pn-inbox [data-question-heading] > [data-question-tag] {
+/* The state's icon, in the colours the goals list gives the same ones. */
+.pn-inbox .question-block [data-question-mark] { flex: none; }
+.pn-inbox .question-block [data-question-mark] > :is(.pn-space-icon, .ib-ic) { width: 15px; height: 15px; color: var(--muted-foreground); }
+.pn-inbox .question-block [data-question-mark="picked"] > .pn-space-icon { color: var(--primary); }
+.pn-inbox .question-block [data-question-mark="answered"] > .pn-space-icon { color: var(--success); }
+.pn-inbox .question-block .ib-qx-open > .ib-ic { color: inherit; }
+.pn-inbox [data-question-heading] > [data-question-mark] { margin-top: 5px; }
+.pn-inbox [data-question-heading] > [data-question-tag]:not([data-question-mark]) {
   margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);
   font-size: var(--ib-fs-11-5, 11.5px); font-weight: 500; letter-spacing: normal;
 }

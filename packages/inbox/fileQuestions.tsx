@@ -38,7 +38,7 @@ export interface FileQuestions {
 }
 
 /** The status tag a pick not sent shows, as on the body's cards. */
-const DRAFT_STATUS = { label: 'Draft', tone: 'open' } as const;
+const DRAFT_STATUS = { label: 'Draft', tone: 'open', mark: 'picked' } as const;
 /**
  * A question the archive closed (state `closed` with no Mark read): the card's own tag reads its answer, and it has
  * none, so it would say "Open". The words and muted tone an archived action item's badge already has

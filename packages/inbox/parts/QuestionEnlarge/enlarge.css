@@ -1,5 +1,10 @@
 /* A question card enlarged into a dialog (parts/QuestionEnlarge): the picture in a stage as large as the window
    allows, the card beside it. Only `transform` and `opacity` move. */
+/* Its button at the card's top right, after the state: a square whose margins keep the heading as tall as its words. */
+.pn-inbox .ib-qx-open { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -7px -2px -4px; border: 0; border-radius: var(--ib-lr-xs, 6px); background: none; color: var(--muted-foreground); cursor: pointer; }
+.pn-inbox .ib-qx-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+@media (hover: hover) { .pn-inbox .ib-qx-open:hover { background: var(--muted); color: var(--foreground); } }
+@media (pointer: coarse) { .ib-qx-open::before { content: ""; position: absolute; inset: -8px; } }
 .ib-qx { position: fixed; inset: 0; z-index: 60; }
 .ib-qx[data-closing] { pointer-events: none; }
 .ib-qx-scrim { position: absolute; inset: 0; background: oklch(0 0 0 / 0.45); opacity: 0; transition: opacity 200ms ease-out; }
@@ -67,6 +72,12 @@
     .pn-inbox .ib-qx[data-stage="none"] .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change]))[data-question-tiles-count="4"]:not([data-question-tiles-shape="tall"]) { --ib-qpic-cols: 4; grid-template-rows: minmax(180px, 1fr) auto; }
   }
   .pn-inbox .ib-qx[data-stage="none"] .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change])) [data-question-tile-picture] > img { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; max-width: var(--question-picture-width, 100%); max-height: none; aspect-ratio: auto; object-fit: contain; object-position: center; }
+}
+/* Words alone: a column to read, in the middle of the window, as tall as it needs. */
+@media (min-width: 768px) {
+  .ib-qx[data-words] .ib-qx-panel { inset: calc(24px + var(--pn-window-controls-height, 0px)) 24px 24px; width: min(860px, 100% - 48px); height: fit-content; max-height: calc(100% - 48px - var(--pn-window-controls-height, 0px)); margin: auto; }
+  .ib-qx[data-words] .ib-qx-in { flex: 0 1 auto; }
+  .ib-qx[data-words] .ib-qx-side { zoom: 1.15; }
 }
 /* Close: on the question's line. */
 .ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }

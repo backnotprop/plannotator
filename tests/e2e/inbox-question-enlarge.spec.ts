@@ -152,7 +152,7 @@ async function open(browser: Browser, width: number, height: number, id = thread
 test('the card grows into the dialog: the picture large, a pick and a note there are the card\'s, through a reload', async ({ browser }) => {
   const page = await open(browser, 1900, 1100);
   try {
-    await expect(enlarge(page)).toHaveText('Enlarge');
+    await expect(enlarge(page)).toHaveAccessibleName('Enlarge');
     await card(page).scrollIntoViewIfNeeded();
     await shot(page, 'p1-card');
     if (shots) {
