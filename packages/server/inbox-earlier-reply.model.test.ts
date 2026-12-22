@@ -290,6 +290,8 @@ const FOUND: [Op[]][] = [
   [[picks([["Port", 0]], { bad: true }), { op: "pick", q: "Port", pick: 1 }, picks([["Host", 0]]), wait, { op: "pick", q: "Port", pick: 0 }]],
   // The agent read the second while the first was still going.
   [[{ op: "line", outcomes: ["away"] }, picks([], { words: true }), picks([], { words: true }), { op: "line", outcomes: ["slow"] }, { op: "read", other: false }]],
+  // The answer repeated in a later reply that sits in the agent's own queue.
+  [[{ op: "line", outcomes: ["fails"] }, picks([["Host", 0]]), picks([["Port", 0]], { words: true }), { op: "line", outcomes: ["fails", "queued"] }, wait, { op: "line", outcomes: ["goes"] }, wait]],
 ];
 
 test("everything the person stands behind reaches an agent or stays owed, and nothing goes twice", async () => {
