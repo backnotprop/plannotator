@@ -1,0 +1,254 @@
+/**
+ * The strip's frames, read in the browser: a second, muted video of the same film seeks and is drawn small, one frame
+ * at a time. Kept per film version up to `FRAMES_MAX_BYTES` over every film, the ones drawn longest ago going first.
+ */
+
+export const FRAMES_MAX_BYTES = 24 * 1024 * 1024;
+const SEEK_TIMEOUT_MS = 12_000;
+/** The reader lets go of the film once it has had nothing to read for this long (Safari reads ahead as long as it holds one). */
+const RELEASE_MS = 1500;
+/** A film whose frames take longer than this each (a slow linked computer) gets only a few across it. */
+const SLOW_MS = 1500;
+const COARSE = 6;
+
+interface Frame {
+  time: number;
+  picture: HTMLCanvasElement;
+  bytes: number;
+  used: number;
+}
+
+const films = new Map<string, Frame[]>();
+const frameLengths = new Map<string, number>();
+let held = 0;
+let clock = 0;
+
+export const framesHeldBytes = () => held;
+
+function keep(key: string, frame: Frame): void {
+  const list = films.get(key) ?? [];
+  films.set(key, list);
+  list.push(frame);
+  held += frame.bytes;
+  while (held > FRAMES_MAX_BYTES) {
+    let oldest: { key: string; at: number; frame: Frame } | null = null;
+    for (const [k, frames] of films) frames.forEach((one, at) => {
+      if (!oldest || one.used < oldest.frame.used) oldest = { key: k, at, frame: one };
+    });
+    if (!oldest) return;
+    const gone: { key: string; at: number; frame: Frame } = oldest;
+    films.get(gone.key)!.splice(gone.at, 1);
+    if (films.get(gone.key)!.length === 0) films.delete(gone.key);
+    gone.frame.picture.width = 0;
+    held -= gone.frame.bytes;
+  }
+}
+
+const once = (target: EventTarget, type: string, ms: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      target.removeEventListener(type, yes);
+      target.removeEventListener('error', no);
+      target.removeEventListener('abort', no);
+      resolve(ok);
+    };
+    const yes = () => done(true);
+    const no = () => done(false);
+    const timer = setTimeout(no, ms);
+    target.addEventListener(type, yes);
+    target.addEventListener('error', no);
+    target.addEventListener('abort', no);
+  });
+
+const breath = () => new Promise<void>((resolve) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 120 });
+  else setTimeout(resolve, 0);
+});
+
+export class FilmFrames {
+  private wanted: number[] = [];
+  private peeked: number | null = null;
+  private film: HTMLVideoElement | null = null;
+  private busy = false;
+  private closed = false;
+  private holding = false;
+  private resume: (() => void) | null = null;
+  private release: ReturnType<typeof setTimeout> | undefined;
+  private took: number[] = [];
+  /** No frame can be read (its codec, its origin): the timeline goes on without them. */
+  unreadable = false;
+
+  constructor(
+    private readonly options: {
+      src: string;
+      /** The film's version: its frames are kept under it. */
+      key: string;
+      height: number;
+      onFrame: () => void;
+      /** The larger picture under the pointer is ready to be drawn from `film`. */
+      onPeek: (time: number, film: HTMLVideoElement) => void;
+    },
+  ) {}
+
+  /** How long one frame lasts, once measured. */
+  get frameLength(): number {
+    return frameLengths.get(this.options.key) ?? 1 / 30;
+  }
+
+  get count(): number {
+    return films.get(this.options.key)?.length ?? 0;
+  }
+
+  nearest(time: number): Frame | null {
+    let best: Frame | null = null;
+    for (const frame of films.get(this.options.key) ?? []) {
+      if (!best || Math.abs(frame.time - time) < Math.abs(best.time - time)) best = frame;
+    }
+    if (best) best.used = ++clock;
+    return best;
+  }
+
+  /** The frames to have, in order; `near` seconds is close enough to one already read. */
+  want(times: readonly number[], near: number): void {
+    const have = films.get(this.options.key) ?? [];
+    this.wanted = times.filter((time) => !have.some((frame) => Math.abs(frame.time - time) <= near));
+    void this.run();
+  }
+
+  /** The frame under the pointer, before the others. */
+  peek(time: number | null): void {
+    this.peeked = time;
+    if (time !== null) void this.run();
+  }
+
+  /** The person scrubs, or the film itself waits for its bytes: it has the network and the decoder. */
+  hold(on: boolean): void {
+    this.holding = on;
+    if (on) return;
+    this.resume?.();
+    this.resume = null;
+  }
+
+  close(): void {
+    this.closed = true;
+    this.hold(false);
+    this.letGo();
+  }
+
+  private letGo(): void {
+    clearTimeout(this.release);
+    const film = this.film;
+    this.film = null;
+    if (!film) return;
+    film.pause();
+    film.removeAttribute('src');
+    film.load();
+  }
+
+  private async open(): Promise<HTMLVideoElement | null> {
+    clearTimeout(this.release);
+    if (this.film) return this.film;
+    const film = document.createElement('video');
+    film.muted = true;
+    film.playsInline = true;
+    film.preload = 'metadata';
+    film.disableRemotePlayback = true;
+    film.src = this.options.src;
+    this.film = film;
+    return (await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS)) ? film : null;
+  }
+
+  private get slow(): boolean {
+    return this.took.length >= 3 && [...this.took].sort((a, b) => a - b)[this.took.length >> 1]! > SLOW_MS;
+  }
+
+  private next(): { time: number; peek: boolean } | null {
+    if (this.peeked !== null && !this.slow) {
+      const time = this.peeked;
+      this.peeked = null;
+      return { time, peek: true };
+    }
+    if (this.slow && this.count >= COARSE) return null;
+    const time = this.wanted.shift();
+    return time === undefined ? null : { time, peek: false };
+  }
+
+  private async run(): Promise<void> {
+    if (this.busy || this.closed || this.unreadable) return;
+    this.busy = true;
+    while (!this.closed) {
+      if (this.holding) await new Promise<void>((resolve) => (this.resume = resolve));
+      if (this.closed) break;
+      const job = this.next();
+      if (!job) {
+        if (this.film && !this.slow && !frameLengths.has(this.options.key)) await this.measure(this.film);
+        if (this.wanted.length > 0 || this.peeked !== null) continue;
+        break;
+      }
+      const film = await this.open();
+      if (this.closed) break;
+      if (!film || !(await this.read(film, job))) {
+        if (this.closed) break;
+        this.unreadable = this.count === 0;
+        this.wanted = [];
+        this.letGo();
+        break;
+      }
+      await breath();
+    }
+    this.busy = false;
+    if (!this.closed) this.release = setTimeout(() => this.letGo(), RELEASE_MS);
+  }
+
+  private async read(film: HTMLVideoElement, job: { time: number; peek: boolean }): Promise<boolean> {
+    const began = performance.now();
+    const there = once(film, 'seeked', SEEK_TIMEOUT_MS);
+    film.currentTime = job.time;
+    if (!(await there) || this.closed || !film.videoWidth) return false;
+    this.took.push(performance.now() - began);
+    if (this.took.length > 9) this.took.shift();
+    if (job.peek) {
+      this.options.onPeek(job.time, film);
+      return true;
+    }
+    const height = Math.round(this.options.height);
+    const width = Math.max(1, Math.round((height * film.videoWidth) / film.videoHeight));
+    const picture = document.createElement('canvas');
+    picture.width = width;
+    picture.height = height;
+    const context = picture.getContext('2d', { alpha: false });
+    if (!context) return false;
+    context.imageSmoothingQuality = 'high';
+    try {
+      context.drawImage(film, 0, 0, width, height);
+    } catch {
+      return false;
+    }
+    keep(this.options.key, { time: job.time, picture, bytes: width * height * 4, used: ++clock });
+    this.options.onFrame();
+    return true;
+  }
+
+  /** One frame's length, from a few frames played unseen, so an arrow key moves by exactly one. */
+  private async measure(film: HTMLVideoElement): Promise<void> {
+    if (typeof film.requestVideoFrameCallback !== 'function') return;
+    const times: number[] = [];
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 600);
+      const see = (_now: number, meta: { mediaTime: number }) => {
+        times.push(meta.mediaTime);
+        if (times.length < 8 && !this.closed) film.requestVideoFrameCallback(see);
+        else {
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      film.requestVideoFrameCallback(see);
+      film.play().catch(() => {});
+    });
+    film.pause();
+    const gaps = times.slice(1).map((time, i) => time - times[i]!).filter((gap) => gap > 0.004 && gap < 0.5).sort((a, b) => a - b);
+    frameLengths.set(this.options.key, gaps[gaps.length >> 1] ?? 1 / 30);
+  }
+}

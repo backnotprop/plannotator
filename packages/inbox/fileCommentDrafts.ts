@@ -19,7 +19,7 @@ export type FileCommentDraft =
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
   /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
+  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
 
 const drafts = new Map<string, FileCommentDraft[]>();
 

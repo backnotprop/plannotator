@@ -3426,19 +3426,15 @@ pre code.pn-code[data-keep-layout] {
 /* the drawing screen's line ("Enter or ✓ adds to your reply · Esc cancels") */
 .ib-markkey { padding: 1px 6px; border-radius: 4px; background: var(--muted); color: var(--foreground); font: inherit; }
 
-/* a video (design record "inbox-video"): the native player fit to the stage, the comments' rail under it, the comment row */
+/* a video (design record "inbox-video"): the film fit to the stage over its timeline (ui's VideoPlayer), the comment row */
 .ib-vidview { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
-.ib-vidstage { container-type: size; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 22px 24px 14px; overflow: hidden; background: color-mix(in oklch, var(--muted) 55%, var(--background)); }
-.ib-vidbox { width: min(100cqw, calc((100cqh - 32px) * var(--ib-ar, 1.7778))); max-width: 100%; display: flex; flex-direction: column; }
-.ib-video { display: block; width: 100%; aspect-ratio: var(--ib-ar, 1.7778); max-height: calc(100cqh - 32px); border-radius: 6px; background: #000; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 8px 28px rgba(0, 0, 0, 0.18); }
-/* playback speed (PlaybackSpeed.tsx): a "1x" chip. The film's sits at the right end of the line under it, beside the
-   comments' rail (never over the browser's own controls, which each browser lays out, moves and hides its own way);
-   the recording's after its time. Always shown, the same look on both. */
-.ib-vidunder { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.ib-vidunder > .ib-vrail { flex: 1; min-width: 0; margin-top: 0; }
+.ib-vidstage { container-type: size; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 24px 6px; overflow: hidden; background: color-mix(in oklch, var(--muted) 55%, var(--background)); }
+.ib-video { border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 8px 28px rgba(0, 0, 0, 0.18); }
+/* playback speed (PlaybackSpeed.tsx): a "1x" chip in the film's row of controls, plain as they are, and after the recording's time. */
 .pn-inbox .ib-speed { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pn-inbox .ib-speed:hover, .pn-inbox .ib-speed[data-popup-open] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .pn-inbox .ib-speed:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-speed-vid { height: 32px; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-family: inherit; font-weight: 500; }
 .pn-inbox .ib-speed-aud { margin-top: 15px; }
 .ib-speed-menu { min-width: 96px; font-variant-numeric: tabular-nums; }
 .ib-vrail { position: relative; flex: none; height: 22px; margin-top: 8px; }
@@ -3464,8 +3460,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-vpen { position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; border-radius: 4px; display: flex; align-items: center; justify-content: center; background: var(--primary); color: var(--primary-foreground); }
 /* a phone: the film on top, its length and the comment count, the rail, the comments, and "Comment at 1:42" at the foot */
 .ib-vidphone .ib-vidstage { container-type: normal; justify-content: flex-start; align-items: stretch; padding: 0; overflow: auto; background: var(--card); }
-.ib-vidphone .ib-vidbox { width: 100%; }
-.ib-vidphone .ib-video { max-height: 56vh; border-radius: 0; box-shadow: none; }
+.ib-vidphone .ib-video { border-radius: 0; box-shadow: none; }
+.ib-vidphone [data-video-timeline] { padding-inline: 12px; }
 .ib-vmeta { display: flex; align-items: center; gap: 8px; padding: 10px 16px 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .ib-vmeta .ib-sp { flex: 1; }
 .ib-vidphone .ib-vrail { height: 28px; margin: 6px 16px 0; }

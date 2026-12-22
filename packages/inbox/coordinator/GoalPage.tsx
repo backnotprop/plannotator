@@ -5,6 +5,7 @@ import { useFileAway } from '../data/artifactMarks';
 import { MarkLine, RemovedLine } from '../components/FileAway';
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskDetails, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from '../../shared/inbox/coordinator-types';
 import { statusLineOf } from '../../shared/inbox/coordinator';
+import { VideoPlayer } from '@plannotator/ui/components/video-timeline';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
 import { agentAppWords, PlacedHostMark } from '../agents/AgentPlace';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
@@ -14,6 +15,7 @@ import { useInboxQueryClient } from '../data/client';
 import { useListModel } from '../data/queries/list';
 import { whenTime } from '../format';
 import { Icon } from '../icons';
+import { usePhone } from '../phone';
 import { machineOf, rememberMachine } from '../inboxUrl';
 import { listRows } from '../threadRefs/useThreadRef';
 import { pullStateWord } from '../threadPulls/model';
@@ -56,6 +58,7 @@ function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordina
 
 /** One picture at a time under its names, as Review has them. One that cannot be read is not offered. */
 export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
+  const phone = usePhone();
   const [gone, setGone] = useState<readonly string[]>([]);
   const [chosen, setChosen] = useState<string>();
   const [size, setSize] = useState<{ w: number; h: number }>();
@@ -79,7 +82,7 @@ export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinat
           {away.mark.removed_at ? <RemovedLine mark={away.mark} fileId={picture.id} name={picture.name} place="stage" />
             : <MarkLine mark={away.mark} fileId={picture.id} name={picture.name} threadId={away.threadId} />}
         </div>
-      ) : picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
+      ) : picture.kind === 'video' ? <VideoPlayer key={picture.id} name={picture.name} src={attachmentVideoUrl(picture, 'sent')} fit="flow" tallest="min(52vh, 520px)" touch={phone} />
         : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} />}
     </div>
   </div>;
