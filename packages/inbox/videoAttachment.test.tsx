@@ -524,6 +524,29 @@ test.skipIf(!hasDom)('a stretch: the handle gives the moment an end; the comment
   expect(played).toBe(1);
 });
 
+test.skipIf(!hasDom)('words typed while the comment before them is being kept stay, at the moment the film shows', async () => {
+  const saved = await markable();
+  const answer = globalThis.fetch;
+  let keep = () => {};
+  const kept = new Promise<void>((resolve) => (keep = resolve));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith('/api/inbox/markups')) await kept;
+    return answer(input, init);
+  }) as unknown as typeof fetch;
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  video.currentTime = 42.3;
+  await write('First.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  video.currentTime = 60;
+  await write('Second.');
+  keep();
+  await settle();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ text: 'First.', inboxVideo: { time: 42.3 } });
+  expect(field().value).toBe('Second.');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('1:00');
+});
+
 test('the Send says a stretch by both its ends; one with an end before its start reads as a moment', () => {
   const stretch = (inboxVideo: object, id: string) => record({ ...videoCommentAnnotation({ id, name: film.name, time: 42.3, end: 51, text: 'Too fast here.', frame: { path: FRAME, name: 'launch-cut-v3 at 0:42' } }), inboxVideo }, id);
   const words = (inboxVideo: object) => attachmentFeedback([stretch(inboxVideo, 'ann-vid-s')], [film], new Map(), '/work/launch-site');

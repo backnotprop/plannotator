@@ -434,9 +434,20 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     }
     const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, end, text: text.trim(), frame: image, endFrame: endImage, mark });
     const added = files.images();
+    const sentFiles = files.kept();
     const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, { time, end, mark });
     setSaving(false);
-    if (ok) reset();
+    if (!ok) return;
+    if (textNow.current === text && pinnedNow.current === pinned) return reset();
+    // The next comment was begun while this one was kept: its words and moment stay.
+    files.forget(sentFiles);
+    if (textNow.current === text) setText('');
+    if (pinnedNow.current !== pinned) return;
+    setEnd(null);
+    setMark(null);
+    placed.current += 1;
+    replaceFrame(null);
+    setPinned(videoTimeOf(videoRef.current?.currentTime ?? current));
   };
 
   if (failed) {

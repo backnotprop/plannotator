@@ -3455,6 +3455,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* a comment card in the panel: the moment and its frame, side by side (the quote and the image row are not drawn) */
 .ib-vcardtop { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .ib-vframe.ib-vframe-sm { width: 48px; height: 27px; border-radius: 4px; }
+.ib-vcardtop[data-stretch] .ib-vframe-sm { width: 34px; }
 .ib-vframe-sm .ib-vpen { width: 12px; height: 12px; right: 1px; bottom: 1px; border-radius: 3px; }
 .ib-sheet-note { font-size: var(--ib-fs-12, 12px); margin-right: 6px; }
 .ib-vpen { position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; border-radius: 4px; display: flex; align-items: center; justify-content: center; background: var(--primary); color: var(--primary-foreground); }

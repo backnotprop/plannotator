@@ -7,7 +7,7 @@ import { useFileQuestions } from '../ask/useFileQuestions';
 import {
   inboxAttachmentKindLabel,
   inboxVideoMeta,
-  inboxVideoWhen,
+  inboxVideoWhen, readInboxVideoEnd,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
@@ -2736,7 +2736,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                     if (when === null) return null;
                     const frame = markupOf(annotation);
                     return (
-                      <span className="ib-vcardtop">
+                      <span className="ib-vcardtop" data-stretch={readInboxVideoEnd(annotation) === null ? undefined : ''}>
                         <Tip content={`Go to ${when}`}>
                           <button
                             type="button"
