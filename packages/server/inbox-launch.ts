@@ -129,7 +129,7 @@ import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } f
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { clearAcpTurn } from "./inbox-launch-acp-cut";
@@ -2881,8 +2881,8 @@ ${result.text}`);
         return json({ launch: settingsState() });
       }
       if (typeof body.full_permissions !== "boolean") throw new InboxError("validation_error", "full_permissions: a boolean.", { field: "full_permissions" });
-      // A linked computer's coordinator card: a press in its window only (the door takes no other field).
-      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      // The person's press in a window, here or on a linked computer (its coordinator card): an agent's bare call never turns it on.
+      if (door ? !door.window : !isWindowRequest(req, body, options.serverSession)) return json(door ? INBOX_MACHINE_WINDOW_ONLY_BODY : INBOX_FULL_WINDOW_ONLY_BODY, 403);
       saveConfig({ inboxLaunch: { fullPermissions: body.full_permissions } });
       if (config().fullPermissions !== body.full_permissions) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
       return json({ launch: settingsState() });

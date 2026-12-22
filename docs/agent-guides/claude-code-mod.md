@@ -1598,8 +1598,9 @@ Inbox's own card hook (`*`, `<plannotator> inbox permission-hook`) as the
 launch's `--settings` file holds it is not counted. The mod's allow is
 returned without the hooks beneath, so that card hook never runs and no card
 is made. Any other PermissionRequest hook keeps the prompt, silent or not
-(Orca's, a notifier). The same exemption applies when the variable itself is
-in a launched session's env (a Terminal launch whose shell exported it).
+(Orca's, a notifier). The card hook is set aside only when the record says
+yes: the variable in a launched session's own env (a Terminal launch whose
+shell exported it) turns nothing on by itself.
 The switch is read when the prompt comes, from the record as the launch's
 start or last restart left it: turning the export off in the shell takes effect
 at the agent's next restart; nothing the session writes changes it. Checked

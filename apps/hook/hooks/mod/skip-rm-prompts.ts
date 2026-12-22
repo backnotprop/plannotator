@@ -459,7 +459,8 @@ export async function answerRemovalPrompt(
     const launch = async () => (own === undefined ? (own = await read.launch()) : own)
     if (!isEnvOn(await read.variable()) && !(await launch())?.skips) return leave('the variable is off, and the Inbox does not say this launch has the switch on')
     const settings = await read.settings()
-    const person = whyPersonGuardsRemovals(settings) && whyPersonGuardsRemovals(settings, await launch())
+    const byHook = whyPersonGuardsRemovals(settings)
+    const person = byHook && (await launch())?.skips ? whyPersonGuardsRemovals(settings, await launch()) : byHook
     if (person) return leave(person)
     const plugins = await whyPluginsGuardRemovals(settings, await read.configDir(), read.readText)
     if (plugins) return leave(plugins)

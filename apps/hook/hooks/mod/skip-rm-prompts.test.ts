@@ -555,8 +555,9 @@ describe('an agent the Inbox launched', () => {
       expect(asked).toEqual([`http://127.0.0.1:4321/api/inbox/launch/${LAUNCH}/skip-rm-prompts`])
       expect(ran).toBe(0)
     }
-    // The person's variable in the session (a Terminal launch whose shell exported it): its own card hook does not count either.
-    expect(await removalPrompt({ ...launched(false), variable: '1' })).toEqual(ALLOWED)
+    // The variable in the session's env as well (a Terminal launch whose shell exported it): the record still decides.
+    expect(await removalPrompt({ ...launched(true), variable: '1' })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(false), variable: '1' })).toEqual(BENEATH)
   })
 
   test("the default data folder: the launch's file names it by its own name, which wins over PLANNOTATOR_DATA_DIR and is never read from env", async () => {
