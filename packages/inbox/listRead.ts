@@ -19,6 +19,7 @@
  */
 
 import { applyInboxListDelta, type InboxListDelta, type InboxListDeltaModel } from '@plannotator/core/inbox-list-delta';
+import { readableList } from './listReadable';
 
 /** What a list read answers: the whole model, or (`delta`) the model without its rows and what changed. */
 export type ListReadAnswer<M> = M | (Omit<M, keyof InboxListDeltaModel> & { delta: InboxListDelta });
@@ -92,9 +93,12 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
         return once(asked);
       }
     } else model = answer as M;
+    // Kept as the server gave it: a change is put together with every row the server counts, a left out one too.
+    const asGiven = model;
+    model = readableList(asGiven);
     readOrder.set(model, order);
     if (current && typeof model.list_version === 'string') {
-      keep(model.list_version, model);
+      keep(model.list_version, asGiven);
       if (!held || mine > held.started) held = { version: model.list_version, started: mine };
     }
     return model;
