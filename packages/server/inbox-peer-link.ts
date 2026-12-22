@@ -25,7 +25,7 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
@@ -36,6 +36,7 @@ import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./in
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
@@ -103,6 +104,8 @@ export interface PeerList {
   marks: string[];
   /** Its starred threads, in its own order (its list's `pins`). */
   pins: string[];
+  /** Its Priority ranking (its list's `ranking`); none from an Inbox before it. */
+  ranking: InboxRankedThread[];
   /** Its live tags (its list's `tags`; none from an Inbox before thread tags), each with its colour from one that keeps them. */
   tags: InboxInitiative[];
   /** Its "Show tag colors" and own colours (its list's `tag_colours`); null from an Inbox before tag colours. */
@@ -808,6 +811,7 @@ export class PeerLink {
       snoozes: list.snoozes === true,
       marks: Array.isArray(list.marks) ? list.marks.filter((mark: unknown): mark is string => typeof mark === "string") : [],
       pins: Array.isArray(list.pins) ? list.pins.flatMap((row: Json) => (typeof row?.thread_id === "string" ? [row.thread_id] : [])) : [],
+      ranking: Array.isArray(list.ranking) ? list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? []) : [],
       tags: Array.isArray(list.tags)
         ? list.tags
             .filter((tag: unknown): tag is InboxInitiative & { look?: unknown } => isInboxInitiativeRecord(tag) && tag.deleted_at === null)

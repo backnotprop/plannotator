@@ -412,7 +412,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Needs you', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Priority', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -604,8 +604,9 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
-  await page.keyboard.press('Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) waiting on you$/);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you, ranked');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
@@ -614,7 +615,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     }
     await expect(chip('sent')).toHaveCount(0);
     const rest = await xs();
-    for (const key of ['recent', 'notSeen', 'needsYou']) {
+    for (const key of ['priority', 'recent', 'notSeen']) {
       await chip(key).click();
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
       await expect(fresh).toHaveAttribute('aria-pressed', 'false');
@@ -635,7 +636,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     await expect(chip('sent')).toHaveCount(0);
     await expect(fresh).toBeFocused();
     expect(await xs(), 'Last sent off').toEqual(rest);
-    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Recent', 'Not seen', 'Needs you']);
+    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Priority', 'Recent', 'Not seen']);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   // "Filter row" hides the chips, the list rising into their room, and shows them again.

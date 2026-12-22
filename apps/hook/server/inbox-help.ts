@@ -326,7 +326,7 @@ export interface InboxHelpOptions {
   agentEnvironment?: AgentEnvironment;
   /**
    * The person turned the Board on (config.json `inboxBoard`, read by the
-   * caller). Off (the default), the guide says nothing about cards: no `card`
+   * caller). Off, the guide says nothing about cards: no `card`
    * section and no Board bullet, as the Inbox serves no `card` action then.
    */
   board?: boolean;

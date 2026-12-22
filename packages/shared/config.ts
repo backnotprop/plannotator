@@ -3109,14 +3109,14 @@ export const EXPERIMENTAL_FEATURES = {
   // this computer's own.
   subagents: "subagents",
   // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
-  // hidden, no Settings row, until its screen ships.
+  // on by default, no Settings row; this computer's own.
   "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
+/** On for everyone; their switch only turns them off. `priority-ranking`: the owner, 2026-12-21, "Yes, with the numbers". `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents", "priority-ranking"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it

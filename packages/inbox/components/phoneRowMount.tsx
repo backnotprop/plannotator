@@ -412,6 +412,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   return {
     runs,
     kept,
+    /** A computer's list draws its first rows, then the rest, again. */
+    refill() {
+      filled = false;
+    },
     get filled() {
       return filled;
     },
@@ -618,8 +622,11 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
   paused: boolean;
   /** The project or tag shown: another one starts every run again (the list opens at its top). */
   scope: string | null;
-  /** Groups or Simple list (a sort draws Simple list): a switch keeps the list's place. The Agents view draws no run. */
-  view: 'groups' | 'list' | 'agents';
+  /**
+   * Groups or Simple list (a sort draws Simple list): a switch keeps the list's place. The Agents view draws no run.
+   * Priority's rows are drawn unlike any other's, so a switch to or from it starts at the first rows.
+   */
+  view: 'groups' | 'list' | 'agents' | 'priority';
   /**
    * The typed words narrowing the rows ('' none, TitleFilter.tsx). While they do, a run emptied or cut short keeps its
    * count, and the narrowed runs start at their first rows: closed, every run draws what it drew, so the place comes back.
@@ -640,6 +647,10 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
   // Groups and Simple list draw the same rows in another order: the runs of the view switched to draw, in order, as
   // many rows as were drawn, so the list keeps its place (its scroll is not cut short).
   let carry = !newScope && shownView.current !== view ? [...driver.runs.values()].reduce((sum, run) => sum + run.n, 0) : 0;
+  if (shownView.current !== view && (shownView.current === 'priority' || view === 'priority')) {
+    carry = 0;
+    if (!on) driver.refill();
+  }
   /** The runs this render draws. */
   const asked: string[] = [];
   const askedBefore = useRef<readonly string[]>([]);
