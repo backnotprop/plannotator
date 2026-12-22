@@ -1005,7 +1005,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         ...(launch.bypass_available === true ? ["--allow-dangerously-skip-permissions"] : []),
         ...(mode ? ["--permission-mode", mode] : []),
       ];
-      const command = `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
+      const command = ctx.platform === "win32" ? powerShellInFolder(launch.folder, `claude ${args.map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`) : `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },

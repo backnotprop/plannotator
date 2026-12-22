@@ -1170,7 +1170,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       // row reads that name. A session started again keeps the name it has (the person may have renamed it), as Claude's.
       // One that never took a turn (`fresh`) is named as a first start is.
       const named = input.resume && !input.fresh ? [] : ["--name", input.name.trim() || "Inbox"];
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
+      const command = windows
+        ? powerShellInFolder(launch.folder, `${env.map((one) => `$env:${one.slice(0, one.indexOf("="))} = ${powerShellLiteral(one.slice(one.indexOf("=") + 1))}; `).join("")}pi ${["--session-id", session, ...named, ...choice].map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`)
+        : `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
       return { ok: true as const, session, ref: session, command };
     },
 
