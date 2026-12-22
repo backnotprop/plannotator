@@ -146,13 +146,13 @@ function passProject(context: InboxMcpContext, project: InboxProject | null, fal
   return `pass project_path ${project?.root ?? "<its folder>"}`;
 }
 
-/** The card `id`, in the caller's project scope or its own (the person may give it a card of another project), or a refusal naming where it is. */
+/** The card `id`, in the caller's project scope or sent to it by the person (from any project), or a refusal naming where it is. */
 function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null, session: string | null) {
   const { store } = context;
   if (!id?.trim()) throw new InboxError("validation_error", "card_id: the card to change (list shows yours).", { field: "card_id" });
   const card = store.card(id.trim());
   if (!card) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
-  const own = session !== null && card.agent?.kind === "agent" && card.agent.session === session;
+  const own = session !== null && card.sent?.to.kind === "agent" && card.sent.to.session === session;
   if (projectIds && !own && !projectIds.has(card.project_id)) {
     const project = store.project(card.project_id);
     throw new InboxError("card_other_project", `Card ${card.id} is in project ${project?.name ?? card.project_id}, not this one: ${passProject(context, project, card.project_id)} to change it.`);

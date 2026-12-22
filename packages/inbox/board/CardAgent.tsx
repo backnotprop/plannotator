@@ -259,6 +259,8 @@ export function useCardAgent(input: CardAgentInput) {
         )}
         {(canPick || !settled) && <Icon name="chevD" size={13} />}
       </button>
+      {choice.button('ib-crdp-ini')}
+      {(launch || elsewhere) && ROW_ENDS}
       {launch && folder && (
         <button
           type="button"
@@ -275,8 +277,6 @@ export function useCardAgent(input: CardAgentInput) {
           <Icon name="chevD" size={13} />
         </button>
       )}
-      {choice.button('ib-crdp-ini')}
-      {elsewhere && ROW_ENDS}
     </>
   );
 
@@ -315,7 +315,7 @@ export function useCardAgent(input: CardAgentInput) {
     </>
   );
 
-  return { agent, line, lists, error, clearError: () => setError(null), start, busy, trust, trustFolder: trust ? tildePath(trust.folder, launchHome) : '', nobody: settled && !canPick && !agent, reading: !agent && sessionsOn(from) === null, startsHere: launch?.project.id === card.project_id };
+  return { agent, line, lists, error, clearError: () => setError(null), start, busy, trust, trustFolder: trust ? tildePath(trust.folder, launchHome) : '', nobody: settled && !canPick && !agent, reading: !agent && sessionsOn(from) === null, folder: launch !== null };
 }
 
 /** Who, as New message's To names it: the mark, the session's own name, then its agent, project and computer. */

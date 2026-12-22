@@ -51,7 +51,7 @@ async function open(page: Page, c: Computer, title: string): Promise<void> {
 async function choose(page: Page, one: Session, machine?: Computer): Promise<void> {
   await line(page).click();
   await expect(picker(page)).toBeVisible();
-  const tab = machine && page.locator(`[data-compose-switch="${machine.id}"]`);
+  const tab = machine && page.locator(`[data-compose-switch="${base(machine) === new URL(page.url()).origin ? 'here' : machine.id}"]`);
   if (tab && (await tab.waitFor({ timeout: 5_000 }).then(() => true, () => false))) await tab.click();
   await session(page, one).click();
   await expect(line(page)).toHaveAttribute('data-compose-to', one.session);
@@ -65,7 +65,11 @@ async function ready(...on: Computer[]): Promise<void> {
 }
 const listed = (c: Computer, one: Session) => expect.poll(async () => JSON.stringify(await read(c, '/api/inbox/sessions')), { timeout: 30_000 }).toContain(one.session);
 
-test.afterEach(stopComputers);
+const windows: Page[] = [];
+test.afterEach(async () => {
+  for (const page of windows.splice(0)) await page.context().close();
+  await stopComputers();
+});
 
 const picture = async (page: Page, name: string) => {
   if (!shots) return;
@@ -80,6 +84,7 @@ const wide = async (browser: import('@playwright/test').Browser) => {
     document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
   });
   const page = await context.newPage();
+  windows.push(page);
   page.setDefaultTimeout(20_000);
   return page;
 };
@@ -185,11 +190,12 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
 
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const small = await (await browser.newContext({ ...pixel, viewport: { width: 390, height: 844 }, colorScheme: 'dark' })).newPage();
+  windows.push(small);
   await open(small, studio, STEPS);
   await expect(line(small)).toBeVisible();
   await picture(small, '09-phone');
   await line(small).click();
-  await expect(picker(small)).toBeVisible();
+  await expect(small.locator('[data-compose-to-sheet]')).toBeVisible();
   await picture(small, '10-phone-menu');
 });
 

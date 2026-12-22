@@ -14518,8 +14518,9 @@ export class InboxStore {
     const heads = filter.projectIds ? new Set([...filter.projectIds].map((id) => this.canonicalProjectId(id))) : null;
     for (const card of this.cards.values()) {
       if (card.moved_to) continue;
-      // An agent's own cards are its own wherever they are: the person may give it a card of another project.
-      if (heads && !filter.agentSession && !heads.has(this.canonicalProjectId(card.project_id))) continue;
+      // A card the person sent it is an agent's own whatever its project is.
+      const given = !!filter.agentSession && card.sent?.to.kind === "agent" && card.sent.to.session === filter.agentSession;
+      if (heads && !given && !heads.has(this.canonicalProjectId(card.project_id))) continue;
       if (filter.columns && !filter.columns.has(card.column)) continue;
       if (filter.agentSession && !(card.agent?.kind === "agent" && card.agent.session === filter.agentSession)) continue;
       out.push(card);

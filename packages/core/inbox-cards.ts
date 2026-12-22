@@ -921,15 +921,18 @@ export function inboxCardStartBody(card: { id: string | null; title: string; not
   const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : "";
   const urls = card.links ?? inboxCardRefsOf({ refs: card.refs ?? null, prs: card.prs ?? [] }).map((ref) => ref.url);
   const links = urls.length > 0 ? `\n\nLinks:\n${urls.map((url) => `- ${url}`).join("\n")}` : "";
-  return `Please start on “${card.title}”${card.id ? ` (Board card ${card.id})` : ""}.${notes}${links}\n\nMove the card as the work goes.`;
+  // The title first: it is the thread's subject.
+  return `${card.title}${notes}${links}\n\nPlease start on this${card.id ? ` (Board card ${card.id})` : ""}, and move the card as the work goes.`;
 }
 
 // A card's title is one line (normalizeInboxCardText), so each shape's title ends where its line does.
 // CARD_SENT: what a card sent from an Inbox before 0.29.53 said; old threads hold it.
 const CARD_SENT = /^([\s\S]*)\n\n\(This is “([^\n]*)” on my Board(?:, card [A-Za-z0-9_-]+)?\. It is yours now: move it there as the work goes\.\)$/;
 const CARD_ASK = /^Where is “[^\n]*”\? \(Board card [A-Za-z0-9_-]+\) Move the card, or say where it stands with the card action\.$/;
+// CARD_START_OLD: Start's message before 0.29.53.
+const CARD_START_OLD = /^Please start on “[^\n]*” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))?\n\nMove the card as the work goes\.$/;
 // Its links may be an agent's, so they are never the person's words; a Links list ending the notes is read as links too.
-const CARD_START = /^Please start on “[^\n]*”(?: \(Board card [A-Za-z0-9_-]+\))?\.(?:\n\n([\s\S]*?))??(?:\n\nLinks:(?:\n- [^\n]+)+)?\n\nMove the card as the work goes\.$/;
+const CARD_START = /^[^\n]*(?:\n\n([\s\S]*?))??(?:\n\nLinks:(?:\n- [^\n]+)+)?\n\nPlease start on this(?: \(Board card [A-Za-z0-9_-]+\))?, and move the card as the work goes\.$/;
 
 /**
  * Of a person's message the Board wrote from a card (the shapes above), the card's notes in it: the person's own words
@@ -941,6 +944,6 @@ export function inboxCardMessageNotes(body: string): string | null {
   const sent = CARD_SENT.exec(text);
   if (sent) return sent[1] === sent[2] ? "" : sent[1]!;
   if (CARD_ASK.test(text)) return "";
-  const start = CARD_START.exec(text);
+  const start = CARD_START_OLD.exec(text) ?? CARD_START.exec(text);
   return start ? (start[1] ?? "") : null;
 }

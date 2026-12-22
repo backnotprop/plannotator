@@ -230,7 +230,7 @@ export function CardPanel(props: CardPanelProps) {
         </h2>
         <div className="ib-crdp-who">
           {props.who}
-          {!props.agent?.startsHere && (
+          {!props.agent?.folder && (
             <span className="ib-crdp-wg ib-crdp-prj">
               {props.who && <span className="ib-tdot" aria-hidden="true" />}
               <Icon name="folder" size={15} />
