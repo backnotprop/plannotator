@@ -158,7 +158,10 @@ for (const scheme of ['light', 'dark'] as const)
       const context = await browser.newContext({ ...device, colorScheme: scheme });
       const page = await context.newPage();
       const errors: string[] = [];
-      page.on('pageerror', (e) => errors.push(String(e)));
+      // WebKit reports a read cut off by page.reload() as "… due to access control checks": not an error of the page.
+      page.on('pageerror', (e) => {
+        if (!/due to access control checks/.test(e.message)) errors.push(String(e));
+      });
       await page.goto(world.url);
       const target = world.news[0]!;
       await expect(row(page, target)).toBeVisible();
