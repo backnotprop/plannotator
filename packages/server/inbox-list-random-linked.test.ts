@@ -266,6 +266,8 @@ function window(machine: Machine, query: string) {
     /** A whole read of its own (never one shared with a window's), by a server that forgot its kept rows. */
     whole: () => {
       Object.assign(machine.server.store, { rowsMemo: null });
+      // Finished rows are kept by the row they were made from (inbox-kept-rows.ts): new ones, and nothing kept answers.
+      for (const peer of live) if (peer.list) peer.list.rows = peer.list.rows.map((row) => ({ ...row }));
       return ask("", `&alone=${++reads}`);
     },
   };
