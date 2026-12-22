@@ -44,8 +44,12 @@ export function mintsRoutineGrant(message: Pick<InboxMessage, "author" | "body" 
   if (!split) return false;
   const skill = split.skills.find((s) => s.name === CREATE_ROUTINE_SKILL.name);
   if (!skill?.included) return false;
-  // The built-in's own list line; a skill of the person's that shares the name reads otherwise.
-  const line = split.block.split("\n").find((l) => l.startsWith(`- \`${CREATE_ROUTINE_SKILL.name}\``)) ?? "";
+  return listsInboxSkill(split.block, CREATE_ROUTINE_SKILL.name);
+}
+
+/** Whether a skills block lists the Inbox's own skill `name`: its list line says so; a skill of the person's that shares the name reads otherwise. */
+export function listsInboxSkill(block: string, name: string): boolean {
+  const line = block.split("\n").find((l) => l.startsWith(`- \`${name}\``)) ?? "";
   return line.includes("(a Plannotator Inbox skill;");
 }
 

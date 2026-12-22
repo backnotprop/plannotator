@@ -12,6 +12,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
+import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -185,6 +186,19 @@ test.each<[string, Writer]>([
   const command = (await w.poll(OWNER)).find((c) => c.id === written.id)!;
   expect(command.body).toContain(WORDS);
   expect(command.slash).toBeUndefined();
+});
+
+// Catches: a skill of the person's that shares a name with one of the Inbox's own commands run in its place.
+test("the Inbox's own commands and skills are words, never a command: Claude keeps their instructions", async () => {
+  const w = await world();
+  const inboxSwarm = { name: SWARM_SKILL.name, root: "plannotator", humanOnly: true } as SkillCatalogEntry;
+  const block = composeInboxSkillsBlock([inboxSwarm], new Map([[SWARM_SKILL.name, { content: "Split the work.", truncated: false, dir: "", path: "" }]]), INBOX_REPLY_SKILL_AUDIENCE);
+  const swarm = await w.reply(`/swarm the docs\n\n${block}`, { own_words: "/swarm the docs" });
+  const own = [];
+  for (const words of ["/ship it today", "/Ship it today", "/side look here", "/btw one more"]) own.push(await w.reply(words));
+  const commands = await w.poll(OWNER);
+  for (const { id } of [swarm, ...own]) expect(commands.find((c) => c.id === id)!.slash).toBeUndefined();
+  expect(commands.find((c) => c.id === swarm.id)!.body).toContain("Split the work.");
 });
 
 // Catches: a slash command in a plain reply to the thread's owner never running (no `slash` on the owner's wake).

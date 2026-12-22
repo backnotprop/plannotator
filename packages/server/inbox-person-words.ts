@@ -1,9 +1,13 @@
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { listsInboxSkill } from "./inbox-routine-grants";
 
 /** `/name args`: the name, then everything after it (later lines included). */
 const SLASH_RE = /^\/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/;
+
+/** The Inbox's own commands (thread/shipCommand.ts, ask/sideCommand.tsx), read in any case as the window reads them. */
+const INBOX_COMMANDS = ["ship", "side", "btw"];
 
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
@@ -25,6 +29,8 @@ export function withSlash(reply: InboxMessage, command: InboxReplyCommand): Inbo
   const words = personWords(reply, command);
   const [, name, args = ""] = SLASH_RE.exec(words) ?? [];
   if (!name) return command;
+  // The Inbox's own names win over a skill that shares them.
+  if (INBOX_COMMANDS.includes(name.toLowerCase()) || listsInboxSkill(splitInboxSkillsBlock(reply.body)?.block ?? "", name)) return command;
   // Without the still-open sentence, as the wake leaves it out. The words are paragraphs of their own there.
   const wake = `\n\n${inboxWakeCommand(command).body}\n\n`;
   const at = wake.indexOf(`\n\n${words}\n\n`);
