@@ -1602,6 +1602,7 @@ export const inboxApi = {
   /**
    * The person's New card: a title, notes and links, in Backlog (or Todo); or sent: `thread_id` is
    * the thread compose's Send just started for it (the card lands in Todo, in that thread's project).
+   * `machine`: made on that linked computer. `initiative`: the tag it starts in, `{ name }` when that computer has none of the name yet.
    */
   createCard: (input: {
     project?: string | null;
@@ -1611,9 +1612,7 @@ export const inboxApi = {
     refs?: string[];
     thread_id?: string;
     idempotency_key?: string;
-    /** The initiative the Board is filtered to: the new card starts in it. */
-    initiative?: string | null;
-  }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards'), { ...input }),
+  }, machine?: string | null, initiative?: string | null | { name: string }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards', undefined, machine), { ...input, initiative }),
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
   setCardInitiative: (id: string, initiative: string | null | { name: string }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), initiative !== null && typeof initiative === 'object' ? { op: 'initiative', name: initiative.name } : { op: 'initiative', initiative }),
