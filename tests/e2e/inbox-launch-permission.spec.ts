@@ -38,24 +38,19 @@
  *     decides the start (Try again after the switch went off still starts in
  *     bypass mode); a full launch asks nothing but a safety check, and that
  *     comes to the card (the plugin's own PermissionRequest hook turns Claude's
- *     skip export off, so only the Inbox hook can carry it). Claude takes no
- *     allow for it from a hook, and shows its own dialog only once the hook
- *     ended (the fake plays this), so the card, "waiting on a safety check",
- *     offers Deny, Deny with a reason and Approve in Terminal. A Deny counts,
- *     and the line never says "waiting on a permission prompt" after it.
- *     Approve in Terminal: the hook prints nothing, Terminal opens attached,
- *     the record states the choice and "within 2 minutes", and the run line
- *     says the session waits on its dialog; approved there, the call goes on.
+ *     skip export off, so only the Inbox hook can carry it), "waiting on a
+ *     safety check": Approve (once, on a phone too), Deny, and on the agent's
+ *     own computer Answer in Terminal. A Deny counts, and the line never says
+ *     "waiting on a permission prompt" after it. Answer in Terminal: the hook
+ *     prints nothing, Terminal opens attached, and the run line says the
+ *     session waits on its dialog; approved there, the call goes on.
  *     In an auto-mode launch (pinned to default mode) a confirm the first time,
  *     then setMode bypassPermissions (the session switches); its next safety
  *     check, the hook input now saying bypass mode, gets the same card, and
  *     with no one in Terminal Claude's dialog blocks the call by itself.
  * 11a. An ask rule of the person's own (`permissions.ask`), not bypass mode:
- *     Claude ignores a hook's allow for it and nothing in the hook input says
- *     so (the fake plays this). Allow once: the record states the click ("You
- *     chose Allow once"), and the run line says the session waits on a
- *     permission prompt. Every card also offers Approve in Terminal (a quiet
- *     link): the hook prints nothing, Terminal opens, and the dialog takes it.
+ *     Approve on the card counts. Answer in Terminal hands the next one over:
+ *     the hook prints nothing, Terminal opens, and the dialog takes it.
  * 11b. Without that consent: Full permissions is never offered, the switch on
  *     starts in auto mode with no allow flag, and Settings says why (the notice
  *     to accept, or bypass turned off in Claude Code's settings).
@@ -106,6 +101,7 @@ const RM_DIST: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command
 /** The person's own `permissions.ask` rule (Claude: "Permission rule Bash(touch:*) requires confirmation"): person-only in any mode. */
 const ASK_TOUCH: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'touch allowed.txt' }, askRule: true };
 const ASK_TOUCH_2: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'touch second.txt' }, askRule: true };
+const RM_CACHE: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'rm -rf packages/inbox/cache' }, safetyCheck: true };
 const RM_BUILD_DIR: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'rm -rf packages/inbox/build' }, safetyCheck: true };
 /** The person accepted Claude Code's bypass notice once (their own user settings). */
 const CONSENT = { skipDangerousModePermissionPrompt: true };
@@ -761,7 +757,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     const starts = fake.starts().length;
     const asked = fake.permissions().length;
     writeConfig({ inboxLaunch: { enabled: true, fullPermissions: false } });
-    fake.configure({ fault: null, prompts: [BUILD, RM_DIST, RM_BUILD_DIR] });
+    fake.configure({ fault: null, prompts: [BUILD, RM_DIST, RM_CACHE, RM_BUILD_DIR] });
     await pane(page).locator('[data-run="failed"] [data-run-retry]').click();
     // The session the record describes: bypass mode on argv; the Inbox's hook all the same, never Claude's export.
     const started = await waitFor('the start after Try again', () => fake.starts()[starts]);
@@ -772,19 +768,20 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     expect(started.settings?.permissions).toEqual({ allow: ['mcp__plannotator__plannotator_inbox', expect.stringContaining('/inbox/uploads/**')] });
     expect(await waitFor('the build run', () => fake.permissions()[asked])).toMatchObject({ outcome: 'ran', asked: false });
     // Bypass mode's safety check still asks (the plugin's hook keeps Claude from waiving it): it comes to the card.
-    // Claude takes no allow for it from a hook: Deny, Deny with a reason, or Approve in Terminal; no mode switch.
+    // Approve once, Deny, or this computer's Terminal; never a rule or a mode.
     const c = card(page);
     await expect(c.locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
     await expect(c.locator('.pc-head .pc-sub')).toHaveText('is waiting on a safety check');
-    await expect(c.locator('.pc-row button')).toHaveText(['Continue in Terminal', 'Deny', 'Deny with a reason']);
-    await expect(c.locator('[data-perm-mode], [data-perm="once"]')).toHaveCount(0);
+    await expect(c.locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
+    await expect(c.locator('[data-perm-mode], [data-perm="session"], [data-perm="always"]')).toHaveCount(0);
+    await expect(c.locator('[data-perm="terminal"]')).toHaveText('Answer in Terminal');
     await expect(c.locator('[data-perm-note]')).toContainText('2 minutes');
     await page.mouse.move(0, 0);
     await shot(page, 'full-launch-safety-check');
     // The same card on a phone (390 wide).
     const mobile = await phone.newPage();
     await mobile.goto(page.url());
-    await expect(card(mobile).locator('.pc-row button')).toHaveText(['Continue in Terminal', 'Deny', 'Deny with a reason']);
+    await expect(card(mobile).locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
     await card(mobile).locator('footer').scrollIntoViewIfNeeded();
     await shot(mobile, 'full-launch-safety-check-phone');
     // A deny counts. The host's view from before the answer still shows the prompt: never "waiting on a permission
@@ -801,13 +798,18 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     expect(lines[0]).toBe('waiting_answer');
     expect(lines).not.toContain('waiting_terminal');
     fake.configure({ holdPrompts: false });
-    // Approve in Terminal: the hook says nothing, so Claude's own dialog comes up, and Terminal opens attached to it.
-    await expect(card(page).locator('.pc-title')).toHaveText('rm -rf packages/inbox/build', { timeout: 30_000 });
-    // Pressed on the phone: Terminal opens on the computer the agent runs on.
+    // Approved on the phone: the call runs.
+    await expect(card(mobile).locator('.pc-title')).toHaveText('rm -rf packages/inbox/cache', { timeout: 30_000 });
     await armed(mobile);
+    await card(mobile).locator('[data-perm="once"]').click();
+    expect(await waitFor('the allowed check', () => fake.permissions()[asked + 2])).toMatchObject({ outcome: 'ran', ignoredAllow: false, mode: 'bypassPermissions' });
+    await expect(record(page, 'once')).toContainText('You approved');
+    // Answer in Terminal: the hook says nothing, so Claude's own dialog decides, and Terminal opens attached to it.
+    await expect(card(page).locator('.pc-title')).toHaveText('rm -rf packages/inbox/build', { timeout: 30_000 });
+    await armed(page);
     const hooked = fake.hooks().length;
     const opened = fake.osascript().length;
-    await card(mobile).locator('[data-perm="terminal"]').click();
+    await card(page).locator('[data-perm="terminal"]').click();
     expect(await waitFor('the hook ended', () => fake.hooks()[hooked])).toMatchObject({ stdout: '', exitCode: 0 });
     const attach = ((await readThread(page, threadId)) as { attach_command?: string }).attach_command;
     expect(attach).toMatch(new RegExp(`^cd '${world.project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}' && claude attach [0-9a-f]{8}$`));
@@ -827,7 +829,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     await shot(mobile, 'approve-in-terminal-phone');
     // The person approves it in Claude Code's dialog: the call goes on.
     fake.configure({ localAnswer: await sessionOf(page, threadId) });
-    expect(await waitFor('the safety check', () => fake.permissions()[asked + 2])).toMatchObject({ outcome: 'local', mode: 'bypassPermissions' });
+    expect(await waitFor('the safety check', () => fake.permissions()[asked + 3])).toMatchObject({ outcome: 'local', mode: 'bypassPermissions' });
     fake.configure({ localAnswer: null });
   } finally {
     writeConfig({ inboxLaunch: { enabled: true, fullPermissions: false } });
@@ -837,7 +839,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   // A launch in auto mode (the switch off), with bypass allowed: Full permissions is offered.
   const before = fake.permissions().length;
   const next = fake.starts().length;
-  fake.configure({ prompts: [BUILD, RM_DIST], safetyBlockMs: 1_500 });
+  fake.configure({ prompts: [BUILD, RM_DIST], safetyBlockMs: 8_000 });
   await launch(page, 'Run the Inbox tests, then switch me to full permissions.');
   const auto = await waitFor('the auto start', () => fake.starts()[next]);
   expect(auto.argv.slice(-3)).toEqual(['--allow-dangerously-skip-permissions', '--permission-mode', 'auto']);
@@ -865,11 +867,11 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   await expect(record(page, 'full')).toContainText('You approved and switched to Full permissions');
   // Now in bypass mode (its hook input says so), this auto launch's safety check gets the bypass card too.
   await expect(card(page).locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
-  await expect(card(page).locator('.pc-row button')).toHaveText(['Continue in Terminal', 'Deny', 'Deny with a reason']);
+  await expect(card(page).locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
   await expect(card(page).locator('[data-perm-mode]')).toHaveCount(0);
   await armed(page);
   await card(page).locator('[data-perm="terminal"]').click();
-  // No one approves it: Claude's dialog, up only once the hook ended, blocks the call by itself (its own deadline).
+  // No one approves it: Claude refuses the call by itself (its own deadline).
   const blocked = await waitFor('the safety check', () => fake.permissions()[before + 1]);
   expect(blocked).toMatchObject({ outcome: 'autoblocked', mode: 'bypassPermissions' });
   expect(blocked.output).toBeNull();
@@ -877,43 +879,30 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   fake.configure({ safetyBlockMs: undefined });
 });
 
-test('an ask rule, not in bypass mode: Allow once is stated as the click and the run line says Claude still waits; Approve in Terminal, offered on every card, hands it to Claude\'s dialog', async () => {
+test('an ask rule, not in bypass mode: Approve on the card counts, and Answer in Terminal hands the next one to Claude\'s dialog', async () => {
   const { page, fake } = world;
   const before = fake.permissions().length;
   fake.configure({ prompts: [ASK_TOUCH, ASK_TOUCH_2] });
   const { threadId } = await launch(page, 'Touch two files.');
   const c = card(page);
   await expect(c.locator('.pc-title')).toHaveText('touch allowed.txt', { timeout: 30_000 });
-  // The ordinary card: the allows, and Approve in Terminal as a quiet link under them.
   await expect(c.locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
-  await expect(c.locator('button.pc-link[data-perm="terminal"]')).toHaveText('Continue in Terminal');
+  await expect(c.locator('button.pc-link[data-perm="terminal"]')).toHaveText('Answer in Terminal');
   await page.mouse.move(0, 0);
   await shot(page, 'ask-rule-card');
-  // Allow once: Claude ignores it (an ask rule wants a person), and keeps its own dialog.
-  const hooked = fake.hooks().length;
-  await answer(page, { choice: 'Allow once' });
-  await waitFor('the hook answered', () => fake.hooks()[hooked]);
-  // The record states the click, never that it took; the run line tells the truth.
-  await expect(record(page, 'once')).toHaveCount(1);
-  await expect(record(page, 'once').locator('.pc-rec-verb')).toHaveText('You approved');
-  await expect(pane(page).locator('[data-run="waiting_terminal"]')).toContainText('Claude Code is waiting on a permission prompt', { timeout: 20_000 });
-  await page.mouse.move(0, 0);
-  await shot(page, 'ask-rule-allow-ignored');
   const settledOf = (command: string) => fake.permissions().slice(before).find((r) => r.input.command === command);
-  expect(settledOf('touch allowed.txt')).toBeUndefined();
-  fake.configure({ localAnswer: await sessionOf(page, threadId) });
-  expect(await waitFor('the first ask', () => settledOf('touch allowed.txt'))).toMatchObject({ outcome: 'local', ignoredAllow: true });
-  fake.configure({ localAnswer: null });
-  // The next one: Approve in Terminal. No decision, Terminal opens, and the person approves it in Claude's dialog.
+  await answer(page, { choice: 'Allow once' });
+  expect(await waitFor('the first ask', () => settledOf('touch allowed.txt'))).toMatchObject({ outcome: 'ran', ignoredAllow: false });
+  await expect(record(page, 'once').locator('.pc-rec-verb')).toHaveText('You approved');
   await expect(card(page).locator('.pc-title')).toHaveText('touch second.txt', { timeout: 30_000 });
   await armed(page);
-  const hooked2 = fake.hooks().length;
+  const hooked = fake.hooks().length;
   const opened = fake.osascript().length;
   await card(page).locator('[data-perm="terminal"]').click();
-  expect(await waitFor('the hook ended', () => fake.hooks()[hooked2])).toMatchObject({ stdout: '', exitCode: 0 });
+  expect(await waitFor('the hook ended', () => fake.hooks()[hooked])).toMatchObject({ stdout: '', exitCode: 0 });
   await waitFor('osascript', () => fake.osascript()[opened]);
-  const handed = record(page, 'terminal');
-  await expect(handed.locator('.pc-rec-verb')).toHaveText('You continued in Terminal');
+  await expect(record(page, 'terminal').locator('.pc-rec-verb')).toHaveText('You continued in Terminal');
+  await expect(pane(page).locator('[data-run="waiting_terminal"]')).toContainText('Claude Code is waiting on a permission prompt', { timeout: 20_000 });
   fake.configure({ localAnswer: await sessionOf(page, threadId) });
   expect(await waitFor('the second ask', () => settledOf('touch second.txt'))).toMatchObject({ outcome: 'local', output: null });
   fake.configure({ localAnswer: null });

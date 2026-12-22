@@ -73,6 +73,7 @@ function lsofPresence(pids: readonly number[], presenceDir: string): Promise<Map
         // Any other locale prints a path's non-ASCII bytes as `\xc3`.
         env: { ...childEnv(), LC_ALL: "en_US.UTF-8" },
         stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
       });
     } catch {
       return finish(null);
