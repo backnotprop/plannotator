@@ -8,7 +8,7 @@
  * later. Opening a thread is a look, not an act, so it never sets it. Tidying from the list (a star, Priority, a
  * snooze, archive, a tag, mark read or unread) and anything an agent does never sets it.
  *
- * While on, the list is one list, newest first by that time, whatever the view (Smart groups, Simple list or Agents):
+ * While on, the list is one list, newest first by that time, whatever the view (Simple list or Agents):
  * the owner asked for "the most recent ones I actually interacted with", so a minute-old act in Quiet never draws
  * under a week-old one in Waiting on you. It is Simple list's own drawing (InboxList.tsx draws List while
  * `ListSort.by` is set; listView.ts `flatRows`), its folded Snoozed band included; the view chosen in the ⋮ menu is

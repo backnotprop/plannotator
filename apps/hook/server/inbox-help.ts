@@ -344,7 +344,7 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
-  /** Agents rank Priority (experimental `priority-ranking`). Off (the default), the guide says nothing of it. */
+  /** Agents rank Priority (experimental `priority-ranking`, on by default). Off, the guide says nothing of it. */
   ranking?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;

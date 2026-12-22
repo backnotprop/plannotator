@@ -224,11 +224,7 @@ test('the list, while a session opened by hand works', async ({ browser }) => {
   await state(studio, true);
   const desk = await open(browser);
   await desk.goto(studio.url);
-  // Both threads tell, ask nothing: they wait folded under Quiet.
-  const band = desk.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  await expect(band).toBeVisible({ timeout: 15_000 });
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(desk.locator(`.ib-lbody [data-section-id="quiet"] [data-row="${studio.thread}"]`)).toBeVisible();
+  await expect(desk.locator(`.ib-lbody [data-row="${studio.thread}"]`)).toBeVisible({ timeout: 15_000 });
   await desk.waitForTimeout(1_500);
   await shoot(desk, 'list.png');
   await desk.context().close();

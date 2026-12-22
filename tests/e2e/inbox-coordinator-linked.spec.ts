@@ -234,22 +234,19 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   // The person read both; then the coordinator writes: its row goes to the top, unread.
   // Return in the same window. Reloading here races the reply against the first linked list read,
   // which adopts everything. A settled list holds new agent activity behind Show.
-  for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
+  for (const thread of [chat, other]) {
     await row(thread).click();
     await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
     await page.goBack();
-    await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
-    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([...left]);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([other, chat]);
   }
   await say(CHAT_SESSION, '', 'The signing fix passed. Alice Moreno still has the changelog.', chat);
   const notice = page.locator('[data-inbox-notice]');
   await expect(notice).toContainText('Release week', { timeout: 20_000 });
-  expect(await drawn(page)).toEqual([]);
+  expect(await drawn(page)).toEqual([other, chat]);
   await notice.click();
-  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat]);
+  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat, other]);
   await expect(row(chat)).toHaveClass(/\bib-u\b/);
-  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
-  await expect.poll(() => drawn(page)).toEqual([chat, other]);
   await expect(row(other)).not.toHaveClass(/\bib-u\b/);
   await shot('02b-the-coordinator-wrote');
 

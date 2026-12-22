@@ -58,7 +58,7 @@ describe("the person's Priority in the store", () => {
     expect(store.priorities().threads[0]!.at).toBe(first);
     expect(told).toBe(1);
 
-    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ v: 1, threads: [{ thread_id: a.thread_id, at: first }], off: [] });
+    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ v: 1, threads: [{ thread_id: a.thread_id, at: first, by_person: true }], off: [] });
     expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
 
     const before = store.setPriority(a.thread_id, false);
@@ -67,7 +67,7 @@ describe("the person's Priority in the store", () => {
     expect(existsSync(file(dir))).toBe(false);
 
     expect(store.restorePriority(a.thread_id, before)).toEqual({ at: null, off_at: null });
-    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first }]);
+    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
     // None of it is a store line.
     expect(store.cursor()).toBe(cursor);
 
@@ -95,7 +95,7 @@ describe("the person's Priority in the store", () => {
     // Archive's Undo: unarchive, then the add comes back with its first time.
     store.resolveThread(a.id, false, "person");
     store.restorePriority(a.thread_id, { at: first, off_at: null });
-    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first }]);
+    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
 
     // An agent's resolve_message ends it too.
     store.resolveThread(a.id, true, "agent");

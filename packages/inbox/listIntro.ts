@@ -113,5 +113,3 @@ export function rowsIntroScene(t: number): RowsIntroScene {
   };
 }
 
-/** The rows' crossfade on each change of look in a preview (ListLookIntro.tsx `PreviewList`), ms (none under reduced motion). */
-export const LIST_INTRO_SWAP_MS = 150;
