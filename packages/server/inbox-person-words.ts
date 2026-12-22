@@ -27,20 +27,6 @@ function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
   return (reply.own_words ?? (reply.reply_to ? "" : withoutInboxSkillsBlock(reply.body))).trim();
 }
 
-/** `//name …`, the person's way to write `/name …` to the agent as words: one slash of it goes. */
-function withoutEscape(words: string, command: InboxReplyCommand): InboxReplyCommand {
-  const at = `\n\n${command.body}\n\n`.indexOf(`\n\n${words}\n\n`);
-  if (at < 0) return command;
-  const context = command.context;
-  const stillOpenAt = context?.still_open_at;
-  return {
-    ...command,
-    body: command.body.slice(0, at) + command.body.slice(at + 1),
-    // The still-open sentence's place in the body moves with it.
-    ...(context && typeof stillOpenAt === "number" && stillOpenAt > at ? { context: { ...context, still_open_at: stillOpenAt - 1 } } : {}),
-  };
-}
-
 /**
  * The finished wake with `slash` (connection.ts) when the person's own words are a slash command: its name and
  * arguments read from those words alone, and `body`, what of the wake still goes to the agent once the command runs
@@ -48,7 +34,6 @@ function withoutEscape(words: string, command: InboxReplyCommand): InboxReplyCom
  */
 export function withSlash(reply: InboxMessage, command: InboxReplyCommand): InboxReplyCommand {
   const words = personWords(reply, command);
-  if (words.startsWith("//") && SLASH_RE.test(words.slice(1))) return withoutEscape(words, command);
   const [, name, args = ""] = SLASH_RE.exec(words) ?? [];
   if (!name) return command;
   // The Inbox's own names win over a skill that shares them.

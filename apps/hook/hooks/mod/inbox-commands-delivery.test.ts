@@ -228,8 +228,8 @@ describe('a slash command sent from the Inbox', () => {
 
   // Catches: an Inbox message resetting the session (`/clear`), running a bundled skill or an MCP prompt, or one of
   // these running because a command of the person's shares its name.
-  test("a built-in, one of Claude Code's own plugins' commands and an MCP prompt never run: their words go in as words", async () => {
-    const { session, reply } = await world()
+  test("a built-in, one of Claude Code's own plugins' commands and an MCP prompt never run: their words go in as words, and the thread says so", async () => {
+    const { session, reply, delivery } = await world()
     // Sources and plugin names as `$.command.list` gives them on Claude Code 2.1.355.
     session.host.commands = [
       ...COMMANDS,
@@ -241,6 +241,8 @@ describe('a slash command sent from the Inbox', () => {
     for (const words of ['/clear', '/loop 5m check the deploy', '/diff', '/srv:summarize', '/unknown one']) {
       const id = await reply(words, words)
       expect(await wakeOf(session, id)).toContain(`\n\n${words}\n\n`)
+      await until('the thread to say it did not run', async () => (await delivery(id))?.slash)
+      expect((await delivery(id))!.slash).toEqual({ name: words.slice(1).split(' ')[0]!, ran: false })
     }
     await Bun.sleep(500)
     expect(session.host.ran).toEqual([])
@@ -307,12 +309,29 @@ describe('a slash command sent from the Inbox', () => {
     expect((await tag())!.delivery!.slash).toEqual({ name: 'mattpocock-skills:grill-me', ran: true })
   }, 60_000)
 
-  // Catches: an engine without `$.command.run` (or the switch off) losing the person's words.
+  // Catches: no way to write to Claude about a command without running it, the extra slash reaching Claude, or a slash
+  // taken from words that name no command.
+  test('//name goes in as /name in words: nothing runs, and what is not a name keeps both slashes', async () => {
+    const { session, reply, delivery } = await world()
+    const escaped = await reply('k1', '//mattpocock-skills:grill-me is what I meant\n\n//tdd too')
+    expect(await wakeOf(session, escaped)).toContain('\n\n/mattpocock-skills:grill-me is what I meant\n\n//tdd too\n\n')
+    await until('the reply to read delivered', () => delivery(escaped))
+    const quoted = await reply('k2', '> What next?\n\n//tdd first')
+    expect(await wakeOf(session, quoted)).toContain('> What next?\n\n/tdd first\n\n')
+    await until('the reply to read delivered', () => delivery(quoted))
+    const comment = await reply('k3', '// TODO is all it says')
+    expect(await wakeOf(session, comment)).toContain('\n\n// TODO is all it says\n\n')
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
+  // Catches: an engine without `$.command.run` (or the switch off) losing the person's words, or a slash of them.
   test('a session that cannot run commands gets the words as before', async () => {
-    const { session, reply } = await world({ runs: false })
+    const { session, reply, delivery } = await world({ runs: false })
     const id = await reply('k1', '/mattpocock-skills:grill-me now')
     const wake = await wakeOf(session, id)
     expect(wake).toContain('\n\n/mattpocock-skills:grill-me now\n\n')
+    await until('the reply to read delivered', () => delivery(id))
+    expect(await wakeOf(session, await reply('k2', '//todo stays'))).toContain('\n\n//todo stays\n\n')
   }, 40_000)
 })
 

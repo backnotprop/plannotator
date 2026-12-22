@@ -136,7 +136,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { commandStartsWake, InboxSlashCommands } from './inbox-commands'
+import { commandStartsWake, InboxSlashCommands, withoutEscape } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
@@ -2706,7 +2706,7 @@ export class InboxLink {
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
-    const text = inboxWakeTogetherText(slash ? [commandStartsWake(command, slash)] : group)
+    const text = inboxWakeTogetherText(slash ? [commandStartsWake(command, slash)] : this.host.runCommand ? group.map(withoutEscape) : group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
@@ -2724,6 +2724,8 @@ export class InboxLink {
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
     if (slash) this.slashCommands.hold(command.id, slash)
+    // Not a command this session may run: words, and the thread says it did not run.
+    else if (this.host.runCommand) for (const one of group) if (one.slash) this.slashOutcomes.set(one.id, { name: one.slash.name, ran: false })
     this.host.debug(`inbox: delivering ${command.type} ${ids.join(', ')}${turn ? ` into the running turn ${turn}` : ''}`)
     // Watched by the tick from here until the engine answers (`watchHandover`).
     const since = await this.host.now()
@@ -2775,6 +2777,7 @@ export class InboxLink {
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
       // No turn went in: nothing runs after it (a dropped reply is delivered again, and decided again then).
       this.slashCommands.forget(command.id)
+      for (const id of ids) this.slashOutcomes.delete(id)
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
