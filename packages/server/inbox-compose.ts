@@ -34,7 +34,7 @@
  */
 
 import { inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
-import { inboxCommentDraftUploadIds } from "@plannotator/shared/inbox/comment-drafts";
+import { inboxCommentDraftUploadIdsAsync } from "@plannotator/shared/inbox/comment-drafts";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { inboxHasUnsent, inboxRowArchived } from "@plannotator/shared/inbox/list";
@@ -54,7 +54,7 @@ import {
   receiveInboxUpload,
   removeInboxAttachmentFiles,
   removeInboxUploads,
-  sweepInboxUploads,
+  sweepInboxUploadsAsync,
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
@@ -63,7 +63,7 @@ import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
 import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
-import { perfPhase, syncSection } from "./inbox-perf";
+import { perfPhase } from "./inbox-perf";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -586,28 +586,37 @@ export function createInboxCompose(options: {
       .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))
       .sort(newestDraftFirst);
 
-  /** Forget uploads older than a day that no draft names, and the blobs only they held. */
-  const sweep = () => {
-    try {
-      // Every sweep, not only when an upload may go: this also removes a deleted thread's comment drafts.
-      const commentDrafts = syncSection("timer:upload-sweep:comment-drafts", () => inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null));
-      sweepInboxUploads(store.dir, {
-        keep: () => {
-          const keep = inboxDraftUploadIds(store.dir);
-          // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-          for (const id of store.replyDraftUploadIds()) keep.add(id);
-          for (const id of store.commentPictureUploadIds()) keep.add(id);
-          for (const id of options.keepUploads?.() ?? []) keep.add(id);
-          for (const id of commentDrafts) keep.add(id);
-          return keep;
-        },
-        usedBlobs: () => store.usedBlobs(),
-        now: now().getTime(),
-        stage: (name, run) => syncSection(`timer:upload-sweep:${name}`, run),
-      });
-    } catch {
-      // Best effort: the next sweep tries again.
-    }
+  /** Forget uploads older than a day that no draft names, and the blobs only they held, off the event loop. */
+  let sweeping: Promise<void> | null = null;
+  const sweep = (): Promise<void> => {
+    if (sweeping) return sweeping;
+    const run = (async () => {
+      try {
+        // Every sweep, not only when an upload may go: this also removes a deleted thread's comment drafts.
+        // Check existence via in-memory `store.message` rather than reading evicted thread files from disk.
+        const commentDrafts = await inboxCommentDraftUploadIdsAsync(store.dir, (threadId: string) => store.message(threadId)?.thread_id === threadId);
+        await sweepInboxUploadsAsync(store.dir, {
+          keep: () => {
+            const keep = inboxDraftUploadIds(store.dir);
+            // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
+            for (const id of store.replyDraftUploadIds()) keep.add(id);
+            for (const id of store.commentPictureUploadIds()) keep.add(id);
+            for (const id of options.keepUploads?.() ?? []) keep.add(id);
+            for (const id of commentDrafts) keep.add(id);
+            return keep;
+          },
+          usedBlobs: () => store.usedBlobs(),
+          now: now().getTime(),
+        });
+      } catch {
+        // Best effort: the next sweep tries again.
+      }
+    })();
+    sweeping = run;
+    void run.finally(() => {
+      if (sweeping === run) sweeping = null;
+    });
+    return run;
   };
 
   /**

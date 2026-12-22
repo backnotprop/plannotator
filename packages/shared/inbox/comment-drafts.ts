@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { INBOX_COMMENT_PICTURES_MAX, INBOX_MESSAGE_COMMENT_TEXT_MAX, inboxCommentPicture, isInboxId } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
@@ -149,6 +150,39 @@ export function inboxCommentDraftUploadIds(inboxDir: string, threadExists: (thre
     if (!threadExists(draft.thread_id)) {
       try {
         unlinkSync(path);
+      } catch {}
+      continue;
+    }
+    for (const image of draft.images) {
+      const upload = inboxCommentPicture(image.path);
+      if (upload) keep.add(upload.upload_id);
+    }
+  }
+  return keep;
+}
+
+/** Non-blocking `inboxCommentDraftUploadIds` for the background upload sweep. */
+export async function inboxCommentDraftUploadIdsAsync(inboxDir: string, threadExists: (threadId: string) => boolean): Promise<Set<string>> {
+  const keep = new Set<string>();
+  let names: string[] = [];
+  try {
+    names = (await readdir(folder(inboxDir))).filter((name) => name.endsWith(".json"));
+  } catch {
+    return keep;
+  }
+  for (const name of names) {
+    const path = join(folder(inboxDir), name);
+    let draft: InboxCommentDraft | null = null;
+    try {
+      draft = parse(await readFile(path, "utf8"));
+    } catch {
+      continue;
+    }
+    if (!draft) continue;
+    if (FAR_REASON_KEY.test(draft.key)) continue;
+    if (!threadExists(draft.thread_id)) {
+      try {
+        await unlink(path);
       } catch {}
       continue;
     }
