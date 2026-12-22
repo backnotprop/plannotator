@@ -59,6 +59,7 @@ afterEach(() => {
   root = null;
   host = null;
   clearFileDrafts();
+  if (hasDom) sessionStorage.clear();
   globalThis.fetch = realFetch;
   for (const restore of restores.splice(0).reverse()) restore();
 });

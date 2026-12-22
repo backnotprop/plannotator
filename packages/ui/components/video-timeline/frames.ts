@@ -269,7 +269,7 @@ export class FilmFrames {
 
   /** Whether the seek that landed shows `time`, not what was there before or the last picture of half a file. */
   private async shows(film: HTMLVideoElement, time: number, seen: { at: number | null }): Promise<boolean> {
-    if (!showsItsMoment(film)) return false;
+    if (!showsItsMoment(film) || Math.abs(film.currentTime - time) > 0.5) return false;
     if (typeof film.requestVideoFrameCallback !== 'function' || document.hidden) return true;
     for (let i = 0; i < 25 && !this.closed; i++) {
       if (seen.at !== null && Math.abs(seen.at - time) < 1) return true;

@@ -106,7 +106,6 @@ export function readRowWords(key: string): (RowDraft & { files: readonly InboxUp
 /** For tests: forget every kept draft. */
 export function clearFileDrafts(): void {
   drafts.clear();
-  if (typeof window !== 'undefined') window.sessionStorage?.clear();
 }
 
 /** A viewer comment's draft, as the pane puts it back. */
