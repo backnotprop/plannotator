@@ -125,7 +125,16 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect(world.saved()).toEqual({ fullPermissions: false, enabled: true });
     expect(world.launch.enabled()).toBe(true);
     expect(await world.launch.composeBlock()).toBeDefined();
-    expect((await world.post({ full_permissions: true })).status).toBe(200);
+    expect((await world.post({ full_permissions: true, serverSession: "srv" }, { origin: "http://127.0.0.1:4000" })).status).toBe(200);
+  });
+
+  test("full permissions are the person's press in a window: an agent's bare call changes nothing", async () => {
+    const world = setup({ enabled: null, fullPermissions: false });
+    const origin = { origin: "http://127.0.0.1:4000" };
+    for (const [body, headers] of [[{}, {}], [{ serverSession: "srv" }, {}], [{}, origin]] as const) {
+      expect(await world.post({ full_permissions: true, ...body }, headers)).toMatchObject({ status: 403, body: { code: "window_only" } });
+    }
+    expect(world.saved().fullPermissions).toBe(false);
   });
 
   test("off, it refuses only new starts: an agent already started keeps Stop, Delete, Try again, Trust, Open and its permission hook", async () => {
