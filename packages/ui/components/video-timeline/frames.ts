@@ -182,7 +182,13 @@ export class FilmFrames {
       if (this.closed) break;
       const job = this.next();
       if (!job) {
-        if (this.film && !this.slow && !frameLengths.has(this.options.key)) await this.measure(this.film);
+        if (this.slow) {
+          // Its few frames are read: what is still wanted is never coming, and asking on would never yield.
+          this.wanted = [];
+          this.peeked = null;
+          break;
+        }
+        if (this.film && !frameLengths.has(this.options.key)) await this.measure(this.film);
         if (this.wanted.length > 0 || this.peeked !== null) continue;
         break;
       }
