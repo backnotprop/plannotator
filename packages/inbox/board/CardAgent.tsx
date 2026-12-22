@@ -414,7 +414,7 @@ export function CardHolder({
   const [failed, setFailed] = useState<string | null>(null);
   if (!agent) return { who: null, delivery: null };
   const known = agent.session ? groups?.flatMap((g) => g.agents).find((a) => a.session === agent.session || (a.launch && `launch:${a.launch.id}` === agent.session)) : undefined;
-  const name = target ? nameOf(target) : ((agent.session && agent.host ? nameOf({ session: agent.session, host: agent.host }) : null) ?? card.sent?.session_name ?? null);
+  const name = target ? nameOf(target) : (card.sent?.session_name ?? (agent.session && agent.host ? nameOf({ session: agent.session, host: agent.host }) : null));
   const waiting = isInboxCardSentWaiting(card);
   // Only while there is something to say: once it has the message and works, its name and state are enough.
   const quiet = row?.delivery?.state === 'delivered';
