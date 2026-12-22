@@ -179,7 +179,14 @@ export class FilmFrames {
       document.body.append(film);
     }
     this.film = film;
-    return (await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS)) ? film : null;
+    if (!(await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS))) return null;
+    // A first seek nobody watches makes Chrome load a WebM's index; watched, it reads through the whole film instead.
+    if (!this.closed && film.duration > 1) {
+      const there = once(film, 'seeked', SEEK_TIMEOUT_MS);
+      film.currentTime = 0.1;
+      await there;
+    }
+    return film;
   }
 
   private get slow(): boolean {
