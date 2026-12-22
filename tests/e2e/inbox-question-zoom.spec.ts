@@ -70,7 +70,7 @@ for (const one of [
   { name: 'a Pixel 7, Chromium', browser: 'chromium' as const, phone: true, context: devices['Pixel 7'] },
   { name: 'an iPhone 15, WebKit', browser: 'webkit' as const, phone: true, context: devices['iPhone 15'] },
 ])
-  test(`${one.name}: the zoom on an option opens the file viewer over this question's options, with the comment box and pen`, async () => {
+  test(`${one.name}: the zoom on an option opens over this question's options (a computer: the lightbox, the viewer one step away; a phone: the viewer), with the comment box and pen`, async () => {
     const browser = await (one.browser === 'webkit' ? webkit.launch({ args: [] }) : chromium.launch());
     try {
       const { defaultBrowserType: _, ...context } = one.context as (typeof devices)[string];
@@ -83,6 +83,27 @@ for (const one of [
       await page.waitForTimeout(500);
 
       await (one.phone ? zoom.tap() : zoom.click());
+      if (!one.phone) {
+        const box = page.locator('[data-image-lightbox]');
+        await expect(box).toHaveAttribute('aria-label', /, image 2 of 3$/);
+        await page.keyboard.press('ArrowRight');
+        await expect(box).toHaveAttribute('aria-label', /, image 3 of 3$/);
+        // The end: the next question's pictures never follow.
+        await page.keyboard.press('ArrowRight');
+        await page.waitForTimeout(300);
+        await expect(box).toHaveAttribute('aria-label', /, image 3 of 3$/);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await expect(box).toHaveAttribute('aria-label', /, image 1 of 3$/);
+        // The start: not the picture in the text above it.
+        await page.keyboard.press('ArrowLeft');
+        await page.waitForTimeout(300);
+        await expect(box).toHaveAttribute('aria-label', /, image 1 of 3$/);
+        await page.keyboard.press('ArrowRight');
+        await expect(box).toHaveAttribute('aria-label', /, image 2 of 3$/);
+        await page.locator('[data-lightbox-open-viewer]').click();
+        await expect(box).toHaveCount(0);
+      }
       await expect(pane(page)).toHaveAttribute('data-full-view', '');
       await expect(caption(page)).toHaveAttribute('data-option-caption', 'B');
       await expect(caption(page)).toContainText('Quiet hover menu');
@@ -93,19 +114,9 @@ for (const one of [
       expect(page.url()).toContain('set=');
 
       if (!one.phone) {
+        await pane(page).locator('[data-image-zoom-stage]').first().focus();
         await page.keyboard.press('ArrowRight');
         await expect(caption(page)).toHaveAttribute('data-option-caption', 'C');
-        // The end: the next question's pictures never follow.
-        await page.keyboard.press('ArrowRight');
-        await page.waitForTimeout(300);
-        await expect(caption(page)).toHaveAttribute('data-option-caption', 'C');
-        await page.keyboard.press('ArrowLeft');
-        await page.keyboard.press('ArrowLeft');
-        await expect(caption(page)).toHaveAttribute('data-option-caption', 'A');
-        // The start: not the picture in the text above it.
-        await page.keyboard.press('ArrowLeft');
-        await page.waitForTimeout(300);
-        await expect(caption(page)).toHaveAttribute('data-option-caption', 'A');
         await page.keyboard.press('Escape');
         await expect(pane(page)).toHaveCount(0);
       }

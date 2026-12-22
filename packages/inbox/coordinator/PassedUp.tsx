@@ -7,7 +7,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { createPortal } from 'react-dom';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
-import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
@@ -118,7 +118,7 @@ function questionAt(q: InboxQuestion, thread: InboxThread): string | null {
 /** The Start or Send back, or with `inWords` the person's first reply after the plan. */
 function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): string | null {
   const at = thread.messages.findIndex((m) => m.id === messageId);
-  const later = thread.messages.slice(at + 1).filter((m) => m.author.kind === 'person');
+  const later = thread.messages.slice(at + 1).filter((m) => isPersonAuthor(m.author));
   return (inWords ? later.find((m) => !isInboxNote(m)) : later.find((m) => m.plan_result?.message_id === messageId))?.created_at ?? null;
 }
 
@@ -306,7 +306,7 @@ function PlanItem({ message, thread, onOpen, onSent }: { message: InboxMessageWi
   }, [message.id, thread.messages, thread.thread_id, onOpen, onSent]);
   if (!plan || !state) return null;
   return (
-    <div className="ib-co-pu-card ib-co-pu-plan" data-co-passed-up-plan={message.id}>
+    <div className="ib-co-pu-card ib-pc-slot" data-co-passed-up-plan={message.id}>
       <PlanCard message={message} plan={plan} state={state} share={share} live />
     </div>
   );

@@ -17,7 +17,7 @@ import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
 import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
-import { SidebarTrigger, useSidebar } from '../shell/sidebar';
+import { PhoneSidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
@@ -33,7 +33,7 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty, leadParts } from './rowLead';
 import { TidyMenu, type TidyController } from './Tidy';
-import { useDesktopHeadFold } from '../shell/DesktopRail';
+import { useDesktopHeadFold } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { machineTakes, type MachinesModel } from '../machines';
@@ -962,7 +962,7 @@ export function InboxList(props: InboxListProps) {
     >
       {pick.bar}
       <div ref={headEl} className="ib-lhead" hidden={pick.on}>
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         {props.onRefresh ? (
           <h1 dir="auto" className="ib-lhead-h">
             {/* Two tooltips, each on its own part: the name's (a project's full name and folder, never beside the name;
@@ -1036,7 +1036,7 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
-      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
+      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}
@@ -1143,8 +1143,8 @@ export function InboxList(props: InboxListProps) {
 }
 
 const DesktopListRow = memo(function DesktopListRow(props: ListRowProps & { skipped?: boolean }) {
-  const { buttonRef, drawn } = useDesktopRowLayout(props);
-  return <ListRow {...props} buttonRef={buttonRef} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
+  const { buttonRef, drawn, pinColumn } = useDesktopRowLayout(props);
+  return <ListRow {...props} buttonRef={buttonRef} pinColumn={pinColumn} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
 }, sameListRow);
 
 export const ListRow = memo(

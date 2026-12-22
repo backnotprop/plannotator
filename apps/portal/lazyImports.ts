@@ -60,9 +60,9 @@ export const LAZY_IMPORTS: readonly LazyImport[] = [
 /**
  * Every chunk check-budgets.ts holds out of the first load: each lazy part
  * above, and the parts that load on first use without a redirect (the
- * diagram blocks, already lazy in every app).
+ * diagram blocks and the selection-to-Markdown converter, lazy in every app).
  */
-export const LAZY_CHUNKS: readonly string[] = [...new Set([...LAZY_IMPORTS.map((e) => e.chunk), 'MermaidBlock'])];
+export const LAZY_CHUNKS: readonly string[] = [...new Set([...LAZY_IMPORTS.map((e) => e.chunk), 'MermaidBlock', 'selectionMarkdownConvert'])];
 
 /** A file id with forward slashes and no query, as Vite spells ids (on Windows too). */
 export function slashed(id: string): string {

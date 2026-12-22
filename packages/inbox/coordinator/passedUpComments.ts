@@ -9,6 +9,7 @@
  * The rest wait in the thread: a guided review's, another message's, and one that tags an agent (the thread's Send
  * decides who hears of a tag).
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { questionAround } from '@plannotator/core/inbox-question-alone';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
@@ -79,7 +80,7 @@ export async function carriedComments(thread: InboxThread | null, messageId: str
   if (records.length === 0) return none;
   const files = [...(model.attachments ?? []), ...(model.inline_images ?? [])];
   const written = attachmentFeedback(records, files, await readFeedbackTexts(records, files), thread.project.root, {
-    personMessageIds: new Set(thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.id)),
+    personMessageIds: new Set(thread.messages.filter((m) => isPersonAuthor(m.author)).map((m) => m.id)),
     messageBodies: new Map(thread.messages.map((m) => [m.id, m.body])),
     prototypeNames: prototypeNames(thread.messages, thread.project.root),
   });

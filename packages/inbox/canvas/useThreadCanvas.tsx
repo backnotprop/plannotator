@@ -6,7 +6,7 @@
  * the layer are the lazy canvas/CanvasParts.tsx, the editor the lazy `#canvas-board`).
  */
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { inboxAgentName, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAgentName, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { HostMark } from '../icons';
 import { linkedMachinesWith, machineOf } from '../inboxUrl';
@@ -76,7 +76,7 @@ export function useThreadCanvas(thread: InboxThread | null, host: ThreadSlotHost
   const canvasAgent = thread ? ([...thread.messages].reverse().find((m) => m.author.kind === 'agent')?.author ?? null) : null;
   // The person's newest reply reached a running session (the thread's own delivery mark): the canvas shows the agent at work.
   const canvasLast = thread ? thread.messages[thread.messages.length - 1] : undefined;
-  const canvasReceived = !!canvasLast && canvasLast.author.kind === 'person' && canvasLast.delivery?.state === 'delivered';
+  const canvasReceived = !!canvasLast && isPersonAuthor(canvasLast.author) && canvasLast.delivery?.state === 'delivered';
   const layer =
     canvasOn && canvasFor && thread ? (
       <Suspense fallback={null}>

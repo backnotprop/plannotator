@@ -17,6 +17,7 @@
 
 import { coordinatorWelcomeOf, isFieldRefusal } from "./coordinator-fields";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
@@ -36,8 +37,9 @@ import {
   type InboxDraftTo,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
-import { readInboxUpload } from "./uploads";
+import { inboxUploadIdsIn, readInboxUpload } from "./uploads";
 
 export const INBOX_DRAFTS_DIR = "drafts";
 /** The longest thread name a draft keeps while the person types (a Send takes at most INBOX_THREAD_NAME_MAX). */
@@ -91,6 +93,29 @@ export function listInboxDrafts(inboxDirPath: string): InboxDraft[] {
   return out.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id));
 }
 
+/** Non-blocking async counterpart of `listInboxDrafts` for `GET /api/inbox/drafts`. */
+export async function listInboxDraftsAsync(inboxDirPath: string): Promise<InboxDraft[]> {
+  let names: string[];
+  try {
+    names = await readdir(draftsDir(inboxDirPath));
+  } catch {
+    return [];
+  }
+  const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).filter((id) => isInboxId("drf", id));
+  if (ids.length === 0) return [];
+  const read = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return parseDraft(await readFile(draftFile(inboxDirPath, id), "utf8"));
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const out = read.filter((draft): draft is InboxDraft => draft !== null);
+  return out.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id));
+}
+
 /** The bytes the drafts take (Settings' Storage). */
 export function inboxDraftsBytes(inboxDirPath: string): number {
   let total = 0;
@@ -108,9 +133,9 @@ export function inboxDraftsBytes(inboxDirPath: string): number {
   return total;
 }
 
-/** The uploads every draft names: the upload sweep keeps them. */
-export function inboxDraftUploadIds(inboxDirPath: string): Set<string> {
-  return new Set(listInboxDrafts(inboxDirPath).flatMap((draft) => draft.files.map((file) => file.upload_id)));
+/** The upload ids each draft's file names anywhere in it, one that no longer parses too: the upload sweep keeps them. */
+export function inboxDraftUploadFiles(inboxDirPath: string): FolderFiles<string[]> {
+  return new FolderFiles(draftsDir(inboxDirPath), (name) => name.endsWith(".json"), inboxUploadIdsIn);
 }
 
 const short = (value: unknown, field: string, nullable: boolean): string | null => {

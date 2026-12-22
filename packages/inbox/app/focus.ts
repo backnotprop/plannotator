@@ -14,6 +14,7 @@ import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
 import { closeToWall } from './wallReturn';
+import { placeFocusAfterTraverse } from './traverseFocus';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -33,6 +34,12 @@ export function closeTo(route: Route): void {
     return writeRoute(route, { replace: true, fullMark: null });
   }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+/** A review's own Back by key: where the browser's Back would put focus, not on the page (its button is gone). */
+export function closeLayer(from: Route, route: Route): void {
+  closeTo(route);
+  placeFocusAfterTraverse(from);
 }
 
 export function closeByPerson(route: Route): void {

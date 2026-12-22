@@ -11,6 +11,7 @@
  * names a grill-me skill (`@plannotator/core/grill-me` `isGrillMeSkill`).
  */
 import { isGrillMeSkill } from "@plannotator/core/grill-me";
+import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 
 /** Answered question blocks the tip needs. */
 export const REVEAL_GRILL_ME_GAP = { answers: 3 } as const;
@@ -58,4 +59,35 @@ export function revealGrillMeGap(use: GrillMeTipUse): boolean {
   for (const skill of use.skills) if (isGrillMeSkill(skill)) return false;
   for (const text of use.texts) if (text && GRILL_ME_TEXT.test(text)) return false;
   return true;
+}
+
+/** A stored message as the gap reads it. */
+export interface GrillMeTipMessage {
+  id: string;
+  thread_id: string;
+  author: { kind: string };
+  body: string;
+  subject?: string | null;
+  thread_name?: string | null;
+}
+
+/** The skills a person's skills block names; empty for anyone else's message or no block. */
+export function grillMeTipSkills(message: GrillMeTipMessage): string[] {
+  if (message.author.kind !== "person" || typeof message.body !== "string" || !message.body.includes("**Skills referenced**")) return [];
+  return (splitInboxSkillsBlock(message.body)?.skills ?? []).map((skill) => skill.name);
+}
+
+/** The texts of a message the gap reads: a root's subject and name, an agent's body. */
+export function grillMeTipTexts(message: GrillMeTipMessage): (string | null | undefined)[] {
+  const out: (string | null | undefined)[] = message.id === message.thread_id ? [message.subject, message.thread_name] : [];
+  if (message.author.kind === "agent") out.push(message.body);
+  return out;
+}
+
+/** The message says the person already runs grill-me: a skill its skills block names, or one of its texts. */
+export function grillMeShown(message: GrillMeTipMessage): boolean {
+  const body: unknown = message.body;
+  if (message.author.kind === "person" && typeof body === "string" && body.includes("**Skills referenced**") && grillMeTipSkills(message).some(isGrillMeSkill)) return true;
+  if (message.id === message.thread_id && ((!!message.subject && GRILL_ME_TEXT.test(message.subject)) || (!!message.thread_name && GRILL_ME_TEXT.test(message.thread_name)))) return true;
+  return message.author.kind === "agent" && !!body && GRILL_ME_TEXT.test(body as string);
 }

@@ -10,16 +10,17 @@
  * fetches carried over loopback. DOM-gated: runs under DOM_TESTS=1
  * (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { unsentReply } from './unsent';
 import { configStore } from '@plannotator/ui/config';
 import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -29,9 +30,6 @@ const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./A
 // default. A test that times out also makes bun kill "dangling" processes, which takes
 // the shared DOM server (spawned in beforeAll) down with it, so every later test then
 // fails on "the foot". Give them room.
-setDefaultTimeout(30_000);
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; picked: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;

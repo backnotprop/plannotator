@@ -27,6 +27,8 @@ import {
 } from "./inbox-antigravity-handovers";
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
 const OTHER = "6640fa39-c263-49df-b314-312ed85b242f";
@@ -317,10 +319,10 @@ describe("the checks", () => {
     const seen = await psProcesses([agy.pid!, process.pid]);
     expect(seen).not.toBeNull();
     const now = Date.now();
-    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(agy.pid!), now)).not.toBeNull();
-    expect(antigravityHandoverStart({ writtenAt: now - 60_000 }, seen!.get(agy.pid!), now)).toBeNull();
-    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(process.pid), now)).toBeNull();
-    expect(antigravityHandoverStart({ writtenAt: now }, undefined, now)).toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(agy.pid!), now, now)).not.toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now - 60_000 }, seen!.get(agy.pid!), now, now)).toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(process.pid), now, now)).toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now }, undefined, now, now)).toBeNull();
   });
 
   test("a symlink in the folder (not a plain file) is refused, though what it points at reads as a hand-over", async () => {
@@ -394,6 +396,46 @@ describe("ps: batched, asynchronous, and never a tight loop", () => {
     expect(ps.runs).toHaveLength(2);
     expect(ps.runs[1]).toHaveLength(50);
     expect(admitted).toHaveLength(50);
+  });
+
+  test("the Inbox hears ps late (it was blocked for seconds): a running agy stays listed, one listed during the wait too, and a restarted one is still dropped", async () => {
+    const w = world();
+    const agyStartedAt = w.clock.t - 60_000;
+    let restartedAt: number | null = null;
+    let lateMs = 0;
+    const gone: string[] = [];
+    const handovers = createAntigravityHandovers({
+      linksDir: w.linksDir,
+      admit: async () => true,
+      gone: (conversation) => gone.push(conversation),
+      start: false,
+      now: () => w.clock.t,
+      alive: () => "alive",
+      // `ps` counts as it is asked; its answer is heard `lateMs` later.
+      readProcesses: async (pids) => {
+        const seen = new Map(pids.map((pid) => [pid, { elapsedMs: w.clock.t - (restartedAt ?? agyStartedAt), command: "agy" }]));
+        w.clock.t += lateMs;
+        return seen;
+      },
+    });
+    stops.push(() => handovers.stop());
+    w.link({ pid: 100_000 });
+    lateMs = 24_000;
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(true);
+    for (const late of [0, 7_000, 24_000, 0, 90_000]) {
+      lateMs = late;
+      w.clock.t += 10_000;
+      await handovers.look();
+      expect(handovers.holds(CONVERSATION)).toBe(true);
+    }
+    expect(gone).toEqual([]);
+    lateMs = 0;
+    restartedAt = w.clock.t;
+    w.clock.t += 10_000;
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(false);
+    expect(gone).toEqual([CONVERSATION]);
   });
 
   test("a pid reused after it was listed (another start time, or no longer agy) drops its conversation at the next look", async () => {

@@ -29,6 +29,8 @@ import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat } from "./inbox-launch-boat";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SCALE = 60;
 const wait = (ms: number) => Bun.sleep(Math.max(1, ms / SCALE));

@@ -21,6 +21,8 @@ import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, ORCA_RING_GAP_MS, 
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { inboxOffHold } from "./inbox-sessions-off";
 import { orcaKnownOld } from "./inbox-orca-version";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
 const CHAT = "3540ecf3-47c3-4876-b825-81bf5d6b3595";

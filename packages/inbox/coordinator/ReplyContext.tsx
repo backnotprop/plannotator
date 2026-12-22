@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { firstWords } from '@plannotator/core/inbox-folding';
-import { isInboxNote, type InboxMessageWire, type InboxReplyQuote } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxReplyQuote, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { attachmentImageUrl } from '../attachments';
-import { inboxMessageImageUrl, scaledImageUrl } from '../images';
+import { inboxMessageImageUrl, namedImageUrl, scaledImageUrl } from '../images';
+import { fileNowSha } from '../data/artifactMarks';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { whenTime } from '../format';
 import type { SentAnswerGroup } from '../sentReply';
 import { replyGroups } from '../replyGroups';
+import { useFileAway } from '../data/artifactMarks';
 
-type Original = { message: InboxMessageWire; text: string; picture?: string; words?: string };
+type Original = { message: InboxMessageWire; text: string; picture?: string; file?: string; words?: string };
 
 /** A message as its one-line link: the selected or first words, else its picture, answer, question or file. */
 export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<string, SentAnswerGroup[]>, words?: string): Original {
@@ -16,9 +18,9 @@ export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<strin
   if (text) return { message, text, words };
   const inline = message.inline_images?.find(file => file.kind === 'image');
   const file = message.attachments?.find(file => file.kind === 'image');
-  const picture = inline ? inboxMessageImageUrl(message.id, inline.ref) : file ? attachmentImageUrl(file, 'sent') : undefined;
+  const picture = inline ? namedImageUrl(inboxMessageImageUrl(message.id, inline.ref), fileNowSha(inline.id, inline.sent_sha256), inline.id) : file ? attachmentImageUrl(file, 'sent') : undefined;
   const label = answers.get(message.id)?.[0]?.answers[0]?.answer || message.questions?.[0]?.prompt || message.attachments?.[0]?.name;
-  return { message, picture, text: picture ? 'Picture' : label || 'Message' };
+  return { message, picture, file: inline ? undefined : file?.id, text: picture ? 'Picture' : label || 'Message' };
 }
 
 /** Index the whole read, including the messages behind "Show earlier". Never resolve a quote by scanning a row's history. */
@@ -29,10 +31,10 @@ export function replyContexts(messages: readonly InboxMessageWire[], answers: Re
   let previous: InboxMessageWire | undefined;
   for (const reply of messages) {
     // A plain Send is addressed to an agent for routing. Only the person's explicit quote names an original.
-    const person = reply.author.kind === 'person';
+    const person = isPersonAuthor(reply.author);
     const id = person ? reply.quote?.of : reply.reply_to;
     const source = id && seen.get(id);
-    if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || source.author.kind === 'person')) {
+    if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || isPersonAuthor(source.author))) {
       const group = groups.get(reply.id);
       if (group) previews.set(reply.id, group.map(m => originalOf(m, answers)));
       else if (source !== previous || reply.quote?.words) previews.set(reply.id, [originalOf(source, answers, reply.quote?.words)]);
@@ -55,7 +57,7 @@ export function ReplyContext({ originals, name, jump, down }: {
   const more = originals.length - 1;
   return (
     <div className={down ? 'ib-co-context ib-co-replies' : 'ib-co-context'}>
-      {(open ? originals : [newest]).map(({ message, text, picture, words }) => (
+      {(open ? originals : [newest]).map(({ message, text, picture, file, words }) => (
         <div className="ib-co-original" key={message.id}>
           <button type="button" data-sent-quote={down ? undefined : message.id} data-reply-link={down ? message.id : undefined}
             aria-label={down
@@ -67,7 +69,7 @@ export function ReplyContext({ originals, name, jump, down }: {
               jump({ of: message.id, words });
             }}>
             {down && <i aria-hidden="true">{'\u21AA\uFE0E'}</i>}
-            {picture ? <img src={scaledImageUrl(picture, 96)} alt="" loading="lazy" /> : <span dir="auto">{text}</span>}
+            <Shown picture={picture} file={file} text={text} />
           </button>
           {message === newest.message && more > 0 && (
             <button type="button" aria-expanded={open}
@@ -80,4 +82,10 @@ export function ReplyContext({ originals, name, jump, down }: {
       ))}
     </div>
   );
+}
+
+/** Its picture, unless that file is in the trash or removed: then its words, the thumbnail too small for its line. */
+function Shown({ picture, file, text }: { picture?: string; file?: string; text: string }) {
+  const away = useFileAway(file ?? '');
+  return picture && !away ? <img src={scaledImageUrl(picture, 96)} alt="" loading="lazy" /> : <span dir="auto">{text}</span>;
 }

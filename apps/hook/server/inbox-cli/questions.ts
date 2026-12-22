@@ -9,7 +9,7 @@
  */
 
 import { inboxPlanStates, parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
-import { isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxQuestion, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxQuestionWaitsOnPerson } from "@plannotator/core/inbox-questions";
 import { type Command, type Ctx, type Kind, localTime, type Parsed, refuse } from "./commands";
 import { threadShape, THREADS_KIND, type ThreadRef } from "./threads";
@@ -183,7 +183,7 @@ function ownOnly(ctx: Ctx<Target>, f: Found, verb: string): void {
   if (!session) refuse("session_unknown", `${verb} is for the agent that asked, and this shell names no session. Pass --session <host>:<id>. Nothing changed.`);
   const is = (who: { host?: string | null; session?: string | null } | null | undefined) => !!who && who.session === session && (who.host ?? null) === host;
   const id = `${f.question.message_id}/${f.question.key}`;
-  const handed = (f.messages ?? []).some((m) => m.author.kind === "person" && (m.reask ?? []).includes(id) && is(m.to));
+  const handed = (f.messages ?? []).some((m) => isPersonAuthor(m.author) && (m.reask ?? []).includes(id) && is(m.to));
   if (!is(f.message.author) && !handed) {
     const who = f.message.author.name ?? f.message.author.host ?? "another agent";
     refuse("not_yours", `${f.question.message_id}/${f.question.key} was asked by ${who} (${f.message.author.session ?? "no session"}), not by ${session}. Only the agent that asked may ${verb} it. Nothing changed.`, "question");
@@ -373,13 +373,13 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
   {
     noun: "questions",
     verb: "replace",
-    args: `<question> ${ASK_ARGS} [--thread <t>]`,
+    args: `<question> ${ASK_ARGS} [--thread <t>] [--reason <why>]`,
     refs: 1,
     words: "rest",
-    flags: [...ASK_FLAGS, "--thread"],
+    flags: [...ASK_FLAGS, "--thread", "--reason"],
     switches: ["--multi"],
     tool: "send_message",
-    help: "Replace your own question with a new one; the old one's state becomes superseded. One the person picked (here or in a Replaces: line of --body) is refused unless named by its @<revision> (show prints it): that drops their pick. To add to it instead: plannotator inbox call send_message '{\"reply_to\":\"<message id>\",\"body\":\"…\"}'.",
+    help: "Replace your own question with a new one; the old one's state becomes superseded. --reason says why in a few words; the person sees it on the closed card. One the person picked (here or in a Replaces: line of --body) is refused unless named by its @<revision> (show prints it): that drops their pick. To add to it instead: plannotator inbox call send_message '{\"reply_to\":\"<message id>\",\"body\":\"…\"}'.",
     example: 'replace msg_01JZ…/q-4f7db09f "How many retries before the dead-letter queue?" "3" "5"',
     check: (a) => askCheck(a),
     run: async (a, ctx) => {
@@ -388,7 +388,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
       keepsPick(ctx, f, "replace");
       const body = await blockOf(a);
       await replacesKeepPicks(ctx, f.thread, body);
-      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body, supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
+      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body, supersedes: [a.refs[0]!.id], ...(a.flags.get("--reason") ? { reason: a.flags.get("--reason") } : {}) }, a.flags.get("--key"));
       return { text: `Replaced ${f.question.message_id}/${f.question.key} with ${String(result.message_id)} in ${labelOf(f.thread)}.\n${hint}`, json: { message_id: result.message_id ?? null, replaced: questionShape(f).id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
   },
@@ -400,7 +400,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     words: "rest",
     flags: ["--thread", "--key"],
     tool: "send_message",
-    help: "Withdraw your own question or action item that no longer applies; the words say why, in the thread. Its state becomes superseded. One the person picked is refused unless named by its @<revision> (show prints it): that drops their pick.",
+    help: "Withdraw your own question or action item that no longer applies; the words say why, in the thread and on its closed card. Its state becomes superseded. One the person picked is refused unless named by its @<revision> (show prints it): that drops their pick.",
     example: 'withdraw msg_01JZ…/q-4f7db09f "Retries moved into the jobs queue."',
     check: (a) => (a.words.length ? null : "withdraw takes one line on why it no longer applies."),
     run: async (a, ctx) => {
@@ -410,7 +410,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
       // Already superseded, sent or closed: nothing to withdraw, and nothing is written in the thread.
       if (f.question.state !== "open" && f.question.state !== "picked") return { text: `${id} is ${f.question.state} already: nothing changed.\n`, json: { changed: false, withdrawn: id, state: f.question.state } };
       keepsPick(ctx, f, "withdraw");
-      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: a.words.join(" "), supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
+      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: a.words.join(" "), supersedes: [a.refs[0]!.id], reason: a.words.join(" ") }, a.flags.get("--key"));
       return { text: `Withdrew ${id} in ${labelOf(f.thread)}: it is superseded now.\n`, json: { message_id: result.message_id ?? null, withdrawn: id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
   },

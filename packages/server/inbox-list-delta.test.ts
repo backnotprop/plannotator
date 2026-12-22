@@ -449,3 +449,18 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   mine = [];
   await read();
 });
+
+test("two windows on one shared model each get what changed since their own list, and a row is hashed once for both", () => {
+  let hashed = 0;
+  const versions = createInboxListVersions({ hash: (text) => ((hashed += 1), Bun.hash(text)) });
+  const model = (...at: number[]) => ({ sections: [{ id: "new", label: "New", threads: at.map((n, i) => ({ thread_id: `msg_${i}`, at: n })) }] }) as never;
+  const ids = (answer: unknown) => (answer as Model).delta?.rows.map((row: Json) => row.thread_id);
+  const older = (versions.answer("k", model(1, 1, 1), null) as Model).list_version!;
+  const newer = (versions.answer("k", model(1, 2, 1), older) as Model).list_version!;
+  const shared = model(1, 2, 2);
+  hashed = 0;
+  expect(ids(versions.answer("k", shared, older))).toEqual(["msg_1", "msg_2"]);
+  const once = hashed;
+  expect(ids(versions.answer("k", shared, newer))).toEqual(["msg_2"]);
+  expect(hashed).toBe(once);
+});

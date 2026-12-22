@@ -48,7 +48,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
-import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
+import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
@@ -78,7 +78,7 @@ export function inboxBlobPath(inboxDirPath: string, sha256: string): string {
 export const INBOX_SEND_HOLD_MS = 10 * 60_000;
 const sending = new Map<string, number>();
 
-/** The blobs a send took in the last minutes, kept from Empty trash until its message is written (it may reuse old bytes); 10 minutes at most. */
+/** The blobs a send took in the last minutes, kept from Empty trash and the upload sweep until its message is written (it may reuse old bytes); 10 minutes at most. */
 export function inboxBlobsBeingSent(now = Date.now()): Set<string> {
   for (const [sha256, at] of sending) if (now - at > INBOX_SEND_HOLD_MS) sending.delete(sha256);
   return new Set(sending.keys());
@@ -89,7 +89,8 @@ export function releaseInboxSentBlobs(sha256s: readonly string[]): void {
   if (sending.size > 0) for (const sha256 of sha256s) sending.delete(sha256);
 }
 
-function holdSent(sha256: string): void {
+/** Keep these bytes from Empty trash and the upload sweep until the message that will name them is written. */
+export function holdInboxSentBlob(sha256: string): void {
   sending.delete(sha256);
   sending.set(sha256, Date.now());
   if (sending.size > 512) inboxBlobsBeingSent();
@@ -100,7 +101,7 @@ export function writeBlob(inboxDirPath: string, sha256: string, bytes: Uint8Arra
   const dir = inboxBlobsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = inboxBlobPath(inboxDirPath, sha256);
-  holdSent(sha256);
+  holdInboxSentBlob(sha256);
   if (existsSync(path)) return;
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, bytes, { mode: 0o600 });
@@ -450,7 +451,7 @@ export async function recordInboxAttachments(
   const attachments: InboxAttachment[] = [];
   for (const { named, real, scan, stat, temp, video } of read) {
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
-    holdSent(scan.sha256);
+    holdInboxSentBlob(scan.sha256);
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
     const decided = decideInboxAttachmentKind(real, scan.head, scan.text, scan.size, video);
@@ -913,14 +914,16 @@ export async function openInboxAttachmentVersion(
       return fail("attachment_missing", `The sent version of ${attachment.name} could not be read.`);
     }
   }
-  let sha256: string | null = null;
+  let hashed: { sha256: string; size: number; mtime: string } | null = null;
   if (options.hash === "always") {
     const info = await inboxAttachmentCurrentInfo(attachment);
     if (!info.ok) return fail(info.unavailable.code, info.unavailable.message);
-    sha256 = info.sha256;
+    hashed = info;
   }
   const opened = await openCurrent(attachment);
   if (!opened.ok) return fail(opened.unavailable.code, opened.unavailable.message);
+  // The hash names the bytes served (a picture's answer is kept for good under it): none for a file replaced between the hash and this open.
+  const sha256 = hashed && hashed.size === opened.stat.size && hashed.mtime === opened.stat.mtime.toISOString() ? hashed.sha256 : null;
   try {
     const head = await readHead(opened.handle);
     const wrong = headMatchesKind(attachment, head);
@@ -971,6 +974,22 @@ export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
     }
   }
   return sizes;
+}
+
+/** Remove these blobs and their smaller copies: a deleted thread's, once nothing else uses them. */
+export function removeInboxBlobs(inboxDirPath: string, blobs: ReadonlySet<string>): void {
+  if (blobs.size === 0) return;
+  const remove = (path: string) => {
+    try {
+      unlinkSync(path);
+    } catch {
+      // Already gone.
+    }
+  };
+  for (const sha256 of blobs) remove(inboxBlobPath(inboxDirPath, sha256));
+  const copies = inboxBlobCopiesDir(inboxDirPath);
+  if (!existsSync(copies)) return;
+  for (const name of readdirSync(copies)) if (blobs.has(INBOX_BLOB_COPY_RE.exec(name)?.[1] ?? "")) remove(join(copies, name));
 }
 
 /** Remove every blob no record uses any more, and send temps a crash left behind. */

@@ -12,6 +12,7 @@
  * only takes the person there.
  */
 
+import { isAgentAuthor } from './inbox-author';
 import type { InboxMessageWire, InboxQuestion } from './inbox-types';
 import { readInboxQuestionKind } from './inbox-types';
 import { inboxPermissionCommandLine, isInboxPermissionSession } from './inbox-permission';
@@ -55,7 +56,7 @@ export function threadOpenQuestions(
   const questions: OpenQuestion[] = [];
   let replaced = 0;
   for (const m of messages) {
-    if (m.author.kind !== 'agent' || !live(m)) continue;
+    if (!isAgentAuthor(m.author) || !live(m)) continue;
     for (const q of m.questions ?? []) {
       if (!isQuestion(q)) continue;
       if (q.state === 'superseded') {
@@ -95,7 +96,7 @@ export function threadOpenActions(
 ): OpenActionItem[] {
   const items: OpenActionItem[] = [];
   for (const m of messages) {
-    if (m.author.kind !== 'agent' || !live(m)) continue;
+    if (!isAgentAuthor(m.author) || !live(m)) continue;
     for (const a of [...(m.questions ?? []), ...(m.actions ?? [])]) {
       if (readInboxQuestionKind(a.kind) !== 'action' || a.state !== 'open' || !waits(a)) continue;
       items.push({ id: `${m.id}/${a.key}`, messageId: m.id, key: a.key, prompt: a.prompt, at: m.created_at, action: a });

@@ -279,7 +279,6 @@ test('the agents join, say what they do and talk; the thread shows the summary r
   await expect(summary).toBeVisible({ timeout: 20_000 });
   await expect(summary.locator('.ib-swarm-sum')).toHaveText('2 agents · 1 working');
   const ghost = page.locator('[data-ghost-button]');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('2');
   await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 2 new');
   // First in the bar: no other button sits between the title and it.
   const first = await page.evaluate(() => {
@@ -322,7 +321,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   const pane = page.locator('[data-ghost-pane]');
   await expect(pane).toBeVisible();
   await expect(ghost).toHaveAttribute('aria-pressed', 'true');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   // Beside the thread, not over it.
   await expect(pane).not.toHaveClass(/ib-full/);
   const beside = await page.evaluate(() => {
@@ -357,7 +356,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   await pane.locator('[data-ghost-close]').click();
   await expect(pane).toHaveCount(0);
   await swarmAsk(CODEX, { action: 'say', thread: threadId, text: 'All 14 are listed in refunds-short.csv.', to: 'Claude Code' });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('1', { timeout: 20_000 });
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 1 new', { timeout: 20_000 });
 });
 
 test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) => {
@@ -366,7 +365,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   await page.goto(`${world.url}#thread=${quietId}`);
   const ghost = page.locator('[data-ghost-button]');
   await expect(ghost).toBeVisible({ timeout: 20_000 });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   await ghost.click();
   const empty = page.locator('[data-ghost-pane] [data-ghost-empty]');
   await expect(empty).toBeVisible();

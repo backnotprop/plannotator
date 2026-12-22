@@ -10,7 +10,7 @@ import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/in
 import type { IconName } from './icons';
 import { superOnNow } from './super/superOn';
 
-export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags'>, IconName> = {
+export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags' | 'swarms'>, IconName> = {
   logo: 'photo',
   search: 'search',
   'new-message': 'compose',
@@ -31,7 +31,7 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
 };
 
 /** An item's icon in Customize sidebar: the Routines slot is Super threads' while they are on (Sidebar.tsx; its name: useSidebarItemLabel). */
-export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
+export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags' | 'swarms'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
 
 export interface SidebarFeatures {
   board: boolean;
@@ -52,6 +52,8 @@ export interface SidebarFeatures {
   copyPrompt?: boolean;
   /** The Agents section: absent in a sidebar that has none to draw (an Inbox whose list names no agents). */
   agents?: boolean;
+  /** The Swarms section (swarm/SwarmsSection.tsx): true only while Swarm is on and a swarm's thread is in the list. */
+  swarms?: boolean;
   /** The Tags section (approval "inbox-thread-tags"): absent until a tag holds a thread or the person made one. */
   tags?: boolean;
   phone: boolean;
@@ -66,7 +68,7 @@ export interface SidebarFeatures {
  * the Inbox, Artifacts, Agents, Projects, Board and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
  * and Grid stay as they are.
  */
-export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'scheduled', 'new-message', 'copy-prompt'];
+export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'swarms', 'agents', 'projects', 'board', 'scheduled', 'new-message', 'copy-prompt'];
 
 /**
  * What the window's Customize panel lists (App.tsx), from the switches the window knows: the capabilities that draw a
@@ -93,6 +95,7 @@ export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxS
   if (features.artifacts === false) off.add('artifacts');
   if (features.agents === false) off.add('agents');
   if (features.tags !== true) off.add('tags');
+  if (features.swarms !== true) off.add('swarms');
   if (features.phone || features.copyPrompt === false) off.add('copy-prompt');
   // Nothing that waits on the person is ever hidden: the Inbox row comes back while its count says so.
   if (features.reviewOnly) for (const item of FULL_INBOX_ITEMS) if (item !== 'inbox' || !features.inboxWaits) off.add(item);

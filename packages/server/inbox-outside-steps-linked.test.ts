@@ -1,5 +1,5 @@
 /**
- * The rolling lines of a Claude Code session the Inbox did not start (inbox-outside-steps.ts), on two real Inboxes
+ * The rolling lines of a Claude Code, Pi or OpenCode session the Inbox did not start (inbox-outside-steps.ts), on two real Inboxes
  * linked both ways, every proof made for a window on the session's own computer and for one on the other.
  *
  * What regresses:
@@ -22,6 +22,8 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_STEPS_WANTED_FIE
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -43,22 +45,24 @@ const post = (m: Machine, path: string, body: object, headers: Record<string, st
   fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 let idleSince = Date.now();
-const said = async (m: Machine, path: string, body: object) => {
-  const answer = await post(m, path, { session: `sess-${m.name}`, host: "claude-code", ...body }, { Authorization: `Bearer ${m.server.token}` });
+/** Which session speaks: the machine's Claude Code session unless named. */
+type As = { session?: string; host?: string };
+const said = async (m: Machine, path: string, body: object, as: As = {}) => {
+  const answer = await post(m, path, { session: as.session ?? `sess-${m.name}`, host: as.host ?? "claude-code", ...body }, { Authorization: `Bearer ${m.server.token}` });
   expect(answer.status).toBe(200);
   return (await answer.json()) as Json;
 };
 /** Its connection's poll. */
-const poll = (m: Machine, busy: boolean, waitMs = 0) =>
-  said(m, INBOX_BRIDGE_POLL_PATH, { waitMs, project_path: m.folder, started_at: 1_796_000_000_000, busy, idle_since: busy ? null : idleSince });
-const state = (m: Machine, busy: boolean, more: object = {}) =>
-  said(m, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy, idle_since: busy ? null : (idleSince = Date.now()), ...more });
+const poll = (m: Machine, busy: boolean, waitMs = 0, as: As = {}) =>
+  said(m, INBOX_BRIDGE_POLL_PATH, { waitMs, project_path: m.folder, started_at: 1_796_000_000_000, busy, idle_since: busy ? null : idleSince }, as);
+const state = (m: Machine, busy: boolean, more: object = {}, as: As = {}) =>
+  said(m, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy, idle_since: busy ? null : (idleSince = Date.now()), ...more }, as);
 const steps = (m: Machine, ...events: object[]) => said(m, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events });
 /** A thread its session starts. */
-async function newThread(m: Machine, subject: string): Promise<string> {
+async function newThread(m: Machine, subject: string, as: As = {}): Promise<string> {
   const client = new Client({ name: "outside-steps-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
-  const sent = (await client.callTool({ name: "send_message", arguments: { project_path: m.folder, subject, body: "Starting.", agent_session: `sess-${m.name}`, agent_host: "claude-code" } })) as { structuredContent: Json };
+  const sent = (await client.callTool({ name: "send_message", arguments: { project_path: m.folder, subject, body: "Starting.", agent_session: as.session ?? `sess-${m.name}`, agent_host: as.host ?? "claude-code" } })) as { structuredContent: Json };
   await client.close();
   return sent.structuredContent.thread_id as string;
 }
@@ -235,4 +239,37 @@ test("a session that works in a second open thread shows its steps in neither an
     window.close();
   }
   expect((await fetch(`${at(studio)}/api/inbox/launch/steps-watch?launches=${studio.thread}&at=${Date.now()}`)).status).toBe(404);
+}, 120_000);
+
+test("a Pi or an OpenCode session opened by hand is asked the same way and sends its steps in its own host's words", async () => {
+  const hosts = [
+    { host: "pi", read: { type: "tool_execution_start", toolCallId: "r1", toolName: "read", args: { path: "/w/sync.ts" } }, end: { type: "agent_settled" } },
+    { host: "opencode", read: { type: "session.tool.called", data: { id: "r1", name: "read", input: { filePath: "/w/sync.ts" } } }, end: { type: "session.execution.succeeded" } },
+  ];
+  for (const { host, read: step, end } of hosts) {
+    const threads = new Map<Machine, string>();
+    for (const m of [studio, laptop]) {
+      const as = { session: `${host}-${m.name}`, host };
+      await poll(m, false, 0, as);
+      threads.set(m, await newThread(m, `Tide tables (${host})`, as));
+    }
+    for (const [here, there] of all()) {
+      const as = { session: `${host}-${there.name}`, host };
+      const thread = threads.get(there)!;
+      await state(there, true, {}, as);
+      const held = poll(there, true, 20_000, as);
+      await Bun.sleep(400);
+      const window = openWindow(here, there);
+      await window.show(thread);
+      expect((await held)[INBOX_STEPS_WANTED_FIELD]).toBe(true);
+
+      await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events: [step] }, as);
+      await waitFor(`${host} on ${there.name}: its step in ${here.name}'s window`, async () => window.frames.some((f) => f.launch_id === thread && f.steps.some((s: Json) => s.label === "Read sync.ts")));
+      await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events: [end] }, as);
+      await waitFor(`${host} on ${there.name}: its turn's end`, async () => (await window.turn(thread))?.ended_at !== undefined);
+      await state(there, false, {}, as);
+      window.close();
+      await waitFor("it is told to stop once no window shows it", async () => !(INBOX_STEPS_WANTED_FIELD in (await poll(there, false, 0, as))));
+    }
+  }
 }, 120_000);

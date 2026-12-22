@@ -17,7 +17,7 @@
  * shows it, the compaction list says "steps 2/5", a reply's wake carries the
  * approved line, and the entry stays within 5% of the size the window states.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,6 +165,34 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: next });
     expect(sent.isError).toBeFalsy();
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
+  });
+
+  test("a stale list: the wake names its open steps and their age, a fresh one keeps the short line; the same list sent again is fresh", async () => {
+    const w = await world();
+    await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+    const list = () => w.server.store.stepsOf(w.thread, "ses_a")!;
+    const written = Date.parse(list().updated_at);
+    const DAY = 24 * 60 * 60_000;
+    try {
+      setSystemTime(new Date(written + DAY - 60_000));
+      await w.personReplies("One.");
+      const fresh = (await w.poll()).at(-1)!;
+      expect(inboxWakeText(fresh)).toContain(APPROVED_WAKE);
+
+      setSystemTime(new Date(written + 4 * DAY + 60_000));
+      await w.personReplies("Two.");
+      const stale = inboxWakeText((await w.poll()).at(-1)!);
+      expect(stale).not.toContain(APPROVED_WAKE);
+      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Ship it behind a flag" (waiting)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
+      for (const settled of ["Classify failed charges", "Retry Stripe 409s"]) expect(stale).not.toContain(settled);
+
+      await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+      expect(Date.parse(list().updated_at)).toBe(written);
+      await w.personReplies("Three.");
+      expect(inboxWakeText((await w.poll()).at(-1)!)).toContain(APPROVED_WAKE);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("code review only: no steps action or field, a steps call writes nothing, and a send that carries steps still goes", async () => {
@@ -316,8 +344,9 @@ describe("the action and the field", () => {
   // in the window, or still there once the session keeps a list.
   test("a reply that answers the session's questions, with no list of its own there: the wake says when to start one, the checklist hidden or not", async () => {
     const w = await world(HIDDEN);
+    // Each ask its own question: the same one again in the thread is answered from the thread, not posted (#5914).
     const ask = async (key: string) => {
-      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
+      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: `The cursor fix is in.\n\n:::question\nHow far back should the ${key} backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::` });
       return sent.structuredContent!.message_id as string;
     };
     const answer = async (messageId: string, key: string) => {

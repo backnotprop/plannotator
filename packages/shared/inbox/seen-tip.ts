@@ -23,6 +23,9 @@ export const SEEN_TIP_MAX_HOLDS = 3;
 
 export type SeenTipStep = "hold" | "keep";
 
+/** The other such tips' records: while any window holds one of those cards up unseen, no new drawing of this one. */
+export type SeenTipOthers = SeenTipSaved | readonly (SeenTipSaved | undefined)[];
+
 /** What the Inbox keeps of such a tip (`inboxReveals.<id>`). */
 export interface SeenTipSaved {
   /** Seen, offered `SEEN_TIP_MAX_HOLDS` times, or claimed by a page from before the split: never again. */
@@ -50,14 +53,15 @@ function unheld<T extends SeenTipSaved>(saved: T | undefined): T {
 
 /**
  * A page claims the tip at `at`; `due`: the tip's own rule says it may show. `show`: the page draws it (or keeps it up).
- * `save`: what to write, or null for nothing. `other`: the other such tip's record: while any window holds that card
- * up, unseen (so its `shownAt`, which starts the 40-minute gap, is not written yet), no new drawing of this one.
+ * `save`: what to write, or null for nothing. `other`: the other such tips' records: while any window holds one of those
+ * cards up, unseen (so its `shownAt`, which starts the 40-minute gap, is not written yet), no new drawing of this one.
  */
-export function seenTipClaim<T extends SeenTipSaved>(saved: T | undefined, due: boolean, key: string | null, at: string, step: SeenTipStep | null, other?: SeenTipSaved): { show: boolean; save: T | null } {
+export function seenTipClaim<T extends SeenTipSaved>(saved: T | undefined, due: boolean, key: string | null, at: string, step: SeenTipStep | null, other?: SeenTipOthers): { show: boolean; save: T | null } {
   // The same page again once it is stamped: a retry after a lost answer, or its card still up. A new drawing never.
   if (step !== "hold" && key && saved?.shownAt && saved.key === key) return { show: true, save: null };
   if (!due || seenTipHeldElsewhere(saved, key, at)) return { show: false, save: null };
-  if (step !== "keep" && !other?.shownAt && seenTipHeldElsewhere(other, null, at)) return { show: false, save: null };
+  const others: readonly (SeenTipSaved | undefined)[] = Array.isArray(other) ? other : [other as SeenTipSaved | undefined];
+  if (step !== "keep" && others.some((one) => !one?.shownAt && seenTipHeldElsewhere(one, null, at))) return { show: false, save: null };
   if (step === null) return { show: true, save: { ...unheld(saved), shownAt: at, ...(key ? { key } : {}) } };
   if (!key) return { show: false, save: null };
   // Renewing a hold is only for the page whose hold it is: one that lapsed into another's hands draws a new one.

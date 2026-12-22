@@ -43,6 +43,8 @@ export const THREAD_READ_RETRY_MS = [250, 1000, 2000, 4000, 5000] as const;
  * a dropped one is; before this it waited for good.
  */
 export const THREAD_READ_TIMEOUT_MS = 8000;
+/** A busy Inbox's quiet wait (panes/paneReads.ts) ends this long after the first failed read of an open began. */
+export const THREAD_READ_QUIET_MS = 30_000;
 /** How long a fresh load's 404 waits for the first merged list before it says the thread is not here. */
 export const FIRST_LIST_WAIT_MS = 10_000;
 /** How long "Not sent to MacBook: it is no longer linked." stays: long enough to read and go to Settings. */

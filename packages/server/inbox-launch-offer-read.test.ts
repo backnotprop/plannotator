@@ -18,6 +18,8 @@ import { createInboxLaunch, LISTING_RETRY_MS, OFFER_RECHECK_MS } from "./inbox-l
 import type { LaunchAvailability } from "./inbox-launch-host";
 import { createKeptAnswer, KEPT_ANSWER_TIMEOUT_MS } from "./inbox-launch-kept-answer";
 import { inboxProcessListing } from "./inbox-rex-resume";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

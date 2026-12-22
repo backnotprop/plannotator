@@ -16,6 +16,7 @@
  * the question.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { lstat, readlink, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -32,6 +33,7 @@ import {
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { permissionAlwaysLabel, permissionCovered, permissionScopeLine, permissionScopes } from "@plannotator/core/inbox-permission-scope";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 /** How long the Inbox looks at a file's path before it asks (an unreachable network path never freezes it). */
@@ -77,7 +79,7 @@ export async function fileTarget(path: string, ms = FILE_CHECK_MS, fs: FileCheck
 
 export type PermissionAnswer =
   | { status: "waiting"; message_id: string }
-  | { status: "decided"; message_id: string; choice: InboxPermissionChoice; reason: string | null }
+  | { status: "decided"; message_id: string | null; choice: InboxPermissionChoice; reason: string | null }
   | { status: "withdrawn"; message_id: string | null };
 
 /**
@@ -86,6 +88,7 @@ export type PermissionAnswer =
  */
 export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
+  if (!store.threadMayAsk(root.thread_id) || !store.threadHasPermissionAsks(root.thread_id)) return out;
   const ids = store.threadMessageIds(root.thread_id);
   const others = new Set<string>();
   if (store.hasCoordinatorSwitch(root.thread_id)) {
@@ -98,7 +101,7 @@ export function openPermissionQuestions(store: InboxStore, root: InboxMessage): 
   }
   for (const id of ids) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
+    if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
     if (store.questionsOf(id).some((q) => q.state === "open" || q.state === "picked")) out.push({ message, at: Date.parse(message.created_at) });
   }
   return out;
@@ -108,20 +111,6 @@ export function openPermissionQuestions(store: InboxStore, root: InboxMessage): 
 export function openPermissionSince(store: InboxStore, root: InboxMessage): number | null {
   const open = openPermissionQuestions(store, root);
   return open.length === 0 ? null : Math.min(...open.map((q) => q.at));
-}
-
-/** When the person last answered a permission question of a launched thread (their reply's time), or null. */
-export function lastPermissionAnswerAt(store: InboxStore, threadId: string): number | null {
-  let latest: number | null = null;
-  for (const id of store.threadMessageIds(threadId)) {
-    const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) continue;
-    for (const question of store.questionsOf(id)) {
-      const reply = question.state === "sent" && question.sent_reply_id ? store.message(question.sent_reply_id) : null;
-      if (reply) latest = Math.max(latest ?? 0, Date.parse(reply.created_at));
-    }
-  }
-  return latest;
 }
 
 /** What the Inbox found at a file tool's path: a Write's file exists, does not, or is not known; where a link points. */
@@ -138,14 +127,37 @@ export function createLaunchQuestions(options: {
   onChange: () => void;
   log: (line: string) => void;
   forget?: (messageId: string) => void;
+  /** The person's rule lines, and how a command they always allow is added to them (inbox-permission-scope.ts). */
+  remembered?: { lines: () => readonly string[]; remember: (line: string) => void };
 }) {
   const { store, log } = options;
+
+  // "Always allow … in <repo>": a command's scope kept as the person's rule line, for the repo it was allowed in only.
+  const repoOf = (root: InboxMessage) => store.project(root.project_id)?.name ?? null;
+  const commandOf = (event: InboxPermissionEvent) => (event.tool_name === "Bash" && typeof event.tool_input.command === "string" ? event.tool_input.command : null);
+  const scopesOf = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
+    const repo = repoOf(root);
+    const command = commandOf(event);
+    if (!options.remembered || !repo || !command || terms.allowHere === false) return null;
+    const scopes = permissionScopes(command);
+    return scopes ? { repo, command, scopes } : null;
+  };
+  const alwaysFor = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
+    const found = scopesOf(root, event, terms);
+    return found ? (permissionAlwaysLabel(found.repo, found.scopes) ?? undefined) : undefined;
+  };
+  /** Questions whose "Always allow" was kept already: the sweep reads a decided question many times. */
+  const kept = new Set<string>();
+  const rootOfQuestion = (messageId: string) => {
+    const message = store.message(messageId);
+    return message ? store.message(message.thread_id) : null;
+  };
 
   /** Withdraw one question: a follow-up from the same identity supersedes it. Nothing when it is no longer open. */
   const withdraw = (messageId: string, text: string): void => {
     options.forget?.(messageId);
     const message = store.message(messageId);
-    if (!message || message.author.kind !== "agent") return;
+    if (!message || !isAgentAuthor(message.author)) return;
     const live = store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
     if (live.length === 0) return;
     try {
@@ -188,6 +200,14 @@ export function createLaunchQuestions(options: {
   return {
     withdraw,
 
+    /** A command whose every part the person always allows in this repo: allowed with no card. */
+    allowedBefore(root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions): boolean {
+      const found = scopesOf(root, event, terms);
+      if (!found || !permissionCovered(found.command, found.repo, options.remembered!.lines())) return false;
+      log(`Inbox launch: ${options.name} allowed from the person's rules in ${found.repo}, no card`);
+      return true;
+    },
+
     /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */
     withdrawAll(root: InboxMessage): void {
       for (const { message } of openPermissionQuestions(store, root)) withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
@@ -195,7 +215,7 @@ export function createLaunchQuestions(options: {
 
     /** The question this prompt asks in a launch's thread, with the host's terms and what is at its file (`options`). */
     questionFor(root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions): InboxPermissionQuestion {
-      return inboxPermissionQuestion(event, { agent: options.name, folder: options.displayFolder(event.cwd ?? root.launch!.folder), ...terms });
+      return inboxPermissionQuestion(event, { agent: options.name, folder: options.displayFolder(event.cwd ?? root.launch!.folder), ...terms, always: alwaysFor(root, event, terms) });
     },
 
     /** A file tool's path now (the card says "overwrite" or "create", and where a link points); nothing when it cannot tell. */
@@ -256,7 +276,14 @@ export function createLaunchQuestions(options: {
         return { status: "withdrawn", message_id: messageId };
       }
       if (question.state !== "sent") return null;
-      const { choice, reason } = inboxPermissionAnswer(question.answer, event, answerOptions);
+      const root = rootOfQuestion(messageId);
+      const always = root ? alwaysFor(root, event, answerOptions) : undefined;
+      const { choice, reason } = inboxPermissionAnswer(question.answer, event, { ...answerOptions, always });
+      if (always && question.answer?.selected[0] === always && !kept.has(messageId)) {
+        kept.add(messageId);
+        const found = scopesOf(root!, event, answerOptions)!;
+        for (const scope of found.scopes) options.remembered!.remember(permissionScopeLine(found.repo, scope));
+      }
       const message = store.message(messageId);
       if (question.sent_reply_id && message?.author.kind === "agent" && message.author.host && message.author.session) {
         try {

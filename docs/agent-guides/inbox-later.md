@@ -24,7 +24,7 @@ Until it is sent nothing is in the thread's messages, so no read, search, count,
 
 ### Couldn't be sent
 
-A refusal of the Send (the folder is gone, sign-in, a session the Send names is not live) or a thread archived or deleted meanwhile leaves the record `failed` with the reason in words; Try again (`retry`) sends now, into an archived thread too. Cancel answers its words and files so the window puts them back in the box.
+A refusal of the Send (the folder is gone, sign-in, a session the Send names is not live) or a thread archived or deleted meanwhile leaves the record `failed` with the reason in words; Try again (`retry`) sends now; a thread the archive closed is unarchived first (one an agent wrote in after the archive takes the reply and stays archived). Cancel answers its words and files so the window puts them back in the box.
 
 ### Commands and agents
 

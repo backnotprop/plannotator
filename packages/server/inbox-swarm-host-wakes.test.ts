@@ -19,6 +19,8 @@ import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-a
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxCloudWake, type InboxCloudWaker } from "./inbox-cloud-wake";
 import { swarmWakeOf } from "./inbox-swarm-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const MEMBER = "6640fa39-c263-49df-b314-312ed85b242f";
 const OUTSIDER = "2cb0b3d5-163d-4a94-a19b-5b564a906739";

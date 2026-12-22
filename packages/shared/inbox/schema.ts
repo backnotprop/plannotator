@@ -31,6 +31,8 @@
  *
  * Every line is `{ v, seq, at, kind, id, record }`: a full snapshot of one
  * record. The last line per id is current; nothing is rewritten in place.
+ * Compaction (store-log/compact.ts) may drop old versions no read needs; a
+ * kept line is never changed.
  * `seq` is one counter across the whole Inbox, recovered at start as the
  * highest seen, so the union of all lines ordered by seq is the event log.
  * Fields are only ever added; readers ignore what they do not know and skip a
@@ -65,6 +67,8 @@ export const ARTIFACT_MARKS_FILE = "artifact-marks.jsonl";
  */
 export const INITIATIVES_FILE = "initiatives.jsonl";
 export const SEQ_FLOOR_FILE = "seq.json";
+/** Threads being deleted, until every file of theirs is rewritten (`store-log/jsonl-log.ts`). */
+export const DELETING_FILE = "deleting.json";
 /** Routines (inbox-scheduled-types.ts): one file in the inbox folder, like initiatives, so one with no project yet has a place. */
 export const SCHEDULED_FILE = "scheduled.jsonl";
 

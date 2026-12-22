@@ -6,7 +6,7 @@
  * "Instructions and setup" (its page), "Switch agent…" (the page with its Agent menu open), "Change Tot" (the Tot picker on the header's face, totPick.ts) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
  */
 import { Menu } from '@base-ui/react/menu';
-import { inboxHolderOf, inboxRemovedFrom, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxHolderOf, inboxRemovedFrom, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { chatRefusal, makeRefusal } from '../../shared/inbox/coordinator';
 import { Icon } from '../icons';
 import { machineOf } from '../inboxUrl';
@@ -26,7 +26,7 @@ export function threadOwnerSession(messages: InboxThread['messages']): string | 
   const writer = reversed.find((m) => m.author.kind === 'agent' && kept(inboxHolderOf(m)));
   if (writer) return inboxHolderOf(writer);
   if (kept(messages[0]?.to?.session)) return messages[0]!.to!.session;
-  return reversed.find((m) => m.author.kind === 'person' && kept(m.to?.session))?.to?.session ?? null;
+  return reversed.find((m) => isPersonAuthor(m.author) && kept(m.to?.session))?.to?.session ?? null;
 }
 
 export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thread_id' | 'messages'> }) {

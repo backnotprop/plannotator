@@ -17,7 +17,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
+import type { InboxLaunchAgent, InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
@@ -27,6 +27,8 @@ import { resolveInboxLaunch } from "@plannotator/shared/config";
 import { launchStartOf } from "./inbox-launch-env";
 import { launchNoteText, launchSettingStartOf, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -43,7 +45,7 @@ function setEnv(name: string, value: string) {
 }
 
 /** `homeDir`: the home folder the engine is given, spelled from the real one (a link to it, a trailing slash). */
-function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
+function setup(options: { homeDir?: (home: string, root: string) => string; agent?: InboxLaunchAgent; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-host-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -58,7 +60,7 @@ function setup(options: { homeDir?: (home: string, root: string) => string; adap
   const clock = { now: Date.parse("2026-10-30T15:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "project", root: folder });
-  const fake = fakeLaunchHost();
+  const fake = fakeLaunchHost({ agent: options.agent });
   options.adapt?.(fake.host);
   /** The login-shell reads the engine made, and the context it gave the hosts. */
   const logins = { count: 0 };
@@ -314,6 +316,7 @@ describe("a second agent behind LaunchHost", () => {
     };
     const { store, project, launch, logins: reads, context } = setup({
       platform: "win32",
+      agent: "pi",
       ownEnv,
       adapt: (host) => {
         const start = host.start.bind(host);
@@ -325,7 +328,7 @@ describe("a second agent behind LaunchHost", () => {
     expect(reads.count).toBe(0);
     expect(read).toEqual({ PATH: "C:\\Windows\\System32;C:\\Users\\me\\.local\\bin", USERPROFILE: "C:\\Users\\me", ANTHROPIC_API_KEY: "not-a-key" });
 
-    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const target = launch.target({ launch: { agent: "pi", project_id: project.id } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
     const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-win", thread_name: "Tidy", launch: prepared.launch }).message;
     launch.begin(root);

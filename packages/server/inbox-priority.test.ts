@@ -135,7 +135,7 @@ describe("the person's Priority", () => {
     expect((await post(server, path, { priority: true, restore: { at: null, off_at: null } })).status).toBe(422);
     expect((await post(server, path, { restore: { at: "later", off_at: null } })).status).toBe(422);
     expect((await fetch(url(server, path))).status).toBe(405);
-    expect(server.store.priorities()).toEqual({ threads: [], off: [] });
+    expect(server.store.priorities()).toEqual({ threads: [], off: [], items: [] });
   });
 
   test("every open window and a linked machine that asks (`priority=1`) hear `event: priority`; the phone's stream does not", async () => {

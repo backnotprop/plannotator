@@ -219,26 +219,62 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
   expectFocusOn(own, 'Escape keeps focus');
 });
 
-test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it", async () => {
+test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it; a list row drops a working tile's spin and its word", async () => {
   setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
   const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
-  const cases: [{ host: string; session: string; name: string }[], string][] = [
-    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], 'Claude Code, Asking for permission and Codex, Working'],
-    [[claude('ses_w'), claude('ses_v')], '2 Claude Code sessions, Working'],
-    [[claude('ses_w'), claude('ses_p')], '2 Claude Code sessions'],
+  // A list row never says Working (the mark is per-agent, not per-thread, so a working agent would spin on every row it
+  // owns); a thread header, drawn outside the list, still does.
+  const cases: [{ host: string; session: string; name: string }[], { header: string; list: string }][] = [
+    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], { header: 'Claude Code, Asking for permission and Codex, Working', list: 'Claude Code, Asking for permission and Codex' }],
+    [[claude('ses_w'), claude('ses_v')], { header: '2 Claude Code sessions, Working', list: '2 Claude Code sessions' }],
+    [[claude('ses_w'), claude('ses_p')], { header: '2 Claude Code sessions', list: '2 Claude Code sessions' }],
   ];
   for (const [participants, said] of cases) {
     for (const inList of [true, false]) {
+      const want = inList ? said.list : said.header;
       const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
       const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
       const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
-      expect(named.getAttribute('aria-label')).toBe(said);
+      expect(named.getAttribute('aria-label')).toBe(want);
+      // In a list, a working-only tile draws no mark at all; outside it, the working arc is drawn.
+      if (inList && want === said.list && !said.list.includes('Working')) expect([...el.querySelectorAll('.ib-rxm')].some((m) => (m as HTMLElement).dataset.rxState === 'working')).toBe(false);
       await pointAt(named);
-      expect(openTooltips()).toEqual([said]);
+      expect(openTooltips()).toEqual([want]);
       act(() => root!.unmount());
       document.body.innerHTML = '';
     }
   }
+  // Outside the list the working arc is still drawn (the identity-as-agent icon keeps it).
+  const header = draw(<RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_w', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_w', name: 'Claude Code' }} />);
+  expect(header.querySelector<HTMLElement>('.ib-rxm')?.dataset.rxState).toBe('working');
+});
+
+test.skipIf(!hasDom)('a working mark is dropped on a thread-list row (per-agent, not per-thread) but the sidebar Agents list keeps its spin', async () => {
+  setInboxAgents(list([agent('ses_w', { state: 'working' })]));
+  // A list row (ListRows): the working agent draws no mark at all, its face alone stands for it.
+  const row = draw(
+    <ListRows>
+      <HostMark host="claude-code" agent="ses_w" />
+    </ListRows>,
+  );
+  expect(row.querySelector('.ib-rxm')).toBeNull();
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+  // The sidebar's Agents list (statusMarks): the whole icon is the agent, so the working arc stays.
+  const side = draw(<AgentMark id="ses_w" host="claude-code" name="Review" agent={{ id: 'ses_w', session: 'ses_w' }} statusMarks />);
+  const mark = side.querySelector<HTMLElement>('.ib-rxm')!;
+  expect([mark.dataset.rxState, !!mark.querySelector('.ib-rxm-arc')]).toEqual(['working', true]);
+  // Its other marks (done, waiting) still show on a list row.
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+  setInboxAgents(list([agent('ses_d', { state: 'done' }), agent('ses_q', { state: 'blocked', kind: 'question' })]));
+  const kept = draw(
+    <ListRows>
+      <HostMark host="claude-code" agent="ses_d" />
+      <HostMark host="claude-code" agent="ses_q" />
+    </ListRows>,
+  );
+  expect([...kept.querySelectorAll<HTMLElement>('.ib-rxm')].map((m) => m.dataset.rxState)).toEqual(['done', 'question']);
 });
 
 test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say it once, and its mark opens no tooltip of its own", async () => {

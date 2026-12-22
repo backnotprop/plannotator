@@ -15,6 +15,7 @@ import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
+import { finger } from './phone-touch';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -173,9 +174,18 @@ async function openDecide(page: Page, m: Machine, thread: string): Promise<Locat
   await expect(q).toBeVisible();
   return q;
 }
-/** The card's picture choice zoomed: the viewer, on that choice, with Pick while the question waits. */
+/** A computer's click on a picture: the lightbox, then its Open in viewer. A phone opens the viewer at once. */
+async function throughLightbox(page: Page, name?: RegExp): Promise<void> {
+  if (page.viewportSize()!.width < 500) return;
+  const box = page.locator('[data-image-lightbox]');
+  if (name) await expect(box).toHaveAttribute('aria-label', name);
+  await box.locator('[data-lightbox-open-viewer]').click();
+  await expect(box).toHaveCount(0);
+}
+/** The card's picture choice zoomed: on a computer the lightbox over its choices, then the viewer, on that choice, with Pick while the question waits. */
 async function zoomTo(page: Page, q: Locator, nth: number, name: string): Promise<void> {
   await q.locator('[data-question-zoom]').nth(nth).click();
+  await throughLightbox(page, new RegExp(`${name}.*, image ${nth + 1} of 2$`));
   await expect(viewer(page)).toBeVisible();
   await expect(caption(page)).toContainText(name);
   await expect(caption(page).locator('[data-option-pick]')).toBeVisible();
@@ -185,7 +195,7 @@ async function zoomTo(page: Page, q: Locator, nth: number, name: string): Promis
 const waiting = async (thread: string) => (await read<{ annotations: { text?: string; annotation?: { text?: string } }[] }>(laptop, `/api/inbox/threads/${encodeURIComponent(thread)}/attachments`)).annotations.length;
 
 for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio (linked)', 'studio']] as const) {
-  test(`${where}: a picture choice opens the viewer with its name and Pick; ×, Escape and Back return to the card; its comment is the thread's`, async ({ browser }) => {
+  test(`${where}: a picture choice opens the lightbox, then the viewer with its name and Pick; ×, Escape and Back return to the card; its comment is the thread's`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
     // Each its own thread: a pick left in one is a draft the next sitting would open on.
     const decided = side === 'laptop' ? plain : far;
@@ -252,7 +262,7 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
 }
 
 for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up card on Studio (linked)', 'studio']] as const) {
-  test(`${where}: a picture choice opens the worker's viewer with its name and Pick; Escape and Back return to the card; its comment is the worker's`, async ({ browser }) => {
+  test(`${where}: a picture choice opens the lightbox, then the worker's viewer with its name and Pick; Escape and Back return to the card; its comment is the worker's`, async ({ browser }) => {
     const m = side === 'laptop' ? laptop : studio;
     const { page, close } = await open(browser);
     try {
@@ -334,6 +344,7 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     await goto(page, studio, plain.thread);
     const pane = paneOf(page, plain.thread);
     await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await throughLightbox(page);
     await expect(viewer(page)).toBeVisible();
     const tool = page.locator('[data-image-box]').first();
     await tool.click();
@@ -356,6 +367,7 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     await expect(viewer(page)).toHaveCount(0);
     // Opened again: the box is on the picture.
     await pane.locator(`[data-message-id="${plain.message}"] img[alt="Result"]`).first().click();
+    await throughLightbox(page);
     await expect(viewer(page)).toBeVisible();
     await expect(page.locator('[data-region-box]')).toHaveCount(1);
     for (let i = 0; i < 3 && (await viewer(page).isVisible()); i++) await page.keyboard.press('Escape');
@@ -378,5 +390,78 @@ test('a box on a picture in a linked computer\'s thread: drawn, commented, shown
     expect(errors).toEqual([]);
   } finally {
     await close();
+  }
+});
+
+test('a box starts only on the picture and stays inside it, with a mouse and a finger, in a linked computer\'s thread', async ({ browser }) => {
+  for (const phone of [false, true]) {
+    const { page, close } = await open(browser, phone);
+    try {
+      const { thread, message } = phone ? pocket : far;
+      await goto(page, studio, thread);
+      const press = (what: Locator) => (phone ? what.tap() : what.click());
+      await press(paneOf(page, thread).locator(`[data-message-id="${message}"] img[alt="Result"]`).first());
+      await throughLightbox(page);
+      await expect(viewer(page)).toBeVisible();
+      const tool = page.locator('[data-image-box]').first();
+      await press(tool);
+      await expect(tool).toHaveAttribute('aria-pressed', 'true');
+      await page.waitForTimeout(400);
+      const img = (await page.locator('[data-image-zoom-stage] [data-lightbox-image]').first().boundingBox())!;
+      const stage = (await page.locator('[data-image-zoom-stage]').first().boundingBox())!;
+      const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+        if (phone) {
+          const touch = await finger(page, 'chromium');
+          await touch.down(from.x, from.y, to.x - from.x, to.y - from.y, 10);
+          await touch.up();
+        } else {
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          await page.mouse.move(to.x, to.y, { steps: 10 });
+          await page.mouse.up();
+        }
+      };
+      // The empty room around the picture: above it on the phone, beside it on the computer.
+      const beside = phone ? { x: img.x + img.width * 0.3, y: img.y - 24 } : { x: img.x - 60, y: img.y + img.height * 0.3 };
+      expect(beside.x > stage.x && beside.y > stage.y).toBe(true);
+      await drag(beside, { x: img.x + img.width * 0.6, y: img.y + img.height * 0.6 });
+      await page.waitForTimeout(300);
+      await expect(page.locator('[data-region-pending], [data-region-draft]')).toHaveCount(0);
+      await expect(viewer(page)).toBeVisible();
+      // From the picture out past its top left corner: the box ends at the picture's edges, drawn on it.
+      await drag({ x: img.x + img.width * 0.4, y: img.y + img.height * 0.45 }, { x: stage.x + 2, y: stage.y + 2 });
+      const pending = page.locator('[data-region-pending]');
+      await expect(pending).toBeVisible();
+      const drawn = (await pending.boundingBox())!;
+      expect(Math.abs(drawn.x - img.x)).toBeLessThan(3);
+      expect(Math.abs(drawn.y - img.y)).toBeLessThan(3);
+      expect(drawn.x + drawn.width).toBeLessThan(img.x + img.width * 0.4 + 3);
+      expect(drawn.y + drawn.height).toBeLessThan(img.y + img.height * 0.45 + 3);
+      await shot(page, `box-05-clamped-${phone ? 'phone' : 'computer'}`);
+      await page.getByRole('textbox', { name: /^Comment on / }).first().fill('Keep the corner clear of the date.');
+      await press(page.locator('[data-image-comment-save]').first());
+      await expect(page.locator('[data-region-box]')).toHaveCount(1);
+      // What Laptop keeps, and the agent gets: a box from the picture's corner, inside its 740 × 420.
+      const regions = async () => {
+        const found: { box: { x: number; y: number; w: number; h: number }; naturalWidth: number; naturalHeight: number }[] = [];
+        const walk = (v: unknown): void => {
+          if (!v || typeof v !== 'object') return;
+          const r = (v as { imageRegion?: (typeof found)[number] }).imageRegion;
+          if (r) found.push(r);
+          for (const child of Object.values(v)) walk(child);
+        };
+        walk(await read(laptop, `/api/inbox/threads/${encodeURIComponent(thread)}/attachments`));
+        return found;
+      };
+      await expect.poll(async () => (await regions()).length, { timeout: 15_000 }).toBe(1);
+      const [{ box, naturalWidth, naturalHeight }] = await regions();
+      expect([box.x, box.y, naturalWidth, naturalHeight]).toEqual([0, 0, 740, 420]);
+      expect(box.w).toBeGreaterThan(200);
+      expect(box.w).toBeLessThanOrEqual(740 * 0.4 + 2);
+      expect(box.h).toBeLessThanOrEqual(420 * 0.45 + 2);
+      expect(errors).toEqual([]);
+    } finally {
+      await close();
+    }
   }
 });

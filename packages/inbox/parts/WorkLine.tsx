@@ -1,18 +1,19 @@
 import { Popover } from '@base-ui/react/popover';
-import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
-import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { stepsButtonList, stepsCount } from '../steps/model';
 import { stepsEdgeLine, type EdgeLine } from '../steps/edgeLine';
 import { inboxNow, useRunSteps } from '../data/runSteps';
-import { StepList, StepsPopover } from './RunSteps';
+import { StepList, StepsPopover, stepCount, stepTime as took } from './RunSteps';
 import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
 import { chatAction, runAction } from './runAction';
 import { ChatTurn } from './ChatWork';
+import { planSteps } from './StepStretches';
 import { TERMINAL_MARK_WORDS } from '../agents/rexMark';
 import './workLine.css';
 
@@ -22,6 +23,8 @@ export type WorkLineProps = StepsButtonProps & {
   fallback?: string;
   workers?: { thread: string; since: number | null };
   pending?: string | null;
+  /** A coordinator's chat: its panel opened or closed. While open it outlasts the turn (ThreadWork.tsx keeps the line). */
+  onPanelOpen?: (open: boolean) => void;
 };
 
 function useRunVisible(active: boolean) {
@@ -96,9 +99,18 @@ function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
     const list = ref.current?.querySelector('ol');
     if (list) list.scrollTop = list.scrollHeight;
   }, []);
+  // The agent's own checklist (Antigravity's update_steps, an ACP plan), in its order.
+  const plan = planSteps(turn);
   return (
     <div className="ib-work-history" ref={ref}>
       {current && <NowStep step={current} />}
+      {plan.length > 0 && (
+        <ul className="ib-work-plan" data-work-plan="">
+          {plan.map((item, i) => (
+            <li key={`${i}:${item.step}`} data-step-status={item.status}><StepGlyph status={item.status} size={12} /><span dir="auto">{item.step}</span></li>
+          ))}
+        </ul>
+      )}
       {before.count > 0 && <><strong>Recent actions</strong><StepList steps={before} now={now} id={id} /></>}
     </div>
   );
@@ -120,7 +132,17 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, pending, workers, fallback = 'Working', onPanelOpen, ...props }: WorkLineProps) {
+  const [open, setOpen] = useState(false);
+  const opened = useRef({ open, onPanelOpen });
+  opened.current = { open, onPanelOpen };
+  const onOpen = (next: boolean) => {
+    setOpen(next);
+    opened.current.onPanelOpen?.(next);
+  };
+  useEffect(() => () => {
+    if (opened.current.open) opened.current.onPanelOpen?.(false);
+  }, []);
   // `quiet`: its session works in other open threads too, so what it does now is no one thread's (server inbox-shared-session.ts).
   const active = !!run && run.state === 'working' && !run.quiet;
   const shared = workers?.since != null;
@@ -131,31 +153,34 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
   const live = useMemo(() => activities(subs?.subagents ?? [], previous.current, Date.now() - (subs?.ahead ?? 0)), [subs?.subagents]);
   useLayoutEffect(() => { previous.current = live; }, [live]);
   const frame = useRunSteps(active && visible ? run.launch_id : null, machine);
-  const turn = frame && frame.ended_at === undefined && frame.steps.length ? frame : null;
+  // An open panel keeps the turn after it ends, as its finished summary.
+  const turn = frame && frame.steps.length && (frame.ended_at === undefined || (open && !!onPanelOpen)) ? frame : null;
+  const over = turn?.ended_at !== undefined;
   const since = turn?.turn_at ?? (run?.since ? Date.parse(run.since) : workers?.since ?? null);
   const now = !active && subs ? Date.now() - subs.ahead : inboxNow(machine);
   const age = since == null || !Number.isFinite(since) ? 0 : Math.max(0, now - since);
   const [, tick] = useState(0);
   useLayoutEffect(() => {
-    if ((!active && !shared) || !visible || since == null || !Number.isFinite(since)) return;
+    if ((!active && !shared) || over || !visible || since == null || !Number.isFinite(since)) return;
     const unit = age < 60_000 ? 1000 : 60_000;
     const timer = setTimeout(() => tick(n => n + 1), unit - age % unit);
     return () => clearTimeout(timer);
-  }, [active, shared, visible, age, since]);
+  }, [active, shared, over, visible, age, since]);
 
   const { chat } = props;
   const current = chat && turn ? latestRunStep(turn.steps) : turn?.steps.at(-1);
   // It waits on the person in its own terminal: that is the news, whatever it or a subagent did last.
   const waits = frame?.ended_at === undefined && frame?.waiting ? TERMINAL_MARK_WORDS[frame.waiting] : undefined;
-  const actor = useMemo(() => pending || waits ? undefined : newestAction(live, current, shown.current), [pending, waits, live, current?.at]);
+  const actor = useMemo(() => pending || waits || over ? undefined : newestAction(live, current, shown.current), [pending, waits, over, live, current?.at]);
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
   // The first real snapshot replaces the generic startup text immediately.
   const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
-  const phrase = pending ?? waits ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
-  const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
-  const silence = active ? inboxRunSilenceWords(run, now) : null;
+  const phrase = pending ?? waits ?? (over && turn ? `Worked for ${took(turn.ended_at! - turn.turn_at)} · ${stepCount(turn.count)}` : null)
+    ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
+  const elapsed = since == null || over ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
+  const silence = active && !over ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
   const stepTime = edge?.live && edge.tail;
   const description = [actor?.name, phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
@@ -163,7 +188,7 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
     <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
-        {!first && <span className="ib-work-dot" />}
+        {!first && <span className="ib-work-dot" data-over={over ? '' : undefined} />}
         <RollingAction key={visible ? reel : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
         {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
       </span>
@@ -176,8 +201,10 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
   const history = turn && <History turn={turn} now={now} />;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
-      {first ? <StepsButton {...props} work={{ content, description, panel }} /> : turn || panel ? (
+      {first ? <StepsButton {...props} work={{ content, description, panel, onOpen }} /> : turn || panel ? (
         <StepsPopover
+          open={open}
+          onOpenChange={onOpen}
           trigger={(button, open) => (
             <Popover.Trigger ref={button} className="ib-work-button" data-run-steps-reel=""
               aria-label={open ? 'Hide actions' : 'Show actions'} aria-description={description}>

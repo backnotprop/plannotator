@@ -235,9 +235,12 @@ jobs:
         run: bun test apps/pi-extension/server/agent-jobs-windows-cmd-shim.test.ts
 
       # Inbox launch's Windows paths and env: PATH by any spelling, PowerShell commands run for real, Hidden and
-      # System folders, and a .cmd CLI through cmd.exe with a tree kill (stub scripts and node only).
+      # System folders, .cmd with a tree kill, plus Pi/Codex turns and resume through linked Inboxes (stub CLIs).
       - name: Run Inbox launch Windows tests
-        run: bun test packages/server/inbox-launch-windows.test.ts
+        run: bun test packages/server/inbox-launch-windows.test.ts packages/server/inbox-launch-windows-native.test.ts
+
+      - name: Run the old-process check of a turn an Inbox restart cut
+        run: bun test packages/server/inbox-windows-process.test.ts
 
       # #1893: openBrowser from inside a host's process leaves its console,
       # output and screen alone. A compiled stand-in is the browser (never a
@@ -494,6 +497,30 @@ jobs:
             }
           }
           Write-Host "✓ Both Gemini slash command files contain the '!' prefix"
+
+      # Agent apps reload every running session when one of these files is
+      # rewritten, so an update copies only what changed. A rewrite would carry
+      # the new checkout's (or the new temp file's) time.
+      - name: A second install.cmd leaves unchanged command and policy files alone
+        shell: pwsh
+        run: |
+          $files = @(
+            "$env:USERPROFILE\.gemini\commands\plannotator-review.toml",
+            "$env:USERPROFILE\.gemini\commands\plannotator-annotate.toml",
+            "$env:USERPROFILE\.gemini\policies\plannotator.toml"
+          )
+          $before = @{}
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Expected $f from the first install.cmd run" }
+            $before[$f] = (Get-Item $f).LastWriteTimeUtc
+          }
+          Start-Sleep -Seconds 2
+          & cmd /c 'scripts\install.cmd v0.17.1 --skip-attestation'
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd exited $LASTEXITCODE" }
+          foreach ($f in $files) {
+            if ((Get-Item $f).LastWriteTimeUtc -ne $before[$f]) { throw "install.cmd rewrote $f though it did not change" }
+          }
+          Write-Host "✓ A second install.cmd left the unchanged Gemini commands and policy alone"
 
       - name: Unknown flag is rejected with non-zero exit
         shell: pwsh
