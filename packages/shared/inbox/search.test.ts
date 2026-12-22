@@ -81,8 +81,8 @@ describe("text the index reads", () => {
   });
 
   test("a long run of opening marks is read in one pass, not again from each mark", () => {
-    for (const unit of ["[", "![", "[[", "[[a|", "[a](", "<a ", "<https:", "*a ", "**a ", "__a ", "~~a ", "(*a"]) {
-      const body = `x ${unit.repeat(100_000 / unit.length)}>`;
+    for (const unit of ["[", "![", "[[", "[[a|", "[a](", "<a ", "<https:", "*a ", "**a ", "__a ", "~~a ", "(*a", ":::question\na\n:::\n"]) {
+      const body = `x ${unit.repeat((unit.startsWith(":::") ? 400_000 : 100_000) / unit.length)}>`;
       const started = performance.now();
       inboxSearchBodyText(body);
       // Each took from 0.3 to 10 seconds; one pass takes a few milliseconds.
