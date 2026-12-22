@@ -189,7 +189,7 @@ function tooOld(initialized: AcpRpc, min: string): boolean {
 
 /** Every row as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createAcpTableLaunchHosts(ctx: LaunchHostContext, options: { readyMs?: number; requestMs?: number; interruptMs?: number } = {}): (LaunchHost & { readonly agent: InboxAcpTableAgent })[] {
-  return INBOX_ACP_TABLE_AGENTS.map(({ host: agent, name, bin }) => {
+  return INBOX_ACP_TABLE_AGENTS.map(({ host: agent, bin }) => {
     const host = createAcpLaunchHost(ctx, acpTableSpec(agent), options);
     return {
       ...host,
