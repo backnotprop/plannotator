@@ -80,6 +80,17 @@ describe("text the index reads", () => {
     expect(text).not.toMatch(/span|font|style|color|d00000/);
   });
 
+  test("a long run of opening marks is read in one pass, not again from each mark", () => {
+    for (const unit of ["[", "![", "[[", "[[a|", "[a](", "<a ", "<https:", "*a ", "**a ", "__a ", "~~a ", "(*a", ":::question\na\n:::\n"]) {
+      const body = `x ${unit.repeat((unit.startsWith(":::") ? 400_000 : 100_000) / unit.length)}>`;
+      const started = performance.now();
+      inboxSearchBodyText(body);
+      // Each took from 0.3 to 10 seconds; one pass takes a few milliseconds.
+      expect({ unit, slow: performance.now() - started > 200 }).toEqual({ unit, slow: false });
+    }
+    expect(inboxSearchBodyText("[[[a](b) ![c [d](e) [[f|g]] **h *i** ***j*** *k *l* <https://m> <b>n</b> < o")).toBe("a  [[f g h *i *j* k *l  n < o");
+  });
+
   test("a reply: the person's own words, not the generated first line and not the answers section", () => {
     const body = "Answered 2 questions, skipped 1.\n\nAdd jitter, please.\n\n## Answers to your questions\n\n1. Keep the budget? Yes";
     expect(inboxSearchReplyText(body)).toBe("Add jitter, please.");

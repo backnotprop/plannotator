@@ -371,7 +371,6 @@ export class InboxArtifactMarkBook {
     }
     if (removedIds.size === 0) return { blobs: [], held: 0 };
     const holds = inboxBlobsBeingSent();
-    const used = new Set(pendingInboxUploadBlobs(this.store.dir));
     const named = new Map<string, string[]>();
     // A blob is still used while the store counts more uses of it than the removed files make.
     const removedUses = new Map<string, number>();
@@ -384,8 +383,11 @@ export class InboxArtifactMarkBook {
     }
     const gone: InboxRemovedBlob[] = [];
     let held = 0;
+    // Read only while a removed file's bytes are still here: every pending upload is a file.
+    let used: ReadonlySet<string> | null = null;
     for (const [sha256, ids] of named) {
-      if (used.has(sha256) || this.store.blobUses(sha256) > removedUses.get(sha256)! || !existsSync(inboxBlobPath(this.store.dir, sha256))) continue;
+      if (this.store.blobUses(sha256) > removedUses.get(sha256)! || !existsSync(inboxBlobPath(this.store.dir, sha256))) continue;
+      if ((used ??= pendingInboxUploadBlobs(this.store.dir)).has(sha256)) continue;
       if (holds.has(sha256)) held += 1;
       else gone.push({ sha256, attachment_ids: ids });
     }

@@ -39,8 +39,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { copyFile, open, type FileHandle } from "node:fs/promises";
+import { copyFile, open, readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as rest } from "node:timers/promises";
 import {
   inboxAttachmentId,
   inboxAttachmentNameRefusal,
@@ -57,8 +58,9 @@ import {
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
 import { cutText } from "@plannotator/core/inbox-questions";
-import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
-import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
+import { inboxBlobCopiesDir, inboxImageBlobStored, removeInboxBlobCopyIfOrphan } from "./blob-copies";
+import { decideInboxAttachmentKind, holdInboxSentBlob, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsBeingSent, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
 
 export const INBOX_UPLOADS_DIR = "uploads";
@@ -217,6 +219,11 @@ function parseUpload(text: string): InboxUpload | null {
   }
 }
 
+/** Every upload id a stored text names, whether or not the text parses. */
+export function inboxUploadIdsIn(text: string): string[] {
+  return text.match(/upl_[0-9A-HJKMNP-TV-Z]{26}/g) ?? [];
+}
+
 /** One upload not sent yet, by id. */
 export function readInboxUpload(inboxDirPath: string, id: unknown): InboxUpload | null {
   if (!isInboxId("upl", id)) return null;
@@ -266,7 +273,12 @@ export function pendingInboxUploadBlobs(inboxDirPath: string): Set<string> {
   return new Set(listInboxUploads(inboxDirPath).map((upload) => upload.sha256));
 }
 
-function recordPendingUpload(inboxDirPath: string, upload: InboxUpload): void {
+/**
+ * Record an upload whose blob is stored, then look at the blob once more. Another process's sweep sets a blob aside
+ * first and reads the records after (forgetOldUploads), so one of the two always sees the other. `spare`: the same
+ * bytes, used when the blob went meanwhile and removed otherwise.
+ */
+function recordPendingUpload(inboxDirPath: string, upload: InboxUpload, spare: string | null = null): void {
   try {
     const dir = pendingDir(inboxDirPath);
     ensureDir(dir);
@@ -275,6 +287,14 @@ function recordPendingUpload(inboxDirPath: string, upload: InboxUpload): void {
     renameSync(`${file}.tmp`, file);
   } catch (error) {
     throw inboxDiskFullError(error, INBOX_FILE_NOT_ADDED) ?? error;
+  }
+  const blob = inboxBlobPath(inboxDirPath, upload.sha256);
+  if (existsSync(blob)) {
+    if (spare) unlinkSync(spare);
+  } else if (spare) renameSync(spare, blob);
+  else {
+    removeInboxUploads(inboxDirPath, [upload.upload_id]);
+    throw new InboxError("upload_not_found", `${upload.name} is no longer here; add it again.`);
   }
 }
 
@@ -326,8 +346,8 @@ export async function receiveInboxUpload(
     out = null;
     const scan = await scanInboxFile(temp);
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
-    if (existsSync(path)) unlinkSync(temp);
-    else renameSync(temp, path);
+    const stored = existsSync(path);
+    if (!stored) renameSync(temp, path);
     const decided = decideInboxAttachmentKind(name as string, scan.head, scan.text, scan.size, scan.video);
     const upload: InboxUpload = {
       upload_id: inboxId("upl"),
@@ -341,7 +361,7 @@ export async function receiveInboxUpload(
       ...(decided.duration_ms !== undefined ? { duration_ms: decided.duration_ms } : {}),
       ...(options.shownSha256 ? { shown_sha256: options.shownSha256 } : {}),
     };
-    recordPendingUpload(inboxDirPath, upload);
+    recordPendingUpload(inboxDirPath, upload, stored ? temp : null);
     if (upload.kind === "image") inboxImageBlobStored(inboxDirPath, upload);
     return upload;
   } catch (error) {
@@ -439,6 +459,26 @@ export async function inboxUploadFromAttachment(
  * not written after all.
  */
 export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into = uploadsDir(inboxDirPath)): Promise<InboxAttachment[]> {
+  const names = ids.filter((id): id is string => typeof id === "string");
+  for (const id of names) attaching.set(id, (attaching.get(id) ?? 0) + 1);
+  try {
+    const attachments = await copyInboxUploads(inboxDirPath, ids, at, into);
+    // Their message is written later, maybe after a wait: until then nothing else names these bytes.
+    for (const attachment of attachments) holdInboxSentBlob(attachment.sent_sha256);
+    return attachments;
+  } finally {
+    for (const id of names) {
+      const left = attaching.get(id)! - 1;
+      if (left > 0) attaching.set(id, left);
+      else attaching.delete(id);
+    }
+  }
+}
+
+/** The uploads being copied for a message now, and by how many: the sweep leaves them. */
+const attaching = new Map<string, number>();
+
+async function copyInboxUploads(inboxDirPath: string, ids: readonly unknown[], at: string, into: string): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -550,70 +590,179 @@ export function removeUnusedInboxUploadFiles(inboxDirPath: string, attachmentIds
   }
 }
 
-/**
- * The periodic sweep: pending uploads older than INBOX_UPLOAD_KEEP_MS that no
- * draft names are forgotten, and the blobs only they held are removed (never
- * a blob a message or another upload uses). Temp files a crash left go too.
- * Returns the ids it forgot. `keep` and `usedBlobs` may read every message: `keep` is asked only when an upload is
- * old enough to go, `usedBlobs` only when one goes. `stage` runs each part under its name, for the caller's timings.
- */
-export function sweepInboxUploads(
-  inboxDirPath: string,
-  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string>; now?: number; stage?: InboxSweepStage },
-): string[] {
-  const now = options.now ?? Date.now();
-  const stage: InboxSweepStage = options.stage ?? ((_name, run) => run());
-  const uploads = stage("pending", () => listInboxUploads(inboxDirPath));
-  const old = uploads.filter((u) => now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
-  const staleIds = old.length > 0 ? stage("expired", () => forgetOldUploads(inboxDirPath, uploads, old, options)) : new Set<string>();
-  stage("temp", () => removeStaleUploadTemps(inboxDirPath, now));
-  // Last, once every blob this sweep removes is gone: their copies go with them.
-  stage("copies", () => removeOrphanInboxBlobCopies(inboxDirPath, now));
-  return [...staleIds];
-}
+/** How long one step of a sweep deletes for, after its answers are read. */
+const SWEEP_STEP_MS = 8;
 
 /** Runs one named, synchronous part of the sweep. */
-export type InboxSweepStage = <T>(name: "pending" | "expired" | "temp" | "copies", run: () => T) => T;
+export type InboxSweepStage = <T>(name: "comment-drafts" | "expired" | "temp" | "copies", run: () => T) => T;
 
-/** Forget those of the `old` uploads nothing keeps, with the blobs only they held: the ids forgotten. */
-function forgetOldUploads(
-  inboxDirPath: string,
-  uploads: readonly InboxUpload[],
-  old: readonly InboxUpload[],
-  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string> },
-): Set<string> {
-  const keep = options.keep();
-  const stale = old.filter((u) => !keep.has(u.upload_id));
-  const staleIds = new Set(stale.map((u) => u.upload_id));
-  if (stale.length === 0) return staleIds;
-  const usedBlobs = options.usedBlobs();
-  removeInboxUploads(inboxDirPath, [...staleIds]);
-  const stillHeld = new Set(uploads.filter((u) => !staleIds.has(u.upload_id)).map((u) => u.sha256));
-  for (const upload of stale) {
-    if (usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
-    try {
-      unlinkSync(inboxBlobPath(inboxDirPath, upload.sha256));
-    } catch {
-      // Already gone.
-    }
-  }
-  return staleIds;
+export interface InboxSweepSteps {
+  /** Runs each step under its name, for the caller's timings. */
+  stage?: InboxSweepStage;
+  /** The Inbox stopped: no further step. */
+  stopped?: () => boolean;
 }
 
-/** Temp files a crash left in the blob folder, once they are too old to be a write in progress. */
-function removeStaleUploadTemps(inboxDirPath: string, now: number): void {
-  const blobs = inboxBlobsDir(inboxDirPath);
+/**
+ * Go through `items` in short synchronous steps, the event loop free between them for at least as long as each took.
+ * A step reads its answers afresh, then decides and deletes the items `next` gives it, with no await in between: that
+ * is what makes a sweep safe from everything that happens while it runs.
+ */
+export async function inInboxSweepSteps<T>(name: Parameters<InboxSweepStage>[0], items: readonly T[], options: InboxSweepSteps, step: (next: () => T | undefined) => void): Promise<void> {
+  const stage: InboxSweepStage = options.stage ?? ((_name, run) => run());
+  let at = 0;
+  while (at < items.length && !options.stopped?.()) {
+    const started = performance.now();
+    const from = at;
+    let until = 0;
+    stage(name, () =>
+      step(() => {
+        if (at === from) until = performance.now() + SWEEP_STEP_MS;
+        else if (performance.now() >= until) return undefined;
+        return items[at++];
+      }),
+    );
+    if (at === from) return;
+    if (at < items.length) await rest(Math.max(1, performance.now() - started));
+  }
+}
+
+export interface InboxUploadSweepOptions extends InboxSweepSteps {
+  /** Asked once, only when an upload is old enough to go: reads ahead, off the event loop, what `keep` needs from disk. */
+  prepare?: () => Promise<unknown>;
+  /** The uploads something names now. Asked in every step that forgets uploads; when it throws, nothing more is forgotten. */
+  keep: () => ReadonlySet<string>;
+  /** The blobs messages use now. Asked in a step only once an upload goes. */
+  usedBlobs: () => Pick<ReadonlySet<string>, "has">;
+  now?: number;
+}
+
+/**
+ * The periodic sweep: pending uploads older than INBOX_UPLOAD_KEEP_MS that nothing names are forgotten, and the blobs
+ * only they held are removed (never a blob a message, a send under way or another upload uses). Temp files a crash left
+ * go too. Folders and files are read off the event loop; what goes is decided and deleted in one synchronous step
+ * (`inInboxSweepSteps`). When an answer cannot be had, the uploads left stay for the next sweep, the
+ * rest is still cleaned, and the failure is thrown. Returns the ids it forgot.
+ */
+export async function sweepInboxUploads(inboxDirPath: string, options: InboxUploadSweepOptions): Promise<string[]> {
+  const now = options.now ?? Date.now();
+  const pending: PendingFiles = new FolderFiles(
+    pendingDir(inboxDirPath),
+    (name) => name.endsWith(".json") && isInboxId("upl", name.slice(0, -5)),
+    // A record that does not parse still holds every blob it names.
+    (text) => parseUpload(text) ?? text.match(/[0-9a-f]{64}/g) ?? [],
+    true,
+  );
+  await pending.read();
+  const old = [...pending.entries()].flatMap(([name, upload]) => (!Array.isArray(upload) && now - Date.parse(upload.created_at) > INBOX_UPLOAD_KEEP_MS ? [{ name, upload }] : []));
+  const forgotten: string[] = [];
   try {
-    for (const name of readdirSync(blobs)) {
-      if (!UPLOAD_TEMP_RE.test(name)) continue;
-      const path = join(blobs, name);
+    if (old.length > 0) {
+      await options.prepare?.();
+      await forgetOldUploads(inboxDirPath, pending, old, options, now, forgotten);
+    }
+  } finally {
+    await removeStaleFiles(inboxDirPath, now, options);
+  }
+  return forgotten;
+}
+
+/** The uploads' record files: a record is written once, under an id of its own. */
+type PendingFiles = FolderFiles<InboxUpload | string[]>;
+
+/** How many pending uploads hold each blob. */
+function blobHolders(pending: PendingFiles): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [, held] of pending.entries()) for (const sha256 of Array.isArray(held) ? held : [held.sha256]) counts.set(sha256, (counts.get(sha256) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * Forget those of the `old` uploads nothing names now, with the blobs nothing holds now. A blob is set aside under a
+ * temp name first and goes once the records are read again, at the next step's start: another process that recorded
+ * the same bytes just as this one decided (`recordPendingUpload`) gets its blob back.
+ */
+async function forgetOldUploads(
+  inboxDirPath: string,
+  pending: PendingFiles,
+  old: readonly { name: string; upload: InboxUpload }[],
+  options: InboxUploadSweepOptions,
+  now: number,
+  forgotten: string[],
+): Promise<void> {
+  const aside: { sha256: string; path: string }[] = [];
+  const settleAside = (held: { has: (sha256: string) => boolean }) => {
+    for (const { sha256, path } of aside.splice(0)) {
+      const blob = inboxBlobPath(inboxDirPath, sha256);
       try {
+        if (held.has(sha256) && !existsSync(blob)) renameSync(path, blob);
+        else unlinkSync(path);
+      } catch {
+        // A temp name: a later sweep removes it.
+      }
+    }
+  };
+  const step = (next: () => { name: string; upload: InboxUpload } | undefined) => {
+    pending.level();
+    const held = blobHolders(pending);
+    settleAside(held);
+    const keep = options.keep();
+    const sending = inboxBlobsBeingSent(now);
+    let used: Pick<ReadonlySet<string>, "has"> | null = null;
+    for (let one = next(); one; one = next()) {
+      const { name, upload } = one;
+      if (!pending.get(name) || keep.has(upload.upload_id) || attaching.has(upload.upload_id) || sending.has(upload.sha256)) continue;
+      used ??= options.usedBlobs();
+      try {
+        unlinkSync(join(pending.dir, name));
+      } catch {
+        continue;
+      }
+      pending.forget(name);
+      forgotten.push(upload.upload_id);
+      const left = held.get(upload.sha256)! - 1;
+      held.set(upload.sha256, left);
+      if (left > 0 || used.has(upload.sha256)) continue;
+      const path = join(inboxBlobsDir(inboxDirPath), `.upload.${process.pid}.${Date.now()}.${upload.sha256}.tmp`);
+      try {
+        renameSync(inboxBlobPath(inboxDirPath, upload.sha256), path);
+        aside.push({ sha256: upload.sha256, path });
+      } catch {
+        // Already gone.
+      }
+    }
+  };
+  try {
+    await inInboxSweepSteps("expired", old, options, step);
+  } finally {
+    let held: { has: (sha256: string) => boolean } = { has: () => true };
+    try {
+      pending.level();
+      held = blobHolders(pending);
+    } catch {
+      // Not known: every blob set aside goes back.
+    }
+    settleAside(held);
+  }
+}
+
+/** Temp files a crash left in the blob folder, once too old to be a write in progress; then the copies of blobs now gone. */
+async function removeStaleFiles(inboxDirPath: string, now: number, options: InboxSweepSteps): Promise<void> {
+  const dir = inboxBlobsDir(inboxDirPath);
+  const names = await readdir(dir).catch(() => []);
+  await inInboxSweepSteps("temp", names.filter((name) => UPLOAD_TEMP_RE.test(name)), options, (next) => {
+    for (let name = next(); name !== undefined; name = next()) {
+      try {
+        const path = join(dir, name);
         if (now - statSync(path).mtimeMs > 10 * 60_000) unlinkSync(path);
       } catch {
         // Gone already.
       }
     }
-  } catch {
-    // No blobs yet.
-  }
+  });
+  const blobs = new Set(names);
+  const copies = (await readdir(inboxBlobCopiesDir(inboxDirPath)).catch(() => [])).filter((name) => !blobs.has(name.slice(0, name.indexOf("."))) || name.endsWith(".tmp"));
+  await inInboxSweepSteps("copies", copies, options, (next) => {
+    for (let name = next(); name !== undefined; name = next()) removeInboxBlobCopyIfOrphan(inboxDirPath, name, now);
+  });
 }

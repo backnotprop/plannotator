@@ -425,12 +425,14 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
   await page.waitForTimeout(500);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
   try {
-    // Open: a row not opened before, so its read is a real one. Enter on the focused row is the row's click. On a
-    // CI runner slowed 4x the open takes about 28 to 30 s, so the waits here are long (SLOWED_MS).
+    // Open: a row not opened before, so its read is a real one. Enter on the focused row is the row's click. A
+    // slowed CI runner takes far longer than a computer, so the waits here are long (SLOWED_MS).
     await page.keyboard.press('Enter');
-    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!, { timeout: SLOWED_MS });
+    // The marks first: a failed `expect` on the page reads its whole accessibility tree, which on this list takes
+    // longer than the open and was counted in it.
     const openAt = await lastInput('keydown');
     const [, openStart, openEnd] = await markAfter('pn:thread-open', openAt - 1);
+    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!, { timeout: SLOWED_MS });
     await page.waitForTimeout(2_000);
     const narrowNodes = await nodes();
     const afterOpen = await recorded();

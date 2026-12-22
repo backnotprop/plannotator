@@ -116,6 +116,11 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       }
       return readAll(owed) ?? Promise.resolve(null);
     },
+    /** A list read after a deletion's frame (`event: pins`): a thread on screen it no longer lists is read again, so it says it is gone. */
+    afterDeletion: (next: ListModel): void => {
+      owe((threadId) => !listsThread(next, threadId));
+      void readAll(shown().filter((threadId) => !listsThread(next, threadId)));
+    },
     /**
      * A record from a linked machine: its threads on screen read again in batches as its frames arrive, by the rule this Inbox's
      * own records follow for its own threads (openThreadReads.ts `openThreadRead`, which the server test

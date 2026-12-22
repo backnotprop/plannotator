@@ -1349,12 +1349,19 @@ function Inbox() {
     };
     // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
     let eventListTimer: ReturnType<typeof setTimeout> | null = null;
+    let pinsHeard = false;
     const listAfterEvents = (delay: number, failed = 0) => {
       if (eventListTimer) clearTimeout(eventListTimer);
       eventListTimer = setTimeout(() => {
         eventListTimer = null;
         // The stream stayed up, so nothing else would read again.
-        void refreshList(false).then((next) => next === null && !eventListTimer && listAfterEvents(Math.min(30_000, 2_000 * 2 ** failed), failed + 1));
+        const pins = pinsHeard;
+        pinsHeard = false;
+        void refreshList(false).then((next) => {
+          if (next !== null) return void (pins && shownReads.afterDeletion(next));
+          pinsHeard ||= pins;
+          if (!eventListTimer) listAfterEvents(Math.min(30_000, 2_000 * 2 ** failed), failed + 1);
+        });
       }, delay);
     };
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1578,7 +1585,10 @@ function Inbox() {
         // An Ask AI chat changed; the window reads it, and nothing else on the page depends on it.
         onAsk: emitAskChange,
         // The sidebar's pins changed (here, in another window, or a deleted thread left them): read `pins` again.
-        onPins: () => listAfterEvents(60),
+        onPins: () => {
+          pinsHeard = true;
+          listAfterEvents(60);
+        },
         // Hidden PRs changed (here, another window, or a read saw one merged): the list, Reviews and the board read again.
         onPullsHidden: () => {
           listAfterEvents(60);

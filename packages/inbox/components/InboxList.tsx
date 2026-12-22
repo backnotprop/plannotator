@@ -1121,8 +1121,8 @@ export function InboxList(props: InboxListProps) {
 }
 
 const DesktopListRow = memo(function DesktopListRow(props: ListRowProps & { skipped?: boolean }) {
-  const { buttonRef, drawn } = useDesktopRowLayout(props);
-  return <ListRow {...props} buttonRef={buttonRef} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
+  const { buttonRef, drawn, pinColumn } = useDesktopRowLayout(props);
+  return <ListRow {...props} buttonRef={buttonRef} pinColumn={pinColumn} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
 }, sameListRow);
 
 export const ListRow = memo(
