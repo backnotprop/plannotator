@@ -11,10 +11,23 @@ const QUERY = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $rows = @(Get-CimInstance Win32_Process | ForEach-Object {
-  @{ pid = $_.ProcessId; parent = $_.ParentProcessId; started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }; name = $_.Name; command = if ($_.Name -in 'node.exe','pi.exe','bun.exe','cmd.exe') { $_.CommandLine } else { $null } }
+  @{ pid = $_.ProcessId; parent = $_.ParentProcessId; started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }; name = $_.Name; command = if ($_.Name -in 'node.exe','pi.exe','omp.exe','bun.exe','cmd.exe') { $_.CommandLine } else { $null } }
 })
 ConvertTo-Json -InputObject $rows -Compress
 `;
+
+export async function windowsCommandLineOf(pid: number): Promise<string | null> {
+  try {
+    const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const proc = Bun.spawn([powershell, "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${Math.trunc(pid)}').CommandLine`], {
+      env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 20_000,
+    });
+    const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return code === 0 && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function listWindowsPiProcesses(): Promise<WindowsPiProcess[] | null> {
   try {
@@ -33,7 +46,7 @@ export async function listWindowsPiProcesses(): Promise<WindowsPiProcess[] | nul
 }
 
 /** A failed lookup is distinct from an empty snapshot. Only the caller's own process tree is excluded. */
-export function windowsPiSessionProcesses(rows: readonly WindowsPiProcess[], dataDir: string, session: string, own: Iterable<number>, claims: readonly PiSessionClaim[]): { pid: number; rpc: boolean }[] {
+export function windowsPiSessionProcesses(rows: readonly WindowsPiProcess[], dataDir: string, session: string, own: Iterable<number>, claims: readonly PiSessionClaim[], sessionFlag = "--session-id"): { pid: number; rpc: boolean }[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const skip = new Set(own);
   const under = (row: WindowsPiProcess) => {
@@ -48,7 +61,7 @@ export function windowsPiSessionProcesses(rows: readonly WindowsPiProcess[], dat
   };
   const found = new Map<number, boolean>();
   const target = session.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const names = new RegExp(`(?:^|[\\s"])--session-id\\s+"?${target}(?=$|[\\s"])`, "i");
+  const names = new RegExp(`(?:^|[\\s"])(?:${sessionFlag})\\s+"?${target}(?=$|[\\s"])`, "i");
   for (const row of rows) {
     const command = inboxCommandBeforeName(row.command ?? "");
     if (!under(row) && names.test(command)) found.set(row.pid, /(?:^|[\s"])--mode\s+"?rpc\b/i.test(command));

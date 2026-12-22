@@ -541,7 +541,7 @@ const WINDOWS_LISTING_MS = 10_000;
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
-  const windows = ctx.platform === "win32" && flavor === PI_FLAVOR;
+  const windows = ctx.platform === "win32";
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const terminalOpenMs = options.terminalOpenMs ?? TERMINAL_OPEN_MS;
@@ -622,7 +622,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     return rows;
   }).finally(() => { winReading = null; });
   const ownPids = () => [process.pid, ...[...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid)];
-  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir));
+  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir), flavor.sessionFlag);
   const othersOn = (session: string, fresh = false): { pid: number; rpc: boolean }[] | null => {
     if (windows) {
       if (!winList || Date.now() - winList.at > WINDOWS_LISTING_MS) void readWindows();
@@ -1063,7 +1063,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const help = await e.run(argv("--help"), { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
     if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
     if (own) {
-      const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
+      const models = await e.run(argv(...own.models), { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
       return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
     }
     const models = await e.run(argv("--list-models"), { timeoutMs: LAUNCH_CHOICES_RUN_MS });
