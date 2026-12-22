@@ -23,7 +23,7 @@
 @container (max-width: 760px) {
   .ib-grid-ln { --ib-grid-w: 100px; --ib-grid-s: 184px; --ib-grid-gap: 12px; }
 }
-.ib-grid-h { gap: 16px; align-items: baseline; }
+.ib-grid-h { gap: 16px; align-items: center; margin-left: min(0px, var(--ib-controls-left, 0px) - 22px); }
 .ib-grid-h .ib-lflt { align-self: center; margin-left: -6px; }
 .ib-grid-h h1 { font-size: var(--ib-fs-17, 17px); }
 .ib-grid-clock { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-grid-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -126,7 +126,7 @@
 
 /* Phone: the same groups; a line in rows: name and PR, agent and how long, what it asks; the readout under it. */
 .ib-grid[data-phone] { padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
-.ib-grid[data-phone] .ib-grid-h { margin: 0 -16px 0 -16px; padding-right: 16px; }
+.ib-grid[data-phone] .ib-grid-h { margin: 0 -16px 0 -16px; padding-right: 16px; align-items: baseline; }
 .ib-grid[data-phone] .ib-grid-h h1 { font-size: var(--ib-fs-20, 20px); }
 .ib-grid[data-phone] .ib-grid-ans { display: flex; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.6; }
 .ib-grid[data-phone] .ib-grid-ans .ib-grid-dot { display: none; }

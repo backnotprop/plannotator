@@ -6,6 +6,8 @@ import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

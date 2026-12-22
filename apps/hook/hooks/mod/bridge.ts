@@ -274,6 +274,7 @@ export function createBridge(options: BridgeOptions): BridgeHandle {
       return
     }
     try {
+      // The person's Stop from the Inbox: never marked as the mod's own abort, so replies wait for their input as after Esc.
       await host.abortTurn(running)
       emit({ type: 'interrupted', interruptId, ok: true })
     } catch (error) {

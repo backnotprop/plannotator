@@ -265,6 +265,42 @@ describe("read_thread of a thread on a linked machine", () => {
     expect(files).toEqual([expect.objectContaining({ file: att.id, fetch: `plannotator inbox call fetch_file '${JSON.stringify({ message_id: root.id, file: att.id })}'` })]);
   });
 
+  test("what a far read showed whole reaches the reading computer's Codex wake, both ways; an older owner says nothing, so nothing goes", async () => {
+    const CODEX = "019a2b3c-4d5e-7f00-8a9b-0c1d2e3f4a5b";
+    const ctx = { mcpReq: { _meta: { threadId: CODEX, callId: "call_far" } } };
+    const studio = machine("Studio");
+    const mini = machine("Mini");
+    const onMini = await thread(mini);
+    const onStudio = await thread(studio);
+    const replyOf = (m: Machine, id: string) => m.store.agentThread(id, null)!.messages.at(-1)!.id;
+    const toMini = linkTo(mini, { rows: [onMini] });
+    const toStudio = linkTo(studio, { rows: [onStudio] });
+    for (const [here, link, owner, id] of [
+      [studio, toMini, mini, onMini],
+      [mini, toStudio, studio, onStudio],
+    ] as const) {
+      const noted: { meta: unknown; session: string; ids: readonly string[] }[] = [];
+      here.context.readWhole = (meta, session, ids) => noted.push({ meta, session, ids });
+      const { tools } = readerTools(here, [link], { [link.id]: owner.name });
+      const far = await tools.read_thread!.handler({ thread_id: id, agent_session: CODEX }, ctx);
+      expect(far.isError).toBeUndefined();
+      expect(noted).toEqual([{ meta: ctx.mcpReq._meta, session: CODEX, ids: expect.arrayContaining([replyOf(owner, id)]) }]);
+      // An owner from before `whole`: its answer names none, and the reading computer takes nothing out.
+      noted.length = 0;
+      const older = linkTo(owner, {
+        rows: [id],
+        request: async (route: string, search: string) => {
+          const answer = (await agentReadDoorAnswer({ store: owner.store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/${route}${search}`)).json()) as Record<string, unknown>;
+          delete answer.whole;
+          return Response.json(answer);
+        },
+      });
+      const second = readerTools(here, [older], { [older.id]: owner.name });
+      expect((await second.tools.read_thread!.handler({ thread_id: id, agent_session: CODEX }, ctx)).isError).toBeUndefined();
+      expect(noted).toEqual([]);
+    }
+  });
+
   test("an older linked machine is named with what to do; an id nobody holds reads as before", async () => {
     const studio = machine("Studio");
     const mini = machine("Mini");

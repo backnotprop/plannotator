@@ -117,19 +117,6 @@ test.skipIf(!hasDom)('its delivery line: waiting for Codex until taken, then Del
   expect(done.textContent ?? '').toContain('Delivered to Codex');
 });
 
-/** The thread foot's 👍 Looks good, offered on the agent's latest message. */
-const looksGood = (el: HTMLElement) => el.querySelector('.ib-pfoot [data-ack]');
-
-test.skipIf(!hasDom)("the foot still offers Looks good after the assistant's note: it is not the person writing back", async () => {
-  const relayed = await render(thread(), true);
-  expect(looksGood(relayed)).not.toBeNull();
-  act(() => root?.unmount());
-  host?.remove();
-  // The person's own reply last: their reply is the answer, so no Looks good (as before).
-  const theirs = await render(thread({ coordinator_note: undefined }), true);
-  expect(looksGood(theirs)).toBeNull();
-});
-
 test.skipIf(!hasDom)("a picture the assistant's note names by a path draws as its alt text, never a request for a file on this computer", async () => {
   const el = await render(thread({ body: 'See ![the rate limit chart](shot.png)' }));
   const block = relayBlock(el)!;

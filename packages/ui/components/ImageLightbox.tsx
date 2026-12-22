@@ -140,11 +140,12 @@ const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke
  * from the pill under the image. No pen, no comments: there the person
  * annotates the document itself. Without `images` it is the single image
  * overlay on a dark veil: Escape, a click beside the image, a drag down (with
- * `swipe`) closes it. On a phone (under 768 px, `useIsMobile`) it also has a
- * Close button: the framed viewer's round control (same look and name, first in
- * the tab order) at the foot, where a thumb reaches it (Fit keeps the picture
- * above it), and the caption sits just under the picture. Wider, it is exactly
- * the overlay it always was: no button, the caption at the window's foot.
+ * `swipe`) closes it, and so does its Close button (first in the tab order).
+ * On a computer the button is the framed viewer's square × at the top right,
+ * out of the picture's way: the picture and the caption stay where they were.
+ * On a phone (under 768 px, `useIsMobile`) it is the framed viewer's round
+ * control at the foot, where a thumb reaches it (Fit keeps the picture above
+ * it), and the caption sits just under the picture.
  *
  * Both zoom (#2067, `ImageZoomStage`): Ctrl/⌘ + wheel and a trackpad pinch
  * zoom about the pointer, a plain wheel scrolls an image larger than the
@@ -178,7 +179,9 @@ export const ImageLightbox: React.FC<{
   at?: number;
   /** The place in the set ("1 of 2") stands only under the image, with its name. Additive: absent, in the header too. */
   countUnder?: boolean;
-}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder }) => {
+  /** A click beside the image closes a set too, as it closes one image. Additive: absent, only one image's. */
+  closeBeside?: boolean;
+}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder, closeBeside }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -515,6 +518,14 @@ export const ImageLightbox: React.FC<{
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     overlayRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Listening from the commit that shows it: a passive effect can run after the paint (the chunk's first
+  // arrival), and an Escape in between closes what is under the picture.
+  useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // The peek owns the keys while it is open (it is inside this modal, so they reach it from here).
       if (peekOpenRef.current) {
@@ -603,10 +614,7 @@ export const ImageLightbox: React.FC<{
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, []);
 
   // Ctrl + wheel (a pinch in Chrome and Firefox) and Safari's gesture events
@@ -654,21 +662,24 @@ export const ImageLightbox: React.FC<{
         data-image-lightbox=""
         className="fixed inset-0 z-[200] bg-black/80 text-white backdrop-blur-sm outline-none"
       >
-        {/* Phone only: the framed viewer's round control (its look, name and place in the tab order, first) at the foot, where a thumb reaches it. Wider, the overlay is as it always was. */}
-        {phone && (
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            data-lightbox-close=""
-            className={`absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`}
-          >
-            <svg {...ICON}>
-              <path d="M6 18 18 6M6 6l12 12" />
-            </svg>
-          </button>
-        )}
+        {/* First in the tab order. Phone: the round control at the foot, in thumb reach. Computer: the framed viewer's × at the top right, over a light picture too. */}
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          data-lightbox-close=""
+          className={
+            phone
+              ? `absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`
+              : 'absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card text-foreground shadow-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          }
+        >
+          <svg {...ICON}>
+            <path d="M6 18 18 6M6 6l12 12" />
+          </svg>
+        </button>
+        {current.tools && !phone && <div className="absolute right-14 top-3 z-10 flex items-center gap-2">{current.tools}</div>}
         {tracked(
           <>
             <ImageZoomStage
@@ -888,7 +899,7 @@ export const ImageLightbox: React.FC<{
                   // A single image keeps #2067's tap beside the image to close
                   // (its click swallowed so the page beneath never gets it), in
                   // Move only: in Region a press there may start a box.
-                  onBackgroundTap={!stepping && !drawing ? onClose : undefined}
+                  onBackgroundTap={(!stepping || closeBeside) && !drawing ? onClose : undefined}
                   onViewChange={regionsOn ? (v, stage, eased) => setView({ view: v, stage, eased }) : undefined}
                   drawing={drawing}
                   onDraw={drawing ? onDraw : undefined}

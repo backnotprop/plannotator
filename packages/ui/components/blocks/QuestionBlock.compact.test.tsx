@@ -88,6 +88,14 @@ describe('QuestionBlock compact', () => {
     }
   });
 
+  test.skipIf(!hasDom)('a full card takes the host eyebrow with no one-tap form', async () => {
+    const indexed = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
+    await mount();
+    await act(async () => root!.render(<QuestionBlock blockId={indexed.blockId} indexed={indexed} total={3} eyebrow="Logging" />));
+    expect(host!.textContent).toContain('Logging');
+    expect(host!.textContent).not.toContain('of 3');
+  });
+
   test.skipIf(!hasDom)('Go with saves the answer Accept recommended saves', async () => {
     await mount();
     await click(button('Accept recommended')!);

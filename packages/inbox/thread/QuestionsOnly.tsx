@@ -19,7 +19,7 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { QuestionGroupHead } from './QuestionGroupHead';
 import type { JumpTarget } from '../components/ReplacedQuestion';
-import { placeOf, type OpenActionItem, type OpenQuestion, type OpenQuestionPlace } from '../openQuestions';
+import { openItemsLabel, placeOf, type OpenActionItem, type OpenQuestion, type OpenQuestionPlace } from '../openQuestions';
 import type { ThreadSpeaker } from './speaker';
 import { questionsOnlyModel, threadHasQuestions, type QuestionsExtra, type QuestionsOnlyGroup } from './questionsOnlyModel'; import { PlanWaitingRow, usePlanWaiting } from '../plan/PlanWaiting';
 import './questionsOnly.css';
@@ -145,13 +145,13 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
 export type QuestionsOnlyState = ReturnType<typeof useQuestionsOnly>;
 
 /**
- * The switch, in the thread's bar left of Artifacts: an icon toggle with the open count (`openCounts`, the foot
- * button's numbers). A phone's bar short of room gives it to the ⋯ sheet (headFit.ts `questions`,
+ * The switch, in the thread's bar left of Artifacts: an icon toggle; its tooltip and name carry the open count
+ * (`openCounts`, the foot button's numbers; `actions` of them action items). A phone's bar short of room gives it to the ⋯ sheet (headFit.ts `questions`,
  * thread/QuestionsOnlyMenuItem.tsx); it stays here, hidden, and the sheet's item presses it.
  */
-export function QuestionsOnlySwitch({ state, count }: { state: QuestionsOnlyState; count: number }) {
+export function QuestionsOnlySwitch({ state, count, actions }: { state: QuestionsOnlyState; count: number; actions: number }) {
   if (!state.shown(count)) return null;
-  const tip = state.on ? 'Back to the whole thread' : 'Only the questions: every question in this thread, without the messages around them';
+  const tip = state.on ? 'Back to the whole thread' : count > 0 ? openItemsLabel(count - actions, actions) : 'Only the questions: every question in this thread, without the messages around them';
   return (
     <Tip content={tip}>
       <button

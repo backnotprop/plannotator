@@ -189,7 +189,7 @@ test('merged PRs leave work that needs the person in Needs you and unfinished wo
   expect(group(4, { questions: { open: 3, actions: 3 }, steps_waiting: true })).toBe('needs_you');
   expect(group(8, { questions: { open: 3, actions: 3 } })).toBe('needs_you');
   expect(group(8, { questions: { open: 1, prompt: 'Which region?' } })).toBe('needs_you');
-  expect(group(4, { steps_waiting: true })).toBe('needs_you');
+  expect(group(4, { steps_waiting: true })).toBe('working');
   expect(group(6)).toBe('working');
   // Its session ended with a step open: it waits.
   expect(group(6, { session_ended: true })).toBe('working');
@@ -267,7 +267,7 @@ test('a thread marked done stands under Done, unread, a step left waiting, its P
   for (const machine of ['studio', 'mini']) {
     const groupOf = (over: Record<string, unknown>, done = true) =>
       panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
-    expect(groupOf(left, false)).toEqual(['needs_you']);
+    expect(groupOf(left, false)).toEqual(['working']);
     expect(groupOf(left)).toEqual(['done']);
     expect(groupOf({ ...left, ...merged })).toEqual(['done']);
     expect(groupOf({ ...left, questions: { open: 1, prompt: 'Which?' } })).toEqual(['needs_you']);
@@ -281,13 +281,19 @@ test("a done thread's old status line no longer speaks for it", () => {
   expect(statusLineOf({ status_line, done_at: at(6) })).toBeNull();
 });
 
-test('a thread in Quiet stays there with a step left waiting, on a linked computer too; a question or an action item brings it back', () => {
+// 2026-12-17: rows stood under Needs you for days with nothing to answer. A worker's step said `waiting`, and the
+// coordinator's `tell` with the answer is not the person's, so nothing ever cleared it.
+test('a step left waiting puts no thread under Needs you, on a linked computer too; a question or an action item does', () => {
   const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
   for (const machine of ['studio', 'mini']) {
-    const groupOf = (over: Record<string, unknown>, quiet = true) =>
-      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
-    expect(groupOf({}, false)).toEqual(['needs_you']);
-    expect(groupOf({})).toEqual(['quiet']);
-    expect(groupOf({ questions: { open: 1, actions: 1, prompt: null } })).toEqual(['needs_you']);
+    const groupOf = (over: Record<string, unknown>, quiet = false) =>
+      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, steps_progress: { done: 1, total: 3, doing: null, at: at(5) }, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+    expect(groupOf({})).toEqual(['working']);
+    expect(groupOf({}, true)).toEqual(['quiet']);
+    expect(groupOf({ pulls: { count: 1, headline: { key: 'gh:o/r#1', state: 'open' }, items: [{ key: 'gh:o/r#1', state: 'open', added_at: at(1), read_at: at(6) }] } })).toEqual(['in_review']);
+    for (const quiet of [false, true]) {
+      expect(groupOf({ questions: { open: 1, prompt: 'Which?' } }, quiet)).toEqual(['needs_you']);
+      expect(groupOf({ questions: { open: 1, actions: 1, prompt: null } }, quiet)).toEqual(['needs_you']);
+    }
   }
 });

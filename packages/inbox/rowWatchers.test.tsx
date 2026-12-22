@@ -151,13 +151,13 @@ function agentsWith(marks: Partial<Record<string, InboxRexMark>>): InboxAgentsGr
 const rexOf = (row: HTMLElement) => row.querySelector<HTMLElement>('.ib-rxm')?.dataset.rxState ?? null;
 
 test.skipIf(!hasDom)("the rows' agent icons watch the agents' Rex marks once for the list; a mark that comes or changes after it drew shows on all of that agent's rows", () => {
-  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' } })));
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'done' } })));
   const before = agentStatusWatchersForTests();
   const el = mount();
   // One watcher for the list, whatever its length (each row's icon had its own: 60 here).
   expect(agentStatusWatchersForTests() - before).toBeLessThanOrEqual(1);
   const states = () => rowEls(el).map(rexOf);
-  expect(states().filter((state) => state === 'working').length).toBe(ROWS / 3);
+  expect(states().filter((state) => state === 'done').length).toBe(ROWS / 3);
   expect(states().filter((state) => state !== null).length).toBe(ROWS / 3);
   // After it drew: the first agent stops, the second asks for permission. Every row of each follows; none keeps the old mark.
   act(() => setInboxAgents(agentsWith({ ses_1: { state: 'blocked', kind: 'permission' } })));
@@ -249,11 +249,11 @@ const PLAIN_ROW_HOOKS = 9;
 const MARKED_ROW_EXTRA_HOOKS = 17;
 
 test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mark's few hooks and no tooltip of its own; a click on the mark opens the row", () => {
-  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' } })));
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'done' } })));
   const opened: string[] = [];
   const el = mount([listRow(0), listRow(1)]);
   const [marked, plain] = rowEls(el);
-  expect(rexOf(marked!)).toBe('working');
+  expect(rexOf(marked!)).toBe('done');
   expect(rowHooks(plain!)).toBe(PLAIN_ROW_HOOKS);
   expect(rowHooks(marked!) - rowHooks(plain!)).toBe(MARKED_ROW_EXTRA_HOOKS);
   expect(marked!.querySelectorAll('.ib-mk-hit, .ib-rxm-hit[data-base-ui-tooltip-trigger]').length).toBe(0);
@@ -264,7 +264,7 @@ test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mar
 });
 
 test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one tooltip with both agents' states, kept as the tiles are drawn again; Escape hides it and still reaches the window; a row with a badge card shows the card alone", async () => {
-  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' }, ses_2: { state: 'blocked', kind: 'permission' } })));
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'done' }, ses_2: { state: 'blocked', kind: 'permission' } })));
   const two = listRow(0, { participants: [{ host: 'claude-code', session: 'ses_0', name: null }, { host: 'codex', session: 'ses_2', name: null }] } as Partial<InboxListRow>);
   const holding = listRow(1, { author: { kind: 'agent', host: 'claude-code', session: 'ses_0', name: null }, section: 'holding', thread_name: 'Fix login redirect', questions: { open: 1, picked: 0, stopped: false, holds_up: ['the install page'], prompt: null }, waits: [{ message_id: 'thr_1', key: 'q-1', position: 0, prompt: 'Which page?', stopped: null, holds_up: ['the install page'] }] } as Partial<InboxListRow>);
   const el = mount([two, holding]);
@@ -272,10 +272,10 @@ test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one t
   // happy-dom matches :focus-visible for every focus, so this is a keyboard focus.
   act(() => row().focus());
   await settle(50);
-  expect(openTooltips()).toEqual(['Claude Code, Working and Codex, Asking for permission']);
+  expect(openTooltips()).toEqual(['Claude Code, Done and Codex, Asking for permission']);
   await settle();
   expectFocusOn(row(), 'the row');
-  expect(openTooltips()).toEqual(['Claude Code, Working and Codex, Asking for permission']);
+  expect(openTooltips()).toEqual(['Claude Code, Done and Codex, Asking for permission']);
   let reached = null as boolean | null;
   const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
   window.addEventListener('keydown', onKey);
@@ -286,7 +286,7 @@ test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one t
   expect(openTooltips()).toEqual([]);
   // The holding row's agent is marked too: its card alone opens.
   const held = rowEls(el).find((r) => r.dataset.threadId === 'thr_1')!;
-  expect(rexOf(held)).toBe('working');
+  expect(rexOf(held)).toBe('done');
   act(() => held.focus());
   await settle(50);
   expect([document.querySelectorAll('[data-wait-card]').length, openTooltips().length]).toEqual([1, 1]);
@@ -387,13 +387,13 @@ function drawsDuring(el: HTMLElement, type: unknown, change: () => void): number
 }
 
 test.skipIf(!hasDom)("one agent's Rex mark changing draws again only that agent's icons, not every icon in the list", () => {
-  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' }, ses_2: { state: 'working' } })));
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'idle' }, ses_2: { state: 'idle' } })));
   const el = mount();
   // The first agent asks for permission: its 20 rows' icons draw again; the other 40 read the list's marks and stop there.
-  const draws = drawsDuring(el, FaceOfMark, () => act(() => setInboxAgents(agentsWith({ ses_0: { state: 'blocked', kind: 'permission' }, ses_2: { state: 'working' } }))));
+  const draws = drawsDuring(el, FaceOfMark, () => act(() => setInboxAgents(agentsWith({ ses_0: { state: 'blocked', kind: 'permission' }, ses_2: { state: 'idle' } }))));
   expect(draws).toBe(ROWS / 3);
   expect(rowEls(el).filter((row, i) => i % 3 === 0 && rexOf(row) === 'permission').length).toBe(ROWS / 3);
-  expect(rowEls(el).filter((row, i) => i % 3 === 2 && rexOf(row) === 'working').length).toBe(ROWS / 3);
+  expect(rowEls(el).filter((row, i) => i % 3 === 2 && rexOf(row) === 'idle').length).toBe(ROWS / 3);
   // A face picked for the second agent: only its icons draw again.
   // (A revision past the faces test's: a stream's older revision is ignored.)
   expect(drawsDuring(el, FaceOfMark, () => act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: 10 })))).toBe(ROWS / 3);

@@ -32,6 +32,8 @@ import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { INBOX_CALL_ACTIONS, INBOX_CALL_USAGE } from "./cli";
 import { type CallCommandDeps, inboxCallerOf, inboxShellAgentOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const HOUR = 60 * 60_000;

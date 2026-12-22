@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
 import { usageAccounts } from './usageAvailability';
 import { codexLimitTitle } from './components/LimitReset';
-import { resetText, claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { resetText, claudeAccountToUse, overviewFullest, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -180,6 +180,19 @@ describe('the Accounts overview', () => {
     expect(overviewNearLimit(groups)).toEqual({ tool: 'claude-code', pct: 91 });
   });
 
+  test('the Usage icon shows the fullest limit read in the last 15 minutes, below 90% too, and a refused one first', () => {
+    const meter = (pct: number, extra: Partial<OverviewMeter> = {}): OverviewMeter => ({ pct, resetsAt: null, high: pct >= 90, expired: false, ...extra });
+    const row = (key: string, cells: OverviewMeter[], stale = false) => ({ key, name: key, plan: null, note: null, cells, extra: null, problem: null, readAt: NOW, stale, agents: 0 });
+    const group = (tool: 'claude-code' | 'codex', rows: ReturnType<typeof row>[]) => ({ tool, name: tool, columns: ['5 hours', 'Week'], rows, line: null });
+    // A stale 97% is not a reading of now; an expired one has reset.
+    const groups = [group('claude-code', [row('old', [meter(97)], true), row('gone', [meter(99, { expired: true })])]), group('codex', [row('main', [meter(12), meter(70)])])];
+    expect(overviewFullest(groups)).toEqual({ tool: 'codex', pct: 70, high: false });
+    expect(overviewNearLimit(groups)).toBeNull();
+    groups[0]!.rows.push(row('limited', [meter(40, { high: true, limited: true })]));
+    expect(overviewFullest(groups)).toEqual({ tool: 'claude-code', pct: 40, high: true });
+    expect(overviewFullest([group('codex', [row('old', [meter(50)], true)])])).toBeNull();
+  });
+
   test('running agents count on the account in use on their own machine, and an ended one never counts', () => {
     const agent = (host: string, state: InboxAgent['state'] = 'working') => ({ host, state }) as InboxAgent;
     const running = runningAgents([
@@ -211,10 +224,16 @@ describe('the Accounts overview', () => {
     expect(groups[1]!.rows[0]!.problem).toEqual({ text: 'Not signed in', command: 'codex login' });
   });
 
-  test('with no Claude Code found, its usage is not read, and never asks for an install', () => {
-    const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
-    expect(group!.rows).toEqual([]);
-    expect(group!.line).not.toMatch(/claude-swap|install/i);
+  test('with no Claude Code found, nothing is said of it here', () => {
+    expect(overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }))).toEqual([]);
+  });
+
+  test('an added account that needs a sign-in is added again, never signed in as Main; another provider has no plan to fail', () => {
+    const [group] = overviewGroups(input({ claude: { read: { state: 'accounts', accounts: [claude({ usageStatus: 'no_plan', usage: null }), claude({ number: 2, active: false, id: 'side', alias: 'side', usageStatus: 'relogin_required', usage: null })] }, at: NOW } }));
+    expect(group!.rows.map((row) => [row.problem, row.cells.length])).toEqual([
+      [null, 0],
+      [{ text: 'Login expired. Remove it and add it again.' }, 0],
+    ]);
   });
 });
 

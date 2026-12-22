@@ -1010,6 +1010,8 @@ const unquote = (line: string): string => line.replace(/^\s*>\s?/, '').trimEnd()
 // A bold title squeezed before a change label on its line (`**Wider list.** Where: Settings`).
 const SQUEEZED_CHANGE_RE = /^(\s*\*\*[^*\n]+\*\*)\s+(?=(?:[*_]{1,2})?(?:where|before|after|source)(?:[*_]{1,2})?\s*:)/i;
 // A line that is a label of its own (`Why: …`, `Note:`): it ends a value written under a bare label.
+// A bold title with more on its line (`**Shorter header.** Where: …`): the title, and the rest.
+const TITLE_THEN_MORE_RE = /^(\s*)(\*\*[^*\n]+\*\*)\s+(\S.*)$/;
 const LABEL_OF_ITS_OWN_RE = /^(?:[*_]{1,2})?[a-z][a-z' -]{0,30}(?:[*_]{1,2})?\s*:(?:\s|$)/i;
 const FENCE_MARKER_RE = /^(`{3,}|~{3,})/;
 
@@ -1515,6 +1517,8 @@ const parseQuestionBlockWith = (
   let keyText: string | undefined;
   let keyTextLine = -1;
   let keyTextContext = -1;
+  // The whole prompt line when a card line written after its bold title was split off (the key's text).
+  let promptKeyText: string | undefined;
   const contextLines: string[] = [];
   const choices: QuestionChoice[] = [];
   const raws: string[] = [];
@@ -1698,6 +1702,18 @@ const parseQuestionBlockWith = (
       continue;
     }
     if (!prompt) {
+      // A bold title with a card line after it (`**Shorter header.** Where: …`): the title is the
+      // prompt and the rest is read as its own line. The key stays the whole line's, as before.
+      const titled = line.match(TITLE_THEN_MORE_RE);
+      const rest = titled?.[3];
+      if (rest && ((readChangeLines && readChangeLine(rest)) || (readContractLines && readContractLine(rest)))) {
+        prompt = titled![2]!;
+        promptKeyText = line.trim();
+        promptLine = i;
+        lines[i] = titled![1]! + rest;
+        i--;
+        continue;
+      }
       // A heading marker on the prompt line (`### Which…?`) is dropped.
       prompt = line.trim().replace(/^#{1,6}\s+/, '');
       promptLine = i;
@@ -2170,7 +2186,7 @@ const parseQuestionBlockWith = (
     ...(recommendation ? { recommendation } : {}),
     ...(suggestedText ? { suggestedText } : {}),
     ...(markedAt.length > 0 ? { recommendedMarker: true as const } : {}),
-    key: questionKey(kind, keyText ?? prompt),
+    key: questionKey(kind, keyText ?? promptKeyText ?? prompt),
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
     ...(standsForLine ? { standsFor: standsForLine.id } : {}),

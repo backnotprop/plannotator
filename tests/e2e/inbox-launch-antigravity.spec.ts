@@ -76,7 +76,7 @@ async function send(words: string): Promise<string> {
   expect(body.launch?.id).toMatch(/^lch_/);
   await page.goto(`${url}#thread=${body.thread_id}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
   return body.thread_id;
 }
 

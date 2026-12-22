@@ -9,7 +9,7 @@ import { GOAL_KEPT_MAX } from "./coordinator-goal-flags";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 import { GOAL_NOW_MAX, GOAL_QUOTE_MAX, goalLinksOf, goalPicturesOf } from "./coordinator-goal-links";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show "<message/n> [<name>], ..."]\ncoordinator ask <key> --show "<message/n> [<name>], ..."\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --pause "<why>"\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> --from <message> --name "<question>" --state complete --result "<the answer>" --answer <your reply>\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show "<message/n> [<name>], ..."] [--answer <message>]\ncoordinator ask <key> --answer <message>\ncoordinator ask <key> --show "<message/n> [<name>], ..."\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --pause "<why>"\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
@@ -27,6 +27,7 @@ export function goalOf(ask: InboxCoordinatorAsk, nameOf: (threadId: string) => s
     name: ask.name,
     state: ask.state,
     result: ask.result ?? null,
+    answer: ask.answer ? { id: ask.answer.message_id, thread: ask.answer.thread_id } : null,
     now: ask.now ?? null,
     quote: ask.quote ?? null,
     links: ask.links ?? [],
@@ -104,8 +105,10 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
       const folded = goalFoldsOf(entry.folded);
       const why = cleanLine(entry.paused?.why, COORDINATOR_CAPS.status_line);
       const paused = why && typeof entry.paused.at === "string" ? { why, at: entry.paused.at } : null;
+      const { thread_id: in_thread, message_id: told } = entry.answer ?? {};
+      const answer = state === "complete" && typeof in_thread === "string" && THREAD_ID.test(in_thread) && typeof told === "string" && THREAD_ID.test(told) ? { thread_id: in_thread, message_id: told } : null;
       const completed = state === "complete" && typeof entry.completed_at === "string" ? entry.completed_at : null;
-      asks.set(key, { ...(text ? { result: { text, media } } : {}), ...given, key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}), ...(folded.length ? { folded } : {}), ...(paused && state !== "complete" ? { paused } : {}), ...(completed ? { completed_at: completed } : {}) });
+      asks.set(key, { ...(text ? { result: { text, media } } : {}), ...given, key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}), ...(folded.length ? { folded } : {}), ...(paused && state !== "complete" ? { paused } : {}), ...(answer ? { answer } : {}), ...(completed ? { completed_at: completed } : {}) });
     }
   }
   return [...asks.values()];

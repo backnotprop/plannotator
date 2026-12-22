@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { inboxImageSrcResolver, inlineImageRefFromSrc, fitMessageImageElement } from './images';
+import { noteThreadMarks } from './data/artifactMarks';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -121,7 +122,15 @@ test('the src the body drew reads back to the ref as written, only for that mess
   expect(inlineImageRefFromSrc('/api/inbox/attachments/att_x/image', ID)).toBeNull();
 });
 
-test.skipIf(!hasDom)('a captured image opens in the viewer on a click, Enter or Space, markdown and raw HTML alike; an uncaptured one opens the lightbox', async () => {
+const lightbox = () => document.querySelector<HTMLElement>('[data-image-lightbox]');
+const openInViewer = () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]');
+async function escape() {
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+}
+
+test.skipIf(!hasDom)("a click, Enter or Space on a picture opens the lightbox over the message's pictures, markdown and raw HTML alike; Open in viewer opens a captured one's record", async () => {
   const opened: InboxInlineImage[] = [];
   const body = ['Two directions:', '', '![B](design/b.png)', '', '<p><img src="design/c.png" alt="C"></p>', '', '![gone](design/gone.png)'].join('\n');
   await render(body, [B, C], opened);
@@ -138,34 +147,28 @@ test.skipIf(!hasDom)('a captured image opens in the viewer on a click, Enter or 
   expect(img('gone').getAttribute('data-inline-image')).toBeNull();
 
   await act(async () => img('B').click());
+  expect(lightbox()!.getAttribute('aria-label')).toBe('B, image 1 of 3');
+  expect(opened).toEqual([]);
+  await act(async () => openInViewer()!.click());
+  expect(opened.map((i) => i.id)).toEqual([B.id]);
+  expect(lightbox()).toBeNull();
   await act(async () => img('C').click());
-  expect(opened.map((i) => i.id)).toEqual([B.id, C.id]);
-  expect(document.querySelector('[data-image-lightbox]')).toBeNull();
-  // The uncaptured one opens in the lightbox, so a click always opens something; Escape closes it.
+  expect(lightbox()!.getAttribute('aria-label')).toBe('C, image 2 of 3');
+  await escape();
+  expect(lightbox()).toBeNull();
+  // Not captured yet: in the set, with no Open in viewer.
   await act(async () => img('gone').click());
-  expect(opened.map((i) => i.id)).toEqual([B.id, C.id]);
-  const box = document.querySelector<HTMLElement>('[data-image-lightbox]')!;
-  expect(box).not.toBeNull();
-  expect(box.querySelector('img')!.getAttribute('src')).toBe(img('gone').getAttribute('src'));
-  await act(async () => {
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  });
-  expect(document.querySelector('[data-image-lightbox]')).toBeNull();
-  // From the keyboard too.
-  await act(async () => {
-    img('gone').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  });
-  expect(document.querySelector('[data-image-lightbox]')).not.toBeNull();
-  await act(async () => {
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  });
-
+  expect(lightbox()!.getAttribute('aria-label')).toBe('gone, image 3 of 3');
+  expect(openInViewer()).toBeNull();
+  await escape();
   for (const key of ['Enter', ' ']) {
     await act(async () => {
       img('C').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     });
+    expect(lightbox()!.getAttribute('aria-label')).toBe('C, image 2 of 3');
+    await escape();
   }
-  expect(opened.map((i) => i.id)).toEqual([B.id, C.id, C.id, C.id]);
+  expect(opened.map((i) => i.id)).toEqual([B.id]);
 });
 
 // A thread of 245 messages with 89 screenshots of 3840 by 2242 held 1.5 GB of decoded pictures (its tab died):
@@ -179,18 +182,29 @@ test.skipIf(!hasDom)('a captured picture wider than 1600 loads as a smaller copy
   await render(body, [wide, narrow], opened);
   const img = (alt: string) => host!.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)!;
   const route = (ref: string) => `/api/inbox/messages/${ID}/image?path=${encodeURIComponent(ref)}`;
-  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&w=1600`);
+  const sent = `h=${'a'.repeat(64)}`;
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
   expect(img('wide').getAttribute('width')).toBe('3840');
   expect(img('wide').getAttribute('decoding')).toBe('async');
-  expect(img('raw').getAttribute('src')).toBe(`${route('shots/wide.png')}&w=1600`);
+  expect(img('raw').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
   expect(img('raw').getAttribute('width')).toBe('3840');
-  expect(img('narrow').getAttribute('src')).toBe(route('shots/narrow.png'));
+  expect(img('narrow').getAttribute('src')).toBe(`${route('shots/narrow.png')}&${sent}`);
   expect(img('narrow').hasAttribute('width')).toBe(false);
   expect(img('later').getAttribute('src')).toBe(route('shots/later.png'));
-  // The copy is still the captured picture: a click opens its record (the viewer shows the original).
+  // The copy is still the captured picture: Open in viewer opens its record (the viewer shows the original).
   expect(img('wide').getAttribute('data-inline-image')).toBe(wide.id);
   await act(async () => img('wide').click());
+  await act(async () => openInViewer()!.click());
   expect(opened.map((i) => i.id)).toEqual([wide.id]);
+  // The agent wrote other bytes at that path: once a read of the thread's files says so, the address names them (a
+  // browser that kept the sent bytes for good never draws them for it again); back to the sent bytes, the sent hash.
+  const now = 'b'.repeat(64);
+  const files = (changed: boolean) => ({ inline_images: [{ ...wide, changed_since_sent: changed, current: { sha256: changed ? now : wide.sent_sha256, size: 1, mtime: '' } }] });
+  await act(async () => noteThreadMarks('thr_01K7AAAAAAAAAAAAAAAAAAAAAA', files(true)));
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&h=${now}&w=1600`);
+  expect(img('narrow').getAttribute('src')).toBe(`${route('shots/narrow.png')}&${sent}`);
+  await act(async () => noteThreadMarks('thr_01K7AAAAAAAAAAAAAAAAAAAAAA', files(false)));
+  expect(img('wide').getAttribute('src')).toBe(`${route('shots/wide.png')}&${sent}&w=1600`);
 });
 
 test.skipIf(!hasDom)('a picture loaded as a smaller copy is measured as the original; a size the agent wrote is the box it asked for', () => {
@@ -243,7 +257,7 @@ test.skipIf(!hasDom)("a picture's box is held from its recorded size before it l
   expect(img('later').style.getPropertyValue('--ib-nw')).toBe('1200');
 });
 
-test.skipIf(!hasDom)('a very long picture shows its top with "Show all", a button of its own that opens it in place; the picture still opens the viewer', async () => {
+test.skipIf(!hasDom)('a very long picture shows its top with "Show all", a button of its own that opens it in place; the picture still opens', async () => {
   const opened: InboxInlineImage[] = [];
   await render('![The whole cart page](shots/page.png)\n\nAfter.', [PAGE_SHOT], opened);
   const img = host!.querySelector<HTMLImageElement>('img[alt="The whole cart page"]')!;
@@ -260,8 +274,10 @@ test.skipIf(!hasDom)('a very long picture shows its top with "Show all", a butto
   expect(img.hasAttribute('data-ib-open')).toBe(true);
   expect(button().getAttribute('aria-label')).toBe('Show less of The whole cart page');
   expect(button().getAttribute('aria-expanded')).toBe('true');
-  // A click on the picture is still the viewer.
+  // A click on the picture still opens it.
   await act(async () => img.click());
+  expect(lightbox()!.getAttribute('aria-label')).toBe('The whole cart page');
+  await act(async () => openInViewer()!.click());
   expect(opened.map((i) => i.id)).toEqual([PAGE_SHOT.id]);
   // It stays open until the person closes it.
   await act(async () => window.dispatchEvent(new Event('resize')));
@@ -339,7 +355,8 @@ test.skipIf(!hasDom)('a sound or a video the body shows is a native player in pl
   await render(['![B](design/b.png)', '', 'Listen: ![Voice note](notes/hi.m4a)', '', '![Demo](rec/demo.MOV)', '', '![](rec/untitled.webm)'].join('\n'), [B], []);
   expect(host!.querySelector('[data-inline-media][src$="untitled.webm"]')!.getAttribute('aria-label')).toBe('untitled.webm');
   const url = (path: string) => `/api/inbox/messages/${ID}/image?path=${encodeURIComponent(path)}`;
-  expect(host!.querySelector<HTMLImageElement>('img[alt="B"]')!.getAttribute('src')).toBe(url('design/b.png'));
+  // The picture names the bytes it draws (its kept copy); a player's address does not.
+  expect(host!.querySelector<HTMLImageElement>('img[alt="B"]')!.getAttribute('src')).toBe(`${url('design/b.png')}&h=${B.sent_sha256}`);
   expect(host!.querySelectorAll('img')).toHaveLength(1);
   const audio = host!.querySelector<HTMLAudioElement>('audio')!;
   expect(audio.getAttribute('src')).toBe(url('notes/hi.m4a'));

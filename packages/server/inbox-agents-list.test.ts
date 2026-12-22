@@ -18,6 +18,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxMergedAgents, inboxPeerAgentsGroup, inboxStartOfDay, type InboxAgentsEvidence } from "./inbox-agents-list";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 afterEach(() => {

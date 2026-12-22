@@ -765,7 +765,8 @@ test('leaving full screen keeps the file beside the thread with ‹ Inbox leadin
   await expect(nav).toBeHidden();
   await expect(page.locator('.ib-listcol')).toHaveCount(0);
   const backBox = (await back.boundingBox())!;
-  expect(backBox.x).toBeLessThan(40);
+  // It leads on the heads' shared edge, after the window strip.
+  expect(Math.round(backBox.x)).toBe(112);
   expect(backBox.y).toBeLessThan(20);
   await shot('2.4b-after-full-screen-back-to-inbox');
 

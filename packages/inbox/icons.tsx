@@ -52,7 +52,8 @@ export function HostMark(asked: HostMarkProps) {
 }
 
 /**
- * `noStatus`: its agent's status mark is shown elsewhere (a coordinator chat's top face, coordinator/statusOnTop.ts).
+ * `noStatus`: its agent's status mark is shown elsewhere (a thread's title face, thread/TitleFace.tsx; a coordinator chat's
+ * top face), so this icon stays still: every mark inside an open thread.
  * `tip`: with a status mark, the whole icon, mark and all, is one target whose tooltip names the agent and its state;
  * false where what holds the icon says them already (a row's agent tiles, a thread's session pile).
  */

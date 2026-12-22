@@ -22,6 +22,8 @@ import { ensureQwenTrust } from "./inbox-qwen-trust";
 import { createInboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { createWakeRetryClock, WAKE_STUCK_LOOK_MS } from "./inbox-wake-retry-clock";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

@@ -2678,6 +2678,82 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxApprovalLinks": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pulls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "out": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "why"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "told": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-approvals.ts"
+    },
     "InboxAttachment": {
       "type": "object",
       "properties": {
@@ -3234,12 +3310,14 @@
         "preset": {
           "type": "string",
           "enum": [
+            "capy",
             "chatgpt-dot",
             "claude-environment",
             "claude-routine",
             "devin",
             "grok-bot",
             "hermes",
+            "manus",
             "muse",
             "openclaw",
             "other"
@@ -4622,6 +4700,11 @@
         "claude-code",
         "codex",
         "conductor",
+        "copilot",
+        "devin",
+        "droid",
+        "grok",
+        "kiro",
         "mistral-vibe",
         "muse",
         "oh-my-pi",
@@ -5611,6 +5694,10 @@
         "super": {
           "$ref": "#/$defs/InboxListRowSuper"
         },
+        "swarm": {
+          "type": "boolean",
+          "const": true
+        },
         "combining": {
           "type": "boolean",
           "const": true
@@ -5672,6 +5759,9 @@
           "items": {
             "$ref": "#/$defs/InboxRowWait"
           }
+        },
+        "later": {
+          "$ref": "#/$defs/InboxListRowLater"
         },
         "thread_id": {
           "type": "string"
@@ -5747,6 +5837,57 @@
         "resolved_at",
         "questions",
         "waiting_on_person"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxListRowLater": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "send_at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "failed",
+            "sending",
+            "waiting"
+          ],
+          "x-open": true
+        },
+        "failed": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "code",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "needs_ok": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "id",
+        "send_at",
+        "state"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -6113,6 +6254,20 @@
           "anyOf": [
             {
               "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvals": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {
+                "$ref": "#/$defs/InboxApprovalLinks"
+              }
             },
             {
               "type": "null"
@@ -8124,6 +8279,7 @@
       "type": "string",
       "enum": [
         "annotation",
+        "artifact_mark",
         "card",
         "initiative",
         "message",
@@ -8221,6 +8377,12 @@
           "items": {
             "$ref": "#/$defs/InboxReplyMention"
           }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyDraftTag"
+          }
         }
       },
       "required": [
@@ -8229,6 +8391,23 @@
         "body",
         "created_at",
         "updated_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxReplyDraftTag": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "label"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -9083,6 +9262,10 @@
           "type": "boolean",
           "const": true
         },
+        "quiet": {
+          "type": "boolean",
+          "const": true
+        },
         "silent_since": {
           "type": "string"
         },
@@ -9803,6 +9986,12 @@
                 },
                 "at": {
                   "type": "string"
+                },
+                "closed_by": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -10019,6 +10208,9 @@
               "type": "null"
             }
           ]
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "required": [
@@ -10494,9 +10686,6 @@
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
         },
-        "ghost": {
-          "$ref": "#/$defs/InboxThreadGhost"
-        },
         "archive_seq": {
           "anyOf": [
             {
@@ -10537,6 +10726,25 @@
           ],
           "additionalProperties": true
         },
+        "message_window": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "gap": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "total"
+          ],
+          "additionalProperties": true
+        },
         "coordinator_chat": {
           "type": "boolean",
           "const": true
@@ -10558,61 +10766,6 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
-    },
-    "InboxThreadGhost": {
-      "type": "object",
-      "properties": {
-        "ghost_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "members": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "session": {
-                "type": "string"
-              },
-              "host": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "session",
-              "host",
-              "name"
-            ],
-            "additionalProperties": true
-          }
-        },
-        "ghost_unread": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "ghost_id",
-        "members",
-        "ghost_unread"
-      ],
-      "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
     },
     "InboxThreadPullState": {
       "type": "string",
@@ -10828,6 +10981,10 @@
         },
         "publishedAt": {
           "type": "string"
+        },
+        "staged": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

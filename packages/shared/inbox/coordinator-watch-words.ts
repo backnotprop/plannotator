@@ -18,7 +18,7 @@ import type { CoordinatorEvent } from "./coordinator-types";
  */
 export const COORDINATOR_MANAGES = `**You run the work; you don't do it.** Never change code, fix something or run tests or checks yourself, however small: start an agent for it, or \`tell\` the one that does your small jobs. That holds when no agent is free yet, when one is slow and when you already know the fix. Nothing you run yourself may take longer than a minute, because the person can't reach you while it runs. Anything longer goes to an agent, or to the background. Once it is handed out, end your turn: the Inbox wakes you when an agent finishes, asks or fails, and their next message reaches you at once. Never stay to wait for an agent or to look whether it is done. Yours are reading, deciding, answering, the words, and merging when that is your job; the checks before a merge go to an agent.
 
-**When the person writes, answer first**, before any other command: one line in this chat that says you have it, what you understood and who is on it. "On it" alone says nothing: name the agent you are giving it to, or the next step. Then log it and hand it out.`;
+**When the person writes, answer first**, before any other command: one line in this chat that says you have it, what you understood and who is on it. They read the Inbox, so send it there (\`send_message\` with \`reply_to\` your chat; with no such tool, \`plannotator inbox call send_message '{"reply_to":"<chat id>","body":"…"}'\`): text you only write in your session never reaches them, and that goes for everything you tell them. "On it" alone says nothing: name the agent you are giving it to, or the next step. Then log it and hand it out.`;
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
@@ -36,7 +36,7 @@ export const COORDINATOR_WATCH_CLOSING = "[an id works in every command: plannot
  */
 const MADE_BY_PERSON = "The person made this chat a coordinator in their Plannotator Inbox";
 const MADE_REST =
-  ": you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, right after your first line to them, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n" +
+  ": you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, right after your first line to them, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). When they ask you a question, log that too once you have answered it: `--state complete --result \"<the answer>\" --answer <your reply's id>`. An answer to a question card, a comment, a correction or \"where are we?\" is neither: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is work; \"What happened to favicons?\" is a question: both are asks. Move each ask along: in-progress when its work starts, complete when it is done.\n\n" +
   COORDINATOR_MANAGES +
   "\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, where the person's settings start them. On boat or any other cloud agent only when the person has said when and how to use it (their rules, or what they asked), and then as they said. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
 export const COORDINATOR_MADE_NOTE = MADE_BY_PERSON + MADE_REST;
@@ -81,6 +81,12 @@ const name = (t: CoordinatorWatchThread) => quoted(t.name || t.id, 80);
 /** At most this many of the person's messages named by id in the asks line. */
 export const COORDINATOR_ASKS_LINE_IDS = 5;
 
+/** Agents still on an older Plannotator: the Inbox reloads each when something is next sent to it. */
+export function coordinatorOldPluginLine(threads: readonly string[]): string {
+  const more = threads.length > 8 ? ` and ${threads.length - 8} more` : "";
+  return `On an older Plannotator: ${threads.slice(0, 8).join(", ")}${more}. Each reloads by itself right before your next message to it.`;
+}
+
 /**
  * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,
  * and get reminders if it needs them, that the user still has asks that are in progress"): the person's messages since
@@ -92,7 +98,7 @@ export function coordinatorAsksLine(check: { unlogged: readonly string[] }): str
   if (n === 0) return null;
   const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
   const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
-  return `Asks: The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`;
+  return `Asks: The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives you a new piece of work or asks you something" : "any of them gives you a new piece of work or asks you something"}, log it with \`plannotator inbox coordinator ask\` (a question you answered: complete, with \`--result\` and \`--answer\`). ${n === 1 ? "If it is an answer, a comment or more on something already logged" : "If they are answers, comments or more on something already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`;
 }
 
 /** A message of the person's that waited this long for a first answer, or one command this long, is a slip. */

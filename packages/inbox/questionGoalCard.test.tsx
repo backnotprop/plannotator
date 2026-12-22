@@ -85,6 +85,7 @@ function mount(answers = new Map<string, QuestionAnswer>()): [string, QuestionAn
         onOpenMessage={() => {}}
         onOpenFileRef={() => {}}
         onImage={() => {}}
+        onPicture={() => {}}
         onOptionSet={() => {}}
         onTryPrototype={() => {}}
         fieldOpenRef={{ current: null }}

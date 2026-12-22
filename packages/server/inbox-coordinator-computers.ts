@@ -12,7 +12,7 @@ import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordi
 import { computerAgentList, type ComputerCoordinator, type ComputerNow } from "@plannotator/shared/inbox/coordinator-computers";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { computerAgents, type ComputerLoad } from "@plannotator/shared/inbox/coordinator-usage";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** How long one linked computer may take. Past it, it reads as away. */
@@ -100,8 +100,8 @@ export function createCoordinatorComputers(deps: CoordinatorComputersDeps) {
       const all = deps.machines();
       const wanted = named.trim();
       const found = all.filter((m) => m.id === wanted || m.name.toLowerCase() === wanted.toLowerCase());
-      if (found.length > 1) throw new InboxError("ambiguous", `More than one computer is named ${ghostQuoted(wanted)}. Give its id: ${found.map((m) => m.id).join(", ")}.`);
-      if (!found[0]) throw new InboxError("computer_not_found", `No computer is ${ghostQuoted(wanted)}. There ${all.length === 1 ? "is" : "are"}: ${all.map((m) => ghostQuoted(m.name)).join(", ")}.`);
+      if (found.length > 1) throw new InboxError("ambiguous", `More than one computer is named ${shellQuoted(wanted)}. Give its id: ${found.map((m) => m.id).join(", ")}.`);
+      if (!found[0]) throw new InboxError("computer_not_found", `No computer is ${shellQuoted(wanted)}. There ${all.length === 1 ? "is" : "are"}: ${all.map((m) => shellQuoted(m.name)).join(", ")}.`);
       return found[0] === all[0] ? here(true, asker) : there(found[0], true);
     },
   };

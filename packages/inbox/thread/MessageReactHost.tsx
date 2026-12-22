@@ -203,7 +203,10 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
       e.stopPropagation();
+      const slot = faceStrip.get()?.slot;
+      const face = slot?.contains(document.activeElement) ? slot.querySelector<HTMLElement>('[data-react-face]') : null;
       faceHover.close();
+      face?.focus();
     };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('scroll', outside, true);

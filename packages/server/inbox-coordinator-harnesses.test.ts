@@ -20,6 +20,8 @@ import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { installFakeOpenCodeLaunch } from "../../tests/helpers/fake-opencode-launch";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -125,7 +127,7 @@ async function world() {
     get store() {
       return server.store;
     },
-    project, folder, window, command, poll, heard, runOf, record, turnsTake, restart,
+    project, folder, window, command, poll, heard, runOf, record, turnsTake, restart, agy,
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -209,11 +211,13 @@ describe.each([...AGENTS])("%s", (agent) => {
   }, 60_000);
 });
 
-test("Antigravity with a model: refused in plain words, nothing started and no thread left", async () => {
+test("Antigravity with a model: started on that model, set on its session before the goal goes in", async () => {
   const w = await world();
+  w.agy.set({ configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon-high", options: [{ value: "gemini-4-neon-high", name: "Gemini Neon (High)" }, { value: "gemini-4-neon-low", name: "Gemini Neon (Low)" }] }] });
   const { by } = await coordinator(w);
-  const before = w.store.threadIds().length;
-  const refused = await w.command(by, { verb: "start", agent: "antigravity", model: "gemini-3-pro", name: "Rounding", body: "Fix the rounding.", project: w.project.id });
-  expect(refused.error).toContain("Antigravity takes no model or effort");
-  expect([w.store.threadIds().length, w.heard.antigravity()]).toEqual([before, []]);
+  const started = await w.command(by, { verb: "start", agent: "antigravity", model: "gemini-4-neon-low", name: "Rounding", body: "Fix the rounding.", project: w.project.id });
+  expect(started.status).toBe(200);
+  await until("the goal went in", () => w.heard.antigravity().some((text) => text.includes("Fix the rounding.")));
+  const pid = w.agy.rpc("session/prompt")[0]!.pid;
+  expect(w.agy.rpc("session/set_config_option").filter((c) => c.pid === pid).map((c) => [c.params.configId, c.params.value])).toEqual([["model", "gemini-4-neon-low"]]);
 }, 30_000);

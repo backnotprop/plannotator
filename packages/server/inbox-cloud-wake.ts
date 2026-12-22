@@ -11,7 +11,7 @@ import {
   type InboxCloudWake,
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
-import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { agentCommandNotice, assistantRelayBody, assistantRelayNotice, coordinatorAnswerNotice, coordinatorMadeByNotice, coordinatorPlanNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { existsSync } from "node:fs";
@@ -395,7 +395,7 @@ export function createInboxCloudWake(options: {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
     // An agent's words in a ghost thread (Swarm) wake the members they tag, as a person's do.
-    if (message.author.kind !== "person" && !store.isGhostSay(message)) return;
+    if (!isPersonAuthor(message.author) && !store.isGhostSay(message)) return;
     if (queued) return;
     queued = true;
     setTimeout(() => {

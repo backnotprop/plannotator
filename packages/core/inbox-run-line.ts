@@ -28,6 +28,7 @@
 
 import { inboxAge } from "./inbox-delivery-line";
 import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
+import { isInboxAcpTableAgent, type InboxAcpTableAgent } from "./inbox-acp-agents";
 
 /**
  * The working line's "no output for 47 min", only while the server says the turn is `silent`: counted from the
@@ -149,6 +150,8 @@ export interface InboxRunEvidence {
   turnErrorAt?: number | null;
   /** That turn was for nothing Try again may send again (a Ship note, another thread's item, a refusal): no Try again. */
   turnErrorNoRetry?: boolean;
+  /** Words for the line in place of "couldn't answer" (`LaunchTurnError.line`); no note answers the message, so it shows while that waits. */
+  turnErrorLine?: string | null;
   /** It stopped on a usage limit of the plan this agent is signed in to on the thread's machine. */
   turnErrorLimit?: InboxRun["usage_limit"] | null;
   /** When the person pressed Stop, while it still holds. */
@@ -203,10 +206,10 @@ export function inboxLaunchedSession(root: { to?: { session: string } | null; la
 export function inboxLaunchedWakeOf(message: {
   to?: { session: string } | null;
   launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
-}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse" | "conductor">; project: boolean } | null {
+}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse" | "grok" | InboxAcpTableAgent | "conductor">; project: boolean } | null {
   const launch = message.launch;
-  // Antigravity's, Muse Code's and Conductor's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
-  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse" || launch.agent === "conductor") return null;
+  // Antigravity's, Muse Code's, Grok Build's, the ACP table's and Conductor's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
+  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse" || launch.agent === "grok" || isInboxAcpTableAgent(launch.agent) || launch.agent === "conductor") return null;
   if (inboxLaunchedSession(message) !== message.to.session) return null;
   // Oh My Pi runs Plannotator's Pi extension: its session is told what a Pi session is, word for word.
   return { agent: launch.agent === "oh-my-pi" ? "pi" : launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
@@ -288,7 +291,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
-    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
+    if (e.turnErrorAt != null && (!e.turnWaiting || e.turnErrorLine)) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorLine ? { cause: e.turnErrorLine } : {}), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

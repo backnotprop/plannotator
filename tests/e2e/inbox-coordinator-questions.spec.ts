@@ -25,7 +25,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fakeSpeech, micOf } from './fake-speech';
-import { finger, png } from './phone-touch';
+import { png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
@@ -109,10 +109,10 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[]): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[], more: Record<string, unknown> = {}): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
   const text = await post(`${base(laptop)}/mcp`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}) } },
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}), ...more } },
   });
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
 }
@@ -599,10 +599,17 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await press(`/api/inbox/messages/${fee.worker.message}/reply`, { idempotency_key: 'own-words-there', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['HALF_UP'] } }] });
   const tax = await ask('tax');
   await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
+  // Its agent takes one back and says why: the coordinator's card closes, its record says who and why.
+  const vat = await ask('vat');
+  await say(`ses-own-${rounds}-vat`, null, 'VAT rounding is set by the ledger.', vat.worker.message, undefined, { supersedes: [`${vat.worker.message}/${vat.worker.key}`], reason: '  VAT rounding is set\nby the ledger.  ' });
   for (const page of pages) {
     await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
-    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+    await expect(mineCard(page, tax.mine)).toContainText('Closed by Claude Code · ', { timeout: 20_000 });
+    await expect(mineCard(page, vat.mine)).toContainText('Closed by Claude Code: VAT rounding is set by the ledger · ', { timeout: 20_000 });
   }
+  const closed = (await questionOf(vat.mine)) as Q & { stand_in?: { settled?: Record<string, unknown> } };
+  expect(closed).toMatchObject({ state: 'closed', stand_in: { settled: { state: 'replaced', closed_by: 'Claude Code', reason: 'VAT rounding is set by the ledger.' } } });
+  expect(((await questionOf(vat.worker)) as Q & { superseded_by?: { reason?: string } }).superseded_by?.reason).toBe('VAT rounding is set by the ledger.');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   await shot(w.here, '7-answered-there');
   await shot(w.phone, '7-answered-there-phone');
@@ -610,7 +617,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
+test("a question's picture opens over that question's options: on a computer the lightbox, then Open in viewer, in the chat, an agent's tab and on a passed-up card, and from the other computer; the phone's full screen viewer; a picture in the text over its message's pictures", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -623,39 +630,63 @@ test("a question's picture opens in the lightbox over that question's options: i
   await r.verb({ verb: 'pass-up', item: `${agent.message_id}/${agent.questions![0]!.key}` });
   const w = await fresh();
   const viewer = (page: Page) => page.locator('[data-image-lightbox]');
-  const label = (page: Page) => viewer(page).locator('[data-lightbox-pill]');
-  /** Opens on A, steps to B and no further, and Escape gives focus back to the zoom pressed. */
-  const through = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
+  /** The chat and an agent's tab: a computer's lightbox over the choices, then Open in viewer; a phone's viewer. Never Review. */
+  const overChoices = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
     await zoom.scrollIntoViewIfNeeded();
     await opens();
-    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
-    const size = page.viewportSize()!;
-    expect(await viewer(page).boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
-    await page.keyboard.press('ArrowRight');
-    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    await page.keyboard.press('ArrowRight');
-    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    await viewer(page).locator('[data-lightbox-prev]').click();
-    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
-    await page.keyboard.press('Escape');
+    const file = page.locator('[data-attachment-pane]');
+    const caption = page.locator('[data-option-caption]');
+    if (!(page.viewportSize()!.width < 500)) {
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'B · Together, image 2 of 2');
+      await page.keyboard.press('ArrowLeft');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
+      await expect(file).toHaveCount(0);
+      await viewer(page).locator('[data-lightbox-open-viewer]').click();
+    }
+    await expect(file).toHaveClass(/ib-full/);
+    await expect(caption).toContainText('A · One by one');
     await expect(viewer(page)).toHaveCount(0);
-    await expect(zoom).toBeFocused();
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await expect(page.locator('.ib-review-window')).toHaveCount(0);
+    if (!(page.viewportSize()!.width < 500)) {
+      await caption.locator('[data-option-step="next"]').click();
+      await expect(caption).toContainText('B · Together');
+      await expect(caption.locator('[data-option-step="next"]')).toHaveAttribute('aria-disabled', 'true');
+      await caption.locator('[data-option-step="prev"]').click();
+      await expect(caption).toContainText('A · One by one');
+    }
+    await page.keyboard.press('Escape');
+    await expect(file).toHaveCount(0);
+    await expect(zoom).toBeInViewport();
   };
   const inMessage = (page: Page, id: string) => page.locator(`article[data-message-article="${id}"] [data-question-zoom]`).first();
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
     for (const page of [w.here, w.far]) {
-      await through(page, inMessage(page, ask.message_id));
-      await through(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      await overChoices(page, inMessage(page, ask.message_id));
+      await overChoices(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      // The card's picture opened in the agent's own tab: back to the list of threads.
+      const threads = page.getByRole('tab', { name: /^Threads/ });
+      if ((await threads.getAttribute('aria-selected')) !== 'true') await threads.click();
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
-      await through(page, inMessage(page, agent.message_id));
+      await overChoices(page, inMessage(page, agent.message_id));
     }
-    // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
+    // A picture in the text: the lightbox over its message's two pictures; on its hover, Open in viewer opens the viewer
+    // as in any thread, the whole window, through every file of the thread, and Escape is back in the chat.
     for (const page of [w.here, w.far]) {
-      await page.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+      const inText = page.locator(`article[data-message-article="${pictures.message_id}"] img`).first();
+      await inText.click();
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Draft, image 1 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Final, image 2 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Final, image 2 of 2');
+      await page.keyboard.press('Escape');
+      await expect(viewer(page)).toHaveCount(0);
+      await inText.hover();
+      await page.locator(`[data-picture-view]`).first().click();
       const file = page.locator('[data-attachment-pane]');
       await expect(file).toHaveAccessibleName('first.png, file 1 of 4');
       await expect(file).toHaveClass(/ib-full/);
@@ -670,17 +701,9 @@ test("a question's picture opens in the lightbox over that question's options: i
       await expect(pane(page, r.chat)).toBeVisible();
     }
 
-    const zoom = inMessage(w.phone, ask.message_id);
-    await through(w.phone, zoom, () => zoom.tap());
-    await zoom.tap();
-    const area = (await viewer(w.phone).locator('[data-lightbox-swipe]').boundingBox())!;
-    const touch = await finger(w.phone, 'chromium');
-    await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
-    await touch.up();
-    await expect(label(w.phone)).toHaveAccessibleName(/^2 of 2, B · Together/);
-    // Nothing behind it took the swipe: the chat is still the screen once it closes.
-    await viewer(w.phone).locator('[data-lightbox-close]').tap();
-    await expect(viewer(w.phone)).toHaveCount(0);
+    await overChoices(w.phone, inMessage(w.phone, ask.message_id), () => inMessage(w.phone, ask.message_id).tap());
+    const zoom = w.phone.locator('[data-co-passed-up] [data-question-zoom]').first();
+    await overChoices(w.phone, zoom, () => zoom.tap());
     await expect(zoom).toBeInViewport();
   } finally {
     await w.close();
@@ -712,7 +735,7 @@ test('a before and after on a passed-up card opens as a pair, on the computer th
   }
 });
 
-test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there', async () => {
+test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there (a computer: the lightbox, then Open in viewer)', async () => {
   const r = await round([]);
   // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
   for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
@@ -733,6 +756,11 @@ test('a passed-up card draws its message whole, as in its thread: its pictures w
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
       await card(page, a).locator('img[alt="The card in the first message"]').first().click();
+      if (page !== w.phone) {
+        // A computer: the lightbox over the message's three pictures, then the viewer one step away.
+        await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'The card in the first message, image 2 of 3');
+        await page.locator('[data-lightbox-open-viewer]').click();
+      }
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
       await shot(page, `8-picture-open-${name}`);
       await open(page, page === w.far ? studio : laptop, r.chat);
@@ -861,14 +889,20 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
-      // A choice's picture opens in the Inbox's one lightbox, as in its thread (#5544), over this question's choices.
+      // A choice's picture: on a computer the lightbox over this question's choices, then the worker's full screen viewer, as in its thread.
       await one.locator('[data-question-zoom]').first().click();
-      const box = page.locator('[data-image-lightbox]');
+      if (!phone) {
+        await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'A · Compact, image 1 of 2');
+        await page.waitForTimeout(800);
+        await still('9-lightbox');
+        await page.locator('[data-lightbox-open-viewer]').click();
+      }
+      const box = page.locator('[data-attachment-pane].ib-full');
       await expect(box).toBeVisible({ timeout: 15_000 });
-      await expect(box.locator('[data-lightbox-pill]')).toHaveAccessibleName(/^1 of 2, A · Compact/);
+      await expect(page.locator('[data-option-caption]')).toContainText('Compact');
       await page.waitForTimeout(800);
-      await still('9-lightbox');
-      await box.locator('[data-lightbox-close]').click();
+      await still('9-viewer');
+      await page.keyboard.press('Escape');
       await expect(box).toHaveCount(0);
       // A second comment, on a choice's words: it is this question's too.
       await commentOnCard(page, a, 'more room for the season picture', 'More space above the logo.');
@@ -959,6 +993,9 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(wait).toHaveCount(1, { timeout: 30_000 });
       await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
       await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
+      // This coordinator never runs, so once the passed-up questions could not wake it the chat says so at its top
+      // (CoordinatorNotRunning.tsx), on Studio over the link a moment later. Its arrival is not Decide moving the chat.
+      await expect(pane(page, r.chat).locator('[data-co-not-running]')).toBeVisible({ timeout: 30_000 });
       await wait.scrollIntoViewIfNeeded();
       await page.waitForTimeout(900);
       await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
@@ -1155,3 +1192,81 @@ for (const from of ['laptop', 'studio'] as const) {
     }
   });
 }
+
+// QA 2026-12-17 (6 of 6): a file opened from a passed-up card's Based on opens over the whole window; the browser's
+// Back left the chat. Back returns to the card as Escape does (approval "inbox-fullscreen-close"), and Forward opens it again.
+test("Back from a Based on file opened full screen off a passed-up card returns to the card, and Forward opens it again: an agent here and one on the other computer", async () => {
+  const r = await round([], 4);
+  writeFileSync(join(folder, 'dock-notes.md'), '# Dock notes\n\nCharlie Dunn wants the header row kept.\n');
+  const body = ['The export now keeps the header row.', '', ':::question', 'Which file type for finance?', 'Shows: [Dock notes](dock-notes.md) — what Charlie Dunn asked for', '', '- [ ] A · CSV', '- [ ] B · JSON', ':::'].join('\n');
+  const worker = await say('ses-based-on-back', 'Finance export', body, undefined, [join(folder, 'dock-notes.md')]);
+  await r.verb({ verb: 'adopt', thread: worker.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'Finance reads it.' });
+  const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
+  const w = await fresh();
+  try {
+    for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, fn);
+      const file = page.locator('[data-attachment-pane]');
+      const feed = pane(page, r.chat).locator('.ib-pbody');
+      const note = card(page, a).locator('textarea').last();
+      let at = { url: '', scroll: 0 };
+      const onCard = async (samePlace = true) => {
+        await expect(file).toHaveCount(0);
+        expect(page.url()).toBe(at.url);
+        await expect(card(page, a)).toBeVisible();
+        await expect(picked(page, a, 'B · JSON')).toBeChecked();
+        await expect(note).toHaveValue('Keep the header row.');
+        // Over the same chat (Back, Escape, ×) the feed has not moved. Coming back to the chat from another thread follows
+        // the chat's own return rule (it opens where the person had read up to), so there the card is in view, not at the same pixel.
+        if (samePlace) expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
+        else await expect(card(page, a)).toBeInViewport();
+      };
+      await step('open the chat', () => open(page, m, r.chat));
+      await step('pick B', () => choice(page, a, 'B · JSON').click({ timeout: 15_000 }));
+      await step('write a note', async () => {
+        // The note is the card's, so the other computer already has it.
+        const add = card(page, a).getByRole('button', { name: 'Add note', exact: true });
+        await expect(add.or(note).first()).toBeVisible();
+        if (await add.isVisible()) await add.click();
+        await note.fill('Keep the header row.');
+        await card(page, a).scrollIntoViewIfNeeded();
+        at = { url: page.url(), scroll: await feed.evaluate((el) => el.scrollTop) };
+      });
+      const openFile = () => step('open the Based on file', async () => {
+        await card(page, a).locator('[data-question-looks] button').first().click({ timeout: 15_000 });
+        await expect(file).toHaveAccessibleName(/dock-notes\.md/);
+        await expect(file).toHaveClass(/ib-full/);
+      });
+      await openFile();
+      await step('Back', () => page.evaluate(() => history.back()));
+      await step('on the card after Back', onCard);
+      await step('Forward', () => page.evaluate(() => history.forward()));
+      await step('the file again after Forward', () => expect(file).toHaveAccessibleName(/dock-notes\.md/));
+      await step('Escape', () => page.keyboard.press('Escape'));
+      await step('on the card after Escape', onCard);
+      await openFile();
+      await step('close with ×', () => page.locator('[data-full-view-close]').first().click({ timeout: 15_000 }));
+      await step('on the card after ×', onCard);
+      await openFile();
+      await step('Back after opening it again', () => page.evaluate(() => history.back()));
+      await step('on the card after the second Back', onCard);
+      await openFile();
+      await step('leave for another thread', async () => {
+        await page.evaluate((id) => { location.hash = `#thread=${id}`; }, worker.thread_id);
+        await expect(pane(page, worker.thread_id)).toBeVisible();
+      });
+      await step('Back to the chat', () => page.evaluate(() => history.back()));
+      await step('the chat with its file', async () => {
+        await expect(pane(page, r.chat)).toBeVisible();
+        expect(page.url()).toBe(at.url);
+        await expect(file).toHaveAccessibleName(/dock-notes\.md/);
+      });
+      await step('Back from the file', () => page.evaluate(() => history.back()));
+      await step('on the card after leaving and coming back', () => onCard(false));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await w.close();
+  }
+});

@@ -10,7 +10,7 @@
  * no computer to name.
  *
  * Only the switches a person sees there (core `INBOX_CAPABILITY_AGENT_SWITCHES`: a hidden one, as System is, is not
- * offered). A turn posts one line for the person, as the agent, on this computer only: in the thread it names, else in
+ * offered). Swarm is one: it turns as its row does, `experimental: { swarm }`. A turn posts one line for the person, as the agent, on this computer only: in the thread it names, else in
  * a new thread in its project, with no sound.
  */
 

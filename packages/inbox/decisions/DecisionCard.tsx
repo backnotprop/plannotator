@@ -20,18 +20,20 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName } from '../format';
 import { Icon } from '../icons';
 import { ContextMarkdown } from '../components/ContextMarkdown';
+import { DrawBox, FoldedProse } from './FoldedProse';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { usePassedUpComments } from '../coordinator/usePassedUpComments';
+import { AnnotationsList } from '../components/AnnotationsChip';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
-import { questionAround } from '@plannotator/core/inbox-question-alone';
+import { proseParts, questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
-import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
+import type { LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -71,12 +73,21 @@ export interface CardBody {
  * The thread's question part, with the thread's own comments on its words (usePassedUpComments.ts, as a passed-up card
  * and the thread itself have them): selected words open the selection bar, and a comment goes with this Send.
  */
-function CommentedBody({ thread, message, q, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
+function CommentedBody({ thread, message, q, onFile, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; onFile: (fileId: string, focus: string | null, set: string | null) => void; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
   const card = useRef<HTMLDivElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card });
+  const comments = usePassedUpComments({ thread, message, q, card, openFile: (file, focus, set) => onFile(file.id, focus, set) });
+  const { list, records } = comments.chip;
   return (
     <div ref={card}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>{children(comments.body)}</CommentPictures>
+      {records.length > 0 && (
+        <div className="ib-dm-comments" data-decision-comments="">
+          <button type="button" className="ib-comments-link" data-draft-comments="" aria-expanded={!!list} onClick={() => comments.chip.onList(list ? null : { at: null })}>
+            {records.length === 1 ? '1 comment' : `${records.length} comments`}
+          </button>
+          {list && <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -111,6 +122,8 @@ export interface DecisionCardProps {
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
   onImage: (pictures: LightboxPicture[], index: number) => void;
+  /** A captured picture of the thread: its full screen viewer, with its comments and the pen. */
+  onPicture: (fileId: string, focus?: string | null, set?: string | null) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
   onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
@@ -125,6 +138,14 @@ export interface DecisionCardProps {
   staged?: InboxQuestion['action_result'];
 }
 
+/** The explanation above a card holds no question, so there is nothing to answer in it. */
+const NO_ANSWERS: MessageBodyProps['answers'] = new Map();
+const noop = () => {};
+const noFooter = () => null;
+
+
+/** A part of the explanation: a drawn one stands in its own box. */
+const Part = ({ drawn, children }: { drawn: boolean; children: ReactNode }) => drawn ? <DrawBox>{children}</DrawBox> : <div>{children}</div>;
 export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
@@ -138,6 +159,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const reason = props.reason ?? '';
   const [field, setField] = useState<'none' | 'cant'>(reason.trim() ? 'cant' : 'none');
   const FieldTools = useContext(QuestionOtherToolsContext);
+  // What the agent wrote about this question above its card, drawn as in the thread.
+  const prose = useMemo(() => (props.body ? questionProse(props.body.message.body, q.key) : ''), [props.body, q.key]);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const [reasonBusy, setReasonBusy] = useState(false);
   // A reason saved earlier (read back as the card shows) opens its field, the words in it.
@@ -165,11 +188,18 @@ export function DecisionCard(props: DecisionCardProps) {
   );
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
+  useEffect(() => {
+    // A key pressed with nothing focused (after a click on blank space) never passes through the card.
+    const keyed = () => (pointer.current = false);
+    window.addEventListener('keydown', keyed, true);
+    return () => window.removeEventListener('keydown', keyed, true);
+  }, []);
   /** The thread's question part (parts/MessageBody), with the thread's comments when it has them (CommentedBody). */
   const questionPart = (comments: MessageBodyProps['comments']) => props.body && (
     <MessageBody
       message={props.body!.message}
       onlyQuestion={q.key}
+      drawnAbove={prose}
       hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
       projectRoot={props.body!.projectRoot}
       repo={props.body!.repo}
@@ -178,12 +208,13 @@ export function DecisionCard(props: DecisionCardProps) {
       onPick={(key, answer) => props.onPick(key, answer, pointer.current)}
       footerFor={props.body!.footerFor}
       onOpenAttachment={(attachment: InboxAttachment) =>
-        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+        attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
       }
       onOpenFileRef={props.onOpenFileRef}
-      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
+      onOpenInlineImage={(image) => props.onPicture(image.id)}
       // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+      onOpenPictures={(set) => props.onImage(set.pictures, set.index)}
       onOpenOptionSet={props.onOptionSet}
       onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
       looksHost={looksHost}
@@ -243,7 +274,6 @@ export function DecisionCard(props: DecisionCardProps) {
       data-stamped={props.stamp ? '' : undefined}
       data-sent={locked ? '' : undefined}
       onPointerDownCapture={() => (pointer.current = true)}
-      onKeyDownCapture={() => (pointer.current = false)}
     >
       {props.banner}
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
@@ -252,13 +282,36 @@ export function DecisionCard(props: DecisionCardProps) {
         {props.reviewThread}
         {kind !== 'action' ? (
           <>
-            {!isPermissionDecision(decision) && decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
+            {!isPermissionDecision(decision) && (props.body ? prose && (
+              <FoldedProse key={decision.id} cardHasContext={!!q.context?.trim()}>
+                {proseParts(prose).map((part, i) => (
+                  <Part key={i} drawn={part.drawn}>
+                    <MessageBody
+                      message={{ ...props.body!.message, body: part.text }}
+                      projectRoot={props.body!.projectRoot}
+                      repo={props.body!.repo}
+                      readOnly
+                      answers={NO_ANSWERS}
+                      onPick={noop}
+                      footerFor={noFooter}
+                      onOpenAttachment={(attachment: InboxAttachment) =>
+                        attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
+                      }
+                      onOpenFileRef={props.onOpenFileRef}
+                      onOpenInlineImage={(image) => props.onPicture(image.id)}
+                      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+                      onOpenPictures={(set) => props.onImage(set.pictures, set.index)}
+                    />
+                  </Part>
+                ))}
+              </FoldedProse>
+            ) : decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>)}
             {props.permission ?? (props.body && !isPermissionDecision(decision) ? (
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
                 <QuestionPictures thread={decision.thread.id}>
                 {props.body.thread ? (
-                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q}>
+                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q} onFile={props.onPicture}>
                     {(comments) => questionPart(locked ? undefined : comments)}
                   </CommentedBody>
                 ) : (

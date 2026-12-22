@@ -1,5 +1,5 @@
 /**
- * Codex accounts on the Usage page (experimental.accounts on) in a real browser: two compiled Inboxes linked on
+ * Codex accounts on the Usage page in a real browser: two compiled Inboxes linked on
  * loopback, Studio and Mini, each in a scratch HOME with a fake `codex` of its own (tests/helpers/fake-codex-accounts.ts).
  * No real Codex runs and nobody signs in: the test approves each sign-in, as the person would in a browser.
  *
@@ -12,6 +12,7 @@ import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { writeFakeClaude } from '../helpers/fake-claude-usage';
 import { installFakeCodexAccounts, type FakeCodexAccounts } from '../helpers/fake-codex-accounts';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -41,7 +42,8 @@ function cli(m: Machine, ...args: string[]) {
 function machine(name: string): Machine {
   const root = inboxScratch(`plannotator-inbox-accounts-codex-${name.toLowerCase()}-`);
   const dataDir = join(root, 'data');
-  mkdirSync(join(root, 'no-claude'), { recursive: true });
+  // Claude Code is here too, so Add account asks which agent.
+  const claude = writeFakeClaude(join(root, 'claude'), { main: { signedIn: {} } });
   mkdirSync(dataDir, { recursive: true });
   markTourDecided(dataDir);
   const codex = installFakeCodexAccounts(join(root, 'fake-codex'));
@@ -59,8 +61,7 @@ function machine(name: string): Machine {
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_TEST_LAUNCH_PATH: `${codex.bin}:/usr/bin:/bin`,
-      PLANNOTATOR_TEST_CLAUDE_DIR: join(root, 'no-claude'),
-      PLANNOTATOR_EXPERIMENTAL: 'accounts',
+      PLANNOTATOR_TEST_CLAUDE_DIR: claude,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       PLANNOTATOR_MACHINE_NAME: name,
       PLANNOTATOR_INBOX_CONNECT: '0',

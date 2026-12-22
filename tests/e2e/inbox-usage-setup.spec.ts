@@ -10,7 +10,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
-import { fakeClaudeCalls, writeFakeClaude } from '../helpers/fake-claude-usage';
+import { writeFakeClaude } from '../helpers/fake-claude-usage';
 import { agyUsage, fakeAgyCalls, AGY_SIGNED_OUT, writeFakeAgy } from '../helpers/fake-agy-usage';
 import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
 import { openCodeBudget, writeFakeOpenCode } from '../helpers/fake-opencode-usage';
@@ -52,15 +52,7 @@ function machine(name: string): Machine {
 
   const codex = installFakeCodexLaunch(join(root, 'codex'), { login: 'none' });
   const here = name === 'Studio';
-  const bin = writeFakeClaude(join(root, 'bin'), {
-    main: {
-      signedIn: {
-        plan: here ? 'max' : 'pro',
-        fiveHour: { pct: here ? 69 : 40, resetsAt: after(117) },
-        sevenDay: { pct: here ? 67 : 23, resetsAt: after(3762) },
-      },
-    },
-  });
+  const bin = writeFakeClaude(join(root, 'bin'), { main: { signedOut: true } });
   if (here) writeFakeOpenCode(bin, { signedOut: true });
   else writeFakeAgy(bin, { stdout: AGY_SIGNED_OUT });
   const m: Machine = {
@@ -94,6 +86,10 @@ function machine(name: string): Machine {
 }
 
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+/** As the person running `claude auth login` there: the next read finds the plan. */
+function signInClaude(m: Machine, plan: string, five: number, week: number) {
+  writeFakeClaude(m.bin, { main: { signedIn: { plan, fiveHour: { pct: five, resetsAt: after(117) }, sevenDay: { pct: week, resetsAt: after(3762) } } } });
+}
 async function shot(page: Page, name: string) {
   await page.mouse.move(1, 1);
   for (const colors of ['light', 'dark'] as const) {
@@ -189,7 +185,7 @@ async function pictures(page: Page, scene: string) {
   await page.setViewportSize({ width: 1440, height: 960 });
 }
 
-test('the experimental switch stays in Settings and readings replace setup on both computers', async ({ page }) => {
+test('first visit, dismissal and readings replace setup on both computers', async ({ page }) => {
   test.setTimeout(210_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -206,32 +202,25 @@ test('the experimental switch stays in Settings and readings replace setup on bo
   await open(page, studio);
   await expect(step('codex')).toContainText('Mini', { timeout: 20000 });
   await expect(step('opencode').locator('code')).toHaveText('/connect');
-  await expect(step('claude-code')).toHaveCount(0);
-  await expect(page.locator('[data-accounts-nav]').first()).toContainText('Set up');
+  await expect(step('claude-code')).toHaveCount(2);
+  await expect(step('claude-code').first().locator('code')).toHaveText('claude auth login');
+  await expect(page.locator('[data-accounts-nav]').first()).toHaveAttribute('data-setup', '');
   await pictures(page, 'first');
   await page.locator('.ib-uo-later').click();
   await page.reload();
   await expect(page.locator('.ib-uo-reopen')).toBeVisible();
-  await expect(page.locator('[data-accounts-nav]').first()).not.toContainText('Set up');
+  await expect(page.locator('[data-accounts-nav]').first()).not.toHaveAttribute('data-setup', /.*/);
   await pictures(page, 'later');
   await page.locator('.ib-uo-reopen').click();
   await expect(step('codex').locator('code')).toHaveText('codex login');
   await open(page, mini);
-  await expect(step('opencode')).toContainText('Studio', { timeout: 20000 });
-  await expect(step('claude-code')).toHaveCount(0);
+  await expect(step('claude-code').filter({ hasText: 'on Studio' })).toBeVisible({ timeout: 20000 });
+  await expect(step('opencode')).toContainText('Studio');
   await expect(step('codex')).not.toContainText('Mini');
   await shot(page, 'reverse');
-  expect(fakeClaudeCalls(studio.bin)).toEqual([]);
-  expect(fakeClaudeCalls(mini.bin)).toEqual([]);
 
-  // Only the person's press from the other end of the link enables the existing shared setting.
-  await page.evaluate(() => { location.hash = '#settings/capabilities'; });
-  const several = page.locator('[data-settings-accounts-switch]').getByRole('switch');
-  await expect(several).toHaveAttribute('aria-checked', 'false');
-  await several.click();
-  await expect(several).toHaveAttribute('aria-checked', 'true');
-  await page.evaluate(() => { location.hash = '#accounts'; });
-  await expect(page.locator('[data-ov-row="claude-code:self:1"]')).toContainText('40% used', { timeout: 20000 });
+  signInClaude(studio, 'max', 69, 67);
+  signInClaude(mini, 'pro', 40, 23);
   await write(mini, 'antigravity', 'Notes');
   writeFakeAgy(mini.bin, { version: '1.5.21' });
   mini.codex.set({ rateLimits: limits(12, 28) });
@@ -255,6 +244,7 @@ test('the experimental switch stays in Settings and readings replace setup on bo
     await refreshUntil(
       async () =>
         (await row('claude-code').count()) === 2 &&
+        (await step('claude-code').count()) === 0 &&
         (
           await step('antigravity')
             .innerText({ timeout: 1000 })
@@ -276,7 +266,8 @@ test('the experimental switch stays in Settings and readings replace setup on bo
     await expect(row('opencode')).toContainText('Studio', { timeout: 20000 });
     await expect(row('claude-code')).toHaveCount(2);
     await expect(page.locator('[data-usage-step]')).toHaveCount(0);
-    expect(fakeAgyCalls(mini.bin).every((call) => call === '--version' || call === 'usage --json')).toBe(true);
+    // Besides the usage read, only the New menu's model list (`agy acp`, read once per agy file): never a prompt or a sign-in.
+    expect(fakeAgyCalls(mini.bin).filter((call) => call !== '--version' && call !== 'usage --json' && call !== 'acp')).toEqual([]);
     expect(mini.codex.calls().filter((c) => c.event === 'cli' && c.argv[0] === 'login' && c.argv[1] !== 'status')).toEqual([]);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);

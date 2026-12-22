@@ -13,7 +13,7 @@
 import { encryptWithKey } from "@plannotator/core/crypto";
 import { inboxPushFallbacks, inboxPushKind, inboxPushPlaintext, inboxPushSealText, type InboxPushInput, type InboxPushKind, type InboxPushPlaintext } from "@plannotator/core/inbox-push";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { displayInboxSubject, INBOX_SCRIPT_AUTHOR_NAME, inboxAgentName, inboxRowArchived, inboxScriptAuthor, inboxRowWaitsOnPerson, type InboxListRow } from "@plannotator/core/inbox-types";
+import { displayInboxSubject, INBOX_SCRIPT_AUTHOR_NAME, inboxAgentName, inboxRowArchived, inboxScriptAuthor, inboxRowWaitsOnPerson, type InboxListRow, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 export { APNS_BODY_LIMIT, apnsBody, type InboxPushAction, type InboxPushKind, type InboxPushPlaintext, type InboxPushQuestion } from "@plannotator/core/inbox-push";
@@ -42,7 +42,7 @@ export function inboxPushSummary(
   wanted: (kind: InboxPushKind) => boolean = () => true,
 ): InboxPushPlaintext | null {
   const message = store.message(messageId);
-  if (!message || message.author.kind !== "agent" || message.super_event) return null;
+  if (!message || !isAgentAuthor(message.author) || message.super_event) return null;
   const snoozed = store.snoozedThreads();
   if (snoozed.has(message.thread_id)) return null;
   const facts: InboxPushInput = {

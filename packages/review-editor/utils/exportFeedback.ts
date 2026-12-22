@@ -298,6 +298,9 @@ function formatFileAnnotations(fileAnnotations: CodeAnnotation[], headingLevel =
       } else if (prefix) {
         output += `${prefix.trimEnd()}\n`;
       }
+      if (ann.reasoning) {
+        output += `\n**Reasoning:** ${ann.reasoning}\n`;
+      }
       output += formatCallFlowAnnotationTargets(ann);
       output += formatSuggestionBlocks(ann);
       output += attachedLines(ann.images);

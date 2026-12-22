@@ -4,6 +4,8 @@ import { fetchPRContextWithReviewers } from "./pr-provider";
 import { parseDiffGitHeader, parseDiffFilePathLines, parseDiffMetadataPathLines } from "./diff-paths";
 import type { PRMetadata, PRRuntime } from "./pr-types";
 import { createFakePRRuntime } from "../../tests/helpers/fake-pr-runtime";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const REF = { platform: "github" as const, host: "github.com", owner: "o", repo: "r", number: 123 };
 

@@ -2,7 +2,7 @@
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
  * the real one. What each test guards: To offers Antigravity by default when `agy` is there, and with the off switch
- * set every refusal and list reads as the other agents' only; a routine never names it; a coordinator's start does
+ * set every refusal and list reads as the other agents' only; a routine and a coordinator's start name it
  * unless it is switched off, and then runs `agy acp` as a Send does; a session started while it was offered
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
@@ -36,6 +36,8 @@ import { createInboxScheduled } from "./inbox-scheduled";
 import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -152,7 +154,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     for (const switchValue of [undefined, "1", "on", ""]) {
       const on = setup({ switchValue });
       expect((await on.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
-      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse", project_id }');
+      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid", project_id }');
       expect(on.launch.offers("antigravity")).toBe(true);
     }
   });
@@ -162,7 +164,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       const off = setup({ switchValue });
       // Not even a not_ready entry: a linked machine's window never gets the kind.
       expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
-      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse"';
+      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid"';
       const others = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
       await expect(off.send("Hello")).rejects.toThrow(others);
       expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(others);
@@ -175,8 +177,8 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }
   });
 
-  test("a routine never names Antigravity, offered or switched off: the agent refusal, also when the agent comes from an Antigravity session's host", async () => {
-    for (const switchValue of ["0", undefined]) {
+  test("a routine names Antigravity while it is offered, also as the default from an Antigravity session's host; switched off, the agent refusal", async () => {
+    for (const switchValue of [undefined, "0"]) {
       const t = setup({ switchValue });
       const scheduled = createInboxScheduled({
         store: t.store,
@@ -189,15 +191,22 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
         log: () => {},
       });
       cleanup.push(() => scheduled.stop());
-      const mains = "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.";
+      const refusal = "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.";
       const direct = scheduled.create({ name: "Daily", prompt: "Check.", schedule: null, folder: { project_id: t.project.id }, agent: "antigravity" }, { kind: "person" });
-      await expect(direct).rejects.toThrow(mains);
       const tools: Record<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
       const server = { registerTool: (name: string, _config: unknown, handler: (input: Record<string, unknown>) => Promise<never>) => void (tools[name] = handler) } as unknown as McpServer;
       registerInboxScheduledTool(server, { scheduledOn: () => true, scheduled: () => scheduled });
+      if (switchValue === undefined) {
+        expect((await direct).record.agent).toBe("antigravity");
+        const made = await tools.routine!({ op: "create", name: "Weekly", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
+        expect(made.isError).toBeUndefined();
+        expect(scheduled.list().map((r) => r.agent)).toEqual(["antigravity", "antigravity"]);
+        continue;
+      }
+      await expect(direct).rejects.toThrow(refusal);
       const made = await tools.routine!({ op: "create", name: "Daily", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
       expect(made.isError).toBe(true);
-      expect(made.content[0]!.text).toContain(`validation_error: ${mains}`);
+      expect(made.content[0]!.text).toContain(`validation_error: ${refusal}`);
       expect(scheduled.list()).toHaveLength(0);
     }
   });
@@ -233,7 +242,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       expect(t.launch.offers("antigravity")).toBe(switchOn);
       expect(t.launch.offers("codex")).toBe(true);
       if (!switchOn) {
-        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse.");
+        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse, grok, kiro, copilot, devin, droid.");
         expect(t.fake.starts()).toHaveLength(0);
         expect(coordinators.get(c.id)!.managed).toEqual([]);
         continue;
@@ -359,6 +368,33 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     // Copy attach command, once it ended: agy's own resume, on the conversation (assumed to be the session id).
     expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
+
+  test("model and thinking: agy's own lists from a session it makes and never prompts; a pick is set on the session before its first prompt, and again on a load that lost it", async () => {
+    const configOptions = [
+      { id: "model", name: "Model", category: "model", type: "select" as const, currentValue: "gemini-4-neon-high", options: [{ value: "gemini-4-neon-high", name: "Gemini Neon (High)" }, { value: "gemini-4-neon-low", name: "Gemini Neon (Low)" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] },
+      { id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select" as const, currentValue: "high", options: ["low", "medium", "high"].map((value) => ({ value, name: value })) },
+    ];
+    const t = setup({ state: { configOptions } });
+    const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "antigravity")?.choices);
+    expect(choices).toMatchObject({ models: ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-carbon"], efforts: ["low", "medium", "high"], effort_word: "Thinking" });
+    const [read] = t.fake.listReads();
+    expect(read!.filter((c) => c.event === "call").map((c) => (c as { method: string }).method)).toEqual(["initialize", "session/new"]);
+    expect(t.fake.starts()).toHaveLength(0);
+
+    const target = t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, model: "gemini-4-carbon", effort: "low" } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "A SLOW job.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "A SLOW job.", to: prepared.to, idempotency_key: "send-pick", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the first prompt", () => t.fake.rpc("session/prompt")[0]);
+    const order = t.fake.rpc().filter((c) => c.method !== "initialize").map((c) => [c.method, c.params.configId ?? null, c.params.value ?? null]);
+    expect(order.slice(0, 4)).toEqual([["session/new", null, null], ["session/set_config_option", "model", "gemini-4-carbon"], ["session/set_config_option", "thought_level", "low"], ["session/prompt", null, null]]);
+
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    t.store.sendReply(root.id, { words: "Go on.", idempotency_key: "reply-pick" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    await until("its prompt", () => t.fake.rpc("session/prompt").find((c) => c.pid === again.pid));
+    expect(t.fake.rpc("session/set_config_option").filter((c) => c.pid === again.pid).map((c) => [c.params.configId, c.params.value])).toEqual([["model", "gemini-4-carbon"], ["thought_level", "low"]]);
+  }, 30_000);
 
   test("a reply during a turn waits; Stop cancels then closes stdin; the next reply loads the session again with the same identity", async () => {
     const t = setup();

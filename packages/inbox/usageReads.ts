@@ -11,7 +11,7 @@ import type { LinkedUsage, Timed } from './accountsOverview';
 export interface UsageReads {
   /** Main's, on this computer. */
   codex: Timed<InboxCodexAccount> | null;
-  /** Codex accounts added here; none while experimental.accounts is off. */
+  /** Codex accounts added here. */
   codexAdded?: Timed<InboxCodexAccountRow[]> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
   antigravity: Timed<InboxAntigravityUsage> | null;

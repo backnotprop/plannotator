@@ -28,6 +28,7 @@ import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
 import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 import { INBOX_COORDINATORS_HELP, INBOX_MACHINES_HELP } from "./inbox-coordinators-help";
+import { readTextFile } from "./text-file";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
@@ -85,6 +86,7 @@ export interface CoordinatorCall {
   details?: string;
   result?: string;
   show?: string;
+  answer?: string;
   now?: string;
   quote?: string;
   links?: string[];
@@ -118,7 +120,7 @@ export interface CoordinatorCall {
 type StdinField = false | "instructions" | "text" | "body" | "words" | "comments" | "details";
 /** `stdin`: the field `-` stands for. */
 /** `each`: the same command for several threads or questions, one request after another; `call` is the first. */
-export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField; file?: string } | { ok: false; error: string };
 
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
@@ -147,7 +149,7 @@ export const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   review: ["--why", "--hold", "--all", "--after"],
   status: [],
@@ -192,8 +194,25 @@ export const TAKES: Record<Verb, string[]> = {
   end: [],
 };
 
-/** `cwd`: where a relative path for `open` starts. */
+const FILE_FIELDS: Partial<Record<string, string | null>> = { start: "--body", send: "--body", create: "--body", ask: "--details", answer: "--words", plan: "--comments", set: "--instructions", tell: null, write: null, restart: null, summary: null };
+
 export function parseCoordinatorCommand(argv: readonly string[], cwd = process.cwd()): ParsedCoordinatorCommand {
+  const at = argv.indexOf("--file");
+  if (at < 0) return parseWords(argv, cwd);
+  const file = argv[at + 1];
+  if (!file?.trim() || file.startsWith("--")) return { ok: false, error: "--file takes a path." };
+  const rest = [...argv.slice(0, at), ...argv.slice(at + 2)];
+  const verb = rest.find((word) => (COORDINATOR_COMMAND_VERBS as readonly string[]).includes(word));
+  const field = verb === undefined ? undefined : FILE_FIELDS[verb];
+  if (field === undefined) return { ok: false, error: `--file is taken by coordinator ${Object.keys(FILE_FIELDS).join(", ")}.` };
+  if (rest.includes("--file") || (field && rest.includes(field))) return { ok: false, error: `coordinator ${verb} takes its text once: ${field ?? "in quotes"}${field ? " <text>" : ""}, or --file <path>.` };
+  const parsed = parseWords([...rest, ...(field ? [field] : []), "-"], cwd);
+  if (!parsed.ok) return parsed;
+  return parsed.stdin ? { ...parsed, file } : { ok: false, error: `coordinator ${verb} takes its text once: in quotes, or --file <path>.` };
+}
+
+/** `cwd`: where a relative path for `open` starts. */
+function parseWords(argv: readonly string[], cwd: string): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
@@ -293,8 +312,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const result = value("--result"), show = value("--show");
       if (result !== undefined && (state !== "complete" || !result.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
-      const now = value("--now"), quote = value("--quote");
-      const given = { ...(show !== undefined ? { show } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
+      const now = value("--now"), quote = value("--quote"), answer = value("--answer");
+      const given = { ...(show !== undefined ? { show } : {}), ...(answer !== undefined ? { answer } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
       const gives = Object.keys(given).length > 0;
       const keep = value("--keep"), into = value("--into");
       if (flags.has("--unfold")) {
@@ -683,11 +702,20 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   const from = caller.ok ? caller.caller : null;
   if (!from && !open) {
     const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id), or name the coordinator to read with --of "<name>" (plannotator inbox coordinators lists them).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id), or, only to read another coordinator, name it with --of "<name>" (plannotator inbox coordinators lists them).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
   }
   const body: Record<string, unknown> = { ...parsed.call, ...(from ? { by: { host: from.host, session: from.session, name: from.name } } : {}) };
   if (parsed.stdin) {
-    const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
+    const read = parsed.file === undefined ? { text: await (deps.readStdin ?? (() => Bun.stdin.text()))() } : await readTextFile(parsed.file, process.cwd());
+    if ("error" in read) {
+      err(`usage: ${read.error}\n`);
+      return 2;
+    }
+    const text = read.text.trim();
+    if (!text && parsed.file !== undefined) {
+      err(`usage: --file: ${parsed.file} is empty, so nothing was done.\n`);
+      return 2;
+    }
     if (!text) {
       // Never read as "clear them": a pipe that failed would throw away what the ask has.
       err(parsed.stdin === "details" ? 'usage: coordinator ask --details - read nothing from stdin, so nothing changed. To clear them: --details "".\n' : `usage: coordinator ${parsed.call.verb} - read nothing from stdin.\n`);

@@ -34,6 +34,7 @@ export function SidebarShell({
 	navigation,
 	className,
 	toggleNotice = null,
+	lead,
 	children,
 }: {
 	open?: boolean;
@@ -49,6 +50,8 @@ export function SidebarShell({
 	/** The sidebar's contents, drawn docked, in the peek and in the phone sheet. */
 	navigation: ReactNode;
 	className?: string;
+	/** Drawn before the sidebar, so Tab reaches it first (the Inbox's window strip). */
+	lead?: ReactNode;
 	children: ReactNode;
 }) {
 	const [ownOpen, setOwnOpen] = useState(defaultOpen);
@@ -98,6 +101,7 @@ export function SidebarShell({
 			className={className}
 			style={{ "--sidebar-width": `${sidebarResize.width}px` } as CSSProperties}
 		>
+			{lead}
 			<Sidebar id={panelId}>{navigation}</Sidebar>
 			<SidebarPeek>{navigation}</SidebarPeek>
 			<SidebarEdge sidebarResize={sidebarResize} sidebarWidth={sidebarWidth} panelId={panelId} />

@@ -16,6 +16,8 @@ import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { startInboxServer } from "./inbox";
 import { COORDINATOR_WATCH_SETTLE_MS } from "./inbox-coordinator-watch";
 import { createInboxRex } from "./inbox-rex";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

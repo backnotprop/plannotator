@@ -76,7 +76,8 @@ function askGrid(): void {
   const ask = (isOn && shown > 0) || coordinatorShown > 0;
   if (ask === listGridAsked()) return;
   setListGrid(ask);
-  if (ask) listAgain();
+  // At once: the page that asked shows its counts only from this read.
+  if (ask) reader?.();
 }
 
 /** One list read for a burst of events. */

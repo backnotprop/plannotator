@@ -27,6 +27,8 @@ import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { type FakeT3, startFakeT3, T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { fillInboxToolArguments, inboxClaudeCallSession, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const THREAD = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";

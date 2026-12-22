@@ -247,7 +247,7 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   // New is said by the line alone: no badge beside the time (the owner, 2026-12-16).
   expect(article(el, 'msg_A4')!.hasAttribute('data-new')).toBe(true);
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('7 messages');
-  expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('1 new since you looked');
+  expect(el.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 1 message');
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   // Every folded line and every open header is a button that says whether it is open.
   expect(article(el, 'msg_A1')!.querySelector('[data-fold-head]')!.getAttribute('aria-expanded')).toBe('false');
@@ -579,7 +579,7 @@ test.skipIf(!hasDom)('"New" lasts until the person leaves the thread: the thread
   act(() => root!.render(pane(grown, 13)));
   expect(shown(el)).toEqual(['msg_A1:line', 'fold', 'msg_A3:line', 'msg_P3:line', 'divider', 'msg_A4:open', 'msg_A5:open']);
   expect(article(el, 'msg_A5')!.hasAttribute('data-new')).toBe(true);
-  expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('2 new since you looked');
+  expect(el.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 2 message');
   // Left and opened again: the boundary is read again, after the look.
   act(() => root!.unmount());
   host!.remove();
@@ -673,7 +673,7 @@ test.skipIf(!hasDom)('the meta line says one time when the thread began and ende
   const thread = seven();
   const at = thread.messages[0]!.created_at;
   const el = await render({ ...thread, messages: thread.messages.map((m) => ({ ...m, created_at: at })) });
-  const span = el.querySelectorAll('[data-thread-meta-rest] > span')[2]!.textContent!;
+  const span = el.querySelector('[data-thread-meta-rest]')!.textContent!.split(', ').slice(1).join(', ');
   expect(span).not.toContain(' to ');
   expect(span).toMatch(/\d{1,2}:\d{2} [AP]M$/);
   expect(el.querySelectorAll('button div').length).toBe(0);
@@ -865,7 +865,7 @@ test.skipIf(!hasDom)('an agent message posted inside the Undo window still reads
   // The boundary read from the thread (lookBoundary): the note is no look.
   const fromThread = await renderWithSent(thread, null);
   expect(article(fromThread, 'msg_A2')!.hasAttribute('data-new')).toBe(true);
-  expect(fromThread.querySelector('[data-thread-meta]')!.textContent).toContain('1 new since you looked');
+  expect(fromThread.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 1 message');
   // No reply line under the note: it is not the person's reply.
   expect(fromThread.querySelector('[data-delivery]')).toBeNull();
   act(() => root!.unmount());
@@ -985,6 +985,28 @@ function drivenResizeObserver() {
   });
   return (target: Element) => act(() => observers.filter((o) => o.live && o.observed.includes(target)).forEach((o) => o.callback([], {} as ResizeObserver)));
 }
+
+test.skipIf(!hasDom)('Expand all on a long thread opens 20 at a time, from the message in view on; a line pressed meanwhile opens at once; Fold all stops it', async () => {
+  const el = await render(longThread(120));
+  const press = () => act(() => el.querySelector<HTMLButtonElement>('[data-expand-all]')!.click());
+  const opened = () => shown(el).filter((row) => row.endsWith(':open'));
+  press();
+  expect(opened()).toEqual([...range(0, 19).map((i) => `${L(i)}:open`), `${L(119)}:open`]);
+  // Folded lines wait as lines, the rest is not drawn, and no fold row counts down over it.
+  expect(shown(el)).toContain(`${L(118)}:line`);
+  expect(el.querySelector('[data-middle-fold]')).toBeNull();
+  // A line pressed while it waits opens then, not in its turn.
+  act(() => article(el, L(118))!.querySelector<HTMLElement>('[data-fold-head]')!.click());
+  expect(shown(el)).toContain(`${L(118)}:open`);
+  // Pressed again half way: back to lines, and nothing opens after it.
+  press();
+  await waitInAct(300);
+  expect(opened()).toEqual([`${L(119)}:open`]);
+  press();
+  const end = Date.now() + 5_000;
+  while (opened().length < 120 && Date.now() < end) await waitInAct(20);
+  expect(shown(el)).toEqual(range(0, 119).map((i) => `${L(i)}:open`));
+});
 
 test.skipIf(!hasDom)('a long fold opens 20 at a time, the 20 just above the newer messages; focus on the nearest of them, a screen reader hears the count; Show all opens the rest', async () => {
   const el = await render(longThread());
@@ -1300,7 +1322,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   const above = divider.previousElementSibling as HTMLElement;
   expect(above.getAttribute('data-message-article')).toBe('msg_N2');
   expect(body.scrollTop).toBe(above.offsetTop);
-  expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
+  expect(el.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 30 message');
 
   // Folding marks nothing read: the older new ones come in still New, and the count holds.
   act(() => el.querySelector<HTMLButtonElement>('[data-fold-step]')!.click());
@@ -1309,7 +1331,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
     expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
     expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
   }
-  expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
+  expect(el.querySelector('[data-new-divider]')!.getAttribute('aria-label')).toContain(': 30 message');
 
   // Never looked at (every message new): it opens at the top, as before, its first message a line above the fold.
   act(() => root!.unmount());
@@ -1324,6 +1346,35 @@ test.skipIf(!hasDom)('20 new or fewer: every new message opens, as before', asyn
   const el = await render(manyNew(3, 20));
   expect(shown(el)).toEqual([`${ROOT}:line`, 'msg_N1:line', 'msg_N2:line', 'divider', ...range(3, 22).map((i) => `${N(i)}:open`)]);
   expect(el.querySelector('[data-middle-fold]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a same-chat link to omitted history keeps its target until the older messages arrive', async () => {
+  const full = longThread();
+  const partial = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 26, total: 50 } };
+  const target = { messageId: L(18), terms: ['rollout'], questionKey: null };
+  let landed = 0;
+  let reads = 0;
+  const draw = (thread: InboxThread, jump: boolean) => act(() => root!.render(
+    <div className="pn-inbox">
+      <ThreadPane coordinatorChat thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+        landing={jump ? target : null} onLanded={() => void (landed += 1)} loadHistory={async () => ++reads} />
+    </div>,
+  ));
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  draw(partial, false);
+  expect(reads).toBe(0);
+  // Older messages are still left out, and nothing here loads them all at once.
+  expect(host.querySelector('[data-expand-all], [data-fold-all]')).toBeNull();
+  expect(host.querySelector('[data-fold-step]')).not.toBeNull();
+  draw(partial, true);
+  expect(reads).toBe(1);
+  expect(landed).toBe(0);
+  draw(full, true);
+  for (let i = 0; i < 60 && landed === 0; i += 1) await waitInAct(16);
+  expect(landed).toBe(1);
+  expect(focusedArticle()?.getAttribute('data-message-article')).toBe(target.messageId);
 });
 
 test.skipIf(!hasDom)('a link to a new message behind the fold opens the fold down to it and lands on it', async () => {

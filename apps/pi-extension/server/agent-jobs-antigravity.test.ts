@@ -23,6 +23,8 @@ import {
 } from "../generated/marker-review.ts";
 import { createAgentJobHandler } from "./agent-jobs.ts";
 import { requestUrl } from "./helpers.ts";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 const posix = process.platform !== "win32";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-pi-agy-review-")));

@@ -13,7 +13,8 @@
  *   Not seen (only the rows drawn bold; its count), Recent activity (the cursor mark, not Updated's clock; no count) and
  *   Last sent (no count); each ticked while on, a pick closes the menu and switches, the one on goes back to every
  *   thread; then Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
- *   with two agents or more), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
+ *   with two agents or more), Swarm threads (one row, the Swarm mark; only while Swarm is on and a thread in the list
+ *   has a swarm), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
  *   is in the list), Pull request (Open, Draft, Merged, Closed, Has a PR, No PR, several; only once a thread in the list has a PR), Tag (several, each
  *   with the `#` mark; only once a tag holds a thread in the list, never on a tag's own list), then Project last, since the
  *   sidebar already narrows by project (each project, several; only on the Inbox page and with two projects or
@@ -38,6 +39,8 @@ import { Tip } from './Tip';
 import { RefMarkIcon } from '../board/RefMark';
 import { TagIcon } from './InitiativePeek';
 import { CountBadge } from './CountBadge';
+import { SwarmGlyph } from '../swarm/SwarmBadge';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
@@ -48,7 +51,7 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewCounts, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
@@ -182,15 +185,18 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // The badge's count: the picks, Not seen aside. Not seen is one of the list's views (listViewSwitch.ts), shown by the
   // bar above the list; a view on gives the funnel the accent colour alone. Clear filters still clears it (`picked`).
   const picked = pickCount(filter);
-  const count = picked - (filter.notSeen ? 1 : 0);
+  const count = picked - (filter.notSeen ? 1 : 0) - (filter.needsYou ? 1 : 0);
   const views = useViewsOn(source);
+  const chipsShown = useViewChipsShown();
+  const viewCounts = useViewCounts(source);
+  const needsYou = viewCounts.needsYou;
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
   // Not seen's count, drawn by the menu's row and by the hover list: the menu's one pass while the menu is open; while
   // only the hover list is open (the menu closed, so no pass), counted for it alone.
   const peekUnseen = useMemo(() => (peek.open && !fresh ? countWhere(counted, filter, Date.now(), 'notSeen', rowNotSeen, tagsOf, routineTest) : null), [peek.open, fresh, counted, filter, tagsOf, routineTest]);
-  const unseen = fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0;
+  const unseen = views.needsYou ? viewCounts.notSeen : (fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0);
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -217,12 +223,14 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
-  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.needsYou ? NEEDS_YOU_LABEL : undefined);
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
   const name = ['Filter', ...said].join(', ');
 
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
+  const swarmOn = useSwarmSwitch();
+  const swarm = source.filter.swarm === true || (swarmOn && rows.some((row) => row.swarm === true));
   // Offered while Routines are on, once a routine's thread is in the list, and while a pick of it is remembered.
   const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some((row) => isRoutine(row)));
 
@@ -246,6 +254,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
+        { key: 'needsYou', label: NEEDS_YOU_LABEL, on: views.needsYou, count: needsYou, closes: true, onToggle: switchTo('needsYou'), mark: <Icon name="question" />, data: { 'data-list-filter-needs-you': '' } },
       ],
     },
     {
@@ -294,6 +303,13 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             ),
             data: { 'data-list-filter-agent': a.name },
           }))
+        : [],
+    },
+    {
+      id: 'swarm',
+      title: null,
+      rows: swarm
+        ? [{ key: 'swarm', label: 'Swarm threads', on: filter.swarm === true, count: counts?.swarm ?? 0, onToggle: () => set({ swarm: !source.filter.swarm }), mark: <SwarmGlyph size={16} />, data: { 'data-list-filter-swarm': '' } }]
         : [],
     },
     {
@@ -355,6 +371,12 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             data: { 'data-list-filter-project': p.id },
           }))
         : [],
+    },
+    {
+      // The chips above the list (ViewSwitchBar.tsx): ticked while shown.
+      id: 'chips',
+      title: null,
+      rows: [{ key: 'chips', label: VIEW_CHIPS_LABEL, on: chipsShown, count: null, onToggle: () => setViewChipsShown(!chipsShown), mark: <Icon name="eye" />, data: { 'data-list-filter-chips': '' } }],
     },
   ];
 

@@ -9,11 +9,12 @@ import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
 import { DontAskFooterEnd } from '../../components/DontAsk';
-import { TryPrototypeTab } from '../../components/PrototypeWindow';
+import { TryPrototypeTab } from '../../components/prototypeOptions';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';
 import { ARCHIVE_CLOSED_STATUS, closedByArchive } from '../../fileQuestions';
+import { endedWithoutAnswer } from '../endedElsewhere';
 
 /** An unsent pick's tag on its card (statusLabel). */
 // A pick saved and not sent is part of the person's draft (approval "inbox-reply-drafts": "Draft" replaces "Not sent").
@@ -54,9 +55,11 @@ export function useQuestionCards({
   const footerEnd = useContext(DontAskFooterEnd);
   const footerEndRef = useRef(footerEnd);
   footerEndRef.current = footerEnd;
+  // An ended card says why under its prompt (statusLabel's `ended`), not again in its foot.
+  const endedOf = (question: IndexedQuestion) => endedWithoutAnswer(message.questions?.find((q) => q.key === question.question.key), !!movedThread);
   const renderFooter = useCallback(
-    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? statusFooter(question),
-    [statusFooter, footerEnd],
+    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? (endedOf(question) ? null : statusFooter(question)),
+    [statusFooter, footerEnd, message.questions, movedThread],
   );
   // Replaced questions: the host's Quiet card in place of the answer card, and
   // the newer card's "Replaces …" line. Kept stable across renders.
@@ -162,7 +165,9 @@ export function useQuestionCards({
   const statusLabel = useCallback(
     (question: IndexedQuestion, status: QuestionStatus) => {
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
+      const ended = endedOf(question);
+      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return { ...ARCHIVE_CLOSED_STATUS, ended };
+      if (ended) return { label: 'Skipped', tone: 'skip' as const, ended };
       if (status !== 'answered' && status !== 'skipped') return undefined;
       return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
     },

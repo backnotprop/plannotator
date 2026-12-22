@@ -1,4 +1,5 @@
 /** MessageBody's painted names and links (parts/MessageBody/MessageBody.tsx). */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
@@ -44,7 +45,7 @@ export function useBodyLinks({
     return paintSkillReferences(message.id, body, skills.skills);
   }, [message.id, skills]);
   // The agents the reply tags are painted too (approval "inbox-tag-agents"), from the labels it carries.
-  const sentTags = message.author.kind === 'person' ? (message.tags ?? []) : [];
+  const sentTags = isPersonAuthor(message.author) ? (message.tags ?? []) : [];
   const tagLabels = sentTags.map((t) => t.label ?? '').filter(Boolean).join('\u0000');
   // Each token's chip carries its agent's mark over the `@` (the approved shot 5), drawn in a layer of our own.
   const tagAgents = new Map(sentTags.filter((t) => t.label).map((t) => [t.label!, t]));

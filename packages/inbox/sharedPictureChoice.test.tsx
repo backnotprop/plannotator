@@ -175,7 +175,7 @@ test.skipIf(!hasDom)("the zoom on a tile opens the lightbox over this question's
   expect(opened).toEqual([]);
 });
 
-test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile hands the thread's file viewer that choice, the second of two sharing a picture too, and opens no lightbox", async () => {
+test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile opens the lightbox over the choices on that one, and Open in viewer (the lightbox's or the tile's) hands the thread's file viewer that choice, the second of two sharing a picture too", async () => {
   setImageSrcResolver(inboxImageSrcResolver);
   const opened: { key: string; image: string; choice: number }[] = [];
   host = document.createElement('div');
@@ -198,13 +198,20 @@ test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile hands the thread'
   });
   const zooms = [...host.querySelectorAll<HTMLButtonElement>('[data-question-zoom]')];
   expect(zooms).toHaveLength(3);
-  for (const zoom of [zooms[1]!, zooms[0]!, zooms[2]!]) await act(async () => zoom.click());
+  for (const [at, zoom] of [[1, zooms[1]!], [0, zooms[0]!], [2, zooms[2]!]] as const) {
+    await act(async () => zoom.click());
+    expect(document.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toEndWith(`image ${at + 1} of 3`);
+    expect(opened).toHaveLength(at === 1 ? 0 : at === 0 ? 1 : 2);
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
+    expect(document.querySelector('[data-image-lightbox]')).toBeNull();
+  }
   expect(opened).toEqual([
     { key: KEY, image: STRIP.id, choice: 1 },
     { key: KEY, image: STRIP.id, choice: 0 },
     { key: KEY, image: BAR.id, choice: 2 },
   ]);
-  expect(document.querySelector('[data-image-lightbox]')).toBeNull();
+  await act(async () => host!.querySelectorAll<HTMLButtonElement>('[data-question-view]')[1]!.click());
+  expect(opened.at(-1)).toEqual({ key: KEY, image: STRIP.id, choice: 1 });
 });
 
 test('a choice with no picture is left out and keeps its letter; the choice zoomed is the one opened; one not captured loads from its message', () => {

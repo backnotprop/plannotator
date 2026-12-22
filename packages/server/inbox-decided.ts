@@ -7,7 +7,7 @@
  */
 import { inboxDecided, type InboxDecided } from "@plannotator/shared/inbox/decided";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { isInboxId, type InboxMessage, type InboxRuleSavedBy } from "@plannotator/core/inbox-types";
+import { isInboxId, type InboxMessage, type InboxRuleSavedBy, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
 
@@ -41,37 +41,45 @@ export function ownDecided(store: InboxStore, query: DecidedQuery, rules: readon
     const project = store.project(message.project_id);
     return project && { thread: { id: message.thread_id, subject: store.threadSubject(message.thread_id) }, project: { id: project.id, name: project.name } };
   };
-  const rows = inboxDecided(store.everyMessage(), place, query);
+  // Messages come thread by thread (`streamMessages`); where the answer depends on their order, it is log order.
+  const order = (message: InboxMessage) => store.messageCursor(message.id) ?? 0;
+  const rows = inboxDecided(store.streamMessages(), place, query, order);
   const older = (at: string) => !query.before || at < query.before;
   // A rule saved outside a question has no message id. Link its agent's thread only when unambiguous.
   const sessions = new Map<string, InboxMessage | null>();
   const sought = new Set(rules.filter(rule => older(rule.at)).map(rule => rule.session));
   const exact = new Map<string, InboxMessage>();
-  for (const message of store.everyMessage()) {
+  const answers: { row: InboxDecided; order: number }[] = [];
+  for (const message of store.streamMessages()) {
     if (message.taken_back_at) continue;
     const { author, coordinator_note: note, reply_to: ask } = message;
     if (author.kind === "agent" && author.session && sought.has(author.session)) {
+      // The session's first message, or null once it wrote in a second thread.
       const last = sessions.get(author.session);
       if (!sessions.has(author.session)) sessions.set(author.session, message);
       else if (last && last.thread_id !== message.thread_id) sessions.set(author.session, null);
+      else if (last && order(message) < order(last)) sessions.set(author.session, message);
       for (const q of store.questionsOf(message.id)) {
         const rule = q.dont_ask?.rule;
-        if (rule?.by === "agent") exact.set(rule.text, message);
+        // The last message whose question saved the rule.
+        const saved = rule?.by === "agent" ? exact.get(rule.text) : undefined;
+        if (rule?.by === "agent" && (!saved || order(saved) <= order(message))) exact.set(rule.text, message);
       }
     }
-    if (author.kind !== "person" || note?.kind !== "answer" || !ask || !older(message.created_at)) continue;
+    if (!isPersonAuthor(author) || note?.kind !== "answer" || !ask || !older(message.created_at)) continue;
     const where = place(message);
     if (!where) continue;
     for (const q of store.questionsOf(ask)) {
       if (q.sent_reply_id !== message.id || !q.answer || q.sent_revision !== q.revision || q.answer.skipped) continue;
       const answer = [...q.answer.selected, q.answer.other, q.answer.text].filter(Boolean).join(", ");
-      if (answer) rows.push({
+      if (answer) answers.push({ order: order(message), row: {
         id: message.id + "/" + q.key, at: message.created_at, text: q.prompt + " " + answer,
         coordinator: note.coordinator, agent: { host: note.host, name: note.name, session: null },
         message_id: message.id, ...where,
-      });
+      } });
     }
   }
+  for (const { row } of answers.sort((a, b) => a.order - b.order)) rows.push(row);
   for (const rule of rules) {
     if (!older(rule.at)) continue;
     const message = exact.get(rule.text) ?? sessions.get(rule.session);

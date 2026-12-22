@@ -285,6 +285,12 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/snooze$/, window: (m) => `/api/inbox/threads/${m[1]}/snooze`, fromMachine: `?${INBOX_SNOOZE_HELD}` },
   // Ship it and its Stop (inbox-ship-it.ts): on the thread's own computer, from a phone or a linked computer's window.
   { method: "POST", route: /^threads\/([^/]+)\/ship-it$/, window: (m) => `/api/inbox/threads/${m[1]}/ship-it` },
+  // Send later (inbox-later.ts): a scheduled message waits on the computer of its thread or agent; a phone and a linked
+  // computer's window read, schedule, send now, change and cancel it there.
+  { method: "GET", route: /^later$/, window: () => "/api/inbox/later" },
+  { method: "POST", route: /^later$/, window: () => "/api/inbox/later" },
+  { method: "GET", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
+  { method: "POST", route: /^later\/([^/]+)$/, window: (m) => `/api/inbox/later/${m[1]}` },
   // Star and Unstar (`threads/:id/pin`), and the stars' order or Unstar's Undo (`pins`): contract 7.65, approval
   // "inbox-starred-pills". A linked machine sends the same two for this Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/pin$/, window: (m) => `/api/inbox/threads/${m[1]}/pin` },
@@ -296,10 +302,6 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   // Swarm's Make this a swarm: the thread under way becomes a swarm, on the thread's own computer.
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/start$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/start` },
-  // The ghost pane of a thread with two or more agents that is no swarm (inbox-ghost-route.ts): the phone's, and a
-  // linked computer's window, read it and write the person's words to the agents on the thread's own computer.
-  { method: "GET", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
-  { method: "POST", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
@@ -373,6 +375,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // this Inbox's threads' artifacts here, and reads this Inbox's Artifacts wall. A phone never sees artifact pins.
   { method: "POST", route: /^artifact-pins$/, window: () => "/api/inbox/artifact-pins", machineOnly: true },
   { method: "GET", route: /^artifacts$/, window: () => "/api/inbox/artifacts", machineOnly: true },
+  // Key, Archived and Trash (mark `artifact-marks`): kept with the bytes, on the thread's own machine.
+  { method: "POST", route: /^artifact-marks$/, window: () => "/api/inbox/artifact-marks", machineOnly: true },
+  { method: "POST", route: /^trash\/empty$/, window: () => "/api/inbox/trash/empty", machineOnly: true },
   { method: "GET", route: /^events$/, window: () => "/api/inbox/events" },
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).
@@ -382,6 +387,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look-seen$/, window: (m) => `/api/inbox/messages/${m[1]}/look-seen`, machineOnly: true },
+  // The approval record (mark `approvals`, inbox-approvals.ts): this Inbox's entries, and what `inbox approvals` adds.
+  { method: "GET", route: /^approvals$/, window: () => "/api/inbox/approvals", machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/approval$/, window: (m) => `/api/inbox/messages/${m[1]}/approval`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
@@ -434,7 +442,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Its paired phones (names, kinds, when seen; never a token), for `plannotator inbox phones list` on a linked computer:
   // only what that list shows (phones still paired), never the other computers' tokens or a removed phone.
   { method: "GET", route: /^devices$/, window: () => "/api/inbox/devices/phones", machineOnly: true },
-  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
+  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|clear|hide|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
+  // A Context file's bytes, for that window's Context tab.
+  { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/([^/]+)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/files/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
   // too): the window's own routes, so the phone gets the same dotenv refusal,
@@ -508,7 +518,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // (approval "inbox-combine-across-computers"; inbox-combine-across.ts). A machine's token only: the route knows which.
   { method: "POST", route: /^combine\/hold$/, window: () => "/api/inbox/combine/hold", machineOnly: true },
   // A launched agent's Stop, Try again, Trust folder, Delete and Open in Terminal (on this computer, where it runs)
-  // from a linked machine's window (remote launch). The launch settings never cross: they are this computer's.
+  // from a linked machine's window (remote launch). Of the launch settings only full permissions crosses, for a coordinator
+  // card there whose agents start here.
+  { method: "POST", route: /^launch\/settings$/, window: () => "/api/inbox/launch/settings", machineOnly: true, takes: ["full_permissions"] },
   { method: "POST", route: /^launch\/([^/]+)\/(stop|retry|trust|delete|open)$/, window: (m) => `/api/inbox/launch/${m[1]}/${m[2]}`, machineOnly: true },
   // A launched agent's steps in its turn (mark `run-steps`; inbox-machine-run-steps.ts): a linked machine's window
   // reads them for that machine's open thread, and that machine names which launches its windows show, so this
@@ -619,7 +631,7 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "link-through-ask", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-offer", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-introduce", grant: "machine", needs: "machines" },
-  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts): only while `experimental.accounts` is on here.
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts).
   { method: "GET", route: "accounts-claude", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-add", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-code", grant: "machine", needs: "accounts" },
@@ -916,8 +928,6 @@ export interface InboxDevicesContext {
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
   /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
   spacesOn?: () => boolean;
-  /** Whether `experimental.accounts` is on here: off, Add and Remove's door routes are not there. */
-  accountsOn?: () => boolean;
   /** Whether the experimental switch `super` is on here: off, Super threads' door routes are not there (inbox-super-door.ts). */
   superOn?: () => boolean;
   /** Add and Remove of this Inbox's own Claude accounts (inbox-claude-accounts.ts), for a linked computer's window. */
@@ -927,9 +937,9 @@ export interface InboxDevicesContext {
     code: (id: string, code: string) => boolean;
     remove: (id: string) => Promise<unknown>;
   };
-  /** This Inbox's own Codex accounts (inbox-codex-accounts.ts), for a linked computer's window: Main first, then, while `experimental.accounts` is on, those added. */
+  /** This Inbox's own Codex accounts (inbox-codex-accounts.ts), for a linked computer's window: Main first, then those added. */
   codexAccounts?: {
-    read: (options: { added: boolean }) => Promise<unknown>;
+    read: () => Promise<unknown>;
     add: (name: string) => Promise<unknown>;
     status: (id: string) => unknown;
     remove: (id: string) => Promise<unknown>;
@@ -1623,7 +1633,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         : needs === "super"
           ? context.superOn?.() === true
           : needs === "accounts"
-            ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
+            ? context.claudeAccounts !== undefined
             : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
@@ -1669,7 +1679,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
     "GET accounts-codex": async (_req, _url, device) =>
       context.codexAccounts
-        ? json(await context.codexAccounts.read({ added: context.accountsOn?.() === true }))
+        ? json(await context.codexAccounts.read())
         : context.planUsage
           ? json({ state: "accounts", accounts: [{ number: 1, name: "Main", account: await context.planUsage.codex() }] })
           : routeNotFound(device),

@@ -113,7 +113,7 @@ export const KNOWN_TOP = [
 const KNOWN_EXT = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'md', 'mdx', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'txt',
   'css', 'html', 'astro', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'icns', 'woff', 'woff2', 'mp4', 'webm',
-  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz', 'mmd',
+  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'plist', 'lock', 'bin', 'tgz', 'mmd',
 ]);
 const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
 // .plannotator-installed: the empty marker of a skill the installers own (apps/skills/core/diagram); it reaches the
@@ -347,7 +347,8 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  *  - `own-gate`: a path gate step of its own (guides-show);
  *  - `paths`: the workflow's own `pull_request.paths` (a heavy suite);
  *  - `tag`: release tags only; `no-pr`: the job never runs on a PR (the
- *    workflow has no pull_request trigger, or the job's `if` names only other events).
+ *    workflow has no pull_request trigger, or the job's `if` names only other events);
+ *  - `fork`: a pull request from a fork only (fork-look.yml: the report-only look, scripts/main-look.ts).
  */
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
@@ -362,7 +363,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
     'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1', 'install-scenarios-windows': 'gate:install_scenarios',
   },
   'release.yml': {
-    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'no-pr', build: 'no-pr', 'smoke-binaries': 'no-pr', 'pi-extension-ai-runtime-windows': 'no-pr',
+    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'no-pr', build: 'no-pr', 'sign-macos': 'no-pr', 'smoke-binaries': 'no-pr', 'pi-extension-ai-runtime-windows': 'no-pr',
     'install-script-smoke': 'no-pr', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'no-pr',
     'release-security': 'no-pr', 'npm-publish': 'tag',
   },
@@ -374,12 +375,16 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
     head: 'no-pr', pick: 'no-pr', apps: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
-    'inbox-claude-code': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
+    'inbox-claude-code': 'no-pr', dast: 'no-pr', 'inbox-speed': 'no-pr', 'heavy-ci': 'no-pr',
   },
   'dast.yml': { 'passive-baseline': 'no-pr' },
+  'inbox-speed.yml': { 'inbox-speed': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
   'guides-show-deploy.yml': { publish: 'no-pr' },
+  'main-look.yml': { look: 'no-pr' },
+  'fork-look.yml': { look: 'fork' },
   'snapshots-sign-check.yml': { 'sign-and-notarize': 'no-pr' },
+  'candidate.yml': { build: 'no-pr', roundtrip: 'no-pr', macos: 'no-pr', publish: 'no-pr' },
 };
 
 /** Heavy suites (windows.yml) run every job on these, besides their own paths. */

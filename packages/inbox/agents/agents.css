@@ -57,9 +57,9 @@
 .pn-inbox .ib-agents-body[data-flat] .ib-sbagent .am-btn { left: 7px; }
 /* Alongside Projects the 24px mark starts at the same edge as the coordinator's face.
    Its 28px picker stays centred. Names start at 36px, or 40px with the phone sheet's larger faces. */
-.pn-inbox [data-coordinator-group] + .ib-agentsec .ib-sbagent .ib-proj { padding-left: 7px; gap: 5px; }
-.pn-inbox [data-coordinator-group] + .ib-agentsec .ib-sbagent .am-btn { left: 5px; }
-.pn-inbox .ib-sb-sheet-in [data-coordinator-group] + .ib-agentsec .ib-sbagent .ib-proj { gap: 9px; }
+.pn-inbox [data-coordinator-group] ~ .ib-agentsec .ib-sbagent .ib-proj { padding-left: 7px; gap: 5px; }
+.pn-inbox [data-coordinator-group] ~ .ib-agentsec .ib-sbagent .am-btn { left: 5px; }
+.pn-inbox .ib-sb-sheet-in [data-coordinator-group] ~ .ib-agentsec .ib-sbagent .ib-proj { gap: 9px; }
 .pn-inbox .ib-sbagent .am-btn:focus-visible { outline-offset: -2px; }
 /* A linked machine's agent whose face cannot be set from here: the mark alone, and a press on it is the row's. Its
    status mark still takes the pointer for its tooltip (rexMark.css), and passes a press to the row (AgentMark.tsx). */

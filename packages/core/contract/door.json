@@ -291,6 +291,74 @@
       "relay": true
     },
     {
+      "name": "GET later",
+      "method": "GET",
+      "path": "later",
+      "params": [],
+      "call": "getLater",
+      "window": "/api/inbox/later",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST later",
+      "method": "POST",
+      "path": "later",
+      "params": [],
+      "call": "postLater",
+      "window": "/api/inbox/later",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET later/:id",
+      "method": "GET",
+      "path": "later/{later}",
+      "params": [
+        "later"
+      ],
+      "call": "getLaterMessage",
+      "window": "/api/inbox/later/{later}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST later/:id",
+      "method": "POST",
+      "path": "later/{later}",
+      "params": [
+        "later"
+      ],
+      "call": "postLaterMessage",
+      "window": "/api/inbox/later/{later}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/pin",
       "method": "POST",
       "path": "threads/{thread}/pin",
@@ -375,42 +443,6 @@
       "auth": "token",
       "kind": "hold",
       "write": "append",
-      "key": "body",
-      "answer": "json",
-      "range": false,
-      "relay": true
-    },
-    {
-      "name": "GET threads/:id/ghost",
-      "method": "GET",
-      "path": "threads/{thread}/ghost",
-      "params": [
-        "thread"
-      ],
-      "call": "getThreadGhost",
-      "window": "/api/inbox/threads/{thread}/ghost",
-      "grant": "phone",
-      "auth": "token",
-      "kind": "read",
-      "write": null,
-      "key": null,
-      "answer": "json",
-      "range": false,
-      "relay": true
-    },
-    {
-      "name": "POST threads/:id/ghost",
-      "method": "POST",
-      "path": "threads/{thread}/ghost",
-      "params": [
-        "thread"
-      ],
-      "call": "postThreadGhost",
-      "window": "/api/inbox/threads/{thread}/ghost",
-      "grant": "phone",
-      "auth": "token",
-      "kind": "now",
-      "write": "now",
       "key": "body",
       "answer": "json",
       "range": false,
@@ -1290,6 +1322,38 @@
       "relay": true
     },
     {
+      "name": "POST artifact-marks",
+      "method": "POST",
+      "path": "artifact-marks",
+      "params": [],
+      "call": "postArtifactMarks",
+      "window": "/api/inbox/artifact-marks",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST trash/empty",
+      "method": "POST",
+      "path": "trash/empty",
+      "params": [],
+      "call": "postTrashEmpty",
+      "window": "/api/inbox/trash/empty",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET events",
       "method": "GET",
       "path": "events",
@@ -1526,6 +1590,40 @@
       ],
       "call": "postMessageLookSeen",
       "window": "/api/inbox/messages/{message}/look-seen",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET approvals",
+      "method": "GET",
+      "path": "approvals",
+      "params": [],
+      "call": "getApprovals",
+      "window": "/api/inbox/approvals",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST messages/:id/approval",
+      "method": "POST",
+      "path": "messages/{message}/approval",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageApproval",
+      "window": "/api/inbox/messages/{message}/approval",
       "grant": "machine",
       "auth": "token",
       "kind": "hold",
@@ -2032,6 +2130,24 @@
       "relay": true
     },
     {
+      "name": "POST coordinators/:id/files",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/files",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorFiles",
+      "window": "/api/inbox/coordinators/{coordinator}/files",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/tot",
       "method": "POST",
       "path": "coordinators/{coordinator}/tot",
@@ -2058,6 +2174,24 @@
       ],
       "call": "postCoordinatorClear",
       "window": "/api/inbox/coordinators/{coordinator}/clear",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/hide",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/hide",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorHide",
+      "window": "/api/inbox/coordinators/{coordinator}/hide",
       "grant": "machine",
       "auth": "token",
       "kind": "now",
@@ -2099,6 +2233,25 @@
       "kind": "now",
       "write": "now",
       "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET coordinators/:id/files/:id",
+      "method": "GET",
+      "path": "coordinators/{coordinator}/files/{file}",
+      "params": [
+        "coordinator",
+        "file"
+      ],
+      "call": "getCoordinatorFile",
+      "window": "/api/inbox/coordinators/{coordinator}/files/{file}",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
       "answer": "json",
       "range": false,
       "relay": true
@@ -2881,6 +3034,22 @@
       "auth": "token",
       "kind": "hold",
       "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST launch/settings",
+      "method": "POST",
+      "path": "launch/settings",
+      "params": [],
+      "call": "postLaunchSettings",
+      "window": "/api/inbox/launch/settings",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
       "key": "body",
       "answer": "json",
       "range": false,

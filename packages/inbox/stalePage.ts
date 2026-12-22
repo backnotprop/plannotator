@@ -11,9 +11,9 @@
  *   (`visibilitychange`), and on every (re)connect of the event stream (`hello`): `GET /api/inbox/health`'s `version`,
  *   read within `STALE_HEALTH_MS`.
  *
- * Only a stable release strictly newer than the page's counts (`newerInbox`). A development Inbox (`dev`, a
- * `0.0.0-dev` build), a page with no build (a test), and an older Inbox (the version matrix runs today's page on an
- * Inbox built as 0.28.10) never show it. Nor does the person's own Restart, which reloads the page by itself.
+ * Only a release or candidate newer than the page's counts (`newerInbox`), or any other one on a candidate's page
+ * (back to the release). A development Inbox (`dev`, a `0.0.0-dev` build), a page with no build (a test), and an older
+ * Inbox under a release's page (the version matrix runs today's page on an Inbox built as 0.28.10) never show it. Nor does the person's own Restart, which reloads the page by itself.
  *
  * The notice ("Inbox updated to X · Reload") never reloads by itself. Its × hides it for that release: it comes back
  * only for a newer one, or on the next page load (no nagging on every return to the tab). Reload first saves what the
@@ -33,23 +33,28 @@ export { pageBuild };
 /** How long a read of the Inbox's health may take (a check, and Reload's): a stalled phone connection never holds either. */
 export const STALE_HEALTH_MS = 3_000;
 
-/** A stable `X.Y.Z` (a leading `v` allowed); null for anything else (`dev`, `0.0.0-dev`, a pre-release). */
-function stableParts(value: unknown): [number, number, number] | null {
+/**
+ * A release `X.Y.Z` or a candidate `X.Y.Z-rc.N` (a leading `v` allowed) as a sortable key, a candidate before its
+ * release; null for anything else (`dev`, `0.0.0-dev`, another pre-release).
+ */
+function versionKey(value: unknown): number[] | null {
   if (typeof value !== 'string') return null;
-  const match = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(value.trim());
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+  const match = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-rc\.(\d{1,9}))?$/.exec(value.trim());
+  if (!match || [1, 2, 3].every((i) => Number(match[i]) === 0)) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : 0, Number(match[4] ?? 0)];
 }
 
-/** The Inbox's release (`X.Y.Z`) when it is a stable release newer than the page's stable release, else null. */
+/**
+ * The Inbox's version when the page should reload onto it, else null: a release or candidate newer than the page's,
+ * or, on a candidate's page, any other version (`plannotator update --release` went back to the release).
+ */
 export function newerInbox(page: string | null, inbox: unknown): string | null {
-  const ours = stableParts(page);
-  const theirs = stableParts(inbox);
-  // A `0.0.0` either side is a development build.
-  if (!ours || !theirs || ours.every((n) => n === 0) || theirs.every((n) => n === 0)) return null;
-  for (let i = 0; i < 3; i++) {
-    if (theirs[i] !== ours[i]) return theirs[i]! > ours[i]! ? theirs.join('.') : null;
-  }
-  return null;
+  const ours = versionKey(page);
+  const theirs = versionKey(inbox);
+  if (!ours || !theirs) return null;
+  const i = ours.findIndex((n, k) => n !== theirs[k]);
+  if (i < 0 || (theirs[i]! < ours[i]! && ours[3] !== 0)) return null;
+  return (inbox as string).trim().replace(/^v/, '');
 }
 
 export interface StalePageChecker {
@@ -201,7 +206,8 @@ export interface ReloadOntoInbox {
   reload: () => void;
 }
 
-const pageReload: ReloadOntoInbox = {
+/** The page's own reload onto its Inbox (the notice's Reload, and a part gone with an update: newBuild.ts). */
+export const pageReload: ReloadOntoInbox = {
   readHealth: () => inboxApi.healthWithin(STALE_HEALTH_MS),
   selfId: selfMachineId,
   session: { get: pageServerSession, set: adoptPageSession },

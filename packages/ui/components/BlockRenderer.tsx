@@ -3,6 +3,7 @@ import type { Block } from "../types";
 import { InlineMarkdown, SourceLikeInlineContext } from "./InlineMarkdown";
 import { ListItemBody } from "./ListItemBody";
 import { imageRowProps, ImageRowsContext } from "./imageRow";
+import { LinkCardContext, linkLinesOf } from "./linkCard";
 import { inlineHtmlDrawsNothing, opensDroppedHtmlTag } from "../utils/inlineHtmlTags";
 import { CodeBlock } from "./blocks/CodeBlock";
 import { HtmlBlock } from "./blocks/HtmlBlock";
@@ -81,6 +82,8 @@ const BlockRendererBody: React.FC<{
   questionPictureBadge?: QuestionBlockProps['pictureBadge'];
   /** A picture tile's zoom, with its question and choice (see `QuestionBlock` `onZoomChoice`). */
   onQuestionPictureZoom?: QuestionBlockProps['onZoomChoice'];
+  /** A picture tile's second opener, on hover (see `QuestionBlock` `onViewChoice`). */
+  onQuestionPictureView?: QuestionBlockProps['onViewChoice'];
   /** A picture choice's size before it loads (see `QuestionBlock` `pictureSize`). */
   questionPictureSize?: QuestionBlockProps['pictureSize'];
   /** Accept recommended, gentler (see `QuestionBlock` `acceptBehavior`). */
@@ -88,9 +91,10 @@ const BlockRendererBody: React.FC<{
   questionLayout?: QuestionBlockProps['layout'];
   /** The one-tap question card (see `QuestionBlock` `compact`). */
   questionCompact?: QuestionBlockProps['compact'];
-}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, questionPictureSize, questionAcceptBehavior, questionLayout, questionCompact }) => {
+}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, onQuestionPictureView, questionPictureSize, questionAcceptBehavior, questionLayout, questionCompact }) => {
   const imageRows = React.useContext(ImageRowsContext);
   const sourceLike = React.useContext(SourceLikeInlineContext);
+  const linkCard = React.useContext(LinkCardContext);
   switch (block.type) {
     case 'heading': {
       const Tag = `h${block.level || 1}` as React.ElementType;
@@ -246,6 +250,7 @@ const BlockRendererBody: React.FC<{
               pictureChoices={questionPictureChoices}
               pictureBadge={questionPictureBadge}
               onZoomChoice={onQuestionPictureZoom}
+              onViewChoice={onQuestionPictureView}
               pictureSize={questionPictureSize}
               acceptBehavior={questionAcceptBehavior}
               layout={questionLayout}
@@ -286,6 +291,29 @@ const BlockRendererBody: React.FC<{
   }
 
   function paragraph() {
+    // A line that is only a link draws as the host's card (linkCard.tsx); the lines around it stay text.
+    const parts: (string | React.ReactNode)[] = [];
+    for (const part of (linkCard && block.type === "paragraph" && linkLinesOf(block.content)) || []) {
+      const drawn = typeof part === "string" ? part : linkCard!(part) ?? (part.label ? `[${part.label}](${part.href})` : part.href);
+      const last = parts.length - 1;
+      if (typeof drawn === "string" && typeof parts[last] === "string") parts[last] = `${parts[last]}\n${drawn}`;
+      else parts.push(drawn);
+    }
+    if (parts.some((part) => typeof part !== "string")) {
+      return (
+        <div className="relative mb-4 flex flex-col gap-2" data-block-id={block.id} data-link-cards="" dir="auto" {...sourceLineAttrs(block)}>
+          {parts.map((part, i) =>
+            typeof part === "string" ? (
+              <p key={i} className="leading-relaxed text-foreground/90 text-[15px] [overflow-wrap:anywhere]" dir="auto">
+                <InlineMarkdown imageBaseDir={imageBaseDir} onImageClick={onImageClick} text={part as string} onOpenLinkedDoc={onOpenLinkedDoc} onOpenCodeFile={onOpenCodeFile} githubRepo={githubRepo} repoHost={repoHost} onNavigateAnchor={onNavigateAnchor} />
+              </p>
+            ) : (
+              <React.Fragment key={i}>{part}</React.Fragment>
+            ),
+          )}
+        </div>
+      );
+    }
     // Images only: one row of equal height, or one image capped in height (imageRow.tsx).
     const imageRow = imageRowProps(block.content, imageRows);
     return (

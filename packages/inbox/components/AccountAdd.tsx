@@ -24,13 +24,13 @@ const SIGN_IN: Record<AccountTool, string> = { claude: 'Claude', codex: 'ChatGPT
 
 /** Words for an answer that ends a sign-in without adding an account. */
 function endWords(answer: InboxAccountSignIn, where: string | null): string {
-  if (answer.state === 'needs_update') return `${where ?? 'That computer'} needs the newest Plannotator, with Several accounts on, to add an account there.`;
+  if (answer.state === 'needs_update') return `${where ?? 'That computer'} needs the newest Plannotator to add an account there.`;
   if (answer.state === 'offline' || answer.state === 'unreachable') return `${where ?? 'That computer'} isn’t answering right now. Nothing was added.`;
   return 'The sign-in didn’t finish. Nothing was added.';
 }
 
 /**
- * Add account on the Accounts page (experimental.accounts; Paper "Proposal · Accounts and usage", Add account 1–3):
+ * Add account on the Accounts page (Paper "Proposal · Accounts and usage", Add account 1–3):
  * a row in its agent's group, Claude Code's or, with `onTool`, Codex's. Name it, then that agent's own sign-in runs in a
  * new folder on the chosen machine (packages/server/inbox-claude-accounts.ts, inbox-codex-accounts.ts, which also stop
  * one left too long and delete its folder); the row follows it, with Copy link (no browser opens by itself: the default one is likely signed in to Main) and, only for a page

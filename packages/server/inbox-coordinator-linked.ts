@@ -79,6 +79,7 @@ export interface LinkedThreadReading {
   run: InboxRun | null;
   own_stop: boolean;
   taken_over: boolean;
+  old_plugin?: boolean;
 }
 
 /** What a thread deleted on that computer reads as, the same as one deleted on this one: no thread, no agent. */
@@ -161,6 +162,8 @@ export function createLinkedComputers(deps: {
         ...(workers ? { workers } : {}),
         ...(said.workersPending === true ? { workersPending: true } : {}),
         ...(said.launchOff === true ? { launchOff: true } : {}),
+        ...(typeof said.asksFirst === "boolean" ? { asksFirst: said.asksFirst } : {}),
+        ...(said.fullNote === "needs_consent" || said.fullNote === "bypass_off" ? { fullNote: said.fullNote } : {}),
       };
     });
     return [deps.self(), ...(await Promise.all(there))];
@@ -347,12 +350,22 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
   /** This Inbox may have stopped with a start on its way, which lands a little later: each pair is asked for a while at its start. */
   let seeded = false;
 
+  /** Done threads whose agent was read ended: not read again (their reading is dropped with the live ones'). */
+  const doneEnded = new Set<string>();
+  const agentMayRun = (id: string) => {
+    if (doneEnded.has(id)) return false;
+    const reading = kept.get(id)?.reading;
+    if (!reading || (!!reading.agent?.live && reading.agent.state !== "ended" && !reading.stopped)) return true;
+    doneEnded.add(id);
+    return false;
+  };
   /** Each coordinator's live threads on each linked computer, and the computers to ask what it started. */
   const held = () =>
     deps.coordinators.list().flatMap((c) => {
       if (c.ended_at) return [];
       const by = new Map<string, string[]>(deps.machines().flatMap((machine) => (looks.has(keyOf(c.id, machine)) ? [[machine, []]] : [])));
-      for (const m of c.managed) if (m.machine && isLiveEntry(m)) by.set(m.machine, [...(by.get(m.machine) ?? []), m.thread_id]);
+      // Done, while its agent may still run: its coordinator hears of it sitting idle (`idle`) and closes it.
+      for (const m of c.managed) if (m.machine && (isLiveEntry(m) || (m.done_at && !m.released_at && agentMayRun(m.thread_id)))) by.set(m.machine, [...(by.get(m.machine) ?? []), m.thread_id]);
       const followed = (deps.followed?.(c) ?? []).filter((f) => !c.managed.some((m) => m.thread_id === f.thread && isLiveEntry(m)));
       for (const f of followed) by.set(f.machine, [...(by.get(f.machine) ?? []), f.thread]);
       return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads, follow: followed.filter((f) => f.machine === machine).map((f) => f.thread) }));

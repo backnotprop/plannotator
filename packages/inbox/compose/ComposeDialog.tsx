@@ -33,7 +33,7 @@ import { tildePath, whenTime } from '../format';
 import { Icon } from '../icons';
 import type { ComposeDialogProps } from './dialogProps';
 export type { ComposeDialogProps, ComposeRequest, ComposeTransport } from './dialogProps';
-import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles';
+import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles'; import { ComposeLaterSend, ComposePlus, composeSendLater } from './composeLater';
 import { ToPicker } from './ToPicker';
 import { useSessionNames } from './sessionNames';
 import { ToSessionWords } from './ToSessionWords';
@@ -42,6 +42,7 @@ import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
+import { startInWithoutBoat } from './startIn';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -288,7 +289,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     [model?.launch, startPick?.agent, there.machines, there.reads, selfView?.id, selfView?.name, home, props.launched, pulls, box],
   );
   const grouped = machineGroups.grouped;
-  const launch = useMemo(() => {
+  const offeredLaunch = useMemo(() => {
     const offered = model?.launch;
     if (!grouped) {
       // A link's PR in no project keeps the scratch folder (`linkScratch`).
@@ -304,6 +305,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const projects: MachineLaunchProject[] = [...machineGroups.groups.filter((g) => !g.asleep), ...machineGroups.groups.filter((g) => g.asleep)].flatMap((g) => g.projects);
     return { agents, projects, ...(offered?.scratch && !pulls ? { scratch: offered.scratch } : {}) };
   }, [model?.launch, pulls, onlyProjects?.join(), box, linkScratch, grouped, machineGroups, there.reads]);
+  // New coordinator: no agent that only boat runs, since a coordinator never starts there.
+  const boatOnlyHere = co.on ? model?.launch?.start_in?.boat?.only : undefined;
+  const launch = useMemo(
+    () => (offeredLaunch && boatOnlyHere?.length ? { ...offeredLaunch, agents: offeredLaunch.agents.filter((a) => !boatOnlyHere.includes(a.agent as never)) } : offeredLaunch),
+    [offeredLaunch, boatOnlyHere],
+  );
   // A fresh Inbox has no projects yet: its scratch folder is where a first agent starts (the start block names it).
   const startLaunch = useMemo(() => (launch && launch.projects.length === 0 && launch.scratch ? { ...launch, projects: [scratchProject(launch.scratch.root)] } : launch), [launch]);
   const canStart = !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
@@ -364,7 +371,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
-  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
+  const startBlock = start ? blockOf(start.machine)?.start_in : undefined;
+  const startInBlock = useMemo(() => (co.on ? startInWithoutBoat(startBlock) : startBlock), [co.on, startBlock]);
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -775,6 +784,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(transport ? {} : swarm.send),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
+      if (!transport && (await composeSendLater(input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
       // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
@@ -1405,7 +1415,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
         {trust && trustInfoOpen && <TrustDetails folder={tildePath(trust.folder, startHome)} facts={trustFacts} said={errorInDetails ? error : null} />}
         {takesFiles ? (
           // On a phone what the picker hands over is named as a paste is (`image.jpg` -> `pasted-image-<stamp>.jpg`).
-          <AttachFilesButton className="ib-cp-clip" iconSize={17} phone={phone} inputData="data-compose-attach" onFiles={(list) => (phone ? files.attach : files.add)(list)} />
+          // The + (Attach a file, Send later) where a start can wait; a review or the assistant keeps the paperclip.
+          box || viaAssistant ? <AttachFilesButton className="ib-cp-clip" iconSize={17} phone={phone} inputData="data-compose-attach" onFiles={(list) => (phone ? files.attach : files.add)(list)} /> : <ComposePlus phone={phone} onFiles={(list) => (phone ? files.attach : files.add)(list)} />
         ) : (
           <Tip content="Files: not in the tour">
             <span className="ib-cp-clip" role="img" aria-label="Files: not in the tour" aria-disabled="true" data-compose-attach-off="">
@@ -1474,17 +1485,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <Icon name="question" size={18} />
           </button>
         )}
-        <button
+        <ComposeLaterSend phone={phone} send={<button
           type="button"
           className={`ib-btn ib-pri${phone ? ' ib-cp-send' : ''}${sendable ? '' : ' ib-dis'}`}
           // A phone: the round arrow while it says only "Send"; a Send that says more (Trust and start) keeps its words.
           data-send-words={phone && sendLabel !== 'Send' ? '' : undefined}
           aria-disabled={!sendable || undefined}
           aria-keyshortcuts={sendKeys}
-          onClick={() => void send()}
-          disabled={busy !== null || voice.busy}
-          data-compose-send=""
-        >
+          onClick={() => void send()} disabled={busy !== null || voice.busy} data-compose-send="">
           {phone ? (
             <>
               <Icon name="arrowUp" size={20} className="ib-cp-sendi" />
@@ -1496,7 +1504,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               {sendLabel}
             </>
           )}
-        </button>
+        </button>} />
       </div>
     </>
   );

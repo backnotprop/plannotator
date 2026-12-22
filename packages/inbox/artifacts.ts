@@ -27,10 +27,11 @@
  */
 
 import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, isInboxAnnotatableKind, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
+import { artifactEnds } from './data/artifactMarks';
 
 /** Who sent the message an artifact came in, and when, in the window's words. */
 interface ArtifactOrigin {
@@ -111,10 +112,10 @@ export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'crea
 const origins = new WeakMap<object, { day: string; origin: ArtifactOrigin }>();
 
 function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at'>): ArtifactOrigin {
-  const fromPerson = message.author.kind === 'person';
+  const fromPerson = isPersonAuthor(message.author);
   return {
     messageId: message.id,
-    sender: fromPerson ? 'You' : agentName(message.author),
+    sender: fromPerson ? 'You' : message.author.kind === 'agent' ? agentName(message.author) : inboxAuthorShownName(message.author),
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
@@ -196,7 +197,7 @@ export function threadArtifacts(
   const authors = new Map(messages.map((message) => [message.id, message.author]));
   // A diagram's revisions and a file attached again are one artifact, the newest send (core inboxArtifactEditions).
   const revisions = inboxArtifactEditions(out.flatMap((item) => item.type === 'file'
-    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []));
+    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []), artifactEnds(messages[0]?.thread_id));
   return out.flatMap((item): Artifact[] => {
     if (item.type !== 'file') return [item];
     const family = revisions.get(item.attachment.id);

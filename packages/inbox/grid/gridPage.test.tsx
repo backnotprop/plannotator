@@ -30,7 +30,10 @@ import { expectFocusOn } from '../../../tests/helpers/focus';
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
-const { GridRoute, useGridOn } = (hasDom ? await import('./GridPage') : {}) as typeof import('./GridPage');
+const { GridRoute } = (hasDom ? await import('../app/hiddenPages') : {}) as typeof import('../app/hiddenPages');
+const { useGridOn } = (hasDom ? await import('./gridOn') : {}) as typeof import('./gridOn');
+// The page is its own chunk in the window (gridPart.ts): in, as after the window's idle warm.
+if (hasDom) await (await import('./gridPart')).GridPart.preload();
 const { forgetGridSeen } = (hasDom ? await import('./gridSeen') : {}) as typeof import('./gridSeen');
 const { gridHeard } = (hasDom ? await import('./gridOn') : {}) as typeof import('./gridOn');
 const { listGridAsked } = (hasDom ? await import('../listRead') : {}) as typeof import('../listRead');

@@ -7,7 +7,7 @@ import { inboxRunsInWords, inboxHostName, type InboxAgent, type InboxRunsIn } fr
 import { cleanLine, withoutListMarker } from "./coordinator-fields";
 import { agentsRunningHere, computerFigures, type ComputerAgents, type ComputerLoad } from "./coordinator-usage";
 import { ageWords } from "./coordinator-view";
-import { ghostQuoted } from "./ghost-thread";
+import { shellQuoted } from "./thread-agents";
 
 export interface ComputerCoordinator {
   id: string;
@@ -88,11 +88,11 @@ function coordinatorLine(c: ComputerCoordinator, now: number): string {
   const text = c.summary && summaryLine(c.summary.text);
   const age = c.summary && Number.isFinite(Date.parse(c.summary.at)) ? ` (${ageWords(now - Date.parse(c.summary.at))} ago)` : "";
   const waits = Date.parse(c.person_waits_since ?? "");
-  return `  Coordinator ${[`${ghostQuoted(c.name)}${c.you ? " (you)" : ""}`, c.host && `${inboxHostName(c.host)}${c.doing ? `, ${c.doing}` : ""}`, `${agentsWords(c.agents.open)} running${c.agents.open ? `, ${c.agents.working} working` : ""}`, Number.isFinite(waits) && `the person's message has waited ${ageWords(now - waits)} for its turn to end`, text ? `last told the person${age}: ${ghostQuoted(text)}` : "has told the person nothing yet"].filter(Boolean).join(" · ")}`;
+  return `  Coordinator ${[`${shellQuoted(c.name)}${c.you ? " (you)" : ""}`, c.host && `${inboxHostName(c.host)}${c.doing ? `, ${c.doing}` : ""}`, `${agentsWords(c.agents.open)} running${c.agents.open ? `, ${c.agents.working} working` : ""}`, Number.isFinite(waits) && `the person's message has waited ${ageWords(now - waits)} for its turn to end`, text ? `last told the person${age}: ${shellQuoted(text)}` : "has told the person nothing yet"].filter(Boolean).join(" · ")}`;
 }
 
 const agentLine = (a: ComputerAgent) =>
-  `  ${[a.name, inboxHostName(a.host ?? ""), a.project, a.doing ?? "its app does not say if it works", a.runs_in && `in ${inboxRunsInWords(a.runs_in)}`, a.coordinator ? `coordinator ${ghostQuoted(a.coordinator)}` : "no coordinator"].filter(Boolean).join(" · ")}`;
+  `  ${[a.name, inboxHostName(a.host ?? ""), a.project, a.doing ?? "its app does not say if it works", a.runs_in && `in ${inboxRunsInWords(a.runs_in)}`, a.coordinator ? `coordinator ${shellQuoted(a.coordinator)}` : "no coordinator"].filter(Boolean).join(" · ")}`;
 
 /** What the command prints. `self`: the computer it was run on. */
 export function computersText(all: readonly ComputerNow[], self: string, now: number): string {

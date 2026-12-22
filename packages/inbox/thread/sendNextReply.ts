@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useLayoutEffect } from 'react';
 import { forgetReply, keepReply, keptReplies, pressOrder, type KeptReply } from './keptReplies';
 import type { InboxMessageWire, InboxReplyQuote, InboxThread } from '@plannotator/core/inbox-types';
@@ -206,6 +207,8 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
   answers: readonly { id: string }[];
   toEnd: () => void;
+  /** Its press left the box with nothing in it: the host closes it, as after any Send (a chat's box stays). */
+  emptied: () => void;
   sending: boolean;
   blocked: boolean;
   setError: (line: string) => void;
@@ -217,7 +220,7 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
     for (const saved of keptReplies(thread.thread_id)) {
       const { key } = saved.preview;
       if (host.hasSend(key)) continue;
-      if (thread.messages.some(m => m.author.kind === 'person' && m.idempotency_key === key) ||
+      if (thread.messages.some(m => isPersonAuthor(m.author) && m.idempotency_key === key) ||
           host.outbox.some(entry => entry.key === key)) {
         forgetReply(thread.thread_id, key);
         continue;
@@ -249,5 +252,6 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
     files.forget(going);
     draft.clear();
     host.toEnd();
+    if ([...keys].every(key => going.has(key))) host.emptied();
   } };
 }

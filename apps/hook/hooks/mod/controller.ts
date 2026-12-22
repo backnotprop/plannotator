@@ -2109,12 +2109,16 @@ export class PlannotatorMod {
     this.pushBridgeStatus()
   }
 
-  onTurnComplete(turnId: string, answer: string, aborted: boolean): void {
+  /** Aborted by anyone but this mod (Esc, or Stop in the Inbox): the person stopped it, and replies wait for their input. */
+  async onTurnComplete(turnId: string, answer: string, aborted: boolean): Promise<void> {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
+    const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
     this.inbox?.onMainTurnComplete(turnId)
+    if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
+    if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }
 
   private pushBridgeStatus(): void {

@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { ImageLightbox } from '../viewerParts';
+import { outsideImageUrl } from '../images';
 
 /** Keep a normal link for modified clicks. A plain press stays above the goal. */
 export function GoalPicture({ src, alt, label = alt }: { src: string; alt: string; label?: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <a href={src} target="_blank" rel="noreferrer" aria-label={`Open ${label} at full size`} onClick={event => {
+    <a href={outsideImageUrl(src)} target="_blank" rel="noreferrer" aria-label={`Open ${label} at full size`} onClick={event => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       setOpen(true);

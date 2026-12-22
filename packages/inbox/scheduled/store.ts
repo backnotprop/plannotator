@@ -18,7 +18,7 @@ export const ROUTINES_MARK = 'routines';
 export interface ScheduledSnapshot {
   /** Routines' switch on this computer: null while the window's settings are not read yet (the list filter waits on it). */
   on: boolean | null;
-  /** Routines can be turned on here (the settings carry their switch): false on Windows. */
+  /** Routines can be turned on here (the settings carry their switch). */
   offered: boolean;
   rows: readonly InboxScheduledRow[] | null;
   /** False: "Start agents from New message" is off here, so nothing of this computer's runs. */

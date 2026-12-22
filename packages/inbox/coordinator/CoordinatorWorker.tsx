@@ -20,6 +20,7 @@ import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
 
 /** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
 function useWorker(line: CoordinatorLine, visible: boolean) {
@@ -161,15 +162,24 @@ interface WorkerProps {
   onFocus: () => void;
   close: () => void;
   file: CoordinatorFile | null;
+  namedFile: OpenFileRef | null;
   openFile: (file: CoordinatorFile | null, name?: string) => void;
+  openNamedFile: (ref: OpenFileRef | null, name?: string) => void;
 }
 
-/** A worker owns its draft, attachments, answers and keys. Named files and guides open in the full Inbox. */
-export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
+/** A worker owns its draft, attachments, answers and keys. Guides open in the full Inbox. */
+export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, namedFile, openFile, openNamedFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
+  // The worker's Artifacts (or Links) view lives in its tab: the address stays the coordinator's.
+  const [view, setView] = useState<'artifacts' | 'links' | null>(null);
+  const [seenTarget, setSeenTarget] = useState(target);
+  if (target !== seenTarget) {
+    setSeenTarget(target);
+    if (target?.messageId) setView(null); // A press that lands on a message shows the messages.
+  }
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
   const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
@@ -207,8 +217,9 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
-          onArtifacts={() => host.go({ ...route, artifacts: true })}
-          onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
+          artifacts={view !== null} onArtifacts={(open) => setView(open ? 'artifacts' : null)}
+          links={view === 'links'} onLinks={(on) => setView(on ? 'links' : 'artifacts')}
+          namedFile={namedFile} onOpenNamedFile={(ref) => openNamedFile(ref, ref ? ref.path.split(/[\\/]/).pop() || ref.path : undefined)}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}
           onInboxLink={host.inboxLink} onToast={host.showToast} />

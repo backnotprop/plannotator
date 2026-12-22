@@ -12,7 +12,7 @@
  * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
  * (RowAgents.tsx).
  *
- * Motion is CSS, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
+ * Motion is CSS and Web Animations, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
  * drawn at rest at first (everything has long arrived when a page loads); a change while shown arrives with its own
  * motion, and a waiting mark that is answered pops with a check and goes as the next one fades in. A tap, the pointer
  * resting on its row or the window coming back pops a waiting mark once more (at most every 1.5 s). Off screen, its
@@ -27,6 +27,7 @@ import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/co
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
 import { RexMarkArc, RexMarkGlyph, RexMarkShape, rexMarkDiameter, rexMarkKey, rexMarkOffsets, rexMarkSeed, rexMarkWaits, type RexMarkKey, type RexMarkSize } from './rexMarkArt';
+import { watchRexLoops } from './rexLoops';
 import { RowTip } from '../components/RowTip';
 
 /** The state's words, for the mark's text alternative only (never shown). */
@@ -71,13 +72,16 @@ export function shownMarkOf(agent: InboxAgent, statusOn: boolean): ShownMark | n
   return agent.rex_mark ?? (statusOn ? (agent.status_mark ?? null) : null);
 }
 
-const marksOf = new WeakMap<readonly InboxAgentsGroup[], { on: boolean; marks: Map<string, ShownMark> }>();
+// The sidebar and rows read the same snapshot in alternating modes. Neither should evict the other.
+const rowMarksOf = new WeakMap<readonly InboxAgentsGroup[], Map<string, ShownMark>>();
+const statusMarksOf = new WeakMap<readonly InboxAgentsGroup[], Map<string, ShownMark>>();
 
 /** Every listed agent's mark, by its id, its session and the sessions it goes on from. */
 function marksNow(groups: readonly InboxAgentsGroup[] | null, on: boolean): Map<string, ShownMark> | null {
   if (!groups) return null;
+  const marksOf = on ? statusMarksOf : rowMarksOf;
   const kept = marksOf.get(groups);
-  if (kept && kept.on === on) return kept.marks;
+  if (kept) return kept;
   const out = new Map<string, ShownMark>();
   for (const group of groups) {
     for (const agent of [...group.agents, ...(group.past_cap ?? [])]) {
@@ -88,7 +92,7 @@ function marksNow(groups: readonly InboxAgentsGroup[] | null, on: boolean): Map<
       for (const old of agent.continues ?? []) if (!out.has(old)) out.set(old, mark);
     }
   }
-  marksOf.set(groups, { on, marks: out });
+  marksOf.set(groups, out);
   return out;
 }
 
@@ -140,6 +144,30 @@ function rowRexMarks(): ReadonlyMap<string, string> {
   return keys;
 }
 
+/**
+ * The marks a thread-list row shows: `rowRexMarks` without any `working` one (owner, thread
+ * msg_01MACS2ES8F5P60FXETG61R4WH). The working mark is per-agent, not per-thread, so one working agent would spin on
+ * every row it owns, saying nothing about any one thread; there is no "working in thread X" to draw, so a list row
+ * draws none. Its waiting, done, idle and error marks stay, and an agent's own icon (the sidebar's Agents list, a
+ * thread's header) still shows working. Derived from `rowRexMarks`, so a list redraws only when a shown mark changes,
+ * and the same map object while no `working` is present (nothing to drop).
+ */
+let listMarks: { from: ReadonlyMap<string, string>; keys: ReadonlyMap<string, string> } | null = null;
+function listRexMarks(): ReadonlyMap<string, string> {
+  const marks = rowRexMarks();
+  if (listMarks?.from === marks) return listMarks.keys;
+  let keys = marks;
+  for (const key of marks.values()) {
+    if (!key.startsWith('working|')) continue;
+    const kept = new Map<string, string>();
+    for (const [id, k] of marks) if (!k.startsWith('working|')) kept.set(id, k);
+    keys = kept;
+    break;
+  }
+  listMarks = { from: marks, keys };
+  return keys;
+}
+
 const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
 
 /**
@@ -147,7 +175,7 @@ const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
  * row of its open groups (about 2,200 on a large Inbox); each icon's own subscription was two listeners per row.
  */
 export function ListRexMarksScope({ children }: { children: ReactNode }) {
-  const keys = useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
+  const keys = useSyncExternalStore(subscribeAgentStatus, listRexMarks, listRexMarks);
   return <ListRexMarks.Provider value={keys}>{children}</ListRexMarks.Provider>;
 }
 
@@ -172,23 +200,6 @@ const reducedMotion = () => typeof window !== 'undefined' && typeof window.match
 function sizeOf(width: number, fallback: RexMarkSize): RexMarkSize {
   if (!width) return fallback;
   return width <= 17 ? 16 : width <= 21 ? 20 : width <= 26 ? 24 : 30;
-}
-
-/* Off screen, a mark's animations pause (one observer for all of them). */
-let offscreen: IntersectionObserver | null = null;
-function watchOnScreen(el: HTMLElement): () => void {
-  if (typeof IntersectionObserver === 'undefined') return () => {};
-  offscreen ??= new IntersectionObserver((entries) => {
-    for (const entry of entries) (entry.target as HTMLElement).toggleAttribute('data-rx-off', !entry.isIntersecting);
-  });
-  offscreen.observe(el);
-  return () => offscreen?.unobserve(el);
-}
-
-/** Tests only: the next mark makes its observer anew (a test that stood in its own IntersectionObserver put it back). */
-export function resetRexMarkOnScreenForTest(): void {
-  offscreen?.disconnect();
-  offscreen = null;
 }
 
 const PILES = '.ib-atiles, .ib-ss-pile';
@@ -326,11 +337,11 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     return () => clearTimeout(timer);
   }, [shown.n, shown.arrive]);
 
-  // Off screen: paused.
-  useEffect(() => {
+  // Only the incoming layer loops. Keep the same clocks through polls, pops and resizes.
+  useLayoutEffect(() => {
     const el = ref.current;
-    return el ? watchOnScreen(el) : undefined;
-  }, []);
+    if (el) return watchRexLoops(el, key, rexMarkSeed(seed));
+  }, [key, seed]);
 
   // A tap, the pointer resting on its row or the window coming back: one more pop for a waiting mark.
   const waits = rexMarkWaits(key);
@@ -339,7 +350,7 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     if (!el || !waits) return;
     const nudge = () => {
       const t = Date.now();
-      if (t - lastPop.current < 1500 || reducedMotion()) return;
+      if (el.hasAttribute('data-rx-off') || t - lastPop.current < 1500 || reducedMotion()) return;
       lastPop.current = t;
       setPop((p) => (p === 'a' ? 'b' : 'a'));
     };
@@ -354,7 +365,6 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     };
   }, [waits]);
 
-  const { tempo, phase } = rexMarkSeed(seed);
   const d = rexMarkDiameter(measured, key);
   const corner = rexMarkOffsets(measured, side);
   // The sidebar's mark is 24 px in its 28 px button: placed from the mark's corner, 2 px inside the button's.
@@ -409,7 +419,7 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
       data-rx-wait={waits ? '' : undefined}
       data-rx-size={measured}
       data-rx-side={side ? '' : undefined}
-      style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px`, ['--rx-t' as string]: tempo.toFixed(3), ['--rx-p' as string]: phase.toFixed(3) }}
+      style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px` }}
     >
       {shown.out && layer(shown.out, { out: shown.outHow })}
       {layer(key, { arrive: shown.arrive })}

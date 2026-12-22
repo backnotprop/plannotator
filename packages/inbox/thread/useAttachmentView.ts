@@ -4,6 +4,7 @@ import { InboxApiError, type AttachmentView } from '../api';
 import { inboxViewKind } from '../attachments';
 import type { FileStage, StageVersion } from '../fileStage';
 import { useUnanchoredSet } from '../unanchoredSet';
+import { useAskAgain } from '../askAgain';
 
 export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentState, version: StageVersion) {
   // On a step React renders the new file before cleaning up the previous read. Never mount
@@ -15,6 +16,8 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
   const [unanchored, setUnanchored, reportUnanchored] = useUnanchoredSet();
+  // The read got no answer (the line was down, the Inbox stopped for a moment): read again until it does.
+  const [lost, setLost] = useState<string | null>(null);
   // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
   const currentUnavailable = attachment.unavailable !== null;
   const kind = inboxViewKind(attachment.kind, attachment.name, view?.text);
@@ -28,6 +31,7 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
     setLoaded(null);
     setTooLarge(false);
     setError(null);
+    setLost(null);
     setUnanchored(new Set());
     // Kept or read ahead: drawn once the step's frame has painted (a long render never inside the click), then checked again in idle time.
     const kept = readsText ? stage.drawKept(attachment, effectiveVersion, setView) : null;
@@ -39,12 +43,22 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
       .catch((cause) => {
         if (cancelled) return;
         if (cause instanceof InboxApiError && cause.code === 'attachment_too_large') setTooLarge(true);
-        else setError(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
+        else if (cause instanceof InboxApiError) setError(cause.message);
+        else {
+          setError('The file could not be opened.');
+          setLost(readKey);
+        }
       });
     return () => void (cancelled = true);
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readKey, effectiveVersion, readsText, stage]);
+
+  useAskAgain(lost === readKey ? readKey : null, () => stage.read(attachment, effectiveVersion), (next) => {
+    setLoaded({ key: readKey, view: next });
+    setError(null);
+    setLost(null);
+  });
 
   return {
     view, kind, effectiveVersion, currentUnavailable, readsText,

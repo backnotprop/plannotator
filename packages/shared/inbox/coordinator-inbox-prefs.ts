@@ -57,7 +57,7 @@ export function inboxPrefsOf(value: unknown): CoordinatorInboxPrefs {
 }
 
 /** Nothing happened in the thread itself: an agent that stays silent does not end a snooze, nor does the end of a subagent of its own. */
-const STILL: ReadonlySet<CoordinatorItemKind> = new Set(["silent", "stale", "subagent"]);
+const STILL: ReadonlySet<CoordinatorItemKind> = new Set(["silent", "stale", "idle", "subagent"]);
 
 /** The snoozes that still hold: nothing came in their thread since. One whose time has come ends with the watch's own `back` event. */
 export function heldSnoozes(prefs: CoordinatorInboxPrefs, items: Iterable<Pick<CoordinatorItem, "thread" | "n" | "kind">>): CoordinatorSnooze[] {

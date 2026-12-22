@@ -585,8 +585,9 @@ test("an Inbox that never answers: the call goes out again every 20 s, and after
   writeFileSync(join(home, "mcp.sh"), SCRIPT);
   // Nobody answers: what goes out is only heard.
   const heard = Bun.spawn(["sh", "-c", 'exec 3<> "$1"; exec cat <&3', "_", join(proc, "chan")], { stdout: "pipe" });
-  // In tenths of a second: sent again every 3 s, given up at 10 s, or at 20 s once the Inbox said it is working on it.
-  const env = { ...process.env, PLANNOTATOR_BOAT_RESEND: "30", PLANNOTATOR_BOAT_GIVE_UP: "100", PLANNOTATOR_BOAT_WORKING: "200" };
+  // In tenths of a second: sent again every 3 s, given up at 10 s, or at 60 s once the Inbox said it is working on it
+  // (at 20 s a busy lane, late to the first give-up, reached it before the check that it is still waited for).
+  const env = { ...process.env, PLANNOTATOR_BOAT_RESEND: "30", PLANNOTATOR_BOAT_GIVE_UP: "100", PLANNOTATOR_BOAT_WORKING: "600" };
   const script = Bun.spawn(["sh", join(home, "mcp.sh"), home], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env });
   cleanup.push(() => (script.kill(), heard.kill()));
   let wire = "";
@@ -643,7 +644,8 @@ test("an Inbox that never answers: the call goes out again every 20 s, and after
   const nine = calls().get(9)!.call;
   writeFileSync(join(home, ".plannotator", "mcp", nine), `${JSON.stringify({ jsonrpc: "2.0", id: 9, result: { content: [] } })}\n`);
   expect((await until("the long answer", () => answers().get(9))).result).toEqual({ content: [] });
-  expect(existsSync(join(home, ".plannotator", "mcp", `.working.${nine}`))).toBe(false);
+  // The script prints the answer, then removes the mark.
+  await until("the mark removed", () => !existsSync(join(home, ".plannotator", "mcp", `.working.${nine}`)));
   script.stdin.end();
   expect(await script.exited).toBe(0);
 }, 40_000);

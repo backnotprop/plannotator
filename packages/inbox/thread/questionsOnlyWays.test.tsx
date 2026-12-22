@@ -94,7 +94,7 @@ test.skipIf(!hasDom)("a phone's bar short of room gives the switch to the ⋯ sh
   await act(async () => void document.querySelector('[data-thread-menu]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await settle();
   // The bar gave it away (headFit.ts `questions`; happy-dom lays nothing out, so the step is set by hand).
-  head.setAttribute('data-fit', 'tight count questions');
+  head.setAttribute('data-fit', 'tight questions');
   await press(more());
   expect(item()!.getAttribute('role')).toBe('menuitemcheckbox');
   expect(item()!.getAttribute('aria-label')).toBe('Only questions, 2 open');

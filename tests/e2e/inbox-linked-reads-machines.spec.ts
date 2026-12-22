@@ -499,7 +499,7 @@ test("5. Search: the Tag chip lists Laptop's tag, and picking it finds Laptop's 
   await page.goto(studio.url);
   await page.reload();
   const palette = page.locator('dialog[data-search-palette]');
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('berth');
   const chip = palette.locator('[data-chip="tag"]');
@@ -634,6 +634,28 @@ test('message-only addresses find a reply on either computer and leave missing l
       await expect(body).toBeVisible();
       await tab.goto(`${reader.url}#msg=${missing}`);
       await expect(tab.getByText('Couldn’t find that message.', { exact: true }).first()).toBeVisible();
+    } finally {
+      await tab.close();
+    }
+  }
+});
+
+test('a thread deleted on its own computer while the other has it open says so there, and keeps the words typed', async ({ browser }) => {
+  for (const [host, agent, project, reader] of [
+    [laptop, far.agent, far.harbor.project, studio],
+    [studio, own, join(studio.root, 'code', 'fern-api'), laptop],
+  ] as const) {
+    const sent = await agent.send({ project_path: project, subject: 'Tide table', body: 'The tide table is ready.' });
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${reader.url}#thread=${sent.thread_id}`);
+      const open = tab.locator('section.ib-pane');
+      await expect(open.locator(`[data-message-id="${sent.message_id}"]`)).toBeVisible();
+      await open.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+      await open.locator('.ib-pfoot textarea').first().fill('Also add the');
+      expect((await windowPost(host, `/api/inbox/threads/${sent.thread_id}/delete`, {})).status).toBe(200);
+      await expect(open.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeVisible();
+      await expect(open.locator('[data-gone-words]')).toContainText('Also add the');
     } finally {
       await tab.close();
     }

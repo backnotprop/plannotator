@@ -67,7 +67,7 @@ export interface FakeClaudeConfig {
    * and the session goes on. Only that session: a session of an earlier test still on a dialog stays on it.
    */
   localAnswer?: string | null;
-  /** How long a safety check's own dialog (up once the hook ended with no decision) waits before it blocks the call (ms; Claude's is about 2 minutes). */
+  /** How long after it was asked a safety check is refused by itself (ms; Claude's is 2 minutes). */
   safetyBlockMs?: number;
   /** A prompt not yet begun waits here, unlisted and with no hook, until this is false: a check sees only the prompt before it. */
   holdPrompts?: boolean;
@@ -79,12 +79,11 @@ export interface FakePermissionPrompt {
   tool_input?: Record<string, unknown>;
   permission_suggestions?: Record<string, unknown>[];
   /**
-   * Claude's own safety check (a dangerous rm), for a person only: bypass mode still asks it (to the hook, or waived by
-   * the export when no PermissionRequest hook exists at all), and in any mode a hook's allow is ignored (its deny counts);
-   * its own dialog comes up only after the hook ends.
+   * Claude's own safety check (a dangerous rm): bypass mode still asks it (to the hook, or waived by the export when no
+   * PermissionRequest hook exists at all). A hook's allow counts unless it carries `updatedInput`.
    */
   safetyCheck?: boolean;
-  /** The person's own `permissions.ask` rule: person-only like a safety check (allow ignored, dialog after the hook), with no auto-block. */
+  /** The person's own `permissions.ask` rule: asked in bypass mode too; a hook's allow counts, and it waits until answered. */
   askRule?: boolean;
 }
 
@@ -96,7 +95,7 @@ export interface FakePermissionResult {
   /** The hook's stdout, parsed; null when it printed nothing. */
   output: { hookSpecificOutput?: { hookEventName?: string; decision?: { behavior: string; updatedInput?: unknown; updatedPermissions?: unknown[]; message?: string } } } | null;
   exitCode: number | null;
-  /** `autoblocked`: a safety check's own dialog blocked the call after `safetyBlockMs` with no answer in Terminal. */
+  /** `autoblocked`: a safety check was refused by itself `safetyBlockMs` after it was asked. */
   outcome: "ran" | "denied" | "local" | "blocked" | "autoblocked";
   /** False when the session's mode asked nothing (bypass mode). */
   asked?: boolean;
@@ -104,7 +103,7 @@ export interface FakePermissionResult {
   mode?: string;
   /** A hook's setMode to bypass that the session ignored (bypass not available: no consent). */
   modeIgnored?: boolean;
-  /** A safety check whose hook allowed: Claude ignored the allow and kept its own dialog. */
+  /** A safety check whose hook allowed with `updatedInput`: Claude ignored the allow and kept its own dialog. */
   ignoredAllow?: boolean;
   ms: number;
 }

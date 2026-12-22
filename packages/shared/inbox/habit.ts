@@ -26,12 +26,12 @@ const wordsOf = (text: string): string[] =>
 const recommendedOf = (question: InboxQuestionRecord): string[] => question.parsed.choices.filter((choice) => choice.recommended).map((choice) => choice.label);
 
 /** The person's own sent answer, not a skip, a coordinator's pick or an answer in someone else's words. */
-const answered = (question: InboxQuestionRecord): boolean =>
+export const inboxHabitAnswered = (question: InboxQuestionRecord): boolean =>
   question.kind !== "action" && !!question.answer && !question.answer.skipped && question.sent_reply_id !== null && question.sent_revision === question.revision && !isInboxCoordinatorPick(question.picked_by);
 
 /** They took the recommendation and added nothing. */
 export function inboxTookAsIs(question: InboxQuestionRecord): boolean {
-  if (!answered(question)) return false;
+  if (!inboxHabitAnswered(question)) return false;
   const answer = question.answer!;
   const recommended = recommendedOf(question);
   if (recommended.length === 0 || answer.other?.trim() || answer.text?.trim() || answer.note?.trim()) return false;
@@ -52,7 +52,7 @@ export function inboxHabits(now: readonly InboxQuestionRecord[], all: Iterable<R
   if (asked.length === 0) return [];
   const since = at - INBOX_HABIT_DAYS * 86_400_000;
   const mine = new Set(now.map((question) => question.id));
-  const past = [...all].filter((question) => !mine.has(question.id) && answered(question) && Date.parse(question.picked_at ?? "") >= since) as InboxQuestionRecord[];
+  const past = [...all].filter((question) => !mine.has(question.id) && inboxHabitAnswered(question) && Date.parse(question.picked_at ?? "") >= since) as InboxQuestionRecord[];
   if (past.length < INBOX_HABIT_EARLIER) return [];
   const counts = new Map<string, Map<string, number>>();
   const inHowMany = new Map<string, number>();

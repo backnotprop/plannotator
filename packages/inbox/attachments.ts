@@ -31,6 +31,7 @@ import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type 
 import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
 import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
+import { namedImageUrl } from './images';
 import type { PrototypeNames } from './prototypes';
 import { planDecisionCommentLine } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 
@@ -210,9 +211,11 @@ export function attachmentLabel(attachment: Pick<InboxAttachmentState, 'path' | 
 }
 
 /** Where an attachment's bytes are served: an image for `<img src>`, and any kind as a download. By id only. */
-export function attachmentImageUrl(attachment: Pick<InboxAttachmentState, 'id'>, version: 'current' | 'sent' = 'current'): string {
+export function attachmentImageUrl(attachment: Pick<InboxAttachmentState, 'id'> & Partial<Pick<InboxAttachmentState, 'sent_sha256' | 'current'>>, version: 'current' | 'sent' = 'current'): string {
   if (attachment.id.startsWith('upl_')) return inboxUrl(`/uploads/${encodeURIComponent(attachment.id)}/image`, undefined, machineOf(attachment.id));
-  return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/image${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
+  const url = inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/image${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
+  // The bytes it draws, when known: the blob sent, or the file as the window's record last saw it.
+  return namedImageUrl(url, version === 'sent' ? attachment.sent_sha256 : attachment.current?.sha256, attachment.id);
 }
 
 /** A video's bytes for `<video src>`, a recording's for `<audio src>` (its `audio` route, by its kind): HTTP Range, by id only. */
@@ -1046,7 +1049,9 @@ export function attachmentFeedback(
     }
     // Never a client's `exportLocation` (a record from before the store dropped it): only the line computed below prints.
     const { exportLocation: _stored, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
-    group.annotations.push(withPictureFiles(annotation as Annotation));
+    // A box on a picture names the picture as the agent knows it (the exporter prints its Image: and Region: lines).
+    const region = annotation.imageRegion ? { ...annotation.imageRegion, src: attachmentLabel(attachment, projectRoot) } : null;
+    group.annotations.push(withPictureFiles((region ? { ...annotation, imageRegion: region } : annotation) as Annotation));
   }
   for (const group of groups.values()) {
     const code = codeCommentBlocks(group.annotations);

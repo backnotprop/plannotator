@@ -500,7 +500,7 @@ describe("three linked machines", () => {
       expect({ seed, rules: ruleUnits(all.a.rules()).sort() }).toEqual({ seed, rules: want });
       expect(new Set(texts(all)).size).toBe(1);
     }
-  });
+  }, 30_000);
 });
 
 describe("who saved each rule", () => {

@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CanvasBoardPart, PanePart } from '../lazyParts';
+import { coverAgentMarks } from '../agents/motion';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import type { MachineView, OutboxView } from '../api';
@@ -163,8 +164,11 @@ export function CanvasLayer({
     // The Inbox behind the canvas takes no focus and no keys while the canvas is open: Tab stays in the layer.
     const behind = document.getElementById('root');
     const wasInert = behind?.hasAttribute('inert') ?? true;
+    const alreadyCovered = behind?.hasAttribute('data-marks-covered');
+    if (behind && !alreadyCovered) coverAgentMarks(behind, true);
     if (behind && !wasInert) behind.setAttribute('inert', '');
     return () => {
+      if (behind && !alreadyCovered) coverAgentMarks(behind, false);
       if (behind && !wasInert) behind.removeAttribute('inert');
       focusBack(opener.current, threadId);
     };

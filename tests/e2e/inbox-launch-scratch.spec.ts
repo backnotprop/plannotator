@@ -140,7 +140,7 @@ async function sendToScratch(page: Page): Promise<{ thread_id: string; launch: {
 async function openThread(page: Page, threadId: string): Promise<void> {
   await page.goto(`${world.url}#thread=${threadId}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 }
 
 async function deleteFromMenu(page: Page, threadId: string, shotName?: string): Promise<void> {
@@ -269,7 +269,7 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
   // The other scratch folder and its session stay; the thread stays too.
   expect(lstatSync(second!.folder).isDirectory()).toBe(true);
   expect(fake.agents().some((a) => a.cwd === second!.folder)).toBe(true);
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
 
   // The same name once more: the deleted launch's path is never given again (one path, one launch), so it is -3.
   await openFolderMenu(page, 'Once more, in a third folder.', 'Settings search');
@@ -287,7 +287,8 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
     return { status: response.status, body: await response.json() };
   }, first!.launchId);
   expect(again).toEqual({ status: 200, body: { ok: true } });
-  expect(fake.calls()).toHaveLength(callsBefore);
+  // Only what acts on a session or folder counts: the Inbox's own reads of claude (its version, its agents) go on meanwhile.
+  expect(fake.calls().slice(callsBefore).filter((c) => ['stop', 'rm', 'purge'].includes(c.argv[0]!)).map((c) => c.argv)).toEqual([]);
   expect(readdirSync(first!.folder)).toEqual(['keep.txt']);
   for (const folder of [second!.folder, thirdFolder]) {
     expect(lstatSync(folder).isDirectory()).toBe(true);

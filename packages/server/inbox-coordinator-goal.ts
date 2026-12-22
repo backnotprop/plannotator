@@ -5,7 +5,7 @@
  */
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
-import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState } from "@plannotator/core/inbox-types";
+import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, GOAL_SOURCES_MAX, GOAL_WHO_MAX, goalLinkKey, goalLinkRef, goalNoteSources, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
@@ -21,6 +21,7 @@ export interface GoalReads {
 export interface GoalGiven {
   result?: string;
   show?: string;
+  answer?: string;
   now?: string;
   quote?: string;
   links?: string[];
@@ -129,11 +130,20 @@ export function createGoalWriter(reads: GoalReads) {
 
   return {
     /** The fields this call sets; one it does not name is absent, and stays as it is. All are checked before any is kept. */
-    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> {
-      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> = {};
+    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures" | "answer"> {
+      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures" | "answer"> = {};
       // A new result replaces the old one and its pictures.
       if (ask.show?.trim()) set.pictures = picturesOf(c, ask.show);
       else if (ask.show !== undefined || ask.result) set.pictures = undefined;
+      if (ask.answer !== undefined) {
+        const id = ask.answer.trim();
+        if (id) {
+          if (state !== "complete") throw refused("answer", "only a complete goal or a question you answered has one. Add --state complete.");
+          const at = find(c, id);
+          if (!at || !isAgentAuthor(at.message.author) || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
+          set.answer = { thread_id: at.thread.thread_id, message_id: at.message.id };
+        } else set.answer = undefined;
+      } else if (state !== "complete" && existing?.answer) set.answer = undefined;
       if (ask.now !== undefined) {
         const text = cleanLine(ask.now, GOAL_NOW_MAX + 1);
         if (text && state === "complete") throw refused("now", 'this goal is complete: say what changed with --state complete --result "<sentence>".');
@@ -209,7 +219,7 @@ export function createGoalWriter(reads: GoalReads) {
       const pages = new Map<string, { ref: string; id: string }>();
       for (const id of threads) {
         for (const message of reads.thread(id)?.messages ?? []) {
-          if (message.author.kind !== "agent") continue;
+          if (!isAgentAuthor(message.author)) continue;
           messageFiles(message).forEach((file, i) => {
             if (file.kind !== "html") return;
             pages.delete(file.name);

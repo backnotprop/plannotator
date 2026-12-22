@@ -3,7 +3,7 @@ import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxAgentId, type InboxAgentsModel }
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi, type ComposeSessionsModel } from '../api';
 import { HERMES_APPLIES } from '@plannotator/core/inbox-hermes';
-import { CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
+import { AMP_APPLIES, CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
 import { HostMark, Icon } from '../icons';
 import {
   CLAUDE_PLUGIN_INSTALL,
@@ -30,7 +30,7 @@ import {
   type PluginHost,
 } from '../connectSteps';
 import { CodeBox, ConnectPicker, CopyButton } from './ConnectPicker';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 
 /** A live session of one of Plannotator's hosts, for "Message <host>". */
 interface LiveHost {
@@ -279,6 +279,9 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
       } else if (row.id === 'hermes') {
         setTurnedOn((current) => new Set([...current, row.id]));
         setSaid(`${row.label}'s Inbox tool is on. ${HERMES_APPLIES}`);
+      } else if (row.id === 'amp') {
+        setTurnedOn((current) => new Set([...current, row.id]));
+        setSaid(`${row.label}'s Inbox tool is on. ${AMP_APPLIES}`);
       } else {
         setSaid(`${row.label} is connected. Its next session reaches the Inbox.`);
       }
@@ -504,7 +507,7 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
   return (
     <section className="ib-listcol" aria-label="Inbox">
       <div className="ib-lhead">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1>Inbox</h1>
       </div>
       <div className="ib-lbody">

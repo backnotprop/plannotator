@@ -22,6 +22,13 @@ export const REPLY_QUOTE_WORDS = {
   label: (who: string, time: string, words: boolean) => `Replying to ${words ? 'words in ' : ''}${who === 'You' ? 'your message' : `${who}'s message`}${time ? ` from ${time}` : ''}`,
   /** Said when the × takes the quote away. */
   removed: 'Quote removed.',
+  /** The link under the person's message down to a reply. */
+  goToReply: 'Go to the reply',
+  /** What a screen reader hears for that link: "Claude Code's reply from 10:06 AM". */
+  replyLabel: (who: string, time: string) => `${who}'s reply${time ? ` from ${time}` : ''}`,
+  /** Several replies: the line shows the newest, and this opens the others. */
+  moreReplies: (n: number) => `Show ${n} more ${n === 1 ? 'reply' : 'replies'}`,
+  fewerReplies: 'Hide earlier replies',
 } as const;
 
 /** The most characters of selected words a quote keeps (the Inbox refuses more: INBOX_MESSAGE_COMMENT_QUOTE_MAX). */

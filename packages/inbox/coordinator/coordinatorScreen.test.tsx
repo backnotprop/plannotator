@@ -19,6 +19,7 @@ import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { CoordinatorArtifacts } from './CoordinatorArtifacts';
 
 const hasDom = typeof document !== 'undefined';
 const NOW = Date.now();
@@ -76,13 +77,14 @@ const coordinator = (over: Partial<InboxCoordinator> = {}): InboxCoordinator => 
   managed: LINES.map((l) => l.entry), ...over,
 });
 
-/** The window's writes, answered as the route answers: the coordinator after the change. */
+/** The coordinator's writes, answered as the route answers: the coordinator after the change. An earlier test's window
+ *  traffic (a run line's steps watch) can land here, and is not a coordinator write. */
 function answerWrites(after: (body: Record<string, unknown>, path: string) => InboxCoordinator) {
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    if (init?.method === 'POST') sent.push({ path, body });
+    if (init?.method === 'POST' && path.startsWith('/api/inbox/coordinators/')) sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -92,17 +94,18 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const { CoordinatorList } = await import('./CoordinatorList');
   const jumped: string[] = [];
   const worker = line('msg_worker', 'Worker', {});
+  const askedAt = new Map([['msg_01KBZ0000000000000000000A1', iso(60 * MIN)], ['msg_01KC00000000000000000000A2', iso(5 * MIN)]]);
   const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
-    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
+    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} askedAt={askedAt} />;
   await render(show());
-  expect(document.querySelector('[aria-label="Goals"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Goals & asks"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
     { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_01KC00000000000000000000A2' },
   ];
   await rerender(show(asks));
-  const panel = document.querySelector('[aria-label="Goals"]')!;
+  const panel = document.querySelector('[aria-label="Goals & asks"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
   // The person's order: not started, then in progress, shipped under them though its message is newer.
@@ -115,7 +118,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
-  expect(fold.textContent).toBe('Goals 1 of 3 done');
+  expect(fold.textContent).toBe('Goals & asks 1/3 done');
   expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   expect(fold.getAttribute('aria-expanded')).toBe('true');
   await act(async () => fold.click());
@@ -159,7 +162,7 @@ test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', 
   expect(stuck()).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, and pointing at or focusing either changes no other row', async () => {
+test.skipIf(!hasDom)('an ask names its workers, and pointing at or focusing an ask or a worker changes no other row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
   const merged = LINES[3]!;
@@ -176,9 +179,6 @@ test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, 
   const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
   /** The panel itself and every row but this one, as drawn; a goal's own tip may still be closing. */
   const others = (el: HTMLElement) => [side.cloneNode(false) as HTMLElement, ...side.querySelectorAll<HTMLElement>('[data-co-row], [data-co-ask]')].filter((one) => one !== el).map((one) => one.outerHTML.replace(' data-popup-open=""', ''));
-  expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
-  // A screen reader hears which asks are on a worker, not only how many.
-  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Goals: Reply box on the phone, Add account works', ', Goals: Add account works']);
   expect(await tooltipOf(ask('both'))).toContain('Add account works · Reply box, Threads panel');
   unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
@@ -498,19 +498,37 @@ for (const phone of [false, true]) {
     }
     try {
       setCoordinatorsForTest(true, [c]);
+      // The window warms the coordinator's Artifacts view once it settles (lazyParts.tsx `pressPart`).
+      await CoordinatorArtifacts.part.preload();
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
-        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
-        // A computer's header has no Threads button: the list always stands beside the chat, nothing can put it away.
+        expect(host!.querySelector('[data-co-artifacts]')).not.toBeNull();
+        // A computer's header has no Threads button. One toggle puts the panel away and brings it back, as the sidebar's
+        // does (the person, 2026-12-20); the panel's content leaves once the close settles.
         expect(host!.querySelector('.ib-co-show')).toBeNull();
-        expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(false);
+        const content = () => host!.querySelector<HTMLElement>('.ib-co-dockin')!;
+        const toggle = () => host!.querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!;
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        expect(content().hidden).toBe(false);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Show panel');
+        // The sidebar's spring runs on the clock (half a second), not on a count of frames.
+        for (let i = 0; i < 60 && !content().hidden; i++) await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        expect(content().hidden).toBe(true);
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Hide panel');
+        for (let i = 0; i < 4 && content().hidden; i++) await frame();
+        expect(content().hidden).toBe(false);
       }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
-      // The bar above the threads offers neither Goals nor Full screen (the person, 2026-12-15); the list folds by its own heading.
+      // The bar above the threads has no Goals (the person, 2026-12-15); the list folds by its own heading. On a computer it
+      // ends with Hide panel (the person, 2026-12-18); Full screen waits for a thread to show.
       expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
+      expect(!!host!.querySelector('[data-co-panel-toggle]')).toBe(!phone);
       await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
@@ -596,7 +614,10 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
+      // The viewer is a part of its own: drawn once it has loaded.
+      const viewer = () => host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview');
+      for (let i = 0; i < 100 && !viewer(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(viewer()).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
@@ -790,6 +811,15 @@ test.skipIf(!hasDom)('first message: untouched it gives Send nothing to save; ch
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', with_message: true, instructions: 'Write in German.' });
   expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('first message: its face is the one the header shows: a picked Tot, else the chat agent\'s', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
+  const shown = () => document.querySelector('.ib-wc-hello img')?.getAttribute('data-co-tot');
+  await render(<WelcomeMessage coordinator={coordinator({ welcome: 'pending', tot: 'detective' })} host="pi" name="Harbor" goal="sent" />);
+  expect(shown()).toBe('detective');
+  await rerender(<WelcomeMessage coordinator={coordinator({ welcome: 'pending', chat_agent: { session: 's1', host: 'codex' } as never })} host="pi" name="Harbor" goal="sent" />);
+  expect(shown()).toBe('codex');
 });
 
 test.skipIf(!hasDom)('first message: answered, it is one line whose Change opens it again', async () => {

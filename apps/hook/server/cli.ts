@@ -223,7 +223,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
     "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
-    "  plannotator inbox call [--session <id>] <action> [<json> | -]",
+    "  plannotator inbox call [--session <id>] <action> [<json> | - | --file <path>]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
     ...(options.board === true ? ["  plannotator card <create|move|say|link|ship|drop|list|initiative_delete> ..."] : []),
@@ -299,7 +299,7 @@ export const CARD_COMMAND_USAGE = [
  * `plannotator routine …` (routine-command.ts): the Inbox's routines from a shell, a thin client over the `routine`
  * tool (packages/server/inbox-mcp-scheduled.ts), whose ops these are. `plannotator routine --help` is the overview;
  * each command's own --help (ROUTINE_OP_USAGE) has its options and examples. `plannotator inbox --help` names it in
- * one line whatever the setting (not on Windows, where there are no routines), and in its routine section while the
+ * one line whatever the setting, and in its routine section while the
  * person has routines on, as `plannotator --help` does; its own help answers either way.
  */
 export const ROUTINE_OPS = ["create", "list", "get", "update", "on", "off", "run", "delete"] as const;
@@ -376,8 +376,8 @@ const ROUTINE_CREATE_OPTIONS = [
   "                      folder. Never home, / or a hidden folder.",
   "  --scratch           A new empty folder, made at the first run, instead.",
   "  --agent <agent>     Who runs it: claude-code, codex, opencode, pi,",
-  "                      oh-my-pi or mistral-vibe. Default: the agent you are,",
-  "                      when the Inbox knows which one you are. If create",
+  "                      oh-my-pi, mistral-vibe or antigravity. Default: the agent",
+  "                      you are, when the Inbox knows which one you are. If create",
   "                      answers 'validation_error: agent: …', ask the person",
   "                      which agent runs it and pass that one. Never pick one",
   "                      yourself.",
@@ -720,7 +720,7 @@ const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS;
 
 export const INBOX_PAIRED_CALL_USAGE = [
   "Usage, as a paired cloud agent (PLANNOTATOR_PAIRING is set):",
-  "  plannotator inbox call [--started <ref>] <action> [<json> | -]",
+  "  plannotator inbox call [--started <ref>] <action> [<json> | - | --file <path>]",
   "",
   "Talks to the person's Plannotator Inbox as the cloud agent the pairing string names, through",
   "the Inbox's relay, sealed end to end. You can read, search and write in every thread of every",
@@ -767,13 +767,13 @@ export const INBOX_CALL_USAGE = [
   // Routines on; `steps` always but code review only, since 2026-12-04), and these words stay as they were.
   `Actions: ${INBOX_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine").join(", ")}. The JSON holds the action's fields, as in`,
   "'plannotator inbox --help'; - reads it from stdin (for PowerShell and for loops, where",
-  "quoting JSON is painful). A stopped Inbox starts in the background.",
+  "quoting JSON is painful), --file from a file. A stopped Inbox starts in the background.",
   "",
   "  plannotator inbox call card '{\"op\":\"list\"}'",
   "  plannotator inbox call card '{\"op\":\"ship\",\"card_id\":\"crd_1\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Settled.\",\"supersedes\":[\"msg_1\"],\"done\":[\"msg_2\"],\"idempotency_key\":\"tidy-1\"}'",
   "  plannotator inbox call send_message - < reply.json",
-  "  Get-Content reply.json -Raw | plannotator inbox call send_message -     (PowerShell)",
+  "  plannotator inbox call send_message --file reply.json     (any shell; best in PowerShell)",
   "",
   "--session <id>  Who is calling, when your Tidy gave you the value. Otherwise the session",
   "                this shell names, else nobody in particular (as a raw MCP client).",
@@ -805,6 +805,7 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox icon set <file> --request <id> [--json]",
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox capability [<capability> on|off] [--thread <id>]",
+  "  plannotator inbox later list|reply|new|at|edit|send-now|cancel [<id>] [--at <time>] [--words <text>]",
   "  plannotator inbox pulls ls|add|rm [--session <id>] <thread> [<ref>... | --all]",
   "  plannotator inbox export-decisions --thread <id> [--format md|html] [--out <file>] [--pr <ref>]",
   "  plannotator inbox link --offer [--tailscale] | link <code> | link --list",
@@ -859,7 +860,6 @@ export const INBOX_COMMAND_USAGE = [
   "                                  message asked you to (its request id starts ia_).",
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
   "                                  result on stdout. See 'Scripting the Inbox'.",
-  "  plannotator inbox ghost         Write to a thread's other agents, only when needed.",
   "  plannotator inbox pulls         A thread's PRs: list them, add or remove some",
   "                                  (owner/repo#123, group/project!45 or the URL).",
   "  plannotator inbox export-decisions",
@@ -1154,6 +1154,9 @@ export const THEME_COMMAND_USAGE = [
 export const UPDATE_COMMAND_USAGE = [
   "Usage:",
   "  plannotator update [--check]",
+  "  plannotator update --candidate [<tag>]",
+  "  plannotator update --release",
+  "  plannotator update --restore [<backup>]",
   "",
   "Install the newest Plannotator release now, the way the install script does,",
   "with the choices from your last install (install-flags.json). Open reviews keep",
@@ -1161,6 +1164,24 @@ export const UPDATE_COMMAND_USAGE = [
   "",
   "Options:",
   "  --check       Only ask GitHub whether a newer release exists; install nothing",
+  "  --candidate   Try a release candidate (a GitHub pre-release vX.Y.Z-rc.N newer",
+  "                than this version; the newest when no tag is given). Swaps only",
+  "                the binary: skills and plugins stay on the release. Stops the",
+  "                Inbox, copies its data (inbox/, config.json, state.json) to",
+  "                <data dir>/backups/<time>-<the version that wrote it>, swaps,",
+  "                and starts the Inbox again on it.",
+  "                If it does not start, the old binary and data are put back",
+  "  --release     Back to the latest release's binary, the same way. Its data stays",
+  "                as the candidate left it; --restore puts back the data as the",
+  "                release left it before the candidate",
+  "  --restore     Put the data back from a backup: by default the newest one a",
+  "                release wrote. The data it replaces becomes a backup too",
+  "                (<time>-<version>-replaced). Agents' accounts and sessions are",
+  "                never backed up nor put back. The newest 3 backups of each kind",
+  "                are kept, and always the newest a release wrote",
+  "",
+  "On a candidate, updates offer X.Y.Z or newer once it ships. Candidates work on",
+  "macOS and Linux, for the copy the install script installed.",
   "",
   "Asks GitHub even when automatic update checks are off (PLANNOTATOR_UPDATE_CHECK=0",
   "or { \"updateCheck\": false }), because you asked. Exit codes: 0 up to date or",

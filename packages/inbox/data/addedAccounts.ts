@@ -18,7 +18,7 @@ export type InboxAccountRemove = { state: 'removed' | 'not_found' | 'failed' | '
 const url = (tool: AccountTool, machine: string | null, id?: string, tail = '') =>
   inboxUrl(`/accounts${machine ? `/${encodeURIComponent(machine)}` : ''}/${tool}${id ? `/${encodeURIComponent(id)}${tail}` : ''}`);
 
-/** Add and Remove (experimental.accounts, packages/server/inbox-claude-accounts.ts and inbox-codex-accounts.ts), here or on a linked machine (`machine`). */
+/** Add and Remove (packages/server/inbox-claude-accounts.ts and inbox-codex-accounts.ts), here or on a linked machine (`machine`). */
 export const addedAccounts = {
   add: (tool: AccountTool, name: string, machine: string | null) => post<InboxAccountSignIn>(url(tool, machine), { name }),
   status: (tool: AccountTool, id: string, machine: string | null) => get<InboxAccountSignIn>(url(tool, machine, id)),

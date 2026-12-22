@@ -48,7 +48,8 @@ test('every rule that sizes an agent mark, or the glyph in one, takes it from th
       const value = rest.join(':').trim();
       // In-text tag marks fill the box drawn over a reply's `@` (sized to that glyph, tagHighlight.ts).
       if (value === '100%' && selector.includes('.ib-tg-mark')) continue;
-      const ok = name === 'border-radius' ? /^var\(--ib-mark-\d+-r\)$/.test(value) : /^var\(--ib-mark-\d+(-g)?\)$/.test(value);
+      // `inherit`: a layer inside a mark takes the mark's own corner, which this test holds to the scale.
+      const ok = name === 'border-radius' ? /^(var\(--ib-mark-\d+-r\)|inherit)$/.test(value) : /^var\(--ib-mark-\d+(-g)?\)$/.test(value);
       if (!ok) offenders.push(`${selector} { ${name}: ${value} }`);
     }
   }
