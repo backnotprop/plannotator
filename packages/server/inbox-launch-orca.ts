@@ -311,8 +311,16 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
   const said = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`.trim().slice(-2000);
   /** Orca is open now: `orca status --json` reaches its runtime. A version it reports says whether Orca is too old. */
   const open = async (found: Found): Promise<boolean> => {
-    const status = await runOrca(found, ["status", "--json"]).catch(() => null);
-    const answer = !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
+    const ask = async () => {
+      const status = await runOrca(found, ["status", "--json"]).catch(() => null);
+      return !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
+    };
+    const until = Date.now() + ORCA_READ_TIMEOUT_MS;
+    let answer = await ask();
+    while (ctx.platform === "win32" && answer?.ok === false && answer.code === "runtime_timeout" && Date.now() < until) {
+      await Bun.sleep(300);
+      answer = await ask();
+    }
     const tooOld = answer?.ok === true ? orcaVersionTooOld(orcaStatusVersion(answer.result)) : null;
     if (tooOld !== null) noteOrcaVersion(found.orca, tooOld);
     return answer?.ok === true && (answer.result as { runtime?: { reachable?: unknown } } | null)?.runtime?.reachable === true;
