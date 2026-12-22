@@ -186,15 +186,16 @@ test("a deleted thread's own files go, a file another thread uses stays, on the 
   }
 });
 
-test("stopped after any file, a restart has every other thread whole, and deleting again finishes it", () => {
+test("stopped before or after any file, a restart finishes the deletion and has every other thread whole", () => {
   const seedDir = temp("crash");
   const w = world(seedDir);
   const now = () => new Date(START + 3600_000);
   const finished = InboxStore.open(cpDir(seedDir), { now });
   finished.deleteThread(w.doomed[0]!);
   const end = said(finished, ["ses_claude"]);
+  const goes = [...finishedIds(w.store, w.doomed[0]!)];
   let files = 0;
-  for (let stop = 1; stop <= Math.max(files, 1); stop++) {
+  for (let stop = 0; stop <= Math.max(files, 1); stop++) {
     const dir = cpDir(seedDir);
     let crashed: InboxStore | null = null;
     files = 0;
@@ -203,23 +204,61 @@ test("stopped after any file, a restart has every other thread whole, and deleti
       log: (inboxDir) => {
         const inner = jsonlInboxLog(inboxDir);
         const log = Object.create(inner) as InboxLog;
-        log.deleteThreads = (project, threadIds, messageIds, seq, rewritten) =>
+        log.deleteThreads = (project, threadIds, messageIds, seq, rewritten) => {
+          if (stop === 0) {
+            // The deletion noted, no file rewritten yet.
+            const noted = inner as unknown as { writeDeleting(list: unknown[]): void };
+            const write = noted.writeDeleting.bind(inner);
+            noted.writeDeleting = (list) => {
+              write(list);
+              crashed ??= restarted(dir, now);
+            };
+          }
           inner.deleteThreads(project, threadIds, messageIds, seq, (file, offsetOf) => {
             rewritten?.(file, offsetOf);
             if (++files === stop) crashed = restarted(dir, now);
           });
+        };
         return log;
       },
     });
     store.deleteThread(w.doomed[0]!);
     const after: InboxStore = crashed!;
     for (const id of [...w.kept, ...w.doomed.slice(1)]) expect(after.threadMessageIds(id).map((m) => after.message(m))).toEqual(finished.threadMessageIds(id).map((m) => finished.message(m)));
-    if (after.message(w.doomed[0]!)) after.deleteThread(w.doomed[0]!);
-    expect(InboxStore.open(join(after.dir, ".."), { now }).message(w.doomed[0]!)).toBeNull();
+    expect(after.message(w.doomed[0]!)).toBeNull();
+    for (const [rel, text] of filesOf(after.dir)) if (!rel.startsWith("decision-lines")) for (const id of goes) expect([rel, text.includes(id)]).toEqual([rel, false]);
     expect(said(store, ["ses_claude"])).toEqual(end);
   }
   expect(files).toBeGreaterThan(1);
 });
+
+test("two deletions that broke off are both finished at the next start", () => {
+  const dir = temp("two");
+  const w = world(dir);
+  const now = () => new Date(START + 3600_000);
+  const full = () => {
+    throw new Error("ENOSPC");
+  };
+  const store = InboxStore.open(dir, {
+    now,
+    log: (inboxDir) => {
+      const inner = jsonlInboxLog(inboxDir);
+      const log = Object.create(inner) as InboxLog;
+      log.deleteThreads = (project, threadIds, messageIds, seq) => inner.deleteThreads(project, threadIds, messageIds, seq, full);
+      return log;
+    },
+  });
+  const gone = [w.doomed[0]!, w.doomed[2]!];
+  const goes = gone.flatMap((id) => finishedIds(store, id));
+  for (const id of gone) expect(() => store.deleteThread(id)).toThrow("ENOSPC");
+  const after = InboxStore.open(dir, { now });
+  for (const id of w.kept) expect(after.message(id)).not.toBeNull();
+  for (const [rel, text] of filesOf(after.dir)) if (!rel.startsWith("decision-lines")) for (const id of goes) expect([rel, text.includes(id)]).toEqual([rel, false]);
+  expect(existsSync(join(after.dir, "deleting.json"))).toBe(false);
+});
+
+/** The thread's messages: every record of it names one. */
+const finishedIds = (store: InboxStore, id: string): string[] => [...store.threadMessageIds(id)];
 
 function cpDir(from: string): string {
   const to = temp("copy");
