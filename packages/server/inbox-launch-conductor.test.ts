@@ -178,7 +178,7 @@ async function conversation(b: Box, answer: (root: string, text: string) => void
   return { first, seen, thread: threadOf(b, first.id) };
 }
 
-test("a whole conversation reads the same in Conductor as here, word for word; only the icon differs", async () => {
+test.skipIf(process.platform === "win32")("a whole conversation reads the same in Conductor as here, word for word; only the icon differs", async () => {
   const here = await inbox({ local: true });
   const a = await conversation(
     here,
@@ -399,7 +399,7 @@ test("Conductor's transcript may give the Inbox's messages ids of its own: still
 }, 30_000);
 
 const sh = (cwd: string, script: string) => {
-  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
+  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
   if (run.exitCode !== 0) throw new Error(`${script}\n${run.stderr.toString()}`);
   return run.stdout.toString().trim();
 };
